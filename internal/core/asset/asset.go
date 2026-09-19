@@ -3,25 +3,25 @@ package asset
 import "time"
 
 type Asset struct {
-	ID           string
-	ProjectID    string
-	Type         Type
-	Value        string
-	Attrs        map[string]any
-	Tags         []string
-	Source       string
-	SourceTaskID string
-	FirstSeen    time.Time
-	LastSeen     time.Time
+	ID           string         `json:"id"`
+	ProjectID    string         `json:"project_id"`
+	Type         Type           `json:"type"`
+	Value        string         `json:"value"`
+	Attrs        map[string]any `json:"attrs,omitempty"`
+	Tags         []string       `json:"tags,omitempty"`
+	Source       string         `json:"source,omitempty"`
+	SourceTaskID string         `json:"source_task_id,omitempty"`
+	FirstSeen    time.Time      `json:"first_seen"`
+	LastSeen     time.Time      `json:"last_seen"`
 }
 
 type Project struct {
-	ID           string
-	Name         string
-	ScopeDomains []string
-	ScopeCIDRs   []string
-	Config       map[string]any
-	CreatedAt    time.Time
+	ID           string         `json:"id"`
+	Name         string         `json:"name"`
+	ScopeDomains []string       `json:"scope_domains"`
+	ScopeCIDRs   []string       `json:"scope_cidrs"`
+	Config       map[string]any `json:"config,omitempty"`
+	CreatedAt    time.Time      `json:"created_at"`
 }
 
 type Ref struct {
@@ -30,12 +30,12 @@ type Ref struct {
 }
 
 type Edge struct {
-	ID        string
-	ProjectID string
-	SrcID     string
-	DstID     string
-	Relation  Relation
-	Attrs     map[string]any
-	FirstSeen time.Time
-	LastSeen  time.Time
+	ID        string         `json:"id"`
+	ProjectID string         `json:"project_id"`
+	SrcID     string         `json:"src_id"`
+	DstID     string         `json:"dst_id"`
+	Relation  Relation       `json:"relation"`
+	Attrs     map[string]any `json:"attrs,omitempty"`
+	FirstSeen time.Time      `json:"first_seen"`
+	LastSeen  time.Time      `json:"last_seen"`
 }

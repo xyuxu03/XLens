@@ -123,7 +123,6 @@ func (a *Adapter) Probe(ctx context.Context, q capability.ProbeQuery, emit func(
 	return emitErr
 }
 
-
 func timeoutSec(q time.Duration, def time.Duration) time.Duration {
 	if q <= 0 {
 		q = def

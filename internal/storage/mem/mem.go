@@ -381,6 +381,25 @@ func (s *Store) ListActiveTasks(_ context.Context) ([]*task.Task, error) {
 	return out, nil
 }
 
+func (s *Store) ListTasksByProject(_ context.Context, projectID string, limit int) ([]*task.Task, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	var out []*task.Task
+	for _, t := range s.tasks {
+		if t.ProjectID == projectID {
+			cp := *t
+			cp.Params = cloneAttrs(t.Params)
+			cp.Stats = cloneAttrs(t.Stats)
+			out = append(out, &cp)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].CreatedAt.After(out[j].CreatedAt) })
+	if limit > 0 && len(out) > limit {
+		out = out[:limit]
+	}
+	return out, nil
+}
+
 func (s *Store) ListJobsByTask(_ context.Context, taskID string) ([]*task.Job, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()

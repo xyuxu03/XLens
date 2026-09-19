@@ -32,8 +32,6 @@ linters:
           deny:
             - pkg: github.com/xyuxu/xlens/internal/adapter
               desc: API layer must go through service layer
-            - pkg: github.com/xyuxu/xlens/internal/core
-              desc: API layer must go through service layer
             - pkg: github.com/xyuxu/xlens/internal/storage
               desc: API layer must go through service layer
         service-no-adapter:

@@ -9,5 +9,6 @@ type Store interface {
 	SaveJob(ctx context.Context, j *Job) error
 	GetTask(ctx context.Context, id string) (*Task, error)
 	ListActiveTasks(ctx context.Context) ([]*Task, error)
+	ListTasksByProject(ctx context.Context, projectID string, limit int) ([]*Task, error)
 	ListJobsByTask(ctx context.Context, taskID string) ([]*Job, error)
 }

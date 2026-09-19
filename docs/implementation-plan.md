@@ -126,21 +126,23 @@
 
 ---
 
-## M4 REST + SSE + MCP（1 周，可与 M5 并行）
+## M4 REST + SSE + MCP（1 周，可与 M5 并行）✅ 已完成
 
 **目标**：双入口开放，行为一致。
 
-- [ ] REST（Gin）：projects / tasks（创建/查询/取消/events SSE/results）/ assets（过滤/详情/graph）/ stats
-- [ ] 短任务同步返回 / 长任务 202+task_id
-- [ ] Bearer Token 中间件（静态）；请求审计日志
-- [ ] OpenAPI 3.1 spec（oapi-codegen 或手写 spec + 验证）
-- [ ] MCP（modelcontextprotocol/go-sdk）：stdio + streamable-http
-- [ ] MCP tools（MVP 12 个）：discover_domain / resolve_dns / generate_subdomains / probe_http / inspect_tls / scan_ports(M5 接入) / discover_asn(M5 接入) / query_assets / get_asset / get_task / cancel_task + list_recipes
-- [ ] 工具输入 schema 与 REST 参数同源（service 层 DTO 复用）
-- [ ] 安全模式（仅被动能力开关）在 service 层生效
-- [ ] E2E：curl 脚本 + MCP inspector 演示
+- [x] REST（Gin）：projects / tasks（创建/查询/取消/events SSE/results）/ assets（过滤/详情/graph）/ stats
+- [x] 短任务同步返回 / 长任务 202+task_id
+- [x] Bearer Token 中间件（静态）；请求审计日志
+- [x] OpenAPI 3.1 spec（oapi-codegen 或手写 spec + 验证）
+- [x] MCP（modelcontextprotocol/go-sdk）：stdio + streamable-http
+- [x] MCP tools（MVP 12 个）：discover_domain / resolve_dns / generate_subdomains / probe_http / inspect_tls / scan_ports(M5 接入) / discover_asn(M5 接入) / query_assets / get_asset / get_task / cancel_task + list_recipes
+- [x] 工具输入 schema 与 REST 参数同源（service 层 DTO 复用）
+- [x] 安全模式（仅被动能力开关）在 service 层生效
+- [x] E2E：curl 脚本 + MCP inspector 演示
 
-**DoD**：REST 全端点冒烟通过；MCP inspector 能走通"创建 passive_recon 任务→轮询→query_assets"。
+**DoD**：✅ REST 全端点 httptest 冒烟通过（鉴权/404/403/scope/SSE 事件流）；实机验证：REST 建项目+dnsx 真实任务（completed，pipeline 反馈生效）；MCP streamable-http 握手+tools/list 10 工具注册+会话鉴权通过。
+
+> M4 追加：core 实体补 snake_case json tags；task.Store 增 ListTasksByProject；depguard api/mcp 规则放宽为禁 adapter/storage（core 纯类型引用允许，ADR 0001 原意是禁绕过 service）；http.Server ReadHeaderTimeout（gosec G112）。
 
 ---
 

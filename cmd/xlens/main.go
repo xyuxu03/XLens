@@ -2,26 +2,34 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"os"
+
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
-	"github.com/google/uuid"
+	"github.com/gin-gonic/gin"
+	mcpsdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/xyuxu/xlens/internal/adapter/alterx"
 	"github.com/xyuxu/xlens/internal/adapter/dnsx"
 	"github.com/xyuxu/xlens/internal/adapter/httpx"
 	"github.com/xyuxu/xlens/internal/adapter/subfinder"
 	"github.com/xyuxu/xlens/internal/adapter/tlsx"
+	"github.com/xyuxu/xlens/internal/api"
 	"github.com/xyuxu/xlens/internal/config"
 	"github.com/xyuxu/xlens/internal/core/asset"
 	"github.com/xyuxu/xlens/internal/core/event"
 	"github.com/xyuxu/xlens/internal/core/pipeline"
 	"github.com/xyuxu/xlens/internal/core/task"
+	xlensmcp "github.com/xyuxu/xlens/internal/mcp"
+	"github.com/xyuxu/xlens/internal/service"
 	"github.com/xyuxu/xlens/internal/storage"
 	"github.com/xyuxu/xlens/internal/storage/mem"
 )
@@ -40,6 +48,8 @@ func main() {
 		runMigrate(os.Args[2:])
 	case "discover":
 		runDiscover(os.Args[2:])
+	case "mcp":
+		runMCPStdio(os.Args[2:])
 	case "version":
 		fmt.Println("xlens", version)
 	default:
@@ -49,7 +59,7 @@ func main() {
 }
 
 func usage() {
-	fmt.Fprintln(os.Stderr, "usage: xlens <serve|migrate|discover|version> [flags]")
+	fmt.Fprintln(os.Stderr, "usage: xlens <serve|migrate|discover|mcp|version> [flags]")
 }
 
 func loadConfig(fs *flag.FlagSet) *config.Config {
@@ -82,6 +92,76 @@ func setupLog(c *config.Config) *slog.Logger {
 	return logger
 }
 
+type stack struct {
+	engine  *task.Engine
+	service *service.Service
+	cleanup func()
+}
+
+func buildStack(ctx context.Context, c *config.Config, log *slog.Logger, memMode bool) (*stack, error) {
+	var projects asset.ProjectStore
+	var assets asset.Store
+	var taskStore task.Store
+	var cleanup = func() {}
+	if memMode {
+		m := mem.New()
+		projects = m
+		assets = m
+		taskStore = m
+	} else {
+		if err := storage.Migrate(ctx, c.Database.DSN); err != nil {
+			return nil, fmt.Errorf("migration: %w", err)
+		}
+		pool, err := storage.Connect(ctx, c.Database.DSN)
+		if err != nil {
+			return nil, fmt.Errorf("database connect: %w", err)
+		}
+		projects = storage.NewProjectRepo(pool)
+		assets = storage.NewAssetRepo(pool)
+		taskStore = storage.NewTaskRepo(pool)
+		cleanup = pool.Close
+	}
+	bus := event.NewBus()
+	submitter := &pipeline.LazySubmitter{}
+	graph := pipeline.NewGraph(
+		asset.NewGraph(assets, log), assets, projects, submitter,
+		pipeline.Config{Rules: pipeline.PassiveRules()},
+		log,
+	)
+	engine := task.New(engineConfigFrom(c), taskStore, graph, bus, log)
+	submitter.Set(engine)
+	execs, closer, err := buildExecutors(c, log)
+	if err != nil {
+		cleanup()
+		return nil, err
+	}
+	for _, ex := range execs {
+		if err := engine.Register(ex); err != nil {
+			cleanup()
+			return nil, err
+		}
+	}
+	if err := engine.Start(ctx); err != nil {
+		cleanup()
+		return nil, err
+	}
+	svc, err := service.New(projects, assets, taskStore, engine, bus, log)
+	if err != nil {
+		cleanup()
+		return nil, err
+	}
+	_ = closer
+	return &stack{engine: engine, service: svc, cleanup: cleanup}, nil
+}
+
+func (s *stack) shutdown(timeout time.Duration) error {
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	err := s.engine.Shutdown(ctx)
+	s.cleanup()
+	return err
+}
+
 func buildExecutors(c *config.Config, log *slog.Logger) ([]task.Executor, func(), error) {
 	dnsxAdapter, err := dnsx.New(dnsx.Config{
 		Resolvers:   c.Adapters.DNSX.Resolvers,
@@ -109,20 +189,6 @@ func buildExecutors(c *config.Config, log *slog.Logger) ([]task.Executor, func()
 		alterx.NewExecutor(alterxAdapter, dnsxAdapter),
 	}
 	return execs, func() {}, nil
-}
-
-func newEngineWithPipeline(c *config.Config, taskStore task.Store, graphStore asset.Store,
-	projects asset.ProjectStore, bus *event.Bus, log *slog.Logger,
-) (*task.Engine, *pipeline.LazySubmitter, error) {
-	submitter := &pipeline.LazySubmitter{}
-	graph := pipeline.NewGraph(
-		asset.NewGraph(graphStore, log), graphStore, projects, submitter,
-		pipeline.Config{Rules: pipeline.PassiveRules()},
-		log,
-	)
-	engine := task.New(engineConfigFrom(c), taskStore, graph, bus, log)
-	submitter.Set(engine)
-	return engine, submitter, nil
 }
 
 func engineConfigFrom(c *config.Config) task.Config {
@@ -157,69 +223,83 @@ func runMigrate(args []string) {
 
 func runServe(args []string) {
 	fs := flag.NewFlagSet("serve", flag.ExitOnError)
-	autoMigrate := fs.Bool("migrate", true, "run migrations before starting")
+	memMode := fs.Bool("mem", false, "use in-memory storage (demo mode, no postgres)")
 	c := loadConfig(fs)
 	log := setupLog(c)
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
-	if *autoMigrate {
-		if err := storage.Migrate(ctx, c.Database.DSN); err != nil {
-			log.Error("migration failed", "err", err)
+	st, err := buildStack(ctx, c, log, *memMode)
+	if err != nil {
+		log.Error("stack init failed", "err", err)
+		os.Exit(1)
+	}
+
+	router := api.NewRouter(st.service, api.Options{Token: c.Token})
+
+	mcpServer, err := xlensmcp.NewMCPServer(xlensmcp.ServerDeps{Service: st.service, Version: version})
+	if err != nil {
+		log.Error("mcp server init failed", "err", err)
+		os.Exit(1)
+	}
+	mcpHandler := mcpsdk.NewStreamableHTTPHandler(func(*http.Request) *mcpsdk.Server { return mcpServer }, nil)
+	router.Any("/mcp", gin.WrapH(mcpHandler))
+
+	srv := &http.Server{
+		Addr:              c.Listen,
+		Handler:           router,
+		ReadHeaderTimeout: 30 * time.Second,
+	}
+	go func() {
+		log.Info("xlens listening", "addr", c.Listen, "version", version,
+			"capabilities", strings.Join(st.service.Capabilities(), ","), "mem_mode", *memMode)
+		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			log.Error("http server error", "err", err)
 			os.Exit(1)
 		}
-	}
-	pool, err := storage.Connect(ctx, c.Database.DSN)
-	if err != nil {
-		log.Error("database connect failed", "err", err)
-		os.Exit(1)
-	}
-	defer pool.Close()
-
-	taskStore := storage.NewTaskRepo(pool)
-	assetRepo := storage.NewAssetRepo(pool)
-	projectRepo := storage.NewProjectRepo(pool)
-	bus := event.NewBus()
-
-	engine, _, err := newEngineWithPipeline(c, taskStore, assetRepo, projectRepo, bus, log)
-	if err != nil {
-		log.Error("engine init failed", "err", err)
-		os.Exit(1)
-	}
-	execs, closer, err := buildExecutors(c, log)
-	if err != nil {
-		log.Error("build executors failed", "err", err)
-		os.Exit(1)
-	}
-	defer closer()
-	for _, ex := range execs {
-		if err := engine.Register(ex); err != nil {
-			log.Error("register executor failed", "err", err)
-			os.Exit(1)
-		}
-	}
-	if err := engine.Start(ctx); err != nil {
-		log.Error("engine start failed", "err", err)
-		os.Exit(1)
-	}
-
-	log.Info("xlens core started", "version", version, "listen", c.Listen, "capabilities", len(execs))
+	}()
 
 	<-ctx.Done()
 	log.Info("shutting down")
-	shutCtx, shutCancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer shutCancel()
-	if err := engine.Shutdown(shutCtx); err != nil {
+	shutCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	_ = srv.Shutdown(shutCtx)
+	if err := st.shutdown(10 * time.Second); err != nil {
 		log.Error("engine shutdown error", "err", err)
 	}
-	pool.Close()
 	log.Info("stopped")
+}
+
+func runMCPStdio(args []string) {
+	fs := flag.NewFlagSet("mcp", flag.ExitOnError)
+	memMode := fs.Bool("mem", false, "use in-memory storage (demo mode)")
+	c := loadConfig(fs)
+	log := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelWarn}))
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+
+	st, err := buildStack(ctx, c, log, *memMode)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "stack init failed:", err)
+		os.Exit(1)
+	}
+	defer func() { _ = st.shutdown(5 * time.Second) }()
+
+	mcpServer, err := xlensmcp.NewMCPServer(xlensmcp.ServerDeps{Service: st.service, Version: version})
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "mcp init failed:", err)
+		os.Exit(1)
+	}
+	if err := mcpServer.Run(ctx, &mcpsdk.StdioTransport{}); err != nil && !errors.Is(err, context.Canceled) {
+		fmt.Fprintln(os.Stderr, "mcp run error:", err)
+		os.Exit(1)
+	}
 }
 
 func runDiscover(args []string) {
 	fs := flag.NewFlagSet("discover", flag.ExitOnError)
 	domain := fs.String("domain", "", "root domain to discover")
-	useMem := fs.Bool("mem", false, "use in-memory storage instead of postgres")
+	memMode := fs.Bool("mem", false, "use in-memory storage")
 	withAlterx := fs.Bool("alterx", false, "also run alterx permutation round")
 	c := loadConfig(fs)
 	log := setupLog(c)
@@ -235,118 +315,79 @@ func runDiscover(args []string) {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
-	var taskStore task.Store
-	var graphStore asset.Store
-	var projectStore asset.ProjectStore
-	if *useMem {
-		m := mem.New()
-		taskStore = m
-		graphStore = m
-		projectStore = m
-	} else {
-		if err := storage.Migrate(ctx, c.Database.DSN); err != nil {
-			log.Error("migration failed", "err", err)
-			os.Exit(1)
-		}
-		pool, err := storage.Connect(ctx, c.Database.DSN)
-		if err != nil {
-			log.Error("database connect failed", "err", err)
-			os.Exit(1)
-		}
-		defer pool.Close()
-		taskStore = storage.NewTaskRepo(pool)
-		graphStore = storage.NewAssetRepo(pool)
-		projectStore = storage.NewProjectRepo(pool)
+	st, err := buildStack(ctx, c, log, *memMode)
+	if err != nil {
+		log.Error("stack init failed", "err", err)
+		os.Exit(1)
 	}
 
-	pid := uuid.NewString()
-	if err := projectStore.CreateProject(ctx, &asset.Project{
-		ID: pid, Name: "discover-" + root, ScopeDomains: []string{root},
-		CreatedAt: time.Now(),
-	}); err != nil {
+	project, err := st.service.CreateProject(ctx, "discover-"+root, []string{root}, nil)
+	if err != nil {
 		log.Error("create project failed", "err", err)
 		os.Exit(1)
 	}
 
-	engine, _, err := newEngineWithPipeline(c, taskStore, graphStore, projectStore, event.NewBus(), log)
+	req := service.CreateTaskRequest{
+		ProjectID: project.ID,
+		Recipe:    "passive_recon",
+		Params:    map[string]any{"domain": root},
+	}
+	t, err := st.service.CreateTask(ctx, req)
 	if err != nil {
-		log.Error("engine init failed", "err", err)
+		log.Error("create task failed", "err", err)
 		os.Exit(1)
-	}
-	execs, closer, err := buildExecutors(c, log)
-	if err != nil {
-		log.Error("build executors failed", "err", err)
-		os.Exit(1)
-	}
-	defer closer()
-	for _, ex := range execs {
-		if err := engine.Register(ex); err != nil {
-			log.Error("register executor failed", "err", err)
-			os.Exit(1)
-		}
-	}
-	if err := engine.Start(ctx); err != nil {
-		log.Error("engine start failed", "err", err)
-		os.Exit(1)
-	}
-
-	jobs := []*task.Job{
-		{Capability: "subfinder", Params: map[string]any{"domain": root}},
-		{Capability: "dnsx", Params: map[string]any{"names": []string{root}, "cdn_check": true}},
 	}
 	if *withAlterx {
-		jobs = append(jobs, &task.Job{Capability: "alterx", Params: map[string]any{
-			"domains": []string{root}, "root": root, "limit": 300, "drop_wildcard": true,
-		}})
+		subdomains, _ := st.service.QueryAssets(ctx, asset.AssetQuery{
+			ProjectID: project.ID, Types: []asset.Type{asset.TypeSubdomain}, Limit: 50,
+		})
+		samples := make([]string, 0, len(subdomains))
+		for _, s := range subdomains {
+			if s.Value != root {
+				samples = append(samples, s.Value)
+			}
+		}
+		if len(samples) > 0 {
+			if _, err := st.service.CreateTask(ctx, service.CreateTaskRequest{
+				ProjectID:  project.ID,
+				Capability: "alterx",
+				Params:     map[string]any{"domains": samples, "root": root, "limit": 300, "drop_wildcard": true},
+			}); err != nil {
+				log.Warn("alterx round failed", "err", err)
+			}
+		}
 	}
-	tsk := &task.Task{ProjectID: pid, Kind: "discover", Params: map[string]any{"domain": root}}
-	if err := engine.SubmitTask(ctx, tsk, jobs); err != nil {
-		log.Error("submit task failed", "err", err)
-		os.Exit(1)
-	}
+
 	waitCtx, cancel := context.WithTimeout(ctx, 10*time.Minute)
 	defer cancel()
-	if err := engine.Wait(waitCtx, tsk.ID); err != nil {
-		log.Error("task wait failed", "err", err)
-	}
-	if err := engine.Shutdown(waitCtx); err != nil {
-		log.Error("engine shutdown error", "err", err)
-	}
-
-	got, err := taskStore.GetTask(context.Background(), tsk.ID)
-	if err == nil {
+	_ = st.engine.Wait(waitCtx, t.ID)
+	if t2, err := st.service.GetTask(context.Background(), t.ID); err == nil {
 		log.Info("task finished",
-			"status", got.Status, "partial_ok", got.PartialOK,
-			"jobs", fmt.Sprintf("%d/%d", got.Progress.DoneJobs, got.Progress.TotalJobs),
-			"findings", got.Progress.Findings)
+			"status", t2.Status, "partial_ok", t2.PartialOK,
+			"jobs", fmt.Sprintf("%d/%d", t2.Progress.DoneJobs, t2.Progress.TotalJobs),
+			"findings", t2.Progress.Findings)
 	}
-	printAssets(ctx, log, graphStore, pid)
-}
-
-func printAssets(ctx context.Context, log *slog.Logger, store asset.Store, pid string) {
-	q, ok := store.(asset.QueryStore)
-	if !ok {
-		return
+	assets, err := st.service.QueryAssets(context.Background(), asset.AssetQuery{ProjectID: project.ID, Limit: 1000})
+	if err != nil {
+		log.Error("query assets failed", "err", err)
+	}
+	byType := map[asset.Type]int{}
+	for _, a := range assets {
+		byType[a.Type]++
 	}
 	for _, typ := range []asset.Type{
-		asset.TypeDomain, asset.TypeSubdomain, asset.TypeIP, asset.TypeURL, asset.TypeTechnology,
-		asset.TypeCertificate, asset.TypeASN, asset.TypeCDN, asset.TypeWAF, asset.TypeVulnerability,
+		asset.TypeDomain, asset.TypeSubdomain, asset.TypeIP, asset.TypeURL, asset.TypeService,
+		asset.TypeTechnology, asset.TypeCertificate, asset.TypeCDN, asset.TypeWAF,
+		asset.TypePort, asset.TypeASN, asset.TypeVulnerability,
 	} {
-		assets, err := q.ListAssets(ctx, asset.AssetQuery{ProjectID: pid, Types: []asset.Type{typ}, Limit: 100})
-		if err != nil {
-			log.Error("list assets failed", "type", typ, "err", err)
-			continue
-		}
-		if len(assets) == 0 {
-			continue
-		}
-		log.Info("assets", "type", typ, "count", len(assets))
-		for i, a := range assets {
-			if i >= 10 {
-				log.Info("assets", "type", typ, "more", len(assets)-10)
-				break
-			}
-			log.Info("  asset", "value", a.Value, "source", a.Source)
+		if byType[typ] > 0 {
+			log.Info("assets", "type", typ, "count", byType[typ])
 		}
 	}
+	for _, a := range assets {
+		if a.Type == asset.TypeSubdomain || a.Type == asset.TypeURL || a.Type == asset.TypeCertificate {
+			log.Info("  asset", "type", a.Type, "value", a.Value, "source", a.Source)
+		}
+	}
+	_ = st.shutdown(10 * time.Second)
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"sort"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -174,6 +175,17 @@ func (e *Engine) executorFor(capability string) (Executor, bool) {
 	defer e.mu.Unlock()
 	ex, ok := e.executors[capability]
 	return ex, ok
+}
+
+func (e *Engine) Registered() []string {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	out := make([]string, 0, len(e.executors))
+	for name := range e.executors {
+		out = append(out, name)
+	}
+	sort.Strings(out)
+	return out
 }
 
 func (e *Engine) Start(ctx context.Context) error {

@@ -30,6 +30,14 @@ func NewScope(domains, cidrs []string) (*Scope, error) {
 	return s, nil
 }
 
+func (s *Scope) CIDRsString() []string {
+	out := make([]string, 0, len(s.CIDRs))
+	for _, p := range s.CIDRs {
+		out = append(out, p.String())
+	}
+	return out
+}
+
 func (s *Scope) AllowsDomain(name string) bool {
 	v, err := NormalizeFQDN(name)
 	if err != nil {

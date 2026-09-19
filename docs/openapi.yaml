@@ -1,0 +1,117 @@
+openapi: 3.1.0
+info:
+  title: XLens API
+  version: 0.1.0
+  description: XLens 资产发现/情报平台 REST API（Bearer Token 鉴权；MCP 端点在 /mcp）
+servers:
+  - url: /api/v1
+security:
+  - bearerAuth: []
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+paths:
+  /health:
+    get:
+      summary: 健康检查
+      security: []
+      responses: { "200": { description: ok } }
+  /capabilities:
+    get:
+      summary: 已注册能力列表
+      responses: { "200": { description: ok } }
+  /recipes:
+    get:
+      summary: 可用配方列表
+      responses: { "200": { description: ok } }
+  /projects:
+    post:
+      summary: 创建项目（scope 白名单）
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name: { type: string }
+                scope_domains: { type: array, items: { type: string } }
+                scope_cidrs: { type: array, items: { type: string } }
+      responses: { "201": { description: created }, "400": { description: bad request } }
+    get:
+      summary: 项目列表
+      responses: { "200": { description: ok } }
+  /projects/{id}:
+    get:
+      summary: 项目详情
+      parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
+      responses: { "200": { description: ok }, "404": { description: not found } }
+  /tasks:
+    post:
+      summary: 创建任务（recipe 或 capability + params；wait_sec>0 时同步等待）
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [project_id]
+              properties:
+                project_id: { type: string }
+                recipe: { type: string, description: "如 passive_recon" }
+                capability: { type: string, description: "如 subfinder/dnsx/httpx/tlsx/alterx" }
+                params: { type: object, additionalProperties: true }
+                wait_sec: { type: integer }
+      responses:
+        "200": { description: "同步完成" }
+        "202": { description: "异步受理" }
+        "400": { description: bad request }
+        "403": { description: "目标超出项目 scope" }
+    get:
+      summary: 任务列表
+      parameters: [{ name: project_id, in: query, schema: { type: string } }]
+      responses: { "200": { description: ok } }
+  /tasks/{id}:
+    get:
+      summary: 任务详情
+      parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
+      responses: { "200": { description: ok }, "404": { description: not found } }
+    delete:
+      summary: 取消任务（已发现资产保留）
+      parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
+      responses: { "200": { description: ok } }
+  /tasks/{id}/results:
+    get:
+      summary: 任务产出资产（按 source_task_id）
+      parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
+      responses: { "200": { description: ok } }
+  /tasks/{id}/events:
+    get:
+      summary: 任务事件流（SSE：task_status/job_status/finding/progress）
+      parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
+      responses: { "200": { description: "text/event-stream" } }
+  /assets:
+    get:
+      summary: 资产查询
+      parameters:
+        - { name: project_id, in: query, schema: { type: string } }
+        - { name: type, in: query, schema: { type: string }, description: "逗号分隔" }
+        - { name: q, in: query, schema: { type: string } }
+        - { name: tag, in: query, schema: { type: string } }
+        - { name: task_id, in: query, schema: { type: string } }
+        - { name: limit, in: query, schema: { type: integer } }
+        - { name: offset, in: query, schema: { type: integer } }
+      responses: { "200": { description: ok } }
+  /assets/{id}:
+    get:
+      summary: 资产详情
+      parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
+      responses: { "200": { description: ok }, "404": { description: not found } }
+  /assets/{id}/graph:
+    get:
+      summary: 资产关系子图（双向邻居）
+      parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
+      responses: { "200": { description: ok } }

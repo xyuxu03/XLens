@@ -115,7 +115,7 @@ WHERE t.status IN ('pending', 'planning', 'running', 'cancelling')`)
 	return pgx.CollectRows(rows, scanTask)
 }
 
-func (r *TaskRepo) ListTasks(ctx context.Context, projectID string, limit int) ([]*task.Task, error) {
+func (r *TaskRepo) ListTasksByProject(ctx context.Context, projectID string, limit int) ([]*task.Task, error) {
 	rows, err := r.db.Query(ctx, taskSelect+`
 WHERE t.project_id = $1 ORDER BY t.created_at DESC LIMIT $2`, projectID, limit)
 	if err != nil {

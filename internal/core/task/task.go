@@ -49,31 +49,31 @@ type Progress struct {
 }
 
 type Task struct {
-	ID         string
-	ProjectID  string
-	Kind       string
-	Params     map[string]any
-	Status     TaskStatus
-	PartialOK  bool
-	Error      string
-	Progress   Progress
-	Stats      map[string]any
-	CreatedAt  time.Time
-	StartedAt  time.Time
-	FinishedAt time.Time
+	ID         string         `json:"id"`
+	ProjectID  string         `json:"project_id"`
+	Kind       string         `json:"kind"`
+	Params     map[string]any `json:"params,omitempty"`
+	Status     TaskStatus     `json:"status"`
+	PartialOK  bool           `json:"partial_ok"`
+	Error      string         `json:"error,omitempty"`
+	Progress   Progress       `json:"progress"`
+	Stats      map[string]any `json:"stats,omitempty"`
+	CreatedAt  time.Time      `json:"created_at"`
+	StartedAt  time.Time      `json:"started_at,omitempty"`
+	FinishedAt time.Time      `json:"finished_at,omitempty"`
 }
 
 type Job struct {
-	ID          string
-	TaskID      string
-	Capability  string
-	Params      map[string]any
-	InputRefs   []string
-	Status      JobStatus
-	Attempt     int
-	MaxAttempts int
-	Error       string
-	CreatedAt   time.Time
-	StartedAt   time.Time
-	FinishedAt  time.Time
+	ID          string         `json:"id"`
+	TaskID      string         `json:"task_id"`
+	Capability  string         `json:"capability"`
+	Params      map[string]any `json:"params,omitempty"`
+	InputRefs   []string       `json:"input_refs,omitempty"`
+	Status      JobStatus      `json:"status"`
+	Attempt     int            `json:"attempt"`
+	MaxAttempts int            `json:"max_attempts"`
+	Error       string         `json:"error,omitempty"`
+	CreatedAt   time.Time      `json:"created_at"`
+	StartedAt   time.Time      `json:"started_at,omitempty"`
+	FinishedAt  time.Time      `json:"finished_at,omitempty"`
 }
