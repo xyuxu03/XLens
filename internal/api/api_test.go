@@ -184,3 +184,12 @@ func TestSSEEvents(t *testing.T) {
 		}
 	}
 }
+
+func TestOOBNotConfigured503(t *testing.T) {
+	ts, _, _ := newTestEnv(t)
+	req, _ := http.NewRequest("POST", ts.URL+"/api/v1/oob/sessions", nil)
+	resp, err := ts.Client().Do(authed(req))
+	require.NoError(t, err)
+	defer resp.Body.Close()
+	require.Equal(t, http.StatusServiceUnavailable, resp.StatusCode)
+}

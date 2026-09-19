@@ -8,10 +8,12 @@ import (
 	"net/netip"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
 
+	"github.com/xyuxu/xlens/internal/capability"
 	"github.com/xyuxu/xlens/internal/core/asset"
 	"github.com/xyuxu/xlens/internal/core/event"
 	"github.com/xyuxu/xlens/internal/core/task"
@@ -32,15 +34,19 @@ type TaskEngine interface {
 }
 
 type Service struct {
-	projects asset.ProjectStore
-	assets   asset.Store
-	query    asset.QueryStore
-	tasks    task.Store
-	engine   TaskEngine
-	bus      *event.Bus
-	log      *slog.Logger
-	caps     map[string]capabilityValidator
-	recipes  map[string]Recipe
+	projects    asset.ProjectStore
+	assets      asset.Store
+	query       asset.QueryStore
+	tasks       task.Store
+	engine      TaskEngine
+	bus         *event.Bus
+	log         *slog.Logger
+	caps        map[string]capabilityValidator
+	recipes     map[string]Recipe
+	mu          sync.Mutex
+	oob         capability.OOBDetector
+	oobSessions map[string]*oobEntry
+	oobTTLConf  time.Duration
 }
 
 type Recipe struct {

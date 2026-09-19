@@ -45,3 +45,10 @@ adapters:
   dnsx:
     resolvers: []
     concurrency: 16
+
+oob:
+  enabled: false
+  server_url: ""
+  token: ""
+  poll_interval: "5s"
+  session_ttl: "1h"

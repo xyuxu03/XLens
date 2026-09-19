@@ -20,6 +20,15 @@ type Config struct {
 	Database DatabaseConfig `koanf:"database"`
 	Engine   EngineConfig   `koanf:"engine"`
 	Adapters AdaptersConfig `koanf:"adapters"`
+	OOB      OOBConfig      `koanf:"oob"`
+}
+
+type OOBConfig struct {
+	Enabled      bool          `koanf:"enabled"`
+	ServerURL    string        `koanf:"server_url"`
+	Token        string        `koanf:"token"`
+	PollInterval time.Duration `koanf:"poll_interval"`
+	SessionTTL   time.Duration `koanf:"session_ttl"`
 }
 
 type AdaptersConfig struct {

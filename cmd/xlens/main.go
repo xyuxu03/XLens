@@ -21,6 +21,7 @@ import (
 	"github.com/xyuxu/xlens/internal/adapter/asn"
 	"github.com/xyuxu/xlens/internal/adapter/dnsx"
 	"github.com/xyuxu/xlens/internal/adapter/httpx"
+	"github.com/xyuxu/xlens/internal/adapter/interactsh"
 	"github.com/xyuxu/xlens/internal/adapter/naabu"
 	"github.com/xyuxu/xlens/internal/adapter/subfinder"
 	"github.com/xyuxu/xlens/internal/adapter/tlsx"
@@ -151,6 +152,17 @@ func buildStack(ctx context.Context, c *config.Config, log *slog.Logger, memMode
 	if err != nil {
 		cleanup()
 		return nil, err
+	}
+	if c.OOB.Enabled && c.OOB.ServerURL != "" {
+		oobAdapter := interactsh.New(interactsh.Config{
+			ServerURL:    c.OOB.ServerURL,
+			Token:        c.OOB.Token,
+			PollInterval: c.OOB.PollInterval,
+		}, log)
+		svc.SetOOB(oobAdapter, c.OOB.SessionTTL)
+		log.Info("oob component enabled", "server", c.OOB.ServerURL)
+	} else {
+		log.Info("oob component disabled (oob.enabled=false 或 oob.server_url 未配置)")
 	}
 	_ = closer
 	return &stack{engine: engine, service: svc, cleanup: cleanup}, nil

@@ -174,13 +174,16 @@
 
 ---
 
-## M7（二期）nuclei + 模板 + interactsh 可选（2 周）
+## M7（二期）nuclei + 模板（2 周）
+
+> interactsh 可选组件已提前完成（M6 后单独提交，符合 D5）：`adapter/interactsh`（pkg/client 封装 +
+> StopPolling→Close 生命周期）+ service OOB 会话注册表（TTL/懒回收）+ REST `/api/v1/oob/sessions` +
+> MCP `oob_new_session`/`oob_get_interactions`（仅在启用时挂载）+ 配置驱动（未配置不启用）。
 
 - [ ] `tools/tmpl-sync`：git release 同步 nuclei-templates 到数据目录（pin tag + `templates-checksum.txt` 校验 + `.nuclei-ignore` 保留）
 - [ ] **NucleiAdapter**：`NewNucleiEngineCtx` + `WithTemplatesOrWorkflows(本地目录)` + `WithTemplateFilters`（severity/tags 白名单）+ `DisableUpdateCheck` + `WithResultCallback`；`NUCLEI_CONFIG_DIR` 重定向
 - [ ] 并发任务：`NewThreadSafeNucleiEngineCtx` + `ExecuteNucleiWithOptsCtx`（worker 池每 job 独立引擎参数）
 - [ ] 危险面控制：headless/code/file/self-contained 模板保持默认禁用；`WithSandboxOptions`
-- [ ] **interactsh 可选开关**（D5）：`oob.enabled=false` 默认 → `NoInteractsh: true`；开启时 InteractshAdapter（`pkg/client` New/URL/StartPolling/StopPolling/Close 状态机）+ server 自托管部署文档（独立域名/DNS 委派/53-80-443-25）
 - [ ] `vuln_scan` recipe + Vulnerability/has_vuln 落图 + oast 交互关联 attrs
 - [ ] ResultEvent→资产映射（TemplateID/severity/tags/Host/Matched/CURLCommand）
 

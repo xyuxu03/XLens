@@ -3,9 +3,11 @@ package mcp
 import (
 	"context"
 	"strings"
+	"time"
 
 	mcpsdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/xyuxu/xlens/internal/capability"
 	"github.com/xyuxu/xlens/internal/core/asset"
 	"github.com/xyuxu/xlens/internal/service"
 )
@@ -85,6 +87,17 @@ func NewMCPServer(deps ServerDeps) (*mcpsdk.Server, error) {
 		Name:        "cancel_task",
 		Description: "取消任务（已发现资产保留）",
 	}, cancelTask(svc))
+	if svc.OOBEnabled() {
+		mcpsdk.AddTool(s, &mcpsdk.Tool{
+			Name:        "oob_new_session",
+			Description: "创建 OOB 盲检测会话（interactsh，返回用于 payload 的回调域名）",
+		}, oobNewSession(svc))
+		mcpsdk.AddTool(s, &mcpsdk.Tool{
+			Name:        "oob_get_interactions",
+			Description: "读取 OOB 会话已收到的交互（HTTP/DNS/SMTP 回连）",
+		}, oobGetInteractions(svc))
+	}
+
 	mcpsdk.AddTool(s, &mcpsdk.Tool{
 		Name:        "list_capabilities",
 		Description: "列出可用能力与配方",
@@ -407,6 +420,41 @@ func cancelTask(svc *service.Service) mcpsdk.ToolHandlerFor[cancelTaskIn, TaskOu
 			FailedJobs: t.Progress.FailedJobs, Findings: t.Progress.Findings,
 			Error: t.Error, Finished: t.Status.Terminal(),
 		}, nil
+	}
+}
+
+type oobNewSessionOut struct {
+	SessionID string    `json:"session_id"`
+	URL       string    `json:"url"`
+	ExpiresAt time.Time `json:"expires_at"`
+}
+
+func oobNewSession(svc *service.Service) mcpsdk.ToolHandlerFor[struct{}, oobNewSessionOut] {
+	return func(ctx context.Context, req *mcpsdk.CallToolRequest, in struct{}) (*mcpsdk.CallToolResult, oobNewSessionOut, error) {
+		info, err := svc.CreateOOBSession(ctx)
+		if err != nil {
+			return nil, oobNewSessionOut{}, err
+		}
+		return nil, oobNewSessionOut{SessionID: info.ID, URL: info.URL, ExpiresAt: info.ExpiresAt}, nil
+	}
+}
+
+type oobGetInteractionsIn struct {
+	SessionID string `json:"session_id"`
+}
+
+type oobGetInteractionsOut struct {
+	URL          string                      `json:"url"`
+	Interactions []capability.OOBInteraction `json:"interactions"`
+}
+
+func oobGetInteractions(svc *service.Service) mcpsdk.ToolHandlerFor[oobGetInteractionsIn, oobGetInteractionsOut] {
+	return func(ctx context.Context, req *mcpsdk.CallToolRequest, in oobGetInteractionsIn) (*mcpsdk.CallToolResult, oobGetInteractionsOut, error) {
+		info, interactions, err := svc.GetOOBSession(ctx, in.SessionID)
+		if err != nil {
+			return nil, oobGetInteractionsOut{}, err
+		}
+		return nil, oobGetInteractionsOut{URL: info.URL, Interactions: interactions}, nil
 	}
 }
 

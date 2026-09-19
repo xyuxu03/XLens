@@ -52,6 +52,10 @@ func NewRouter(svc *service.Service, opts Options) *gin.Engine {
 	v1.GET("/tasks/:id/results", taskResults(svc))
 	v1.GET("/tasks/:id/events", taskEvents(svc))
 
+	v1.POST("/oob/sessions", createOOBSession(svc))
+	v1.GET("/oob/sessions/:id", getOOBSession(svc))
+	v1.DELETE("/oob/sessions/:id", closeOOBSession(svc))
+
 	v1.GET("/assets", listAssets(svc))
 	v1.GET("/assets/:id", getAsset(svc))
 	v1.GET("/assets/:id/graph", getAssetGraph(svc))
@@ -308,5 +312,37 @@ func getAssetGraph(svc *service.Service) gin.HandlerFunc {
 			return
 		}
 		c.JSON(http.StatusOK, gin.H{"edges": edges, "neighbors": neighbors})
+	}
+}
+
+func createOOBSession(svc *service.Service) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		info, err := svc.CreateOOBSession(c.Request.Context())
+		if err != nil {
+			fail(c, err)
+			return
+		}
+		c.JSON(http.StatusCreated, info)
+	}
+}
+
+func getOOBSession(svc *service.Service) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		info, interactions, err := svc.GetOOBSession(c.Request.Context(), c.Param("id"))
+		if err != nil {
+			fail(c, err)
+			return
+		}
+		c.JSON(http.StatusOK, gin.H{"session": info, "interactions": interactions})
+	}
+}
+
+func closeOOBSession(svc *service.Service) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		if err := svc.CloseOOBSession(c.Request.Context(), c.Param("id")); err != nil {
+			fail(c, err)
+			return
+		}
+		c.JSON(http.StatusOK, gin.H{"closed": true})
 	}
 }

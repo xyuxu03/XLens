@@ -1,6 +1,9 @@
-# aead.dev/minisign v0.2.0
-## explicit; go 1.16
+# aead.dev/minisign v0.3.0
+## explicit; go 1.21
 aead.dev/minisign
+# git.mills.io/prologic/smtpd v0.0.0-20210710122116-a525b76c287a
+## explicit; go 1.14
+git.mills.io/prologic/smtpd
 # github.com/Masterminds/semver/v3 v3.5.0
 ## explicit; go 1.21
 github.com/Masterminds/semver/v3
@@ -33,8 +36,8 @@ github.com/akrylysov/pogreb
 github.com/akrylysov/pogreb/fs
 github.com/akrylysov/pogreb/internal/errors
 github.com/akrylysov/pogreb/internal/hash
-# github.com/alecthomas/chroma/v2 v2.14.0
-## explicit; go 1.19
+# github.com/alecthomas/chroma/v2 v2.20.0
+## explicit; go 1.22
 github.com/alecthomas/chroma/v2
 github.com/alecthomas/chroma/v2/formatters
 github.com/alecthomas/chroma/v2/formatters/html
@@ -109,21 +112,41 @@ github.com/bytedance/sonic/loader/internal/abi
 github.com/bytedance/sonic/loader/internal/iasm/expr
 github.com/bytedance/sonic/loader/internal/iasm/x86_64
 github.com/bytedance/sonic/loader/internal/rt
-# github.com/charmbracelet/glamour v0.8.0
-## explicit; go 1.21
+# github.com/caddyserver/certmagic v0.25.0
+## explicit; go 1.23.0
+github.com/caddyserver/certmagic
+github.com/caddyserver/certmagic/internal/atomicfile
+# github.com/caddyserver/zerossl v0.1.3
+## explicit; go 1.21.0
+github.com/caddyserver/zerossl
+# github.com/charmbracelet/colorprofile v0.3.2
+## explicit; go 1.23.0
+github.com/charmbracelet/colorprofile
+# github.com/charmbracelet/glamour v0.10.0
+## explicit; go 1.23.0
 github.com/charmbracelet/glamour
 github.com/charmbracelet/glamour/ansi
+github.com/charmbracelet/glamour/internal/autolink
 github.com/charmbracelet/glamour/styles
-# github.com/charmbracelet/lipgloss v0.13.0
+# github.com/charmbracelet/lipgloss v1.1.1-0.20250404203927-76690c660834
 ## explicit; go 1.18
 github.com/charmbracelet/lipgloss
 github.com/charmbracelet/lipgloss/table
-# github.com/charmbracelet/x/ansi v0.3.2
-## explicit; go 1.18
+# github.com/charmbracelet/x/ansi v0.10.1
+## explicit; go 1.23.0
 github.com/charmbracelet/x/ansi
 github.com/charmbracelet/x/ansi/parser
-# github.com/cheggaaa/pb/v3 v3.1.6
-## explicit; go 1.17
+# github.com/charmbracelet/x/cellbuf v0.0.13
+## explicit; go 1.18
+github.com/charmbracelet/x/cellbuf
+# github.com/charmbracelet/x/exp/slice v0.0.0-20250908092851-c2208eb08494
+## explicit; go 1.23.0
+github.com/charmbracelet/x/exp/slice
+# github.com/charmbracelet/x/term v0.2.1
+## explicit; go 1.18
+github.com/charmbracelet/x/term
+# github.com/cheggaaa/pb/v3 v3.1.7
+## explicit; go 1.18
 github.com/cheggaaa/pb/v3
 github.com/cheggaaa/pb/v3/termutil
 # github.com/cloudflare/cfssl v1.6.5
@@ -233,7 +256,7 @@ github.com/go-faker/faker/v4/pkg/errors
 github.com/go-faker/faker/v4/pkg/interfaces
 github.com/go-faker/faker/v4/pkg/options
 github.com/go-faker/faker/v4/pkg/slice
-# github.com/go-ole/go-ole v1.2.6
+# github.com/go-ole/go-ole v1.3.0
 ## explicit; go 1.12
 github.com/go-ole/go-ole
 github.com/go-ole/go-ole/oleutil
@@ -268,6 +291,9 @@ github.com/go-sourcemap/sourcemap/internal/base64vlq
 ## explicit; go 1.18
 github.com/go-viper/mapstructure/v2
 github.com/go-viper/mapstructure/v2/internal/errors
+# github.com/goburrow/cache v0.1.4
+## explicit; go 1.13
+github.com/goburrow/cache
 # github.com/gocarina/gocsv v0.0.0-20240520201108-78e41c74b4b1
 ## explicit; go 1.13
 github.com/gocarina/gocsv
@@ -293,7 +319,7 @@ github.com/goccy/go-yaml/parser
 github.com/goccy/go-yaml/printer
 github.com/goccy/go-yaml/scanner
 github.com/goccy/go-yaml/token
-# github.com/golang/snappy v0.0.4
+# github.com/golang/snappy v1.0.0
 ## explicit
 github.com/golang/snappy
 # github.com/google/certificate-transparency-go v1.3.3
@@ -433,18 +459,28 @@ github.com/lib/pq/internal/proto
 github.com/lib/pq/oid
 github.com/lib/pq/pqerror
 github.com/lib/pq/scram
+# github.com/libdns/libdns v1.1.1
+## explicit; go 1.18
+github.com/libdns/libdns
 # github.com/logrusorgru/aurora v2.0.3+incompatible
 ## explicit
 github.com/logrusorgru/aurora
 # github.com/logrusorgru/aurora/v4 v4.0.0
 ## explicit; go 1.19
 github.com/logrusorgru/aurora/v4
+# github.com/lor00x/goldap v0.0.0-20240304151906-8d785c64d1c8
+## explicit
+github.com/lor00x/goldap/message
 # github.com/lucasb-eyer/go-colorful v1.3.0
 ## explicit; go 1.12
 github.com/lucasb-eyer/go-colorful
-# github.com/lufia/plan9stats v0.0.0-20211012122336-39d0f177ccd0
-## explicit; go 1.16
+# github.com/lufia/plan9stats v0.0.0-20250827001030-24949be3fa54
+## explicit; go 1.21
 github.com/lufia/plan9stats
+# github.com/mackerelio/go-osstat v0.2.6
+## explicit; go 1.23.0
+github.com/mackerelio/go-osstat/cpu
+github.com/mackerelio/go-osstat/network
 # github.com/mattn/go-colorable v0.1.14
 ## explicit; go 1.18
 github.com/mattn/go-colorable
@@ -460,6 +496,10 @@ github.com/mfonda/simhash
 # github.com/mfridman/interpolate v0.0.2
 ## explicit; go 1.19
 github.com/mfridman/interpolate
+# github.com/mholt/acmez/v3 v3.1.3
+## explicit; go 1.21.0
+github.com/mholt/acmez/v3
+github.com/mholt/acmez/v3/acme
 # github.com/microcosm-cc/bluemonday v1.0.27
 ## explicit; go 1.19
 github.com/microcosm-cc/bluemonday
@@ -623,9 +663,21 @@ github.com/projectdiscovery/httpx/common/inputformats
 github.com/projectdiscovery/httpx/common/stringz
 github.com/projectdiscovery/httpx/runner
 github.com/projectdiscovery/httpx/static
+# github.com/projectdiscovery/interactsh v1.3.1
+## explicit; go 1.24.0
+github.com/projectdiscovery/interactsh/pkg/client
+github.com/projectdiscovery/interactsh/pkg/filewatcher
+github.com/projectdiscovery/interactsh/pkg/options
+github.com/projectdiscovery/interactsh/pkg/server
+github.com/projectdiscovery/interactsh/pkg/server/acme
+github.com/projectdiscovery/interactsh/pkg/settings
+github.com/projectdiscovery/interactsh/pkg/storage
 # github.com/projectdiscovery/ipranger v0.0.53
 ## explicit; go 1.19
 github.com/projectdiscovery/ipranger
+# github.com/projectdiscovery/ldapserver v1.0.2-0.20240219154113-dcc758ebc0cb
+## explicit; go 1.14
+github.com/projectdiscovery/ldapserver
 # github.com/projectdiscovery/machineid v0.0.0-20250715113114-c77eb3567582
 ## explicit; go 1.21
 github.com/projectdiscovery/machineid
@@ -900,10 +952,10 @@ github.com/syndtr/goleveldb/leveldb/opt
 github.com/syndtr/goleveldb/leveldb/storage
 github.com/syndtr/goleveldb/leveldb/table
 github.com/syndtr/goleveldb/leveldb/util
-# github.com/tidwall/btree v1.7.0
-## explicit; go 1.19
+# github.com/tidwall/btree v1.8.1
+## explicit; go 1.20
 github.com/tidwall/btree
-# github.com/tidwall/buntdb v1.3.1
+# github.com/tidwall/buntdb v1.3.2
 ## explicit; go 1.18
 github.com/tidwall/buntdb
 # github.com/tidwall/gjson v1.18.0
@@ -971,6 +1023,9 @@ github.com/weppos/publicsuffix-go/publicsuffix
 # github.com/xdg-go/pbkdf2 v1.0.0
 ## explicit; go 1.9
 github.com/xdg-go/pbkdf2
+# github.com/xo/terminfo v0.0.0-20220910002029-abceb7e1c41e
+## explicit; go 1.19
+github.com/xo/terminfo
 # github.com/yl2chen/cidranger v1.0.2
 ## explicit; go 1.13
 github.com/yl2chen/cidranger
@@ -1006,18 +1061,30 @@ github.com/yuin/goldmark/renderer
 github.com/yuin/goldmark/renderer/html
 github.com/yuin/goldmark/text
 github.com/yuin/goldmark/util
-# github.com/yuin/goldmark-emoji v1.0.3
-## explicit; go 1.15
+# github.com/yuin/goldmark-emoji v1.0.6
+## explicit; go 1.22
 github.com/yuin/goldmark-emoji
 github.com/yuin/goldmark-emoji/ast
 github.com/yuin/goldmark-emoji/definition
 # github.com/yusufpapurcu/wmi v1.2.4
 ## explicit; go 1.16
 github.com/yusufpapurcu/wmi
-# github.com/zcalusic/sysinfo v1.0.2
-## explicit; go 1.21
+# github.com/zcalusic/sysinfo v1.1.3
+## explicit; go 1.22
 github.com/zcalusic/sysinfo
 github.com/zcalusic/sysinfo/cpuid
+# github.com/zeebo/blake3 v0.2.4
+## explicit; go 1.18
+github.com/zeebo/blake3
+github.com/zeebo/blake3/internal/alg
+github.com/zeebo/blake3/internal/alg/compress
+github.com/zeebo/blake3/internal/alg/compress/compress_pure
+github.com/zeebo/blake3/internal/alg/compress/compress_sse41
+github.com/zeebo/blake3/internal/alg/hash
+github.com/zeebo/blake3/internal/alg/hash/hash_avx2
+github.com/zeebo/blake3/internal/alg/hash/hash_pure
+github.com/zeebo/blake3/internal/consts
+github.com/zeebo/blake3/internal/utils
 # github.com/zmap/rc2 v0.0.0-20190804163417-abaa70531248
 ## explicit
 github.com/zmap/rc2
@@ -1050,9 +1117,28 @@ go.mongodb.org/mongo-driver/v2/x/bsonx/bsoncore
 # go.uber.org/multierr v1.11.0
 ## explicit; go 1.19
 go.uber.org/multierr
+# go.uber.org/zap v1.27.0
+## explicit; go 1.19
+go.uber.org/zap
+go.uber.org/zap/buffer
+go.uber.org/zap/internal
+go.uber.org/zap/internal/bufferpool
+go.uber.org/zap/internal/color
+go.uber.org/zap/internal/exit
+go.uber.org/zap/internal/pool
+go.uber.org/zap/internal/stacktrace
+go.uber.org/zap/zapcore
+# go.uber.org/zap/exp v0.3.0
+## explicit; go 1.19
+go.uber.org/zap/exp/zapslog
 # go.yaml.in/yaml/v3 v3.0.5
 ## explicit; go 1.16
 go.yaml.in/yaml/v3
+# goftp.io/server/v2 v2.0.1
+## explicit; go 1.12
+goftp.io/server/v2
+goftp.io/server/v2/driver/file
+goftp.io/server/v2/ratelimit
 # golang.org/x/arch v0.22.0
 ## explicit; go 1.24.0
 golang.org/x/arch/x86/x86asm
@@ -1166,6 +1252,9 @@ google.golang.org/protobuf/proto
 google.golang.org/protobuf/reflect/protoreflect
 google.golang.org/protobuf/reflect/protoregistry
 google.golang.org/protobuf/runtime/protoiface
+# gopkg.in/corvus-ch/zbase32.v1 v1.0.0
+## explicit
+gopkg.in/corvus-ch/zbase32.v1
 # gopkg.in/ini.v1 v1.67.0
 ## explicit
 gopkg.in/ini.v1

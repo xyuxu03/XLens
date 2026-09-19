@@ -408,7 +408,7 @@ xlens/
 | D2 | MVP adapter 集合（§11） | ✅ |
 | D3 | naabu MVP 用 connect 模式；SYN 后续特权容器 | ✅ |
 | D4 | **asn.projectdiscovery.io 外部服务否决 → 不引入 asnmap 库；ASN 由 AsnAdapter（Cymru DNS WHOIS）自实现；BGP 网段扩张二期离线数据** | ✅ |
-| D5 | **interactsh 为可选组件，默认关闭**；nuclei 以 NoInteractsh 运行（oast 类模板降级非报错）；自托管 server 仅在开启时部署 | ✅ |
+| D5 | **interactsh 为可选组件，xlens.yaml `oob` 节配置；enabled=false 或 server_url 未配置即不启用**（已实现：OOB 会话管理 + REST + MCP 工具，仅在启用时挂载）；nuclei 以 NoInteractsh 运行（oast 类模板降级非报错）；自托管 server 仅在开启时部署 | ✅ |
 | D6 | nuclei 引擎经 `lib/nuclei` SDK 接入（二期），模板作数据依赖（pin + checksum） | ✅ |
 | D7 | katana 锁 commit（dev 版 API 变更） | ✅ |
 | D8 | subfinder provider API keys 由 XLens 统一 secrets 管理（配置文件路径注入） | ✅ |

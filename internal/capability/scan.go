@@ -153,8 +153,21 @@ type VulnerabilityScanner interface {
 	Scan(ctx context.Context, q VulnScanQuery, emit func(VulnResult) error) error
 }
 
+type OOBInteraction struct {
+	Protocol      string    `json:"protocol"`
+	UniqueID      string    `json:"unique_id"`
+	FullID        string    `json:"full_id"`
+	QType         string    `json:"q_type,omitempty"`
+	RawRequest    string    `json:"raw_request,omitempty"`
+	RawResponse   string    `json:"raw_response,omitempty"`
+	SMTPFrom      string    `json:"smtp_from,omitempty"`
+	RemoteAddress string    `json:"remote_address,omitempty"`
+	Timestamp     time.Time `json:"timestamp"`
+}
+
 type OOBSession interface {
 	URL() string
+	Interactions() <-chan OOBInteraction
 	Close() error
 }
 
