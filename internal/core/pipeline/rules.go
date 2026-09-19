@@ -52,6 +52,14 @@ func PassiveRules() []Rule {
 			},
 		},
 		{
+			Name:       "ip->asn",
+			OnType:     asset.TypeIP,
+			Capability: "asn",
+			Params: func(a *asset.Asset) map[string]any {
+				return map[string]any{"ips": []string{a.Value}}
+			},
+		},
+		{
 			Name:       "cert->dnsx-san",
 			OnType:     asset.TypeCertificate,
 			Capability: "dnsx",

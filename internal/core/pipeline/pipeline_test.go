@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/xyuxu/xlens/internal/adapter/alterx"
+	"github.com/xyuxu/xlens/internal/adapter/asn"
 	"github.com/xyuxu/xlens/internal/adapter/dnsx"
 	"github.com/xyuxu/xlens/internal/adapter/httpx"
 	"github.com/xyuxu/xlens/internal/adapter/subfinder"
@@ -67,6 +68,16 @@ func (f *fakeHttpx) Probe(ctx context.Context, q capability.ProbeQuery, emit fun
 	return nil
 }
 
+type fakeASN struct{}
+
+func (f *fakeASN) ResolveIP(_ context.Context, _ string) (*capability.ASNRecord, error) {
+	return nil, context.DeadlineExceeded
+}
+
+func (f *fakeASN) ResolveASN(_ context.Context, _ uint32) (*capability.ASNRecord, error) {
+	return nil, context.DeadlineExceeded
+}
+
 type fakeTlsx struct{}
 
 func (f *fakeTlsx) Inspect(ctx context.Context, q capability.TLSQuery, emit func(capability.TLSResult) error) error {
@@ -91,8 +102,10 @@ func newPipelineEnv(t *testing.T, budget int, subResults []capability.Subdomain)
 	log := slog.New(slog.DiscardHandler)
 	ctx := context.Background()
 	require.NoError(t, store.CreateProject(ctx, &asset.Project{
-		ID: "p1", Name: "test", ScopeDomains: []string{"scanme.sh"},
-		CreatedAt: time.Now(),
+		ID: "p1", Name: "test",
+		ScopeDomains: []string{"scanme.sh"},
+		ScopeCIDRs:   []string{"1.0.0.0/8", "2.0.0.0/8", "9.0.0.0/8"},
+		CreatedAt:    time.Now(),
 	}))
 
 	innerGraph := asset.NewGraph(store, log)
@@ -113,6 +126,7 @@ func newPipelineEnv(t *testing.T, budget int, subResults []capability.Subdomain)
 	require.NoError(t, engine.Register(httpx.NewExecutor(&fakeHttpx{})))
 	require.NoError(t, engine.Register(tlsx.NewExecutor(&fakeTlsx{})))
 	require.NoError(t, engine.Register(alterx.NewExecutor(&capability.FakeGenerator{}, &fakeDnsx{ips: map[string][]string{}})))
+	require.NoError(t, engine.Register(asn.NewExecutor(&fakeASN{})))
 
 	t.Cleanup(func() {
 		sctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
@@ -139,8 +153,8 @@ func TestPassiveReconFeedbackLoop(t *testing.T) {
 	got, err := store.GetTask(context.Background(), tsk.ID)
 	require.NoError(t, err)
 	require.Equal(t, task.TaskCompleted, got.Status)
-	require.Equal(t, 10, got.Progress.TotalJobs, "2 initial + 8 feedback jobs")
-	require.Equal(t, 10, got.Progress.DoneJobs)
+	require.Equal(t, 13, got.Progress.TotalJobs, "2 initial + 11 feedback jobs (含 3 个 ip->asn)")
+	require.Equal(t, 13, got.Progress.DoneJobs)
 
 	jobs, err := store.ListJobsByTask(context.Background(), tsk.ID)
 	require.NoError(t, err)
@@ -152,6 +166,7 @@ func TestPassiveReconFeedbackLoop(t *testing.T) {
 	require.Equal(t, 3, byCap["dnsx"])
 	require.Equal(t, 3, byCap["httpx"])
 	require.Equal(t, 3, byCap["tlsx"])
+	require.Equal(t, 3, byCap["asn"])
 
 	subs, err := store.ListAssets(context.Background(), asset.AssetQuery{ProjectID: pid, Types: []asset.Type{asset.TypeSubdomain}})
 	require.NoError(t, err)

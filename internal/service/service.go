@@ -70,6 +70,19 @@ func New(projects asset.ProjectStore, assets asset.Store, tasks task.Store,
 	}
 	s.query = qs
 	s.recipes = map[string]Recipe{
+		"port_scan": {
+			Name:        "port_scan",
+			Description: "主动端口扫描（naabu connect 模式，入参 IP/CIDR/主机）",
+			Build: func(p map[string]any) ([]*task.Job, error) {
+				targets, err := stringSliceParam(p, "targets")
+				if err != nil {
+					return nil, err
+				}
+				return []*task.Job{
+					{Capability: "naabu", Params: map[string]any{"targets": targets}},
+				}, nil
+			},
+		},
 		"passive_recon": {
 			Name:        "passive_recon",
 			Description: "被动情报链路：subfinder→dnsx→httpx→tlsx + TLS SAN 反哺",
@@ -257,6 +270,8 @@ func defaultCapabilities() map[string]capabilityValidator {
 		"httpx":     validateHostListParam("targets"),
 		"tlsx":      validateHostListParam("hosts"),
 		"alterx":    validateAlterx,
+		"naabu":     validateHostListParam("targets"),
+		"asn":       validateHostListParam("ips"),
 	}
 }
 
@@ -415,6 +430,11 @@ func targetInScope(raw string, scope *asset.Scope) bool {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
 		return false
+	}
+	if strings.Contains(raw, "/") {
+		if prefix, err := netip.ParsePrefix(raw); err == nil {
+			return scope.Allows(asset.TypeCIDR, prefix.Masked().String())
+		}
 	}
 	if ip, err := netip.ParseAddr(raw); err == nil {
 		return scope.AllowsIP(ip)

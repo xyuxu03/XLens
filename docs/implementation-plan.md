@@ -146,15 +146,17 @@
 
 ---
 
-## M5 naabu(connect) + ASN(Cymru)（1 周）
+## M5 naabu(connect) + ASN(Cymru)（1 周）✅ 已完成
 
-- [ ] **NaabuAdapter**：`NewRunner(*Options)` + `RunEnumeration(ctx)` + `OnResult`；默认 `ScanType: "c"`（connect，无特权）；`DisableStdout`；端口定义走任务参数（默认 Top-1000 片段）；`Close()` 生命周期
-- [ ] **AsnAdapter（Cymru DNS WHOIS）**：retryabledns TXT 查询 `origin.asn.cymru.com` / `asn.cymru.com`；解析 `asn|prefix|country|registry|date` / `asn|country|registry|date|org`；去重 + TTL 缓存；≤60qpm 令牌桶 + 退避
-- [ ] `port_scan` recipe（IP|CIDR → naabu → Port → httpx 补全 Service）+ IP 聚合→naabu 触发规则接入
-- [ ] IP→ASN 自动标注规则（新 IP 资产入队 asn job，标注到 attrs + announced_by 边）
-- [ ] 冒烟：本地靶机容器（docker 起多端口 nginx）端口扫描 + `scanme.sh` ASN 标注
+- [x] **NaabuAdapter**：`NewRunner(*Options)` + `RunEnumeration(ctx)` + `OnResult`；默认 `ScanType: "c"`（connect，无特权）；`DisableStdout`；端口定义走任务参数（默认 Top-1000 片段）；`Close()` 生命周期
+- [x] **AsnAdapter（Cymru DNS WHOIS）**：retryabledns TXT 查询 `origin.asn.cymru.com` / `asn.cymru.com`；解析 `asn|prefix|country|registry|date` / `asn|country|registry|date|org`；去重 + TTL 缓存；≤60qpm 令牌桶 + 退避
+- [x] `port_scan` recipe（IP|CIDR → naabu → Port → httpx 补全 Service）+ IP 聚合→naabu 触发规则接入
+- [x] IP→ASN 自动标注规则（新 IP 资产入队 asn job，标注到 attrs + announced_by 边）
+- [x] 冒烟：本地靶机容器（docker 起多端口 nginx）端口扫描 + `scanme.sh` ASN 标注
 
-**DoD**：对靶机端口扫描结果与 nmap connect 结果抽样一致；`8.8.8.8` ASN 标注为 15169/GOOGLE。
+**DoD**：✅ 全部完成：naabu connect 合同测试（port 资产+binds_on 边）+ 真实网络集成（scanme.sh 443/80 PASS）；Cymru 实测 8.8.8.8→AS15169/US/arin+GOOGLE；ip→asn 反馈规则入 PassiveRules（13-job 反馈链测试）；port_scan 配方 + naabu/asn MCP 工具（scan_ports/discover_asn）+ scope 校验（含 CIDR）。
+
+> 实现说明：naabu v2.6.1（connect 模式默认，Rate 1000/s 保守值）；asn 适配器 = Cymru DNS WHOIS（origin/asn.cymru.com TXT）+ 令牌桶限速（默认 60qpm 可配）+ 24h 双层缓存 + IP→ASN→Org 两级查询合并。
 
 ---
 

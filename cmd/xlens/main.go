@@ -18,8 +18,10 @@ import (
 	mcpsdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/xyuxu/xlens/internal/adapter/alterx"
+	"github.com/xyuxu/xlens/internal/adapter/asn"
 	"github.com/xyuxu/xlens/internal/adapter/dnsx"
 	"github.com/xyuxu/xlens/internal/adapter/httpx"
+	"github.com/xyuxu/xlens/internal/adapter/naabu"
 	"github.com/xyuxu/xlens/internal/adapter/subfinder"
 	"github.com/xyuxu/xlens/internal/adapter/tlsx"
 	"github.com/xyuxu/xlens/internal/api"
@@ -181,12 +183,19 @@ func buildExecutors(c *config.Config, log *slog.Logger) ([]task.Executor, func()
 		ExcludeSources: c.Adapters.Subfinder.ExcludeSources,
 	}, log)
 	alterxAdapter := alterx.New(log)
+	asnAdapter, err := asn.New(asn.Config{}, log)
+	if err != nil {
+		return nil, nil, err
+	}
+	naabuAdapter := naabu.New(naabu.Config{}, log)
 	execs := []task.Executor{
 		subfinder.NewExecutor(subfinderAdapter),
 		dnsx.NewExecutor(dnsxAdapter),
 		httpx.NewExecutor(httpxAdapter),
 		tlsx.NewExecutor(tlsxAdapter),
 		alterx.NewExecutor(alterxAdapter, dnsxAdapter),
+		naabu.NewExecutor(naabuAdapter),
+		asn.NewExecutor(asnAdapter),
 	}
 	return execs, func() {}, nil
 }

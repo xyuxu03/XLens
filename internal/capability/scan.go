@@ -99,6 +99,7 @@ type ASNRecord struct {
 	ASN      uint32
 	Org      string
 	Country  string
+	Registry string
 	Prefixes []string
 }
 

@@ -56,6 +56,19 @@ func NewMCPServer(deps ServerDeps) (*mcpsdk.Server, error) {
 		}, inspectTLS(svc))
 	}
 
+	if available["naabu"] {
+		mcpsdk.AddTool(s, &mcpsdk.Tool{
+			Name:        "scan_ports",
+			Description: "端口扫描（naabu connect 模式，目标可为 IP/CIDR/主机）",
+		}, scanPorts(svc))
+	}
+	if available["asn"] {
+		mcpsdk.AddTool(s, &mcpsdk.Tool{
+			Name:        "discover_asn",
+			Description: "IP→ASN 归属查询（Cymru DNS WHOIS，含组织/国家/前缀）",
+		}, discoverASN(svc))
+	}
+
 	mcpsdk.AddTool(s, &mcpsdk.Tool{
 		Name:        "query_assets",
 		Description: "查询项目资产（types/q/tag/task_id 过滤）",
@@ -230,6 +243,49 @@ func inspectTLS(svc *service.Service) mcpsdk.ToolHandlerFor[inspectTLSIn, TaskOu
 		out, err := runTask(ctx, svc, service.CreateTaskRequest{
 			ProjectID: in.ProjectID, Capability: "tlsx",
 			Params:  map[string]any{"hosts": in.Hosts},
+			WaitSec: normalizeWait(in.WaitSec),
+		})
+		return nil, out, err
+	}
+}
+
+type scanPortsIn struct {
+	ProjectID string   `json:"project_id"`
+	Targets   []string `json:"targets" jsonschema:"ip / cidr / hostname targets"`
+	Ports     string   `json:"ports,omitempty" jsonschema:"port spec like 80,443,1000-2000"`
+	TopPorts  string   `json:"top_ports,omitempty" jsonschema:"e.g. 100 / full"`
+	WaitSec   int      `json:"wait_sec,omitempty"`
+}
+
+func scanPorts(svc *service.Service) mcpsdk.ToolHandlerFor[scanPortsIn, TaskOut] {
+	return func(ctx context.Context, req *mcpsdk.CallToolRequest, in scanPortsIn) (*mcpsdk.CallToolResult, TaskOut, error) {
+		params := map[string]any{"targets": in.Targets}
+		if in.Ports != "" {
+			params["ports"] = in.Ports
+		}
+		if in.TopPorts != "" {
+			params["top_ports"] = in.TopPorts
+		}
+		out, err := runTask(ctx, svc, service.CreateTaskRequest{
+			ProjectID: in.ProjectID, Capability: "naabu",
+			Params:  params,
+			WaitSec: normalizeWait(in.WaitSec),
+		})
+		return nil, out, err
+	}
+}
+
+type discoverASNIn struct {
+	ProjectID string   `json:"project_id"`
+	IPs       []string `json:"ips"`
+	WaitSec   int      `json:"wait_sec,omitempty"`
+}
+
+func discoverASN(svc *service.Service) mcpsdk.ToolHandlerFor[discoverASNIn, TaskOut] {
+	return func(ctx context.Context, req *mcpsdk.CallToolRequest, in discoverASNIn) (*mcpsdk.CallToolResult, TaskOut, error) {
+		out, err := runTask(ctx, svc, service.CreateTaskRequest{
+			ProjectID: in.ProjectID, Capability: "asn",
+			Params:  map[string]any{"ips": in.IPs},
 			WaitSec: normalizeWait(in.WaitSec),
 		})
 		return nil, out, err
