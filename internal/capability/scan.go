@@ -47,6 +47,7 @@ type ProbeResult struct {
 	Title         string
 	WebServer     string
 	ContentLength int64
+	ResponseTime  string
 	Technologies  []string
 	CDN           bool
 	CDNName       string

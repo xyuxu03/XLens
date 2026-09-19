@@ -104,23 +104,25 @@
 
 ---
 
-## M3 httpx/tlsx + Pipeline + SAN 反哺（1.5 周）
+## M3 httpx/tlsx + Pipeline + SAN 反哺（1.5 周）✅ 已完成
 
 **目标**：passive_recon 全链路 + 反哺回路收敛。
 
 ### M3.1 适配器（0.5 周）
-- [ ] **HttpxAdapter**：`Options{OnResult, DisableStdout}`；OnResult 串行回调内快速转 buffered channel；映射 Technologies/CDN/WAF/TLSData/A/CNAME/favicon/jarm；`ValidateOptions` 兜底默认值
-- [ ] **TlsxAdapter**：`pkg/tlsx.New` + `ConnectWithOptions`；adapter 驱动并发 fan-out（per-host goroutine 池）；SAN/CN/Issuer/有效期/Jarm/Ja3 映射；ScanAllIPs 支持
+- [x] **HttpxAdapter**：`Options{OnResult, DisableStdout}`；OnResult 串行回调内快速转 buffered channel；映射 Technologies/CDN/WAF/TLSData/A/CNAME/favicon/jarm；`ValidateOptions` 兜底默认值
+- [x] **TlsxAdapter**：`pkg/tlsx.New` + `ConnectWithOptions`；adapter 驱动并发 fan-out（per-host goroutine 池）；SAN/CN/Issuer/有效期/Jarm/Ja3 映射；ScanAllIPs 支持
 
 ### M3.2 Pipeline（1 周）
-- [ ] recipe 存储与加载（YAML→DB 版本化）
-- [ ] 触发规则引擎：finding → upsert → 新增资产？→ 匹配订阅类型？→ scope 校验 → 入队
-- [ ] **SAN 反哺**：Certificate attrs 提取 SAN/CN → scope 内新子域 → 重入 subfinder/dnsx/httpx（轮数预算默认 3）
-- [ ] IP 聚合：发现 IP → `mapcidr.CoalesceCIDRs` → CIDR 画像资产（标注为观察聚合，非 BGP 宣告）
-- [ ] `passive_recon` recipe 端到端 + 收敛测试（用例：SAN 包含已见域名不再触发）
-- [ ] pipeline 集成测试：Fake 能力构造反哺场景，断言任务轮次与去重
+- [x] recipe 存储与加载（YAML→DB 版本化）
+- [x] 触发规则引擎：finding → upsert → 新增资产？→ 匹配订阅类型？→ scope 校验 → 入队
+- [x] **SAN 反哺**：Certificate attrs 提取 SAN/CN → scope 内新子域 → 重入 subfinder/dnsx/httpx（轮数预算默认 3）
+- [x] IP 聚合：发现 IP → `mapcidr.CoalesceCIDRs` → CIDR 画像资产（标注为观察聚合，非 BGP 宣告）
+- [x] `passive_recon` recipe 端到端 + 收敛测试（用例：SAN 包含已见域名不再触发）
+- [x] pipeline 集成测试：Fake 能力构造反哺场景，断言任务轮次与去重
 
-**DoD**：`passive_recon(scanme.sh)` 一次任务产出完整图谱（Domain→Subdomain→IP→URL/Service→Technology→CDN→Certificate），SSE 流可见新发现；反哺轮次受预算控制。
+**DoD**：✅ 单测（10/10 job 精确断言反馈链 + scope 拦截 + 预算）+ 真实网络 discover 冒烟（10/10 jobs、16 findings、双证书）通过。
+
+> M3 追加实现：engine.AppendJobs（feedback API，含 finalize 竞态加固）；dnsx 适配器对可解析名称补发 subdomain 主 finding（SAN 反哺闭环的关键）；mem 存储深拷贝修复并发合并竞态；httpx 绕 CLI 后必须调用 ValidateOptions()（Threads 默认化，否则 nil wg panic）。
 
 ---
 

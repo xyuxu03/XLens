@@ -14,10 +14,13 @@ import (
 
 	"github.com/xyuxu/xlens/internal/adapter/alterx"
 	"github.com/xyuxu/xlens/internal/adapter/dnsx"
+	"github.com/xyuxu/xlens/internal/adapter/httpx"
 	"github.com/xyuxu/xlens/internal/adapter/subfinder"
+	"github.com/xyuxu/xlens/internal/adapter/tlsx"
 	"github.com/xyuxu/xlens/internal/config"
 	"github.com/xyuxu/xlens/internal/core/asset"
 	"github.com/xyuxu/xlens/internal/core/event"
+	"github.com/xyuxu/xlens/internal/core/pipeline"
 	"github.com/xyuxu/xlens/internal/core/task"
 	"github.com/xyuxu/xlens/internal/storage"
 	"github.com/xyuxu/xlens/internal/storage/mem"
@@ -87,6 +90,11 @@ func buildExecutors(c *config.Config, log *slog.Logger) ([]task.Executor, func()
 	if err != nil {
 		return nil, nil, err
 	}
+	httpxAdapter := httpx.New(httpx.Config{}, log)
+	tlsxAdapter, err := tlsx.New(tlsx.Config{}, log)
+	if err != nil {
+		return nil, nil, err
+	}
 	subfinderAdapter := subfinder.New(subfinder.Config{
 		ProviderConfig: c.Adapters.Subfinder.ProviderConfig,
 		Sources:        c.Adapters.Subfinder.Sources,
@@ -96,9 +104,25 @@ func buildExecutors(c *config.Config, log *slog.Logger) ([]task.Executor, func()
 	execs := []task.Executor{
 		subfinder.NewExecutor(subfinderAdapter),
 		dnsx.NewExecutor(dnsxAdapter),
+		httpx.NewExecutor(httpxAdapter),
+		tlsx.NewExecutor(tlsxAdapter),
 		alterx.NewExecutor(alterxAdapter, dnsxAdapter),
 	}
 	return execs, func() {}, nil
+}
+
+func newEngineWithPipeline(c *config.Config, taskStore task.Store, graphStore asset.Store,
+	projects asset.ProjectStore, bus *event.Bus, log *slog.Logger,
+) (*task.Engine, *pipeline.LazySubmitter, error) {
+	submitter := &pipeline.LazySubmitter{}
+	graph := pipeline.NewGraph(
+		asset.NewGraph(graphStore, log), graphStore, projects, submitter,
+		pipeline.Config{Rules: pipeline.PassiveRules()},
+		log,
+	)
+	engine := task.New(engineConfigFrom(c), taskStore, graph, bus, log)
+	submitter.Set(engine)
+	return engine, submitter, nil
 }
 
 func engineConfigFrom(c *config.Config) task.Config {
@@ -153,10 +177,15 @@ func runServe(args []string) {
 	defer pool.Close()
 
 	taskStore := storage.NewTaskRepo(pool)
-	graph := asset.NewGraph(storage.NewAssetRepo(pool), log)
+	assetRepo := storage.NewAssetRepo(pool)
+	projectRepo := storage.NewProjectRepo(pool)
 	bus := event.NewBus()
 
-	engine := task.New(engineConfigFrom(c), taskStore, graph, bus, log)
+	engine, _, err := newEngineWithPipeline(c, taskStore, assetRepo, projectRepo, bus, log)
+	if err != nil {
+		log.Error("engine init failed", "err", err)
+		os.Exit(1)
+	}
 	execs, closer, err := buildExecutors(c, log)
 	if err != nil {
 		log.Error("build executors failed", "err", err)
@@ -239,8 +268,11 @@ func runDiscover(args []string) {
 		os.Exit(1)
 	}
 
-	graph := asset.NewGraph(graphStore, log)
-	engine := task.New(engineConfigFrom(c), taskStore, graph, event.NewBus(), log)
+	engine, _, err := newEngineWithPipeline(c, taskStore, graphStore, projectStore, event.NewBus(), log)
+	if err != nil {
+		log.Error("engine init failed", "err", err)
+		os.Exit(1)
+	}
 	execs, closer, err := buildExecutors(c, log)
 	if err != nil {
 		log.Error("build executors failed", "err", err)

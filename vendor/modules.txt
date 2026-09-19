@@ -1,8 +1,8 @@
 # aead.dev/minisign v0.2.0
 ## explicit; go 1.16
 aead.dev/minisign
-# github.com/Masterminds/semver/v3 v3.2.1
-## explicit; go 1.18
+# github.com/Masterminds/semver/v3 v3.5.0
+## explicit; go 1.21
 github.com/Masterminds/semver/v3
 # github.com/Mzack9999/gcache v0.0.0-20230410081825-519e28eab057
 ## explicit; go 1.19
@@ -11,10 +11,13 @@ github.com/Mzack9999/gcache/internal/list
 # github.com/Mzack9999/go-http-digest-auth-client v0.6.1-0.20220414142836-eb8883508809
 ## explicit; go 1.17
 github.com/Mzack9999/go-http-digest-auth-client
+# github.com/PuerkitoBio/goquery v1.13.0
+## explicit; go 1.25.0
+github.com/PuerkitoBio/goquery
 # github.com/VividCortex/ewma v1.2.0
 ## explicit; go 1.12
 github.com/VividCortex/ewma
-# github.com/akrylysov/pogreb v0.10.1
+# github.com/akrylysov/pogreb v0.10.2
 ## explicit; go 1.12
 github.com/akrylysov/pogreb
 github.com/akrylysov/pogreb/fs
@@ -33,6 +36,9 @@ github.com/alecthomas/chroma/v2/styles
 ## explicit; go 1.22
 github.com/andybalholm/brotli
 github.com/andybalholm/brotli/matchfinder
+# github.com/andybalholm/cascadia v1.3.4
+## explicit; go 1.25.0
+github.com/andybalholm/cascadia
 # github.com/asaskevich/govalidator v0.0.0-20230301143203-a9d515a09cc2
 ## explicit; go 1.13
 github.com/asaskevich/govalidator
@@ -43,6 +49,11 @@ github.com/aymanbagabas/go-osc52/v2
 ## explicit
 github.com/aymerick/douceur/css
 github.com/aymerick/douceur/parser
+# github.com/brianvoe/gofakeit/v7 v7.2.1
+## explicit; go 1.22
+github.com/brianvoe/gofakeit/v7
+github.com/brianvoe/gofakeit/v7/data
+github.com/brianvoe/gofakeit/v7/source
 # github.com/charmbracelet/glamour v0.8.0
 ## explicit; go 1.21
 github.com/charmbracelet/glamour
@@ -56,13 +67,26 @@ github.com/charmbracelet/lipgloss/table
 ## explicit; go 1.18
 github.com/charmbracelet/x/ansi
 github.com/charmbracelet/x/ansi/parser
-# github.com/cheggaaa/pb/v3 v3.1.4
+# github.com/cheggaaa/pb/v3 v3.1.6
 ## explicit; go 1.17
 github.com/cheggaaa/pb/v3
 github.com/cheggaaa/pb/v3/termutil
+# github.com/cloudflare/cfssl v1.6.5
+## explicit; go 1.18
+github.com/cloudflare/cfssl/crypto/pkcs7
+github.com/cloudflare/cfssl/errors
+github.com/cloudflare/cfssl/helpers
+github.com/cloudflare/cfssl/helpers/derhelpers
+github.com/cloudflare/cfssl/log
+github.com/cloudflare/cfssl/revoke
 # github.com/cnf/structhash v0.0.0-20250313080605-df4c6cc74a9a
 ## explicit
 github.com/cnf/structhash
+# github.com/corona10/goimagehash v1.1.0
+## explicit
+github.com/corona10/goimagehash
+github.com/corona10/goimagehash/etcs
+github.com/corona10/goimagehash/transforms
 # github.com/corpix/uarand v0.2.0
 ## explicit; go 1.17
 github.com/corpix/uarand
@@ -79,11 +103,21 @@ github.com/dlclark/regexp2/syntax
 # github.com/docker/go-units v0.5.0
 ## explicit
 github.com/docker/go-units
+# github.com/dop251/goja v0.0.0-20260311135729-065cd970411c
+## explicit; go 1.20
+github.com/dop251/goja/ast
+github.com/dop251/goja/file
+github.com/dop251/goja/parser
+github.com/dop251/goja/token
+github.com/dop251/goja/unistring
 # github.com/dsnet/compress v0.0.2-0.20230904184137-39efe44ab707
 ## explicit; go 1.9
 github.com/dsnet/compress/brotli
 github.com/dsnet/compress/internal
 github.com/dsnet/compress/internal/errors
+# github.com/dustin/go-humanize v1.0.1
+## explicit; go 1.16
+github.com/dustin/go-humanize
 # github.com/ebitengine/purego v0.10.0
 ## explicit; go 1.18
 github.com/ebitengine/purego
@@ -91,7 +125,7 @@ github.com/ebitengine/purego/internal/cgo
 github.com/ebitengine/purego/internal/fakecgo
 github.com/ebitengine/purego/internal/strings
 github.com/ebitengine/purego/internal/xreflect
-# github.com/fatih/color v1.15.0
+# github.com/fatih/color v1.18.0
 ## explicit; go 1.17
 github.com/fatih/color
 # github.com/fsnotify/fsnotify v1.9.0
@@ -110,22 +144,56 @@ github.com/gaissmai/bart/internal/sparse
 github.com/gaissmai/bart/internal/tests/golden
 github.com/gaissmai/bart/internal/tests/random
 github.com/gaissmai/bart/internal/value
+# github.com/go-faker/faker/v4 v4.11.0
+## explicit; go 1.26.0
+github.com/go-faker/faker/v4
+github.com/go-faker/faker/v4/pkg/errors
+github.com/go-faker/faker/v4/pkg/interfaces
+github.com/go-faker/faker/v4/pkg/options
+github.com/go-faker/faker/v4/pkg/slice
 # github.com/go-ole/go-ole v1.2.6
 ## explicit; go 1.12
 github.com/go-ole/go-ole
 github.com/go-ole/go-ole/oleutil
-# github.com/go-viper/mapstructure/v2 v2.4.0
+# github.com/go-rod/rod v0.116.2
+## explicit; go 1.21
+github.com/go-rod/rod
+github.com/go-rod/rod/lib/assets
+github.com/go-rod/rod/lib/cdp
+github.com/go-rod/rod/lib/defaults
+github.com/go-rod/rod/lib/devices
+github.com/go-rod/rod/lib/input
+github.com/go-rod/rod/lib/js
+github.com/go-rod/rod/lib/launcher
+github.com/go-rod/rod/lib/launcher/flags
+github.com/go-rod/rod/lib/proto
+github.com/go-rod/rod/lib/utils
+# github.com/go-sourcemap/sourcemap v2.1.3+incompatible
+## explicit
+github.com/go-sourcemap/sourcemap
+github.com/go-sourcemap/sourcemap/internal/base64vlq
+# github.com/go-viper/mapstructure/v2 v2.5.0
 ## explicit; go 1.18
 github.com/go-viper/mapstructure/v2
 github.com/go-viper/mapstructure/v2/internal/errors
+# github.com/gocarina/gocsv v0.0.0-20240520201108-78e41c74b4b1
+## explicit; go 1.13
+github.com/gocarina/gocsv
 # github.com/golang/snappy v0.0.4
 ## explicit
 github.com/golang/snappy
+# github.com/google/certificate-transparency-go v1.3.3
+## explicit; go 1.24.0
+github.com/google/certificate-transparency-go
+github.com/google/certificate-transparency-go/asn1
+github.com/google/certificate-transparency-go/tls
+github.com/google/certificate-transparency-go/x509
+github.com/google/certificate-transparency-go/x509/pkix
 # github.com/google/go-github/v30 v30.1.0
 ## explicit; go 1.13
 github.com/google/go-github/v30/github
-# github.com/google/go-querystring v1.1.0
-## explicit; go 1.10
+# github.com/google/go-querystring v1.2.0
+## explicit; go 1.13
 github.com/google/go-querystring/query
 # github.com/google/shlex v0.0.0-20191202100458-e7afc7fbc510
 ## explicit; go 1.13
@@ -136,9 +204,37 @@ github.com/google/uuid
 # github.com/gorilla/css v1.0.1
 ## explicit; go 1.20
 github.com/gorilla/css/scanner
+# github.com/gosimple/slug v1.15.0
+## explicit; go 1.11
+github.com/gosimple/slug
+# github.com/gosimple/unidecode v1.0.1
+## explicit; go 1.16
+github.com/gosimple/unidecode
 # github.com/hako/durafmt v0.0.0-20210316092057-3a2c319c1acd
 ## explicit; go 1.11
 github.com/hako/durafmt
+# github.com/happyhackingspace/dit v0.0.33
+## explicit; go 1.26
+github.com/happyhackingspace/dit
+github.com/happyhackingspace/dit/captcha
+github.com/happyhackingspace/dit/classifier
+github.com/happyhackingspace/dit/crf
+github.com/happyhackingspace/dit/internal/htmlutil
+github.com/happyhackingspace/dit/internal/storage
+github.com/happyhackingspace/dit/internal/textutil
+github.com/happyhackingspace/dit/internal/vectorizer
+# github.com/hashicorp/go-version v1.9.0
+## explicit
+github.com/hashicorp/go-version
+# github.com/hbakhtiyor/strsim v0.0.0-20190107154042-4d2bbb273edf
+## explicit
+github.com/hbakhtiyor/strsim
+# github.com/hdm/jarm-go v0.0.8
+## explicit; go 1.25.0
+github.com/hdm/jarm-go
+# github.com/iangcarroll/cookiemonster v1.6.0
+## explicit; go 1.21
+github.com/iangcarroll/cookiemonster/pkg/monster
 # github.com/jackc/pgpassfile v1.0.0
 ## explicit; go 1.12
 github.com/jackc/pgpassfile
@@ -167,6 +263,9 @@ github.com/jackc/puddle/v2/internal/genstack
 # github.com/json-iterator/go v1.1.12
 ## explicit; go 1.12
 github.com/json-iterator/go
+# github.com/kataras/jwt v0.1.10
+## explicit; go 1.20
+github.com/kataras/jwt
 # github.com/klauspost/compress v1.19.2
 ## explicit; go 1.24
 github.com/klauspost/compress
@@ -198,22 +297,32 @@ github.com/knadh/koanf/providers/file
 # github.com/knadh/koanf/v2 v2.3.6
 ## explicit; go 1.23.0
 github.com/knadh/koanf/v2
-# github.com/lib/pq v1.10.9
-## explicit; go 1.13
+# github.com/lib/pq v1.12.3
+## explicit; go 1.21
 github.com/lib/pq
+github.com/lib/pq/internal/pgpass
+github.com/lib/pq/internal/pgservice
+github.com/lib/pq/internal/pqsql
+github.com/lib/pq/internal/pqtime
+github.com/lib/pq/internal/pqutil
+github.com/lib/pq/internal/proto
 github.com/lib/pq/oid
+github.com/lib/pq/pqerror
 github.com/lib/pq/scram
+# github.com/logrusorgru/aurora v2.0.3+incompatible
+## explicit
+github.com/logrusorgru/aurora
 # github.com/logrusorgru/aurora/v4 v4.0.0
 ## explicit; go 1.19
 github.com/logrusorgru/aurora/v4
-# github.com/lucasb-eyer/go-colorful v1.2.0
+# github.com/lucasb-eyer/go-colorful v1.3.0
 ## explicit; go 1.12
 github.com/lucasb-eyer/go-colorful
 # github.com/lufia/plan9stats v0.0.0-20211012122336-39d0f177ccd0
 ## explicit; go 1.16
 github.com/lufia/plan9stats
-# github.com/mattn/go-colorable v0.1.13
-## explicit; go 1.15
+# github.com/mattn/go-colorable v0.1.14
+## explicit; go 1.18
 github.com/mattn/go-colorable
 # github.com/mattn/go-isatty v0.0.24
 ## explicit; go 1.20
@@ -221,6 +330,9 @@ github.com/mattn/go-isatty
 # github.com/mattn/go-runewidth v0.0.16
 ## explicit; go 1.9
 github.com/mattn/go-runewidth
+# github.com/mfonda/simhash v0.0.0-20151007195837-79f94a1100d6
+## explicit
+github.com/mfonda/simhash
 # github.com/mfridman/interpolate v0.0.2
 ## explicit; go 1.19
 github.com/mfridman/interpolate
@@ -228,8 +340,8 @@ github.com/mfridman/interpolate
 ## explicit; go 1.19
 github.com/microcosm-cc/bluemonday
 github.com/microcosm-cc/bluemonday/css
-# github.com/miekg/dns v1.1.72
-## explicit; go 1.24.0
+# github.com/miekg/dns v1.1.73
+## explicit; go 1.25.0
 github.com/miekg/dns
 # github.com/minio/selfupdate v0.6.1-0.20230907112617-f11e74f84ca7
 ## explicit; go 1.14
@@ -254,9 +366,12 @@ github.com/muesli/reflow/ansi
 github.com/muesli/reflow/indent
 github.com/muesli/reflow/padding
 github.com/muesli/reflow/wordwrap
-# github.com/muesli/termenv v0.15.3-0.20240618155329-98d742f6907a
+# github.com/muesli/termenv v0.16.0
 ## explicit; go 1.17
 github.com/muesli/termenv
+# github.com/nfnt/resize v0.0.0-20180221191011-83c6a9932646
+## explicit
+github.com/nfnt/resize
 # github.com/pkg/errors v0.9.1
 ## explicit
 github.com/pkg/errors
@@ -281,28 +396,54 @@ github.com/pressly/goose/v3/lock/internal/table
 github.com/projectdiscovery/alterx
 github.com/projectdiscovery/alterx/internal/dank
 github.com/projectdiscovery/alterx/internal/patternmining
+# github.com/projectdiscovery/asnmap v1.1.1
+## explicit; go 1.21
+github.com/projectdiscovery/asnmap/libs
+# github.com/projectdiscovery/awesome-search-queries v0.0.0-20260104120501-961ef30f7193
+## explicit; go 1.21.3
+github.com/projectdiscovery/awesome-search-queries
 # github.com/projectdiscovery/blackrock v0.0.2
 ## explicit; go 1.18
 github.com/projectdiscovery/blackrock
-# github.com/projectdiscovery/cdncheck v1.2.50
-## explicit; go 1.24.0
+# github.com/projectdiscovery/cdncheck v1.2.51
+## explicit; go 1.25.0
 github.com/projectdiscovery/cdncheck
 # github.com/projectdiscovery/chaos-client v0.5.2
 ## explicit; go 1.21
 github.com/projectdiscovery/chaos-client/pkg/chaos
+# github.com/projectdiscovery/clistats v0.1.6
+## explicit; go 1.24.0
+github.com/projectdiscovery/clistats
 # github.com/projectdiscovery/dnsx v1.3.1
 ## explicit; go 1.25.0
 github.com/projectdiscovery/dnsx/libs/dnsx
-# github.com/projectdiscovery/fastdialer v0.5.18
+# github.com/projectdiscovery/dsl v0.8.22
+## explicit; go 1.25.0
+github.com/projectdiscovery/dsl
+github.com/projectdiscovery/dsl/deserialization
+github.com/projectdiscovery/dsl/llm
+github.com/projectdiscovery/dsl/randomip
+# github.com/projectdiscovery/fastdialer v0.5.19
 ## explicit; go 1.25.0
 github.com/projectdiscovery/fastdialer/fastdialer
+github.com/projectdiscovery/fastdialer/fastdialer/ja3
 github.com/projectdiscovery/fastdialer/fastdialer/ja3/impersonate
 github.com/projectdiscovery/fastdialer/fastdialer/metafiles
 github.com/projectdiscovery/fastdialer/fastdialer/utils
 # github.com/projectdiscovery/fasttemplate v0.0.2
 ## explicit; go 1.12
 github.com/projectdiscovery/fasttemplate
-# github.com/projectdiscovery/goflags v0.1.76
+# github.com/projectdiscovery/fdmax v0.0.4
+## explicit; go 1.18
+github.com/projectdiscovery/fdmax
+github.com/projectdiscovery/fdmax/autofdmax
+# github.com/projectdiscovery/freeport v0.0.7
+## explicit; go 1.18
+github.com/projectdiscovery/freeport
+# github.com/projectdiscovery/goconfig v0.0.1
+## explicit; go 1.18
+github.com/projectdiscovery/goconfig
+# github.com/projectdiscovery/goflags v0.2.1
 ## explicit; go 1.25.0
 github.com/projectdiscovery/goflags
 # github.com/projectdiscovery/gologger v1.1.72
@@ -311,29 +452,59 @@ github.com/projectdiscovery/gologger
 github.com/projectdiscovery/gologger/formatter
 github.com/projectdiscovery/gologger/levels
 github.com/projectdiscovery/gologger/writer
+# github.com/projectdiscovery/gostruct v0.0.2
+## explicit; go 1.19
+github.com/projectdiscovery/gostruct
+# github.com/projectdiscovery/govaluate v0.0.0-20260504230327-80320480bb6e
+## explicit
+github.com/projectdiscovery/govaluate
 # github.com/projectdiscovery/hmap v0.0.102
 ## explicit; go 1.24.0
 github.com/projectdiscovery/hmap/store/cache
 github.com/projectdiscovery/hmap/store/disk
 github.com/projectdiscovery/hmap/store/hybrid
+# github.com/projectdiscovery/httpx v1.12.0
+## explicit; go 1.26.0
+github.com/projectdiscovery/httpx/common/authprovider
+github.com/projectdiscovery/httpx/common/authprovider/authx
+github.com/projectdiscovery/httpx/common/customextract
+github.com/projectdiscovery/httpx/common/customheader
+github.com/projectdiscovery/httpx/common/customlist
+github.com/projectdiscovery/httpx/common/customports
+github.com/projectdiscovery/httpx/common/fileutil
+github.com/projectdiscovery/httpx/common/hashes
+github.com/projectdiscovery/httpx/common/hashes/jarm
+github.com/projectdiscovery/httpx/common/httputilz
+github.com/projectdiscovery/httpx/common/httpx
+github.com/projectdiscovery/httpx/common/inputformats
+github.com/projectdiscovery/httpx/common/stringz
+github.com/projectdiscovery/httpx/runner
+github.com/projectdiscovery/httpx/static
 # github.com/projectdiscovery/machineid v0.0.0-20250715113114-c77eb3567582
 ## explicit; go 1.21
 github.com/projectdiscovery/machineid
 # github.com/projectdiscovery/mapcidr v1.1.97
 ## explicit; go 1.24.0
 github.com/projectdiscovery/mapcidr
+github.com/projectdiscovery/mapcidr/asn
 # github.com/projectdiscovery/networkpolicy v0.1.48
 ## explicit; go 1.24.0
 github.com/projectdiscovery/networkpolicy
 # github.com/projectdiscovery/ratelimit v0.0.88
 ## explicit; go 1.24.0
 github.com/projectdiscovery/ratelimit
+# github.com/projectdiscovery/rawhttp v0.1.92
+## explicit; go 1.21
+github.com/projectdiscovery/rawhttp
+github.com/projectdiscovery/rawhttp/client
+github.com/projectdiscovery/rawhttp/clientpipeline
+github.com/projectdiscovery/rawhttp/proxy
 # github.com/projectdiscovery/retryabledns v1.0.116
 ## explicit; go 1.25.0
 github.com/projectdiscovery/retryabledns
 github.com/projectdiscovery/retryabledns/doh
 github.com/projectdiscovery/retryabledns/hostsfile
-# github.com/projectdiscovery/retryablehttp-go v1.3.24
+# github.com/projectdiscovery/retryablehttp-go v1.3.25
 ## explicit; go 1.25.0
 github.com/projectdiscovery/retryablehttp-go
 # github.com/projectdiscovery/subfinder/v2 v2.16.0
@@ -394,18 +565,39 @@ github.com/projectdiscovery/subfinder/v2/pkg/subscraping/sources/waybackarchive
 github.com/projectdiscovery/subfinder/v2/pkg/subscraping/sources/whoisxmlapi
 github.com/projectdiscovery/subfinder/v2/pkg/subscraping/sources/windvane
 github.com/projectdiscovery/subfinder/v2/pkg/subscraping/sources/zoomeyeapi
-# github.com/projectdiscovery/utils v0.11.2
+# github.com/projectdiscovery/tlsx v1.4.0
 ## explicit; go 1.25.0
+github.com/projectdiscovery/tlsx/assets
+github.com/projectdiscovery/tlsx/pkg/output/stats
+github.com/projectdiscovery/tlsx/pkg/tlsx
+github.com/projectdiscovery/tlsx/pkg/tlsx/auto
+github.com/projectdiscovery/tlsx/pkg/tlsx/clients
+github.com/projectdiscovery/tlsx/pkg/tlsx/jarm
+github.com/projectdiscovery/tlsx/pkg/tlsx/openssl
+github.com/projectdiscovery/tlsx/pkg/tlsx/tls
+github.com/projectdiscovery/tlsx/pkg/tlsx/ztls
+github.com/projectdiscovery/tlsx/pkg/tlsx/ztls/ja3
+# github.com/projectdiscovery/useragent v0.0.109
+## explicit; go 1.25.0
+github.com/projectdiscovery/useragent
+# github.com/projectdiscovery/utils v0.11.3
+## explicit; go 1.25.0
+github.com/projectdiscovery/utils/auth/pdcp
+github.com/projectdiscovery/utils/conn/connpool
 github.com/projectdiscovery/utils/consts
 github.com/projectdiscovery/utils/context
 github.com/projectdiscovery/utils/conversion
 github.com/projectdiscovery/utils/crypto
+github.com/projectdiscovery/utils/crypto/jarm
 github.com/projectdiscovery/utils/dedupe
 github.com/projectdiscovery/utils/env
 github.com/projectdiscovery/utils/errkit
 github.com/projectdiscovery/utils/errors
 github.com/projectdiscovery/utils/file
 github.com/projectdiscovery/utils/folder
+github.com/projectdiscovery/utils/generic
+github.com/projectdiscovery/utils/hex
+github.com/projectdiscovery/utils/html
 github.com/projectdiscovery/utils/http
 github.com/projectdiscovery/utils/ip
 github.com/projectdiscovery/utils/log
@@ -415,15 +607,22 @@ github.com/projectdiscovery/utils/permission
 github.com/projectdiscovery/utils/process
 github.com/projectdiscovery/utils/ptr
 github.com/projectdiscovery/utils/race
+github.com/projectdiscovery/utils/rand
 github.com/projectdiscovery/utils/reader
 github.com/projectdiscovery/utils/reader/rawmode
+github.com/projectdiscovery/utils/reflect
 github.com/projectdiscovery/utils/slice
 github.com/projectdiscovery/utils/strings
+github.com/projectdiscovery/utils/structs
+github.com/projectdiscovery/utils/sync
 github.com/projectdiscovery/utils/sync/semaphore
 github.com/projectdiscovery/utils/sync/sizedpool
 github.com/projectdiscovery/utils/time
 github.com/projectdiscovery/utils/update
 github.com/projectdiscovery/utils/url
+# github.com/projectdiscovery/wappalyzergo v0.2.96
+## explicit; go 1.25.0
+github.com/projectdiscovery/wappalyzergo
 # github.com/refraction-networking/utls v1.8.2
 ## explicit; go 1.24
 github.com/refraction-networking/utls
@@ -443,12 +642,19 @@ github.com/refraction-networking/utls/internal/tls13
 github.com/rivo/uniseg
 # github.com/rogpeppe/go-internal v1.16.0
 ## explicit; go 1.25
-# github.com/rs/xid v1.5.0
-## explicit; go 1.12
+# github.com/rs/xid v1.6.0
+## explicit; go 1.16
 github.com/rs/xid
 # github.com/saintfish/chardet v0.0.0-20230101081208-5e3ef4b5456d
 ## explicit
 github.com/saintfish/chardet
+# github.com/sashabaranov/go-openai v1.37.0
+## explicit; go 1.18
+github.com/sashabaranov/go-openai
+github.com/sashabaranov/go-openai/internal
+# github.com/seh-msft/burpxml v1.0.1
+## explicit; go 1.14
+github.com/seh-msft/burpxml
 # github.com/sethvargo/go-retry v0.4.0
 ## explicit; go 1.25
 github.com/sethvargo/go-retry
@@ -460,6 +666,13 @@ github.com/shirou/gopsutil/v4/internal/common
 github.com/shirou/gopsutil/v4/mem
 github.com/shirou/gopsutil/v4/net
 github.com/shirou/gopsutil/v4/process
+# github.com/spaolacci/murmur3 v1.1.0
+## explicit
+github.com/spaolacci/murmur3
+# github.com/spf13/cast v1.10.0
+## explicit; go 1.21.0
+github.com/spf13/cast
+github.com/spf13/cast/internal
 # github.com/stretchr/testify v1.12.1
 ## explicit; go 1.17
 github.com/stretchr/testify/assert
@@ -481,10 +694,10 @@ github.com/syndtr/goleveldb/leveldb/opt
 github.com/syndtr/goleveldb/leveldb/storage
 github.com/syndtr/goleveldb/leveldb/table
 github.com/syndtr/goleveldb/leveldb/util
-# github.com/tidwall/btree v1.6.0
+# github.com/tidwall/btree v1.7.0
 ## explicit; go 1.19
 github.com/tidwall/btree
-# github.com/tidwall/buntdb v1.3.0
+# github.com/tidwall/buntdb v1.3.1
 ## explicit; go 1.18
 github.com/tidwall/buntdb
 # github.com/tidwall/gjson v1.18.0
@@ -518,11 +731,37 @@ github.com/tomnomnom/linkheader
 # github.com/valyala/bytebufferpool v1.0.0
 ## explicit
 github.com/valyala/bytebufferpool
-# github.com/weppos/publicsuffix-go v0.50.3-0.20260104170930-90713dec78f2
+# github.com/vulncheck-oss/go-exploit v1.51.0
+## explicit; go 1.24.1
+github.com/vulncheck-oss/go-exploit/dotnet
+github.com/vulncheck-oss/go-exploit/output
+github.com/vulncheck-oss/go-exploit/random
+github.com/vulncheck-oss/go-exploit/transform
+# github.com/weppos/publicsuffix-go v0.50.3
 ## explicit; go 1.24.0
 github.com/weppos/publicsuffix-go/publicsuffix
-# github.com/yuin/goldmark v1.7.4
-## explicit; go 1.19
+# github.com/xdg-go/pbkdf2 v1.0.0
+## explicit; go 1.9
+github.com/xdg-go/pbkdf2
+# github.com/ysmood/fetchup v0.2.3
+## explicit; go 1.20
+github.com/ysmood/fetchup
+# github.com/ysmood/goob v0.4.0
+## explicit; go 1.15
+github.com/ysmood/goob
+# github.com/ysmood/got v0.40.0
+## explicit; go 1.21
+github.com/ysmood/got/lib/lcs
+# github.com/ysmood/gson v0.7.3
+## explicit; go 1.15
+github.com/ysmood/gson
+# github.com/ysmood/leakless v0.9.0
+## explicit; go 1.15
+github.com/ysmood/leakless
+github.com/ysmood/leakless/pkg/shared
+github.com/ysmood/leakless/pkg/utils
+# github.com/yuin/goldmark v1.7.13
+## explicit; go 1.22
 github.com/yuin/goldmark
 github.com/yuin/goldmark/ast
 github.com/yuin/goldmark/extension
@@ -560,9 +799,12 @@ github.com/zmap/zcrypto/util
 github.com/zmap/zcrypto/x509
 github.com/zmap/zcrypto/x509/ct
 github.com/zmap/zcrypto/x509/pkix
-# go.etcd.io/bbolt v1.3.7
-## explicit; go 1.17
+# go.etcd.io/bbolt v1.4.3
+## explicit; go 1.23
 go.etcd.io/bbolt
+go.etcd.io/bbolt/errors
+go.etcd.io/bbolt/internal/common
+go.etcd.io/bbolt/internal/freelist
 # go.uber.org/multierr v1.11.0
 ## explicit; go 1.19
 go.uber.org/multierr
@@ -581,6 +823,7 @@ golang.org/x/crypto/ed25519
 golang.org/x/crypto/hkdf
 golang.org/x/crypto/internal/alias
 golang.org/x/crypto/internal/poly1305
+golang.org/x/crypto/ocsp
 golang.org/x/crypto/openpgp
 golang.org/x/crypto/openpgp/armor
 golang.org/x/crypto/openpgp/elgamal
@@ -588,15 +831,14 @@ golang.org/x/crypto/openpgp/errors
 golang.org/x/crypto/openpgp/packet
 golang.org/x/crypto/openpgp/s2k
 golang.org/x/crypto/pbkdf2
+golang.org/x/crypto/pkcs12
+golang.org/x/crypto/pkcs12/internal/rc2
 golang.org/x/crypto/scrypt
 golang.org/x/crypto/sha3
 # golang.org/x/exp v0.0.0-20260824195058-e88cd73687aa
 ## explicit; go 1.26.0
 golang.org/x/exp/constraints
 golang.org/x/exp/maps
-# golang.org/x/mod v0.41.0
-## explicit; go 1.26.0
-golang.org/x/mod/semver
 # golang.org/x/net v0.59.0
 ## explicit; go 1.26.0
 golang.org/x/net/bpf
@@ -615,8 +857,8 @@ golang.org/x/net/ipv4
 golang.org/x/net/ipv6
 golang.org/x/net/proxy
 golang.org/x/net/publicsuffix
-# golang.org/x/oauth2 v0.27.0
-## explicit; go 1.23.0
+# golang.org/x/oauth2 v0.36.0
+## explicit; go 1.25.0
 golang.org/x/oauth2
 golang.org/x/oauth2/internal
 # golang.org/x/sync v0.23.0
@@ -641,7 +883,9 @@ golang.org/x/text/encoding
 golang.org/x/text/encoding/charmap
 golang.org/x/text/encoding/internal
 golang.org/x/text/encoding/internal/identifier
+golang.org/x/text/encoding/korean
 golang.org/x/text/encoding/simplifiedchinese
+golang.org/x/text/encoding/traditionalchinese
 golang.org/x/text/internal
 golang.org/x/text/internal/language
 golang.org/x/text/internal/language/compact
@@ -653,30 +897,14 @@ golang.org/x/text/secure/precis
 golang.org/x/text/transform
 golang.org/x/text/unicode/bidi
 golang.org/x/text/unicode/norm
+golang.org/x/text/unicode/rangetable
 golang.org/x/text/width
-# golang.org/x/time v0.5.0
-## explicit; go 1.18
-golang.org/x/time/rate
-# golang.org/x/tools v0.49.0
+# golang.org/x/time v0.15.0
 ## explicit; go 1.25.0
-golang.org/x/tools/go/ast/edge
-golang.org/x/tools/go/ast/inspector
-golang.org/x/tools/go/gcexportdata
-golang.org/x/tools/go/packages
-golang.org/x/tools/go/types/objectpath
-golang.org/x/tools/internal/aliases
-golang.org/x/tools/internal/event
-golang.org/x/tools/internal/event/core
-golang.org/x/tools/internal/event/keys
-golang.org/x/tools/internal/event/label
-golang.org/x/tools/internal/gcimporter
-golang.org/x/tools/internal/gocommand
-golang.org/x/tools/internal/moremaps
-golang.org/x/tools/internal/packagesinternal
-golang.org/x/tools/internal/pkgbits
-golang.org/x/tools/internal/stdlib
-golang.org/x/tools/internal/typesinternal
-golang.org/x/tools/internal/versions
+golang.org/x/time/rate
+# gopkg.in/ini.v1 v1.67.0
+## explicit
+gopkg.in/ini.v1
 # gopkg.in/yaml.v3 v3.0.1
 ## explicit
 gopkg.in/yaml.v3

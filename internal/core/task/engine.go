@@ -109,17 +109,6 @@ func (rt *runningTask) jobCountsLocked() (done, failed, cancelled int) {
 	return
 }
 
-func (rt *runningTask) allTerminal() bool {
-	rt.mu.Lock()
-	defer rt.mu.Unlock()
-	for _, j := range rt.jobs {
-		if !j.Status.Terminal() {
-			return false
-		}
-	}
-	return true
-}
-
 type Engine struct {
 	cfg    Config
 	store  Store
@@ -479,10 +468,18 @@ func (e *Engine) updateProgress(rt *runningTask) {
 }
 
 func (e *Engine) finalize(rt *runningTask) {
-	if !rt.allTerminal() {
+	rt.mu.Lock()
+	terminal := true
+	for _, j := range rt.jobs {
+		if !j.Status.Terminal() {
+			terminal = false
+			break
+		}
+	}
+	if !terminal {
+		rt.mu.Unlock()
 		return
 	}
-	rt.mu.Lock()
 	t := rt.task
 	switch t.Status {
 	case TaskRunning:
@@ -510,6 +507,59 @@ func (e *Engine) finalize(rt *runningTask) {
 		"status": t.Status, "partial_ok": t.PartialOK, "error": t.Error,
 	})
 	rt.doneOnce.Do(func() { close(rt.done) })
+}
+
+func (e *Engine) AppendJobs(ctx context.Context, taskID string, jobs []*Job) error {
+	if len(jobs) == 0 {
+		return nil
+	}
+	if e.closed.Load() {
+		return ErrEngineClosed
+	}
+	rt := e.getTask(taskID)
+	if rt == nil {
+		return ErrNotFound
+	}
+	now := time.Now()
+	rt.mu.Lock()
+	if rt.task.Status.Terminal() || rt.task.Status == TaskCancelling {
+		rt.mu.Unlock()
+		return ErrInvalidStatus
+	}
+	for _, j := range jobs {
+		if j == nil || j.Capability == "" {
+			rt.mu.Unlock()
+			return ErrBadRequest
+		}
+		if j.ID == "" {
+			j.ID = uuid.NewString()
+		}
+		j.TaskID = taskID
+		cc := e.cfg.For(j.Capability)
+		if j.MaxAttempts == 0 {
+			j.MaxAttempts = cc.MaxAttempts
+		}
+		j.Status = JobPending
+		j.CreatedAt = now
+		rt.jobs[j.ID] = j
+		rt.task.Progress.TotalJobs++
+	}
+	rt.mu.Unlock()
+	for _, j := range jobs {
+		if err := e.store.SaveJob(e.ctx, j); err != nil {
+			e.log.Error("save job failed", "job_id", j.ID, "err", err)
+		}
+	}
+	if err := e.store.SaveTask(e.ctx, rt.snapshotTask()); err != nil {
+		e.log.Error("save task failed", "task_id", taskID, "err", err)
+	}
+	e.publish(taskID, event.TypeProgress, map[string]any{
+		"total": rt.snapshotTask().Progress.TotalJobs,
+	})
+	for _, j := range jobs {
+		e.enqueue(j)
+	}
+	return nil
 }
 
 func (e *Engine) publish(taskID string, typ event.Type, payload any) {

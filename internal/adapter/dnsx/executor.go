@@ -73,6 +73,18 @@ func (e *Executor) Execute(ctx context.Context, job *task.Job, emit task.EmitFun
 	}
 	return e.resolver.Resolve(ctx, q, func(r capability.ResolveResult) error {
 		nameIsIP := isIP(r.Name)
+		if len(r.IPs) > 0 && !nameIsIP {
+			finding := asset.Finding{
+				Type:   asset.TypeSubdomain,
+				Value:  r.Name,
+				Source: CapabilityName,
+				Attrs:  map[string]any{"resolved_ips": r.IPs},
+				Tags:   []string{"active", "resolved"},
+			}
+			if err := emit(ctx, finding); err != nil {
+				return err
+			}
+		}
 		for _, ip := range r.IPs {
 			value, err := asset.Normalize(asset.TypeIP, ip)
 			if err != nil {

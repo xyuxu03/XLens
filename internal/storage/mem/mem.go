@@ -37,6 +37,45 @@ func New() *Store {
 	}
 }
 
+func cloneAttrs(m map[string]any) map[string]any {
+	out := make(map[string]any, len(m))
+	for k, v := range m {
+		out[k] = v
+	}
+	return out
+}
+
+func cloneTags(tags []string) []string {
+	if len(tags) == 0 {
+		return []string{}
+	}
+	out := make([]string, len(tags))
+	copy(out, tags)
+	return out
+}
+
+func cloneAsset(a *asset.Asset) *asset.Asset {
+	cp := *a
+	cp.Attrs = cloneAttrs(a.Attrs)
+	cp.Tags = cloneTags(a.Tags)
+	return &cp
+}
+
+func cloneProject(p *asset.Project) *asset.Project {
+	cp := *p
+	cp.ScopeDomains = cloneTags(p.ScopeDomains)
+	cp.ScopeCIDRs = cloneTags(p.ScopeCIDRs)
+	cp.Config = cloneAttrs(p.Config)
+	return &cp
+}
+
+func cloneJob(j *task.Job) *task.Job {
+	cp := *j
+	cp.Params = cloneAttrs(j.Params)
+	cp.InputRefs = cloneTags(j.InputRefs)
+	return &cp
+}
+
 func key(projectID string, t asset.Type, value string) string {
 	return projectID + "\x00" + string(t) + "\x00" + value
 }
@@ -50,6 +89,8 @@ func (s *Store) UpsertAsset(_ context.Context, a *asset.Asset) error {
 	}
 	if !ok {
 		cp := *a
+		cp.Attrs = cloneAttrs(a.Attrs)
+		cp.Tags = cloneTags(a.Tags)
 		s.assets[a.ID] = &cp
 		s.assetsByKey[key(a.ProjectID, a.Type, a.Value)] = a.ID
 		return nil
@@ -114,6 +155,7 @@ func (s *Store) UpsertEdge(_ context.Context, e *asset.Edge) error {
 	existing, ok := s.edges[e.ID]
 	if !ok {
 		cp := *e
+		cp.Attrs = cloneAttrs(e.Attrs)
 		s.edges[e.ID] = &cp
 		return nil
 	}
@@ -151,7 +193,7 @@ func (s *Store) CreateProject(_ context.Context, p *asset.Project) error {
 	if _, ok := s.projects[p.ID]; ok {
 		return nil
 	}
-	cp := *p
+	cp := *cloneProject(p)
 	s.projects[p.ID] = &cp
 	return nil
 }
@@ -163,8 +205,7 @@ func (s *Store) GetProject(_ context.Context, id string) (*asset.Project, error)
 	if !ok {
 		return nil, task.ErrNotFound
 	}
-	cp := *p
-	return &cp, nil
+	return cloneProject(p), nil
 }
 
 func (s *Store) UpdateProjectScope(_ context.Context, id string, domains, cidrs []string) error {
@@ -184,8 +225,7 @@ func (s *Store) ListProjects(_ context.Context) ([]*asset.Project, error) {
 	defer s.mu.RUnlock()
 	out := make([]*asset.Project, 0, len(s.projects))
 	for _, p := range s.projects {
-		cp := *p
-		out = append(out, &cp)
+		out = append(out, cloneProject(p))
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	return out, nil
@@ -198,8 +238,7 @@ func (s *Store) GetAsset(_ context.Context, id string) (*asset.Asset, error) {
 	if !ok {
 		return nil, task.ErrNotFound
 	}
-	cp := *a
-	return &cp, nil
+	return cloneAsset(a), nil
 }
 
 func (s *Store) ListAssets(_ context.Context, q asset.AssetQuery) ([]*asset.Asset, error) {
@@ -228,8 +267,7 @@ func (s *Store) ListAssets(_ context.Context, q asset.AssetQuery) ([]*asset.Asse
 		if q.Search != "" && !strings.Contains(a.Value, q.Search) {
 			continue
 		}
-		cp := *a
-		out = append(out, &cp)
+		out = append(out, cloneAsset(a))
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Value < out[j].Value })
 	if q.Offset > 0 && q.Offset < len(out) {
@@ -251,6 +289,7 @@ func (s *Store) ListAssetEdges(_ context.Context, assetID string) ([]*asset.Edge
 	for _, e := range s.edges {
 		if e.SrcID == assetID || e.DstID == assetID {
 			cp := *e
+			cp.Attrs = cloneAttrs(e.Attrs)
 			edges = append(edges, &cp)
 			neighborIDs[e.SrcID] = struct{}{}
 			neighborIDs[e.DstID] = struct{}{}
@@ -259,8 +298,7 @@ func (s *Store) ListAssetEdges(_ context.Context, assetID string) ([]*asset.Edge
 	var neighbors []*asset.Asset
 	for id := range neighborIDs {
 		if a, ok := s.assets[id]; ok {
-			cp := *a
-			neighbors = append(neighbors, &cp)
+			neighbors = append(neighbors, cloneAsset(a))
 		}
 	}
 	sort.Slice(edges, func(i, j int) bool { return edges[i].Relation < edges[j].Relation })
@@ -289,6 +327,8 @@ func (s *Store) SaveTask(_ context.Context, t *task.Task) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	cp := *t
+	cp.Params = cloneAttrs(t.Params)
+	cp.Stats = cloneAttrs(t.Stats)
 	s.tasks[t.ID] = &cp
 	return nil
 }
@@ -321,6 +361,8 @@ func (s *Store) GetTask(_ context.Context, id string) (*task.Task, error) {
 		return nil, task.ErrNotFound
 	}
 	cp := *t
+	cp.Params = cloneAttrs(t.Params)
+	cp.Stats = cloneAttrs(t.Stats)
 	return &cp, nil
 }
 
@@ -331,6 +373,8 @@ func (s *Store) ListActiveTasks(_ context.Context) ([]*task.Task, error) {
 	for _, t := range s.tasks {
 		if !t.Status.Terminal() {
 			cp := *t
+			cp.Params = cloneAttrs(t.Params)
+			cp.Stats = cloneAttrs(t.Stats)
 			out = append(out, &cp)
 		}
 	}
@@ -344,8 +388,7 @@ func (s *Store) ListJobsByTask(_ context.Context, taskID string) ([]*task.Job, e
 	out := make([]*task.Job, 0, len(ids))
 	for _, id := range ids {
 		if j, ok := s.jobs[id]; ok {
-			cp := *j
-			out = append(out, &cp)
+			out = append(out, cloneJob(j))
 		}
 	}
 	return out, nil
