@@ -1,0 +1,148 @@
+package config
+
+import (
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/knadh/koanf/parsers/yaml"
+	"github.com/knadh/koanf/providers/confmap"
+	"github.com/knadh/koanf/providers/env"
+	"github.com/knadh/koanf/providers/file"
+	koanf "github.com/knadh/koanf/v2"
+)
+
+type Config struct {
+	Listen   string         `koanf:"listen"`
+	Token    string         `koanf:"token"`
+	DataDir  string         `koanf:"data_dir"`
+	Log      LogConfig      `koanf:"log"`
+	Database DatabaseConfig `koanf:"database"`
+	Engine   EngineConfig   `koanf:"engine"`
+	Adapters AdaptersConfig `koanf:"adapters"`
+}
+
+type AdaptersConfig struct {
+	Subfinder SubfinderConfig `koanf:"subfinder"`
+	DNSX      DNSXConfig      `koanf:"dnsx"`
+}
+
+type SubfinderConfig struct {
+	ProviderConfig string   `koanf:"provider_config"`
+	Sources        []string `koanf:"sources"`
+	ExcludeSources []string `koanf:"exclude_sources"`
+}
+
+type DNSXConfig struct {
+	Resolvers   []string `koanf:"resolvers"`
+	Concurrency int      `koanf:"concurrency"`
+}
+
+type LogConfig struct {
+	Level  string `koanf:"level"`
+	Format string `koanf:"format"`
+}
+
+type DatabaseConfig struct {
+	DSN string `koanf:"dsn"`
+}
+
+type EngineConfig struct {
+	DefaultConcurrency int                         `koanf:"default_concurrency"`
+	DefaultTimeout     time.Duration               `koanf:"default_timeout"`
+	DefaultMaxAttempts int                         `koanf:"default_max_attempts"`
+	QueueSize          int                         `koanf:"queue_size"`
+	Capabilities       map[string]CapabilityConfig `koanf:"capabilities"`
+}
+
+type CapabilityConfig struct {
+	Concurrency int           `koanf:"concurrency"`
+	Timeout     time.Duration `koanf:"timeout"`
+	MaxAttempts int           `koanf:"max_attempts"`
+}
+
+func defaults() map[string]any {
+	return map[string]any{
+		"listen":                      "127.0.0.1:8080",
+		"token":                       "",
+		"data_dir":                    "./data",
+		"log.level":                   "info",
+		"log.format":                  "text",
+		"database.dsn":                "postgres://localhost:5432/xlens?sslmode=disable",
+		"engine.default_concurrency":  4,
+		"engine.default_timeout":      15 * time.Minute,
+		"engine.default_max_attempts": 3,
+		"engine.queue_size":           1024,
+	}
+}
+
+func Load(path string) (*Config, error) {
+	k := koanf.NewWithConf(koanf.Conf{Delim: "."})
+	if err := k.Load(confmap.Provider(defaults(), "."), nil); err != nil {
+		return nil, fmt.Errorf("load defaults: %w", err)
+	}
+	if path != "" {
+		if err := k.Load(file.Provider(path), yaml.Parser()); err != nil {
+			return nil, fmt.Errorf("load %s: %w", path, err)
+		}
+	}
+	if err := k.Load(env.Provider("XLENS_", ".", func(s string) string {
+		s = strings.TrimPrefix(s, "XLENS_")
+		s = strings.ToLower(s)
+		return strings.ReplaceAll(s, "__", ".")
+	}), nil); err != nil {
+		return nil, fmt.Errorf("load env: %w", err)
+	}
+	var c Config
+	if err := k.Unmarshal("", &c); err != nil {
+		return nil, fmt.Errorf("unmarshal: %w", err)
+	}
+	if err := c.validate(); err != nil {
+		return nil, err
+	}
+	return &c, nil
+}
+
+func (c *Config) validate() error {
+	if c.Listen == "" {
+		return fmt.Errorf("listen is empty")
+	}
+	if c.Database.DSN == "" {
+		return fmt.Errorf("database.dsn is empty")
+	}
+	if c.Engine.DefaultConcurrency < 1 {
+		return fmt.Errorf("engine.default_concurrency must be >= 1")
+	}
+	if c.Engine.DefaultMaxAttempts < 1 {
+		return fmt.Errorf("engine.default_max_attempts must be >= 1")
+	}
+	if c.Engine.QueueSize < 16 {
+		return fmt.Errorf("engine.queue_size must be >= 16")
+	}
+	for name, cc := range c.Engine.Capabilities {
+		if cc.Concurrency < 0 {
+			return fmt.Errorf("engine.capabilities.%s.concurrency must be >= 0", name)
+		}
+	}
+	return nil
+}
+
+func (e *EngineConfig) For(capability string) CapabilityConfig {
+	if cc, ok := e.Capabilities[capability]; ok {
+		if cc.Concurrency == 0 {
+			cc.Concurrency = e.DefaultConcurrency
+		}
+		if cc.Timeout == 0 {
+			cc.Timeout = e.DefaultTimeout
+		}
+		if cc.MaxAttempts == 0 {
+			cc.MaxAttempts = e.DefaultMaxAttempts
+		}
+		return cc
+	}
+	return CapabilityConfig{
+		Concurrency: e.DefaultConcurrency,
+		Timeout:     e.DefaultTimeout,
+		MaxAttempts: e.DefaultMaxAttempts,
+	}
+}

@@ -1,0 +1,276 @@
+package dnsx
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"fmt"
+	"log/slog"
+	"net/netip"
+	"strings"
+	"sync"
+	"time"
+
+	dnsxlib "github.com/projectdiscovery/dnsx/libs/dnsx"
+	"github.com/projectdiscovery/retryabledns"
+
+	"github.com/xyuxu/xlens/internal/capability"
+)
+
+type Config struct {
+	Resolvers   []string
+	Timeout     time.Duration
+	MaxRetries  int
+	Concurrency int
+}
+
+func DefaultConfig() Config {
+	return Config{Timeout: 5 * time.Second, MaxRetries: 4, Concurrency: 16}
+}
+
+type Adapter struct {
+	cfg      Config
+	log      *slog.Logger
+	base     *dnsxlib.DNSX
+	wcMu     sync.Mutex
+	wildcard map[string]wildcardEntry
+}
+
+type wildcardEntry struct {
+	value    bool
+	expireAt time.Time
+}
+
+func New(cfg Config, log *slog.Logger) (*Adapter, error) {
+	if cfg.Timeout <= 0 {
+		cfg.Timeout = 5 * time.Second
+	}
+	if cfg.MaxRetries == 0 {
+		cfg.MaxRetries = 4
+	}
+	if cfg.Concurrency <= 0 {
+		cfg.Concurrency = 16
+	}
+	if log == nil {
+		log = slog.Default()
+	}
+	resolvers := cfg.Resolvers
+	if len(resolvers) == 0 {
+		resolvers = dnsxlib.DefaultOptions.BaseResolvers
+	}
+	opts := dnsxlib.Options{
+		BaseResolvers: resolvers,
+		MaxRetries:    cfg.MaxRetries,
+		QuestionTypes: []uint16{mustRequestType("A")},
+		Timeout:       cfg.Timeout,
+		Hostsfile:     true,
+	}
+	base, err := dnsxlib.New(opts)
+	if err != nil {
+		return nil, fmt.Errorf("create dnsx client: %w", err)
+	}
+	return &Adapter{cfg: cfg, log: log, base: base, wildcard: map[string]wildcardEntry{}}, nil
+}
+
+func (a *Adapter) Resolve(ctx context.Context, q capability.ResolveQuery, emit func(capability.ResolveResult) error) error {
+	types := q.Types
+	if len(types) == 0 {
+		types = []string{"A"}
+	}
+	questionTypes := make([]uint16, 0, len(types))
+	for _, t := range types {
+		rt, err := dnsxlib.StringToRequestType(t)
+		if err != nil {
+			return fmt.Errorf("bad question type %q: %w", t, err)
+		}
+		questionTypes = append(questionTypes, rt)
+	}
+	resolvers := q.Resolvers
+	if len(resolvers) == 0 {
+		resolvers = a.cfg.Resolvers
+	}
+	if len(resolvers) == 0 {
+		resolvers = dnsxlib.DefaultOptions.BaseResolvers
+	}
+	timeout := q.Timeout
+	if timeout <= 0 {
+		timeout = a.cfg.Timeout
+	}
+	client, err := dnsxlib.New(dnsxlib.Options{
+		BaseResolvers: resolvers,
+		MaxRetries:    a.cfg.MaxRetries,
+		QuestionTypes: questionTypes,
+		Timeout:       timeout,
+		Hostsfile:     true,
+		QueryAll:      true,
+	})
+	if err != nil {
+		return fmt.Errorf("create dnsx client: %w", err)
+	}
+
+	concurrency := q.Concurrency
+	if concurrency <= 0 {
+		concurrency = a.cfg.Concurrency
+	}
+	if concurrency > len(q.Names) {
+		concurrency = len(q.Names)
+	}
+	if concurrency < 1 {
+		concurrency = 1
+	}
+
+	names := q.Names
+	jobs := make(chan string)
+	var wg sync.WaitGroup
+	var emitMu sync.Mutex
+	emitErr := error(nil)
+	for i := 0; i < concurrency; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for name := range jobs {
+				if ctx.Err() != nil {
+					return
+				}
+				res, err := a.query(ctx, client, name)
+				if err != nil {
+					if ctx.Err() != nil {
+						return
+					}
+					continue
+				}
+				result := capability.ResolveResult{
+					Name:  name,
+					IPs:   res.A,
+					CNAME: firstOrEmpty(res.CNAME),
+					PTRs:  res.PTR,
+				}
+				if len(result.IPs) == 0 {
+					result.IPs = res.AAAA
+				}
+				if q.CDNCheck && len(result.IPs) > 0 {
+					if ok, cdnName, err := a.base.CdnCheck(name); err == nil && ok {
+						result.IsCDN = true
+						result.CDNName = cdnName
+					}
+				}
+				if q.DropWildcard && len(result.IPs) > 0 {
+					zone, ok := parentZone(name)
+					if ok {
+						isW, err := a.IsWildcard(ctx, zone)
+						if err == nil && isW {
+							result.Wildcard = true
+						}
+					}
+				}
+				emitMu.Lock()
+				if emitErr == nil {
+					if err := emit(result); err != nil {
+						emitErr = err
+					}
+				}
+				emitMu.Unlock()
+			}
+		}()
+	}
+	for _, name := range names {
+		if ctx.Err() != nil {
+			break
+		}
+		select {
+		case jobs <- name:
+		case <-ctx.Done():
+			close(jobs)
+			wg.Wait()
+			return ctx.Err()
+		}
+	}
+	close(jobs)
+	wg.Wait()
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	emitMu.Lock()
+	defer emitMu.Unlock()
+	return emitErr
+}
+
+func (a *Adapter) query(ctx context.Context, client *dnsxlib.DNSX, name string) (*retryabledns.DNSData, error) {
+	type out struct {
+		data *retryabledns.DNSData
+		err  error
+	}
+	ch := make(chan out, 1)
+	go func() {
+		data, err := client.QueryMultiple(name)
+		ch <- out{data, err}
+	}()
+	select {
+	case o := <-ch:
+		return o.data, o.err
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
+func (a *Adapter) IsWildcard(ctx context.Context, domain string) (bool, error) {
+	a.wcMu.Lock()
+	if entry, ok := a.wildcard[domain]; ok && time.Now().Before(entry.expireAt) {
+		a.wcMu.Unlock()
+		return entry.value, nil
+	}
+	a.wcMu.Unlock()
+
+	buf := make([]byte, 6)
+	if _, err := rand.Read(buf); err != nil {
+		return false, err
+	}
+	probe := hex.EncodeToString(buf) + "." + domain
+	ch := make(chan []string, 1)
+	go func() {
+		ips, err := a.base.Lookup(probe)
+		if err != nil {
+			ch <- nil
+			return
+		}
+		ch <- ips
+	}()
+	select {
+	case ips := <-ch:
+		value := len(ips) > 0
+		a.wcMu.Lock()
+		a.wildcard[domain] = wildcardEntry{value: value, expireAt: time.Now().Add(10 * time.Minute)}
+		a.wcMu.Unlock()
+		return value, nil
+	case <-ctx.Done():
+		return false, ctx.Err()
+	}
+}
+
+func parentZone(name string) (string, bool) {
+	i := strings.Index(name, ".")
+	if i <= 0 || i >= len(name)-1 {
+		return "", false
+	}
+	return name[i+1:], true
+}
+
+func firstOrEmpty(in []string) string {
+	if len(in) == 0 {
+		return ""
+	}
+	return in[0]
+}
+
+func mustRequestType(t string) uint16 {
+	rt, err := dnsxlib.StringToRequestType(t)
+	if err != nil {
+		return 0
+	}
+	return rt
+}
+
+func isIP(s string) bool {
+	_, err := netip.ParseAddr(s)
+	return err == nil
+}

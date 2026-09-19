@@ -1,0 +1,161 @@
+package capability
+
+import (
+	"context"
+	"time"
+)
+
+type PortScanQuery struct {
+	Targets  []string
+	Ports    string
+	Mode     string
+	Rate     int
+	Timeout  time.Duration
+	TopPorts string
+}
+
+type PortResult struct {
+	IP    string
+	Port  int
+	Proto string
+	TLS   bool
+	IsCDN bool
+}
+
+type PortScanner interface {
+	Scan(ctx context.Context, q PortScanQuery, emit func(PortResult) error) error
+}
+
+type ProbeQuery struct {
+	Targets         []string
+	Ports           string
+	FollowRedirects bool
+	TechDetect      bool
+	CDNDetect       bool
+	Timeout         time.Duration
+	Threads         int
+}
+
+type ProbeResult struct {
+	Input         string
+	URL           string
+	Host          string
+	HostIP        string
+	Scheme        string
+	Port          string
+	StatusCode    int
+	Title         string
+	WebServer     string
+	ContentLength int64
+	Technologies  []string
+	CDN           bool
+	CDNName       string
+	CNAMEs        []string
+	A             []string
+	AAAA          []string
+	JarmHash      string
+	FavIconHash   string
+	TLS           *TLSResult
+}
+
+type HTTPProber interface {
+	Probe(ctx context.Context, q ProbeQuery, emit func(ProbeResult) error) error
+}
+
+type TLSQuery struct {
+	Hosts       []string
+	Mode        string
+	SNI         string
+	Timeout     time.Duration
+	Concurrency int
+}
+
+type TLSResult struct {
+	Host              string
+	IP                string
+	Port              string
+	CN                string
+	SANs              []string
+	IssuerCN          string
+	IssuerDN          string
+	NotBefore         time.Time
+	NotAfter          time.Time
+	FingerprintSHA256 string
+	TLSVersion        string
+	Cipher            string
+	JarmHash          string
+	Ja3Hash           string
+	SelfSigned        bool
+	Expired           bool
+	WildcardCert      bool
+}
+
+type TLSInspector interface {
+	Inspect(ctx context.Context, q TLSQuery, emit func(TLSResult) error) error
+}
+
+type ASNRecord struct {
+	ASN      uint32
+	Org      string
+	Country  string
+	Prefixes []string
+}
+
+type ASNResolver interface {
+	ResolveIP(ctx context.Context, ip string) (*ASNRecord, error)
+	ResolveASN(ctx context.Context, asn uint32) (*ASNRecord, error)
+}
+
+type CrawlQuery struct {
+	Root       string
+	Depth      int
+	Timeout    time.Duration
+	OutOfScope []string
+}
+
+type CrawlResult struct {
+	URL          string
+	Method       string
+	Tag          string
+	Source       string
+	StatusCode   int
+	Technologies []string
+}
+
+type WebCrawler interface {
+	Crawl(ctx context.Context, q CrawlQuery, emit func(CrawlResult) error) error
+}
+
+type VulnScanQuery struct {
+	Targets      []string
+	Tags         []string
+	Severities   []string
+	TemplateDirs []string
+	Timeout      time.Duration
+}
+
+type VulnResult struct {
+	TemplateID  string
+	Name        string
+	Severity    string
+	Tags        []string
+	Host        string
+	MatchedAt   string
+	IP          string
+	Type        string
+	CURLCommand string
+	Extracted   []string
+}
+
+type VulnerabilityScanner interface {
+	Scan(ctx context.Context, q VulnScanQuery, emit func(VulnResult) error) error
+}
+
+type OOBSession interface {
+	URL() string
+	Close() error
+}
+
+type OOBDetector interface {
+	NewSession(ctx context.Context) (OOBSession, error)
+}

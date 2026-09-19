@@ -1,0 +1,271 @@
+package asset
+
+import (
+	"errors"
+	"fmt"
+	"net/netip"
+	"net/url"
+	"strconv"
+	"strings"
+
+	"golang.org/x/net/idna"
+)
+
+var ErrInvalidValue = errors.New("invalid asset value")
+
+func Normalize(typ Type, raw string) (string, error) {
+	switch typ {
+	case TypeDomain, TypeSubdomain:
+		v, err := NormalizeFQDN(raw)
+		if err != nil {
+			return "", fmt.Errorf("%w: %s %q: %w", ErrInvalidValue, typ, raw, err)
+		}
+		return v, nil
+	case TypeIP:
+		v, err := NormalizeIP(raw)
+		if err != nil {
+			return "", fmt.Errorf("%w: %s %q: %w", ErrInvalidValue, typ, raw, err)
+		}
+		return v.String(), nil
+	case TypeCIDR:
+		v, err := NormalizeCIDR(raw)
+		if err != nil {
+			return "", fmt.Errorf("%w: %s %q: %w", ErrInvalidValue, typ, raw, err)
+		}
+		return v.String(), nil
+	case TypePort:
+		v, err := NormalizePort(raw)
+		if err != nil {
+			return "", fmt.Errorf("%w: %s %q: %w", ErrInvalidValue, typ, raw, err)
+		}
+		return v, nil
+	case TypeService:
+		v, err := NormalizeService(raw)
+		if err != nil {
+			return "", fmt.Errorf("%w: %s %q: %w", ErrInvalidValue, typ, raw, err)
+		}
+		return v, nil
+	case TypeURL:
+		v, err := NormalizeURL(raw)
+		if err != nil {
+			return "", fmt.Errorf("%w: %s %q: %w", ErrInvalidValue, typ, raw, err)
+		}
+		return v, nil
+	case TypeTechnology, TypeCDN, TypeWAF:
+		v := strings.ToLower(strings.TrimSpace(raw))
+		if v == "" {
+			return "", fmt.Errorf("%w: %s %q", ErrInvalidValue, typ, raw)
+		}
+		return v, nil
+	case TypeCertificate:
+		v := strings.ToLower(strings.TrimSpace(raw))
+		if len(v) != 64 {
+			return "", fmt.Errorf("%w: certificate %q: want 64 hex chars", ErrInvalidValue, raw)
+		}
+		for _, c := range v {
+			if !strings.ContainsRune("0123456789abcdef", c) {
+				return "", fmt.Errorf("%w: certificate %q: not hex", ErrInvalidValue, raw)
+			}
+		}
+		return v, nil
+	case TypeASN:
+		v, err := NormalizeASN(raw)
+		if err != nil {
+			return "", fmt.Errorf("%w: %s %q: %w", ErrInvalidValue, typ, raw, err)
+		}
+		return v, nil
+	case TypeVulnerability:
+		parts := strings.SplitN(strings.TrimSpace(raw), "@", 2)
+		if len(parts) != 2 {
+			return "", fmt.Errorf("%w: vulnerability %q: want template@target", ErrInvalidValue, raw)
+		}
+		tmpl := strings.ToLower(strings.TrimSpace(parts[0]))
+		target := strings.ToLower(strings.TrimSpace(parts[1]))
+		if tmpl == "" || target == "" {
+			return "", fmt.Errorf("%w: vulnerability %q", ErrInvalidValue, raw)
+		}
+		return tmpl + "@" + target, nil
+	case TypeEndpoint:
+		raw = strings.TrimSpace(raw)
+		method, rest, ok := strings.Cut(raw, " ")
+		if !ok {
+			return "", fmt.Errorf("%w: endpoint %q: want \"METHOD URL\"", ErrInvalidValue, raw)
+		}
+		method = strings.ToUpper(strings.TrimSpace(method))
+		u, err := NormalizeURL(rest)
+		if err != nil || method == "" {
+			return "", fmt.Errorf("%w: endpoint %q: %w", ErrInvalidValue, raw, err)
+		}
+		return method + " " + u, nil
+	}
+	return "", fmt.Errorf("%w: unknown type %q", ErrInvalidValue, typ)
+}
+
+func NormalizeFQDN(raw string) (string, error) {
+	s := strings.ToLower(strings.TrimSpace(raw))
+	s = strings.TrimSuffix(s, ".")
+	if s == "" {
+		return "", errors.New("empty domain")
+	}
+	s, err := idna.Lookup.ToASCII(s)
+	if err != nil {
+		return "", err
+	}
+	for _, label := range strings.Split(s, ".") {
+		if label == "" {
+			return "", errors.New("empty label")
+		}
+	}
+	if !strings.Contains(s, ".") {
+		return "", errors.New("not a fqdn")
+	}
+	return s, nil
+}
+
+func NormalizeIP(raw string) (netip.Addr, error) {
+	ip, err := netip.ParseAddr(strings.TrimSpace(raw))
+	if err != nil {
+		return netip.Addr{}, err
+	}
+	return ip.Unmap(), nil
+}
+
+func NormalizeCIDR(raw string) (netip.Prefix, error) {
+	p, err := netip.ParsePrefix(strings.TrimSpace(raw))
+	if err != nil {
+		return netip.Prefix{}, err
+	}
+	addr := p.Addr()
+	bits := p.Bits()
+	if addr.Is4In6() {
+		addr = addr.Unmap()
+		bits -= 96
+		if bits < 0 {
+			return netip.Prefix{}, fmt.Errorf("bad prefix bits %d for mapped ipv4", p.Bits())
+		}
+	}
+	return netip.PrefixFrom(addr, bits).Masked(), nil
+}
+
+func NormalizePort(raw string) (string, error) {
+	parts := strings.Split(strings.TrimSpace(raw), "/")
+	if len(parts) != 2 && len(parts) != 3 {
+		return "", fmt.Errorf("want ip/port[/proto]")
+	}
+	ip, err := NormalizeIP(parts[0])
+	if err != nil {
+		return "", err
+	}
+	port, err := strconv.Atoi(parts[1])
+	if err != nil || port < 1 || port > 65535 {
+		return "", fmt.Errorf("bad port %q", parts[1])
+	}
+	proto := "tcp"
+	if len(parts) == 3 {
+		proto = strings.ToLower(parts[2])
+	}
+	if proto != "tcp" && proto != "udp" {
+		return "", fmt.Errorf("bad proto %q", proto)
+	}
+	return fmt.Sprintf("%s/%d/%s", ip.String(), port, proto), nil
+}
+
+func NormalizeService(raw string) (string, error) {
+	parts := strings.Split(strings.TrimSpace(raw), "/")
+	if len(parts) != 3 {
+		return "", fmt.Errorf("want ip/port/scheme")
+	}
+	ip, err := NormalizeIP(parts[0])
+	if err != nil {
+		return "", err
+	}
+	port, err := strconv.Atoi(parts[1])
+	if err != nil || port < 1 || port > 65535 {
+		return "", fmt.Errorf("bad port %q", parts[1])
+	}
+	scheme := strings.ToLower(parts[2])
+	if scheme != "http" && scheme != "https" {
+		return "", fmt.Errorf("bad scheme %q", scheme)
+	}
+	return fmt.Sprintf("%s/%d/%s", ip.String(), port, scheme), nil
+}
+
+func NormalizeURL(raw string) (string, error) {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil {
+		return "", err
+	}
+	if u.Scheme == "" || u.Host == "" {
+		return "", errors.New("not an absolute url")
+	}
+	scheme := strings.ToLower(u.Scheme)
+	host := u.Hostname()
+	var ip netip.Addr
+	hostIsIP := false
+	if v, err := NormalizeIP(host); err == nil {
+		ip = v
+		host = v.String()
+		hostIsIP = true
+	} else {
+		h, err := idna.Lookup.ToASCII(strings.ToLower(host))
+		if err != nil {
+			return "", err
+		}
+		host = h
+	}
+	port := u.Port()
+	if (scheme == "http" && port == "80") || (scheme == "https" && port == "443") {
+		port = ""
+	}
+	if port != "" {
+		if p, err := strconv.Atoi(port); err != nil || p < 1 || p > 65535 {
+			return "", fmt.Errorf("bad port %q", port)
+		}
+	}
+	path := u.Path
+	if path == "" {
+		path = "/"
+	}
+	var sb strings.Builder
+	sb.WriteString(scheme)
+	sb.WriteString("://")
+	if hostIsIP && ip.Is6() {
+		sb.WriteString("[")
+		sb.WriteString(host)
+		sb.WriteString("]")
+	} else {
+		sb.WriteString(host)
+	}
+	if port != "" {
+		sb.WriteString(":")
+		sb.WriteString(port)
+	}
+	sb.WriteString(path)
+	if u.RawQuery != "" {
+		sb.WriteString("?")
+		sb.WriteString(u.RawQuery)
+	}
+	return sb.String(), nil
+}
+
+func NormalizeASN(raw string) (string, error) {
+	s := strings.ToUpper(strings.TrimSpace(raw))
+	s = strings.TrimPrefix(s, "AS")
+	n, err := strconv.ParseUint(s, 10, 32)
+	if err != nil || n == 0 {
+		return "", fmt.Errorf("bad asn %q", raw)
+	}
+	return fmt.Sprintf("AS%d", n), nil
+}
+
+func ExtractIP(value string) (netip.Addr, bool) {
+	parts := strings.SplitN(value, "/", 2)
+	if len(parts) == 0 {
+		return netip.Addr{}, false
+	}
+	ip, err := NormalizeIP(parts[0])
+	if err != nil {
+		return netip.Addr{}, false
+	}
+	return ip, true
+}

@@ -1,0 +1,47 @@
+listen: "127.0.0.1:8080"
+token: "change-me"
+data_dir: "/var/lib/xlens"
+
+log:
+  level: "info"
+  format: "json"
+
+database:
+  dsn: "postgres://xlens:xlens@localhost:5432/xlens?sslmode=disable"
+
+engine:
+  default_concurrency: 4
+  default_timeout: "15m"
+  default_max_attempts: 3
+  queue_size: 1024
+  capabilities:
+    subfinder:
+      concurrency: 2
+      timeout: "10m"
+    dnsx:
+      concurrency: 16
+      timeout: "2m"
+    httpx:
+      concurrency: 8
+      timeout: "10m"
+    tlsx:
+      concurrency: 8
+      timeout: "5m"
+    naabu:
+      concurrency: 1
+      timeout: "30m"
+    alterx:
+      concurrency: 2
+      timeout: "5m"
+    asn:
+      concurrency: 4
+      timeout: "1m"
+
+adapters:
+  subfinder:
+    provider_config: ""
+    sources: []
+    exclude_sources: []
+  dnsx:
+    resolvers: []
+    concurrency: 16

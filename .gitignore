@@ -1,0 +1,10 @@
+/bin/xlens
+/xlens
+dist/
+*.exe
+*.test
+*.out
+coverage/
+.env
+xlens.yaml
+tmp/

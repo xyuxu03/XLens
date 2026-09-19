@@ -1,0 +1,64 @@
+version: "2"
+
+run:
+  timeout: 5m
+
+linters:
+  default: standard
+  enable:
+    - depguard
+    - gosec
+    - errorlint
+    - copyloopvar
+  settings:
+    depguard:
+      rules:
+        core-no-projectdiscovery:
+          files:
+            - "**/internal/core/**"
+          deny:
+            - pkg: github.com/projectdiscovery
+              desc: XLens core must not depend on ProjectDiscovery; adapters own all PD types
+        capability-no-projectdiscovery:
+          files:
+            - "**/internal/capability/**"
+          deny:
+            - pkg: github.com/projectdiscovery
+              desc: capability contracts must stay PD-free
+        api-mcp-thin:
+          files:
+            - "**/internal/api/**"
+            - "**/internal/mcp/**"
+          deny:
+            - pkg: github.com/xyuxu/xlens/internal/adapter
+              desc: API layer must go through service layer
+            - pkg: github.com/xyuxu/xlens/internal/core
+              desc: API layer must go through service layer
+            - pkg: github.com/xyuxu/xlens/internal/storage
+              desc: API layer must go through service layer
+        service-no-adapter:
+          files:
+            - "**/internal/service/**"
+          deny:
+            - pkg: github.com/xyuxu/xlens/internal/adapter
+              desc: service depends on capability interfaces, concrete adapters are wired in cmd
+        adapter-no-upper:
+          files:
+            - "**/internal/adapter/**"
+          deny:
+            - pkg: github.com/xyuxu/xlens/internal/api
+              desc: adapters must not depend on API layer
+            - pkg: github.com/xyuxu/xlens/internal/mcp
+              desc: adapters must not depend on MCP layer
+            - pkg: github.com/xyuxu/xlens/internal/service
+              desc: adapters must not depend on service layer
+  exclusions:
+    rules:
+      - path: _test\.go
+        linters:
+          - gosec
+          - errcheck
+
+formatters:
+  enable:
+    - gofmt
