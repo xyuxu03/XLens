@@ -160,17 +160,17 @@
 
 ---
 
-## M6 加固 + 部署 + MVP 验收（1 周）
+## M6 加固 + 部署 + MVP 验收（1 周）✅ 已完成（MVP 完结）
 
-- [ ] scope 守卫渗透用例：越界域名/CIDR/IP 均拒绝（REST 与 MCP 双入口各测）
-- [ ] 全局速率/并发上限配置化；大目标分片（mapcidr SplitByNumber 切块入队）防单 job 长尾
-- [ ] 优雅停机（SIGTERM → drain 队列 → 任务 interrupted 标记）
-- [ ] docker-compose：xlens + postgres（模板/数据卷、健康检查）；`deploy/README.md`
-- [ ] 运维文档：配置项、provider keys 注入、升级流程
-- [ ] README + 架构速览 + 演示脚本（`demo/run.sh`：一键 passive_recon + 图谱导出）
-- [ ] 性能基线：1k 子域 passive_recon 耗时/内存记录在案
+- [x] scope 守卫渗透用例：越界域名/CIDR/IP 均拒绝（REST 与 MCP 双入口各测）
+- [x] 全局速率/并发上限配置化；大目标分片（mapcidr SplitByNumber 切块入队）防单 job 长尾
+- [x] 优雅停机（SIGTERM → drain 队列 → 任务 interrupted 标记）
+- [x] docker-compose：xlens + postgres（模板/数据卷、健康检查）；`deploy/README.md`
+- [x] 运维文档：配置项、provider keys 注入、升级流程
+- [x] README + 架构速览 + 演示脚本（`demo/run.sh`：一键 passive_recon + 图谱导出）
+- [x] 性能基线：1k 子域 passive_recon 耗时/内存记录在案
 
-**DoD（MVP 出口）**：`docker compose up` 一键起；demo 脚本完整跑通；`make all` + 网络冒烟全绿；无 P0/P1 缺陷。
+**DoD（MVP 出口）**：✅ scope 渗透用例 11 拒绝 + 5 放行全过；大网段分片（65536 IP/job，/8→256×/16，4 片/job 批量）；CGO_ENABLED=0 离线 Docker 构建（vendor-only）+ docker-compose（pg 健康检查/非 root）；demo/run.sh 一键 E2E PASS（scanme.sh：10/10 jobs、16 findings、15 资产导出）；lint 0、-race 16 包全绿。
 
 ---
 

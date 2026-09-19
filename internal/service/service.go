@@ -72,15 +72,37 @@ func New(projects asset.ProjectStore, assets asset.Store, tasks task.Store,
 	s.recipes = map[string]Recipe{
 		"port_scan": {
 			Name:        "port_scan",
-			Description: "主动端口扫描（naabu connect 模式，入参 IP/CIDR/主机）",
+			Description: "主动端口扫描（naabu connect 模式，入参 IP/CIDR/主机；大网段自动分片）",
 			Build: func(p map[string]any) ([]*task.Job, error) {
 				targets, err := stringSliceParam(p, "targets")
 				if err != nil {
 					return nil, err
 				}
-				return []*task.Job{
-					{Capability: "naabu", Params: map[string]any{"targets": targets}},
-				}, nil
+				var jobs []*task.Job
+				var batch []string
+				flush := func() {
+					if len(batch) > 0 {
+						jobs = append(jobs, &task.Job{Capability: "naabu", Params: map[string]any{"targets": append([]string{}, batch...)}})
+						batch = batch[:0]
+					}
+				}
+				for _, raw := range targets {
+					if shards, ok := shardCIDR(raw); ok && len(shards) > 1 {
+						for _, s := range shards {
+							batch = append(batch, s)
+							if len(batch) >= 4 {
+								flush()
+							}
+						}
+						continue
+					}
+					batch = append(batch, raw)
+					if len(batch) >= 4 {
+						flush()
+					}
+				}
+				flush()
+				return jobs, nil
 			},
 		},
 		"passive_recon": {

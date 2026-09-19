@@ -1,0 +1,11 @@
+node_modules/
+web/
+xlens
+xlens.yaml
+*.log
+.git
+.github
+docs
+deploy
+demo
+tmp/

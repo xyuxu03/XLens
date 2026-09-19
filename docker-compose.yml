@@ -1,0 +1,31 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: xlens
+      POSTGRES_PASSWORD: xlens
+      POSTGRES_DB: xlens
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U xlens -d xlens"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  xlens:
+    build: .
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      XLENS_LISTEN: "0.0.0.0:8080"
+      XLENS_TOKEN: "change-me"
+      XLENS_DATABASE__DSN: "postgres://xlens:xlens@postgres:5432/xlens?sslmode=disable"
+      XLENS_LOG__FORMAT: "json"
+    ports:
+      - "8080:8080"
+    restart: unless-stopped
+
+volumes:
+  pgdata:
