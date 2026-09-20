@@ -220,11 +220,12 @@ func registerScanTools(s *mcp.Server, svc *service.Services) {
 
 	type resultsIn struct {
 		ScanID string `json:"scan_id"`
+		Type   string `json:"type,omitempty" jsonschema:"optional asset type filter (subdomain|ip|port|url|webapp|endpoint|vulnerability|…)"`
 		Limit  int    `json:"limit,omitempty"`
 	}
-	mcp.AddTool(s, &mcp.Tool{Name: "get_scan_results", Description: "Get the assets and observations produced by a scan."},
+	mcp.AddTool(s, &mcp.Tool{Name: "get_scan_results", Description: "Get the assets and observations produced by a scan, optionally filtered by asset type."},
 		func(ctx context.Context, req *mcp.CallToolRequest, in resultsIn) (*mcp.CallToolResult, any, error) {
-			return toolOut(scans.Results(ctx, in.ScanID, in.Limit))
+			return toolOut(scans.Results(ctx, in.ScanID, in.Type, in.Limit))
 		})
 
 	type eventsIn struct {

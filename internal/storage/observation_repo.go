@@ -91,3 +91,31 @@ func (r *ObservationRepo) ListObservations(ctx context.Context, q model.Observat
 	}
 	return pgx.CollectRows(rows, scanObservation)
 }
+
+func (r *ObservationRepo) CountObservationsByType(ctx context.Context, scanID string) (map[asset.Type]int, error) {
+	rows, err := r.db.Query(ctx, `
+SELECT subject_type, COUNT(DISTINCT subject_value) FROM observation WHERE scan_id = $1 GROUP BY subject_type`,
+		scanID)
+	if err != nil {
+		return nil, err
+	}
+	type typeCount struct {
+		typ   string
+		count int64
+	}
+	items, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (typeCount, error) {
+		var tc typeCount
+		if err := row.Scan(&tc.typ, &tc.count); err != nil {
+			return tc, err
+		}
+		return tc, nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[asset.Type]int, len(items))
+	for _, it := range items {
+		out[asset.Type(it.typ)] = int(it.count)
+	}
+	return out, nil
+}

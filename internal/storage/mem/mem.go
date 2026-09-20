@@ -981,6 +981,27 @@ func (s *Store) RecordObservation(_ context.Context, o *model.Observation) error
 	return nil
 }
 
+func (s *Store) CountObservationsByType(_ context.Context, scanID string) (map[asset.Type]int, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	// Distinct subject values per asset type observed by the scan.
+	seen := map[asset.Type]map[string]bool{}
+	for _, o := range s.observations {
+		if o.ScanID != scanID {
+			continue
+		}
+		if seen[o.SubjectType] == nil {
+			seen[o.SubjectType] = map[string]bool{}
+		}
+		seen[o.SubjectType][o.SubjectValue] = true
+	}
+	out := make(map[asset.Type]int, len(seen))
+	for t, subjects := range seen {
+		out[t] = len(subjects)
+	}
+	return out, nil
+}
+
 func (s *Store) ListObservations(_ context.Context, q model.ObservationQuery) ([]*model.Observation, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()

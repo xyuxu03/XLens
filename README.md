@@ -19,7 +19,7 @@ Domain → Subdomain → IP → Port → Service → URL → Technology/Certific
 
 ## 入口
 
-- **REST/SSE**：`GET /api/v1/...`（projects/targets/policies/pipelines/scans/assets/urls/endpoints/apis/profiles + SSE `scans/:id/stream`），Bearer 鉴权
+- **REST/SSE**：`GET /api/v1/...`（projects 含 scope/egress PATCH、targets/parse、policies、pipelines、capabilities、scans 全生命周期 + summary/targets/results?type= + SSE `scans/:id/stream`、assets/urls/endpoints/apis/profiles），Bearer 鉴权
 - **MCP**：`/mcp` streamable-HTTP（同一端口、同一 Bearer）或 `xlens mcp`（stdio，本地免鉴权）——47 个工具（项目/扫描/便捷 scan_*/单能力/查询/画像/元信息/OOB）
 - 所有入口走同一 `planner→scheduler→queue→worker→exec→reduce→merger` 执行路径，无绕过
 

@@ -205,6 +205,55 @@ func TestScanRestFlowPG(t *testing.T) {
 	require.Len(t, stages, 1)
 	require.Greater(t, stages[0].Findings, 0)
 
+	// Scan overview additions (M7 frontend contract):
+	// Targets: target set with per-type counts + a page of targets.
+	code, body = rt.do(t, "GET", "/api/v1/scans/"+created.Scan.ID+"/targets", "", auth)
+	require.Equal(t, http.StatusOK, code)
+	var targetsView struct {
+		TargetSet *model.TargetSet `json:"target_set"`
+		Targets   []*model.Target  `json:"targets"`
+	}
+	require.NoError(t, json.Unmarshal(body, &targetsView))
+	require.Equal(t, 1, targetsView.TargetSet.Count)
+	require.Equal(t, map[string]int{"subdomain": 1}, targetsView.TargetSet.ByType)
+	require.Len(t, targetsView.Targets, 1)
+	require.Equal(t, "it.example.com", targetsView.Targets[0].Value)
+
+	// Summary: distinct per-type asset counts + progress.
+	code, body = rt.do(t, "GET", "/api/v1/scans/"+created.Scan.ID+"/summary", "", auth)
+	require.Equal(t, http.StatusOK, code)
+	var summary struct {
+		AssetCounts map[string]int `json:"asset_counts"`
+	}
+	require.NoError(t, json.Unmarshal(body, &summary))
+	require.Greater(t, summary.AssetCounts["subdomain"], 0)
+	require.Greater(t, summary.AssetCounts["ip"], 0)
+
+	// Results with a server-side type filter.
+	code, body = rt.do(t, "GET", "/api/v1/scans/"+created.Scan.ID+"/results?type=subdomain", "", auth)
+	require.Equal(t, http.StatusOK, code)
+	var filtered struct {
+		Assets []*asset.Asset `json:"assets"`
+	}
+	require.NoError(t, json.Unmarshal(body, &filtered))
+	for _, a := range filtered.Assets {
+		require.Equal(t, asset.TypeSubdomain, a.Type)
+	}
+
+	// Capabilities meta endpoint.
+	code, body = rt.do(t, "GET", "/api/v1/capabilities", "", auth)
+	require.Equal(t, http.StatusOK, code)
+	require.Contains(t, string(body), "resolve")
+
+	// Project egress editing.
+	code, body = rt.do(t, "PATCH", "/api/v1/projects/"+proj.ID+"/egress",
+		`{"egress_policy":{"deny_private":true,"deny_metadata":true,"allow_cidrs":["203.0.113.0/24"]}}`, auth)
+	require.Equal(t, http.StatusOK, code, string(body))
+	require.Contains(t, string(body), "203.0.113.0/24")
+	code, _ = rt.do(t, "PATCH", "/api/v1/projects/"+proj.ID+"/egress",
+		`{"egress_policy":{"nope":true}}`, auth)
+	require.Equal(t, http.StatusUnprocessableEntity, code, "unknown egress key rejected")
+
 	// Results: assets + observations.
 	code, body = rt.do(t, "GET", "/api/v1/scans/"+created.Scan.ID+"/results", "", auth)
 	require.Equal(t, http.StatusOK, code)

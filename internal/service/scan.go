@@ -326,22 +326,32 @@ func (s *ScanService) AppendStage(ctx context.Context, scanID string, st *model.
 	return s.sch.AppendStage(ctx, scanID, st)
 }
 
-// ScanResults is the asset + observation output of a scan.
+// ScanResults is the asset + observation output of a scan, optionally
+// filtered by one asset type (per-tab pagination).
 type ScanResults struct {
 	ScanID       string               `json:"scan_id"`
 	Assets       []*asset.Asset       `json:"assets"`
 	Observations []*model.Observation `json:"observations"`
+	AssetType    string               `json:"asset_type,omitempty"`
 }
 
-// Results returns the assets and observations produced by a scan.
-func (s *ScanService) Results(ctx context.Context, scanID string, limit int) (*ScanResults, error) {
+// Results returns the assets and observations produced by a scan. A non-empty
+// assetType filters the asset list server-side (frontend tab pagination).
+func (s *ScanService) Results(ctx context.Context, scanID, assetType string, limit int) (*ScanResults, error) {
 	if _, err := s.store.GetScan(ctx, scanID); err != nil {
 		return nil, err
 	}
 	if limit <= 0 || limit > 1000 {
 		limit = 500
 	}
-	assets, err := s.queries.ListAssets(ctx, asset.AssetQuery{ScanID: scanID, Limit: limit})
+	q := asset.AssetQuery{ScanID: scanID, Limit: limit}
+	if assetType != "" {
+		if !asset.Type(assetType).Valid() {
+			return nil, errValidation("unknown asset type " + assetType)
+		}
+		q.Types = []asset.Type{asset.Type(assetType)}
+	}
+	assets, err := s.queries.ListAssets(ctx, q)
 	if err != nil {
 		return nil, err
 	}
@@ -349,7 +359,69 @@ func (s *ScanService) Results(ctx context.Context, scanID string, limit int) (*S
 	if err != nil {
 		return nil, err
 	}
-	return &ScanResults{ScanID: scanID, Assets: assets, Observations: obs}, nil
+	return &ScanResults{ScanID: scanID, Assets: assets, Observations: obs, AssetType: assetType}, nil
+}
+
+// ScanSummary is the overview aggregate of a scan: per-type distinct asset
+// counts (from the observation timeline, exact for large scans) plus the
+// aggregate progress. Frontend 概览 tab data source.
+type ScanSummary struct {
+	ScanID      string             `json:"scan_id"`
+	AssetCounts map[string]int     `json:"asset_counts"`
+	Progress    model.ScanProgress `json:"progress"`
+}
+
+// Summary returns the scan overview counts.
+func (s *ScanService) Summary(ctx context.Context, scanID string) (*ScanSummary, error) {
+	sc, err := s.store.GetScan(ctx, scanID)
+	if err != nil {
+		return nil, err
+	}
+	counts, err := s.store.CountObservationsByType(ctx, scanID)
+	if err != nil {
+		return nil, err
+	}
+	out := &ScanSummary{ScanID: scanID, AssetCounts: make(map[string]int, len(counts)), Progress: sc.Progress}
+	for t, n := range counts {
+		out.AssetCounts[string(t)] = n
+	}
+	return out, nil
+}
+
+// TargetSetView is the target summary of a scan: the target set header with
+// per-type counts and a page of targets (1-based seq cursor pagination).
+type TargetSetView struct {
+	TargetSet *model.TargetSet `json:"target_set"`
+	Targets   []*model.Target  `json:"targets"`
+	FromSeq   int              `json:"from_seq"`
+	NextSeq   int              `json:"next_seq"`
+}
+
+// Targets returns the target set of a scan with one page of targets.
+func (s *ScanService) Targets(ctx context.Context, scanID string, fromSeq, limit int) (*TargetSetView, error) {
+	sc, err := s.store.GetScan(ctx, scanID)
+	if err != nil {
+		return nil, err
+	}
+	if limit <= 0 || limit > 1000 {
+		limit = 200
+	}
+	ts, err := s.store.GetTargetSet(ctx, sc.TargetSetID)
+	if err != nil {
+		return nil, err
+	}
+	if fromSeq < 0 {
+		fromSeq = 0
+	}
+	targets, err := s.store.ListTargets(ctx, sc.TargetSetID, int64(fromSeq), limit)
+	if err != nil {
+		return nil, err
+	}
+	next := fromSeq
+	for _, t := range targets {
+		next = t.Seq
+	}
+	return &TargetSetView{TargetSet: ts, Targets: targets, FromSeq: fromSeq, NextSeq: next}, nil
 }
 
 // Events returns scan events after sinceSeq (SSE replay source).

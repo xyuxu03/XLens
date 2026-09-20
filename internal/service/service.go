@@ -117,6 +117,42 @@ func (s *ProjectService) UpdateScope(ctx context.Context, id string, domains, ci
 	return s.projects.GetProject(ctx, id)
 }
 
+// UpdateEgress replaces a project's egress policy (deny_private /
+// deny_metadata / allow_cidrs / deny_cidrs).
+func (s *ProjectService) UpdateEgress(ctx context.Context, id string, egress map[string]any) (*asset.Project, error) {
+	if err := validateEgress(egress); err != nil {
+		return nil, err
+	}
+	if err := s.projects.UpdateProjectEgress(ctx, id, egress); err != nil {
+		return nil, err
+	}
+	return s.projects.GetProject(ctx, id)
+}
+
+// validateEgress checks the known keys and that CIDR lists parse.
+func validateEgress(egress map[string]any) error {
+	if egress == nil {
+		return nil
+	}
+	for k := range egress {
+		switch k {
+		case "deny_private", "deny_metadata":
+			if _, ok := egress[k].(bool); !ok {
+				return errValidation("egress." + k + " must be a boolean")
+			}
+		case "allow_cidrs", "deny_cidrs":
+			for _, raw := range stringSliceOf(egress[k]) {
+				if _, err := netip.ParsePrefix(raw); err != nil {
+					return errValidation("egress." + k + ": invalid CIDR " + raw)
+				}
+			}
+		default:
+			return errValidation("egress: unknown key " + k)
+		}
+	}
+	return nil
+}
+
 // ---------------------------------------------------------------------------
 // Shared helpers
 // ---------------------------------------------------------------------------

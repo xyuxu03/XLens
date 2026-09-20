@@ -43,16 +43,20 @@ func (r *Router) Mount(e *gin.Engine) {
 	api.GET("/projects", r.listProjects)
 	api.GET("/projects/:id", r.getProject)
 	api.PATCH("/projects/:id/scope", r.updateProjectScope)
+	api.PATCH("/projects/:id/egress", r.updateProjectEgress)
 	// Targets: parse + normalization preview (no persistence; scans carry
 	// their targets inline).
 	api.POST("/targets/parse", r.parseTargets)
 	// Meta.
 	api.GET("/policies", r.listPolicies)
 	api.GET("/pipelines", r.listPipelines)
+	api.GET("/capabilities", r.listCapabilities)
 	// Scans.
 	api.POST("/scans", r.createScan)
 	api.GET("/scans", r.listScans)
 	api.GET("/scans/:id", r.getScan)
+	api.GET("/scans/:id/summary", r.scanSummary)
+	api.GET("/scans/:id/targets", r.scanTargets)
 	api.POST("/scans/:id/estimate", r.estimateScan)
 	api.POST("/scans/:id/pause", r.pauseScan)
 	api.POST("/scans/:id/resume", r.resumeScan)
@@ -126,6 +130,17 @@ func (r *Router) updateProjectScope(c *gin.Context) {
 	response(c, p, err, http.StatusOK)
 }
 
+func (r *Router) updateProjectEgress(c *gin.Context) {
+	var req struct {
+		EgressPolicy map[string]any `json:"egress_policy"`
+	}
+	if !bind(c, &req) {
+		return
+	}
+	p, err := r.svc.Projects.UpdateEgress(c.Request.Context(), c.Param("id"), req.EgressPolicy)
+	response(c, p, err, http.StatusOK)
+}
+
 // ---------------------------------------------------------------------------
 // Targets
 // ---------------------------------------------------------------------------
@@ -150,6 +165,10 @@ func (r *Router) listPolicies(c *gin.Context) {
 
 func (r *Router) listPipelines(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"pipelines": service.ListPipelines()})
+}
+
+func (r *Router) listCapabilities(c *gin.Context) {
+	c.JSON(http.StatusOK, gin.H{"capabilities": service.ListCapabilities()})
 }
 
 // ---------------------------------------------------------------------------
@@ -196,6 +215,20 @@ func (r *Router) getScan(c *gin.Context) {
 	response(c, sc, err, http.StatusOK)
 }
 
+// scanSummary returns per-type asset counts + aggregate progress for the
+// scan overview tab (exact counts, independent of result pagination).
+func (r *Router) scanSummary(c *gin.Context) {
+	sum, err := r.svc.Scans.Summary(c.Request.Context(), c.Param("id"))
+	response(c, sum, err, http.StatusOK)
+}
+
+// scanTargets returns the scan's target set (with per-type counts) and one
+// page of targets (seq cursor pagination: from/next_seq).
+func (r *Router) scanTargets(c *gin.Context) {
+	tv, err := r.svc.Scans.Targets(c.Request.Context(), c.Param("id"), intQuery(c, "from", 0), intQuery(c, "limit", 200))
+	response(c, tv, err, http.StatusOK)
+}
+
 func (r *Router) pauseScan(c *gin.Context) {
 	var req struct {
 		Mode string `json:"mode"`
@@ -230,7 +263,7 @@ func (r *Router) appendStage(c *gin.Context) {
 }
 
 func (r *Router) scanResults(c *gin.Context) {
-	res, err := r.svc.Scans.Results(c.Request.Context(), c.Param("id"), intQuery(c, "limit", 500))
+	res, err := r.svc.Scans.Results(c.Request.Context(), c.Param("id"), c.Query("type"), intQuery(c, "limit", 500))
 	response(c, res, err, http.StatusOK)
 }
 

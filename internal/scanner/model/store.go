@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"time"
+
+	"github.com/xyuxu/xlens/internal/core/asset"
 )
 
 // ---------------------------------------------------------------------------
@@ -163,6 +165,9 @@ type ObservationStore interface {
 	// (scan_id, stage_id, subject_type, subject_value, state).
 	RecordObservation(ctx context.Context, o *Observation) error
 	ListObservations(ctx context.Context, q ObservationQuery) ([]*Observation, error)
+	// CountObservationsByType returns the distinct subject count per asset
+	// type observed by a scan (scan overview / dashboard counts).
+	CountObservationsByType(ctx context.Context, scanID string) (map[asset.Type]int, error)
 }
 
 // EndpointStore persists discovered web/API endpoints.

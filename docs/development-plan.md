@@ -232,6 +232,20 @@ QueryService 全断言）。
 
 ## M7 Web UI + 验收
 
+**后端为 M7 前端补齐的契约**（前端 AI 对接定稿后落地）：
+
+- `GET /api/v1/scans/:id/targets`：目标摘要（target set + by_type 计数 + seq 游标分页目标页）
+- `GET /api/v1/scans/:id/summary`：概览各类型资产计数（observation GROUP BY DISTINCT subject，
+  大扫描精确计数）+ progress
+- `GET /api/v1/scans/:id/results?type=`：服务端按资产类型过滤（各标签页分页拉取；
+  MCP get_scan_results 同步支持 type）
+- `PATCH /api/v1/projects/:id/egress`：egress 编辑（键校验：deny_private/deny_metadata/
+  allow_cidrs/deny_cidrs，非法键 422）
+- `GET /api/v1/capabilities`：能力注册表元信息（系统信息页）
+- 兼容性确认：`GET /scans?project_id=`、`GET /scans/:id`（含 stages/progress）、
+  events/SSE、list_assets(type/search/scan_id)、根域名 domain 资产由关系目标物化
+  （subdomain_of 反向）、policies/pipelines 均已在位
+
 - Vue3 + TS + Vite + Naive UI；REST + SSE
 - 视图：Dashboard / Projects / Targets（estimate 预览）/ Scan Profiles / Pipelines /
   Scans（实时详情：进度/速率/队列深度/事件流）/ Assets（Domains/IPs/Ports/Services/
