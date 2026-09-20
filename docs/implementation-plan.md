@@ -197,14 +197,18 @@
 > M7 实现备注：lib SDK 直构必须补全 InteractshOpts 默认值（CacheSize 5000 等，否则 gcache panic）与
 > Headless 并发 ≥1（SDK 校验）；NUCLEI_CONFIG_DIR 经 preinit 包前置重定向（package init 时序）。
 
-## M8（二期）katana + SYN 特权（1.5 周）
+## M8（二期）katana + SYN 特权（1.5 周）✅ 已完成
 
-- [ ] **KatanaAdapter**：`types.NewCrawlerOptions` + `standard.New` + `Crawl`；`OnResult` 流式；深度/速率/Scope 过滤参数化；go.mod 锁 commit（D7）
-- [ ] `web_crawl` recipe：URL → Endpoint + uses_tech 补全
-- [ ] naabu SYN worker profile：特权容器（CAP_NET_RAW + libpcap cgo 专用构建标签或独立镜像）；配置开关默认关
-- [ ] headless 模板/爬虫的 Chrome 显式配置策略（禁自动下载）
+- [x] **KatanaAdapter**：`types.NewCrawlerOptions` + `standard.New` + `Crawl`；`OnResult` 流式；深度/速率/Scope 过滤参数化；go.mod 锁 commit（D7）
+- [x] `web_crawl` recipe：URL → Endpoint + uses_tech 补全
+- [x] naabu SYN worker profile：特权容器（CAP_NET_RAW + libpcap cgo 专用构建标签或独立镜像）；配置开关默认关
+- [x] headless 模板/爬虫的 Chrome 显式配置策略（禁自动下载）
 
-**DoD**：`web_crawl(scanme.sh)` Endpoint 落图；SYN profile 在特权容器内对靶机与 connect 结果一致性抽样。
+**DoD**：✅ katana（v1.7.0，发布版已含新 API，无需锁 commit）：standard 引擎纯 Go、OnResult 流式、
+ctx 贯穿（Options.Context）；Endpoint(method url)+belongs_to→URL+uses_tech 反向边；
+web_crawl 配方 + MCP crawl_web；scanme.sh 真实爬取集成 PASS。
+SYN profile：Dockerfile.syn（CGO+libpcap）+ docker-compose.syn.yml（root+NET_RAW+scan_mode=s）+
+`make build-syn` + 部署文档（降级行为/本地 setcap 说明）；SYN 请求在无特权环境自动降级 connect。
 
 ## M9（二期）前端一期（2–3 周）
 

@@ -50,3 +50,24 @@ WantedBy=multi-user.target
 - **DNS**：若环境存在 fake-ip（Clash TUN 等），必须配置 `adapters.dnsx.resolvers` 直连 resolver，否则解析结果被污染
 - **升级**：替换二进制/镜像 → 重启（goose 迁移自动执行）；vendor 同步升级命令：`go mod tidy && go mod vendor`
 - **日志**：JSON 格式（`log.format: json`）可直接接入采集
+
+
+## SYN 扫描特权 profile（可选，默认关闭）
+
+默认构建与部署均为 **connect 模式**（`adapters.naabu.scan_mode: "c"`），无特权要求。
+如需 SYN 扫描（更快速、更隐蔽），使用专用 profile：
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.syn.yml up -d --build
+```
+
+- `Dockerfile.syn`：libpcap + CGO 构建（`make build-syn` 本地等价）
+- `docker-compose.syn.yml`：`user: root` + `cap_add: NET_RAW` + `scan_mode: "s"`
+- 请求 SYN 扫描但特权缺失时，naabu 自动降级 connect（不失败）
+- 本地二进制模式：`sudo setcap cap_net_raw+ep ./xlens` 后以 `scan_mode: "s"` 运行
+
+## 浏览器策略（Chrome）
+
+katana 使用 standard 引擎（纯 Go，无浏览器）；nuclei 的 headless/code/file 模板在 SDK 中默认
+禁用，XLens 不启用也不自动下载 Chrome。如未来需要 headless，必须显式配置
+`UseInstalledChrome`/`SystemChromePath` 并在容器内预装浏览器。

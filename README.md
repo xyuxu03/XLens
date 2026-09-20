@@ -14,7 +14,7 @@ Domain → Subdomain → IP → Port → Service → URL → Technology/Certific
 - **Discovery Pipeline**：事件驱动反哺（子域→解析→HTTP 探测→TLS→SAN 发现新子域→再入发现），预算与去重收敛控制
 - **Agent 安全**：项目级 scope 白名单（域/CIDR），service 层强制校验，REST/MCP 行为一致
 - **双入口**：REST（OpenAPI 3.1，SSE 实时任务流）+ MCP（官方 go-sdk，stdio / streamable-http）
-- **能力**：subfinder（被动子域）、dnsx（DNS/CDN/wildcard）、httpx（HTTP/指纹/CDN）、tlsx（证书/SAN/JARM）、alterx（排列生成+验证）、naabu（端口扫描 connect 模式）、ASN（Cymru DNS WHOIS 自实现，无外部服务依赖）
+- **能力**：subfinder（被动子域）、dnsx（DNS/CDN/wildcard）、httpx（HTTP/指纹/CDN）、tlsx（证书/SAN/JARM）、alterx（排列生成+验证）、naabu（端口扫描，connect 默认 / SYN 特权 profile 可选）、ASN（Cymru DNS WHOIS 自实现）、katana（Web 爬取，无浏览器）、nuclei（漏洞扫描，模板本地同步 + OOB 可选联动）
 
 ## 快速开始
 

@@ -5,7 +5,7 @@ IT_ENV ?=
 
 export PATH := $(HOME)/tools/go/bin:$(HOME)/go/bin:$(PATH)
 
-.PHONY: all build lint vet test it run clean tidy templates
+.PHONY: all build lint vet test it run clean tidy templates build-syn
 
 all: lint test build
 
@@ -43,3 +43,6 @@ clean:
 templates:
 	$(GO) build -mod=vendor -o tmpl-sync ./tools/tmpl-sync
 	./tmpl-sync --source "$(TMPL_SOURCE)" --target "$(TMPL_TARGET)" $(if $(TMPL_VERSION),--version $(TMPL_VERSION))
+
+build-syn:
+	CGO_ENABLED=1 $(GO) build -mod=vendor -trimpath -o $(BIN)-syn ./cmd/xlens
