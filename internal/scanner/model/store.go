@@ -1,0 +1,203 @@
+package model
+
+import (
+	"context"
+	"errors"
+	"time"
+)
+
+// ---------------------------------------------------------------------------
+// Errors
+// ---------------------------------------------------------------------------
+
+var (
+	// ErrNotFound is returned when the requested record does not exist.
+	ErrNotFound = errors.New("not found")
+	// ErrConflict is returned when a unique constraint is violated.
+	ErrConflict = errors.New("conflict")
+	// ErrLeaseLost is returned when a job operation is attempted by a worker
+	// that no longer holds the job lease.
+	ErrLeaseLost = errors.New("lease lost")
+)
+
+// IsNotFound reports whether err wraps ErrNotFound.
+func IsNotFound(err error) bool { return errors.Is(err, ErrNotFound) }
+
+// ---------------------------------------------------------------------------
+// Query filters
+// ---------------------------------------------------------------------------
+
+type ScanQuery struct {
+	ProjectID string
+	Statuses  []ScanStatus
+	Limit     int
+	Offset    int
+}
+
+type ObservationQuery struct {
+	ScanID       string
+	StageID      string
+	Capability   string
+	SubjectType  string
+	SubjectValue string
+	Since        time.Time
+	Limit        int
+	Offset       int
+}
+
+type EndpointQuery struct {
+	ProjectID string
+	Method    string
+	Search    string
+	Source    string
+	Limit     int
+	Offset    int
+}
+
+// JobCounts is a per-stage job tally used for progress reporting.
+type JobCounts struct {
+	Total     int
+	Queued    int
+	Leased    int
+	Running   int
+	Done      int
+	Failed    int
+	Cancelled int
+	Dead      int
+}
+
+// Active returns the number of jobs still able to make progress.
+func (c *JobCounts) Active() int { return c.Queued + c.Leased + c.Running }
+
+// ---------------------------------------------------------------------------
+// Store
+// ---------------------------------------------------------------------------
+
+// Store is the complete persistence surface required by the scanner core.
+// Implementations: storage (PostgreSQL) and storage/mem (tests).
+// Project persistence is provided separately by asset.ProjectStore.
+type Store interface {
+	ScanStore
+	StageStore
+	JobStore
+	TargetStore
+	ObservationStore
+	EndpointStore
+	EventStore
+	OutputStore
+	CursorStore
+}
+
+// ScanStore persists Scan headers and their aggregate progress.
+type ScanStore interface {
+	CreateScan(ctx context.Context, s *Scan) error
+	GetScan(ctx context.Context, id string) (*Scan, error)
+	ListScans(ctx context.Context, q ScanQuery) ([]*Scan, error)
+	ListActiveScans(ctx context.Context) ([]*Scan, error)
+	UpdateScanStatus(ctx context.Context, id string, status ScanStatus, errMsg string) error
+	UpdateScanProgress(ctx context.Context, id string, p ScanProgress) error
+}
+
+// StageStore persists Stage instances of a Scan.
+type StageStore interface {
+	CreateStage(ctx context.Context, st *Stage) error
+	GetStage(ctx context.Context, id string) (*Stage, error)
+	ListStages(ctx context.Context, scanID string) ([]*Stage, error)
+	UpdateStageStatus(ctx context.Context, id string, status StageStatus, errMsg string) error
+	UpdateStageProgress(ctx context.Context, id string, total, done, failed, findings int) error
+}
+
+// JobStore persists the durable job queue and its lease lifecycle.
+// Lease and reaper operations are transactional and safe under concurrency.
+type JobStore interface {
+	// EnqueueJob inserts a job. It returns created=false when a job with the
+	// same (stage_id, dedup_key) already exists (idempotent enqueue).
+	EnqueueJob(ctx context.Context, j *Job) (created bool, err error)
+	// EnqueueJobs inserts a batch idempotently and returns the number created.
+	EnqueueJobs(ctx context.Context, jobs []*Job) (created int, err error)
+	GetJob(ctx context.Context, id string) (*Job, error)
+	ListJobsByStage(ctx context.Context, stageID string) ([]*Job, error)
+	CountJobsByStage(ctx context.Context, stageID string) (*JobCounts, error)
+	// LeaseJob atomically claims the oldest queued job for a capability.
+	// It returns ErrNotFound when no job is available.
+	LeaseJob(ctx context.Context, capability, owner string, ttl time.Duration) (*Job, error)
+	// Heartbeat renews a lease and returns ErrLeaseLost if the lease expired
+	// or was taken over by another worker.
+	Heartbeat(ctx context.Context, jobID, owner string, ttl time.Duration) error
+	CompleteJob(ctx context.Context, jobID, owner string) error
+	// FailJob marks a job failed. If retry is true and attempts remain, it is
+	// requeued instead.
+	FailJob(ctx context.Context, jobID, owner, errMsg string, retry bool) error
+	// RequeueExpired reclaims jobs whose lease expired and returns how many
+	// were requeued (or marked dead when attempts are exhausted).
+	RequeueExpired(ctx context.Context) (int, error)
+	// CancelJobsByScan cancels all non-terminal jobs of a scan.
+	CancelJobsByScan(ctx context.Context, scanID string) (int, error)
+	// CountJobStatusByScan tallies jobs of a scan grouped by status.
+	CountJobStatusByScan(ctx context.Context, scanID string) (*JobCounts, error)
+	// RequeueFailedByScan requeues failed/dead jobs of a scan with attempt
+	// reset to 0 (retry_scan semantics, ADR 0006).
+	RequeueFailedByScan(ctx context.Context, scanID string) (int, error)
+	// LeadQueuedCapabilities returns the set of capabilities that currently
+	// have at least one queued job.
+	ListQueuedCapabilities(ctx context.Context) ([]string, error)
+}
+
+// TargetStore persists TargetSets and their Target rows.
+type TargetStore interface {
+	CreateTargetSet(ctx context.Context, ts *TargetSet, targets []*Target) error
+	GetTargetSet(ctx context.Context, id string) (*TargetSet, error)
+	ListTargetSets(ctx context.Context, projectID string, limit int) ([]*TargetSet, error)
+	ListTargets(ctx context.Context, targetSetID string, fromSeq int64, limit int) ([]*Target, error)
+	CountTargetsByType(ctx context.Context, targetSetID string) (map[TargetType]int, error)
+	UpdateTargetState(ctx context.Context, id, state string) error
+	AppendTargets(ctx context.Context, targetSetID string, targets []*Target) error
+}
+
+// ObservationStore persists the append-only observation timeline.
+type ObservationStore interface {
+	// RecordObservation upserts by the idempotency key
+	// (scan_id, stage_id, subject_type, subject_value, state).
+	RecordObservation(ctx context.Context, o *Observation) error
+	ListObservations(ctx context.Context, q ObservationQuery) ([]*Observation, error)
+}
+
+// EndpointStore persists discovered web/API endpoints.
+type EndpointStore interface {
+	UpsertEndpoint(ctx context.Context, e *Endpoint) error
+	ListEndpoints(ctx context.Context, q EndpointQuery) ([]*Endpoint, error)
+}
+
+// EventStore persists scan events for replay/audit.
+type EventStore interface {
+	AppendEvent(ctx context.Context, ev *ScanEvent) (int64, error)
+	ListEvents(ctx context.Context, scanID string, sinceSeq int64, limit int) ([]*ScanEvent, error)
+}
+
+// OutputStore persists strongly typed stage output records (consumed by
+// downstream stages). seq is monotonic per stage.
+type OutputStore interface {
+	AppendStageOutput(ctx context.Context, o *StageOutput) (int64, error)
+	ListStageOutputs(ctx context.Context, stageID string, sinceSeq int64, limit int) ([]*StageOutput, error)
+}
+
+// CursorStore persists per-(stage, source) materialization cursors so batch
+// slicing is restart-safe.
+type CursorStore interface {
+	// GetStageCursor returns the last materialized seq, or 0 if absent.
+	GetStageCursor(ctx context.Context, stageID, source string) (int64, error)
+	SetStageCursor(ctx context.Context, stageID, source string, seq int64) error
+}
+
+// compile-time documentation of the expected shape of a Store implementation.
+var _ = func(s Store) {
+	var _ ScanStore = s
+	var _ StageStore = s
+	var _ JobStore = s
+	var _ TargetStore = s
+	var _ ObservationStore = s
+	var _ EndpointStore = s
+	var _ EventStore = s
+	var _ OutputStore = s
+	var _ CursorStore = s
+}

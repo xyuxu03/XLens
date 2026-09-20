@@ -11,7 +11,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/xyuxu/xlens/internal/core/asset"
-	"github.com/xyuxu/xlens/internal/core/task"
+	"github.com/xyuxu/xlens/internal/scanner/model"
 )
 
 type AssetRepo struct {
@@ -50,15 +50,15 @@ func (r *AssetRepo) UpsertAsset(ctx context.Context, a *asset.Asset) error {
 		tags = []string{}
 	}
 	_, err := r.db.Exec(ctx, `
-INSERT INTO asset (id, project_id, type, value, attrs, tags, source, source_task_id, first_seen, last_seen)
+INSERT INTO asset (id, project_id, type, value, attrs, tags, source, source_scan_id, first_seen, last_seen)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
 ON CONFLICT (project_id, type, value) DO UPDATE SET
     attrs = asset.attrs || EXCLUDED.attrs,
     tags = (SELECT ARRAY(SELECT DISTINCT UNNEST(asset.tags || EXCLUDED.tags))),
     source = CASE WHEN EXCLUDED.source = '' THEN asset.source ELSE EXCLUDED.source END,
-    source_task_id = CASE WHEN EXCLUDED.source_task_id = '' THEN asset.source_task_id ELSE EXCLUDED.source_task_id END,
+    source_scan_id = CASE WHEN EXCLUDED.source_scan_id = '' THEN asset.source_scan_id ELSE EXCLUDED.source_scan_id END,
     last_seen = EXCLUDED.last_seen`,
-		a.ID, a.ProjectID, string(a.Type), a.Value, mustJSON(a.Attrs), tags, a.Source, a.SourceTaskID,
+		a.ID, a.ProjectID, string(a.Type), a.Value, mustJSON(a.Attrs), tags, a.Source, a.SourceScanID,
 		a.FirstSeen, a.LastSeen)
 	return err
 }
@@ -74,13 +74,6 @@ ON CONFLICT (id) DO UPDATE SET
 	return err
 }
 
-func (r *AssetRepo) RecordTaskFinding(ctx context.Context, taskID, assetID string) error {
-	_, err := r.db.Exec(ctx, `
-INSERT INTO task_finding (task_id, asset_id, first_seen) VALUES ($1, $2, now())
-ON CONFLICT (task_id, asset_id) DO NOTHING`, taskID, assetID)
-	return err
-}
-
 func (r *AssetRepo) GetAsset(ctx context.Context, id string) (*asset.Asset, error) {
 	rows, err := r.db.Query(ctx, assetSelect+" WHERE a.id = $1", id)
 	if err != nil {
@@ -89,20 +82,20 @@ func (r *AssetRepo) GetAsset(ctx context.Context, id string) (*asset.Asset, erro
 	a, err := pgx.CollectOneRow(rows, scanAsset)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
-			return nil, task.ErrNotFound
+			return nil, model.ErrNotFound
 		}
 		return nil, err
 	}
 	return a, nil
 }
 
-const assetSelect = `SELECT a.id, a.project_id, a.type, a.value, a.attrs, a.tags, a.source, a.source_task_id, a.first_seen, a.last_seen FROM asset a`
+const assetSelect = `SELECT a.id, a.project_id, a.type, a.value, a.attrs, a.tags, a.source, a.source_scan_id, a.first_seen, a.last_seen FROM asset a`
 
 func scanAsset(row pgx.CollectableRow) (*asset.Asset, error) {
 	var a asset.Asset
 	var typ string
 	var attrsRaw []byte
-	if err := row.Scan(&a.ID, &a.ProjectID, &typ, &a.Value, &attrsRaw, &a.Tags, &a.Source, &a.SourceTaskID, &a.FirstSeen, &a.LastSeen); err != nil {
+	if err := row.Scan(&a.ID, &a.ProjectID, &typ, &a.Value, &attrsRaw, &a.Tags, &a.Source, &a.SourceScanID, &a.FirstSeen, &a.LastSeen); err != nil {
 		return nil, err
 	}
 	a.Type = asset.Type(typ)
@@ -130,8 +123,8 @@ func (r *AssetRepo) ListAssets(ctx context.Context, q asset.AssetQuery) ([]*asse
 	if q.Tag != "" {
 		add("%s = ANY(a.tags)", q.Tag)
 	}
-	if q.TaskID != "" {
-		add("EXISTS (SELECT 1 FROM task_finding tf WHERE tf.task_id = %s AND tf.asset_id = a.id)", q.TaskID)
+	if q.ScanID != "" {
+		add("EXISTS (SELECT 1 FROM observation o WHERE o.scan_id = %s AND o.subject_type = a.type AND o.subject_value = a.value)", q.ScanID)
 	}
 	if q.Search != "" {
 		add("a.value ILIKE %s", "%"+q.Search+"%")
@@ -189,7 +182,7 @@ FROM edge WHERE src_id = $1 OR dst_id = $1 ORDER BY relation`, assetID)
 		return edges, nil, nil
 	}
 	rows2, err := r.db.Query(ctx, `
-SELECT DISTINCT a.id, a.project_id, a.type, a.value, a.attrs, a.tags, a.source, a.source_task_id, a.first_seen, a.last_seen
+SELECT DISTINCT a.id, a.project_id, a.type, a.value, a.attrs, a.tags, a.source, a.source_scan_id, a.first_seen, a.last_seen
 FROM asset a JOIN edge e ON (e.src_id = a.id OR e.dst_id = a.id)
 WHERE e.src_id = $1 OR e.dst_id = $1`, assetID)
 	if err != nil {

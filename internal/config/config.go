@@ -19,6 +19,7 @@ type Config struct {
 	Log      LogConfig      `koanf:"log"`
 	Database DatabaseConfig `koanf:"database"`
 	Engine   EngineConfig   `koanf:"engine"`
+	Policy   PolicyConfig   `koanf:"policy"`
 	Adapters AdaptersConfig `koanf:"adapters"`
 	OOB      OOBConfig      `koanf:"oob"`
 }
@@ -87,8 +88,24 @@ type EngineConfig struct {
 	DefaultConcurrency int                         `koanf:"default_concurrency"`
 	DefaultTimeout     time.Duration               `koanf:"default_timeout"`
 	DefaultMaxAttempts int                         `koanf:"default_max_attempts"`
-	QueueSize          int                         `koanf:"queue_size"`
 	Capabilities       map[string]CapabilityConfig `koanf:"capabilities"`
+	Rate               RateConfig                  `koanf:"rate"`
+}
+
+// RateConfig holds the platform-wide (cross-scan) rate ceilings enforced on top
+// of per-scan policy. See architecture §7.
+type RateConfig struct {
+	GlobalQPS   float64 `koanf:"global_qps"`
+	GlobalPPS   int     `koanf:"global_pps"`
+	PerGroupQPS float64 `koanf:"per_group_qps"`
+	PerGroupPPS int     `koanf:"per_group_pps"`
+	PerHostQPS  float64 `koanf:"per_host_qps"`
+	PerHostPPS  int     `koanf:"per_host_pps"`
+}
+
+// PolicyConfig holds scan-policy platform defaults.
+type PolicyConfig struct {
+	DefaultPreset string `koanf:"default_preset"`
 }
 
 type CapabilityConfig struct {
@@ -108,7 +125,13 @@ func defaults() map[string]any {
 		"engine.default_concurrency":  4,
 		"engine.default_timeout":      15 * time.Minute,
 		"engine.default_max_attempts": 3,
-		"engine.queue_size":           1024,
+		"engine.rate.global_qps":      0,
+		"engine.rate.global_pps":      0,
+		"engine.rate.per_group_qps":   0,
+		"engine.rate.per_group_pps":   0,
+		"engine.rate.per_host_qps":    0,
+		"engine.rate.per_host_pps":    0,
+		"policy.default_preset":       "normal",
 	}
 }
 
@@ -152,8 +175,11 @@ func (c *Config) validate() error {
 	if c.Engine.DefaultMaxAttempts < 1 {
 		return fmt.Errorf("engine.default_max_attempts must be >= 1")
 	}
-	if c.Engine.QueueSize < 16 {
-		return fmt.Errorf("engine.queue_size must be >= 16")
+	if c.Policy.DefaultPreset == "" {
+		return fmt.Errorf("policy.default_preset is empty")
+	}
+	if r := c.Engine.Rate; r.GlobalQPS < 0 || r.GlobalPPS < 0 || r.PerGroupQPS < 0 || r.PerGroupPPS < 0 || r.PerHostQPS < 0 || r.PerHostPPS < 0 {
+		return fmt.Errorf("engine.rate values must be >= 0")
 	}
 	for name, cc := range c.Engine.Capabilities {
 		if cc.Concurrency < 0 {

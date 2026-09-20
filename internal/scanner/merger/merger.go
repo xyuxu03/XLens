@@ -1,0 +1,137 @@
+// Package merger is the single ingestion path for all findings (including
+// relation targets): normalize → scope/egress enforce → upsert asset + edges →
+// append observation (ADR 0005 §10.2). The scheduler wakes on these events.
+package merger
+
+import (
+	"context"
+	"log/slog"
+	"net/netip"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/xyuxu/xlens/internal/core/asset"
+	"github.com/xyuxu/xlens/internal/scanner/model"
+)
+
+// Scope enforcement modes (mirror policy constants).
+const (
+	Strict = "strict"
+	Detect = "detect"
+)
+
+// Store is the persistence surface the merger needs.
+type Store interface {
+	asset.Store
+	RecordObservation(ctx context.Context, o *model.Observation) error
+}
+
+// Config configures a per-scan Merger.
+type Config struct {
+	ProjectID   string
+	ScanID      string
+	StageID     string
+	Capability  string
+	Scope       *Scope
+	Enforcement string
+	Egress      *EgressPolicy
+}
+
+// Merger evaluates findings and persists assets + observations.
+type Merger struct {
+	store Store
+	graph *asset.Graph
+	cfg   Config
+	now   func() time.Time
+	log   *slog.Logger
+}
+
+// New builds a Merger. nil scope allows everything; nil egress uses the safe
+// default.
+func New(store Store, cfg Config, log *slog.Logger) *Merger {
+	if log == nil {
+		log = slog.Default()
+	}
+	if cfg.Egress == nil {
+		cfg.Egress = DefaultEgress()
+	}
+	if cfg.Enforcement == "" {
+		cfg.Enforcement = Strict
+	}
+	return &Merger{store: store, graph: asset.NewGraph(store, log), cfg: cfg, now: time.Now, log: log}
+}
+
+// WithClock injects a clock (tests).
+func (m *Merger) WithClock(now func() time.Time) *Merger { m.now = now; return m }
+
+// Process ingests one finding. It returns false when the finding was dropped by
+// egress or strict scope enforcement.
+func (m *Merger) Process(ctx context.Context, f asset.Finding) (bool, error) {
+	if ip, ok := findingIP(f); ok && !m.cfg.Egress.Allowed(ip) {
+		m.log.Debug("finding dropped by egress policy", "type", f.Type, "value", f.Value, "ip", ip)
+		return false, nil
+	}
+	if !m.cfg.Scope.InScope(f.Type, f.Value) {
+		if m.cfg.Enforcement == Strict {
+			m.log.Debug("finding dropped out of scope", "type", f.Type, "value", f.Value)
+			return false, nil
+		}
+		f.Tags = append(f.Tags, "out_of_scope")
+	}
+	a, err := m.graph.Ingest(ctx, m.cfg.ProjectID, m.cfg.ScanID, f)
+	if err != nil {
+		return false, err
+	}
+	obs := &model.Observation{
+		ID:           uuid.NewString(),
+		ScanID:       m.cfg.ScanID,
+		StageID:      m.cfg.StageID,
+		Capability:   m.cfg.Capability,
+		SubjectType:  a.Type,
+		SubjectValue: a.Value,
+		State:        DefaultState(a.Type),
+		Attrs:        a.Attrs,
+		ObservedAt:   m.now(),
+	}
+	if err := m.store.RecordObservation(ctx, obs); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+// findingIP extracts a network IP from a finding when it carries one.
+func findingIP(f asset.Finding) (netip.Addr, bool) {
+	var host string
+	switch f.Type {
+	case asset.TypeIP:
+		host = f.Value
+	case asset.TypePort, asset.TypeService:
+		host, _, _ = strings.Cut(f.Value, "/")
+	case asset.TypeCIDR:
+		if p, err := netip.ParsePrefix(f.Value); err == nil {
+			return p.Addr(), true
+		}
+		return netip.Addr{}, false
+	default:
+		return netip.Addr{}, false
+	}
+	ip, err := netip.ParseAddr(strings.TrimSpace(host))
+	if err != nil {
+		return netip.Addr{}, false
+	}
+	return ip, true
+}
+
+// DefaultState maps an asset type to its observation state.
+func DefaultState(t asset.Type) string {
+	switch t {
+	case asset.TypePort:
+		return "open"
+	case asset.TypeURL, asset.TypeService, asset.TypeWebApp, asset.TypeIP, asset.TypeSubdomain, asset.TypeDomain:
+		return "alive"
+	default:
+		return "present"
+	}
+}

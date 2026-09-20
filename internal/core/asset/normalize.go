@@ -97,8 +97,76 @@ func Normalize(typ Type, raw string) (string, error) {
 			return "", fmt.Errorf("%w: endpoint %q: %w", ErrInvalidValue, raw, err)
 		}
 		return method + " " + u, nil
+	case TypeWebApp:
+		v, err := NormalizeOrigin(raw)
+		if err != nil {
+			return "", fmt.Errorf("%w: webapp %q: %w", ErrInvalidValue, raw, err)
+		}
+		return v, nil
 	}
 	return "", fmt.Errorf("%w: unknown type %q", ErrInvalidValue, typ)
+}
+
+// NormalizeOrigin returns the canonical origin of a web application:
+// scheme://host[:port] with no path/query/fragment. Inputs without a scheme
+// default to http.
+func NormalizeOrigin(raw string) (string, error) {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return "", errors.New("empty origin")
+	}
+	if !strings.Contains(s, "://") {
+		s = "http://" + s
+	}
+	u, err := url.Parse(s)
+	if err != nil || u.Host == "" {
+		return "", errors.New("not a valid origin")
+	}
+	scheme := strings.ToLower(u.Scheme)
+	if scheme != "http" && scheme != "https" {
+		return "", fmt.Errorf("bad scheme %q", scheme)
+	}
+	host := u.Hostname()
+	var ip netip.Addr
+	hostIsIP := false
+	if v, err := NormalizeIP(host); err == nil {
+		ip = v
+		host = v.String()
+		hostIsIP = true
+	} else {
+		h, err := idna.Lookup.ToASCII(strings.ToLower(host))
+		if err != nil {
+			return "", err
+		}
+		if !strings.Contains(h, ".") {
+			return "", errors.New("host is not a fqdn")
+		}
+		host = h
+	}
+	port := u.Port()
+	if (scheme == "http" && port == "80") || (scheme == "https" && port == "443") {
+		port = ""
+	}
+	if port != "" {
+		if p, err := strconv.Atoi(port); err != nil || p < 1 || p > 65535 {
+			return "", fmt.Errorf("bad port %q", port)
+		}
+	}
+	var sb strings.Builder
+	sb.WriteString(scheme)
+	sb.WriteString("://")
+	if hostIsIP && ip.Is6() {
+		sb.WriteString("[")
+		sb.WriteString(host)
+		sb.WriteString("]")
+	} else {
+		sb.WriteString(host)
+	}
+	if port != "" {
+		sb.WriteString(":")
+		sb.WriteString(port)
+	}
+	return sb.String(), nil
 }
 
 func NormalizeFQDN(raw string) (string, error) {
@@ -111,7 +179,11 @@ func NormalizeFQDN(raw string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	for _, label := range strings.Split(s, ".") {
+	if _, err := netip.ParseAddr(s); err == nil {
+		return "", errors.New("looks like an ip address")
+	}
+	labels := strings.Split(s, ".")
+	for _, label := range labels {
 		if label == "" {
 			return "", errors.New("empty label")
 		}
@@ -119,7 +191,22 @@ func NormalizeFQDN(raw string) (string, error) {
 	if !strings.Contains(s, ".") {
 		return "", errors.New("not a fqdn")
 	}
+	if allDigits(labels[len(labels)-1]) {
+		return "", errors.New("numeric tld")
+	}
 	return s, nil
+}
+
+func allDigits(s string) bool {
+	if s == "" {
+		return false
+	}
+	for _, c := range s {
+		if c < '0' || c > '9' {
+			return false
+		}
+	}
+	return true
 }
 
 func NormalizeIP(raw string) (netip.Addr, error) {

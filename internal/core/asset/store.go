@@ -16,13 +16,13 @@ func urlHost(raw string) (string, bool) {
 type Store interface {
 	UpsertAsset(ctx context.Context, a *Asset) error
 	UpsertEdge(ctx context.Context, e *Edge) error
-	RecordTaskFinding(ctx context.Context, taskID, assetID string) error
 }
 
 type ProjectStore interface {
 	CreateProject(ctx context.Context, p *Project) error
 	GetProject(ctx context.Context, id string) (*Project, error)
 	UpdateProjectScope(ctx context.Context, id string, domains, cidrs []string) error
+	UpdateProjectEgress(ctx context.Context, id string, egress map[string]any) error
 	ListProjects(ctx context.Context) ([]*Project, error)
 }
 
@@ -36,8 +36,9 @@ type AssetQuery struct {
 	ProjectID string
 	Types     []Type
 	Tag       string
-	TaskID    string
-	Search    string
-	Limit     int
-	Offset    int
+	// ScanID filters assets observed by a given scan (via observation table).
+	ScanID string
+	Search string
+	Limit  int
+	Offset int
 }

@@ -5,37 +5,62 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/xyuxu/xlens/internal/core/asset"
-	"github.com/xyuxu/xlens/internal/core/task"
+	"github.com/xyuxu/xlens/internal/scanner/model"
 )
 
+// Store is an in-memory implementation of the full persistence surface used by
+// unit tests. It mirrors the PostgreSQL semantics (dedup, leasing, reaper).
 type Store struct {
-	mu           sync.RWMutex
-	projects     map[string]*asset.Project
-	assets       map[string]*asset.Asset
-	assetsByKey  map[string]string
-	edges        map[string]*asset.Edge
-	taskFindings map[string]map[string]struct{}
-	assetTasks   map[string]map[string]struct{}
-	tasks        map[string]*task.Task
-	jobs         map[string]*task.Job
-	jobsByTask   map[string][]string
+	mu sync.RWMutex
+
+	projects  map[string]*asset.Project
+	assets    map[string]*asset.Asset
+	assetKeys map[string]string
+	edges     map[string]*asset.Edge
+
+	scans      map[string]*model.Scan
+	stages     map[string]*model.Stage
+	jobs       map[string]*model.Job
+	jobOrder   []string
+	targetSets map[string]*model.TargetSet
+	targets    map[string][]*model.Target
+
+	observations map[string]*model.Observation
+	endpoints    map[string]*model.Endpoint
+
+	outputs   map[string][]*model.StageOutput
+	outputSeq int64
+	cursors   map[string]int64
+
+	events   map[string][]*model.ScanEvent
+	eventSeq int64
 }
 
 func New() *Store {
 	return &Store{
 		projects:     map[string]*asset.Project{},
 		assets:       map[string]*asset.Asset{},
-		assetsByKey:  map[string]string{},
+		assetKeys:    map[string]string{},
 		edges:        map[string]*asset.Edge{},
-		taskFindings: map[string]map[string]struct{}{},
-		assetTasks:   map[string]map[string]struct{}{},
-		tasks:        map[string]*task.Task{},
-		jobs:         map[string]*task.Job{},
-		jobsByTask:   map[string][]string{},
+		scans:        map[string]*model.Scan{},
+		stages:       map[string]*model.Stage{},
+		jobs:         map[string]*model.Job{},
+		targetSets:   map[string]*model.TargetSet{},
+		targets:      map[string][]*model.Target{},
+		observations: map[string]*model.Observation{},
+		endpoints:    map[string]*model.Endpoint{},
+		outputs:      map[string][]*model.StageOutput{},
+		cursors:      map[string]int64{},
+		events:       map[string][]*model.ScanEvent{},
 	}
 }
+
+// ---------------------------------------------------------------------------
+// clone helpers
+// ---------------------------------------------------------------------------
 
 func cloneAttrs(m map[string]any) map[string]any {
 	out := make(map[string]any, len(m))
@@ -45,146 +70,71 @@ func cloneAttrs(m map[string]any) map[string]any {
 	return out
 }
 
-func cloneTags(tags []string) []string {
-	if len(tags) == 0 {
+func cloneStrings(in []string) []string {
+	if len(in) == 0 {
 		return []string{}
 	}
-	out := make([]string, len(tags))
-	copy(out, tags)
+	out := make([]string, len(in))
+	copy(out, in)
 	return out
 }
 
 func cloneAsset(a *asset.Asset) *asset.Asset {
 	cp := *a
 	cp.Attrs = cloneAttrs(a.Attrs)
-	cp.Tags = cloneTags(a.Tags)
+	cp.Tags = cloneStrings(a.Tags)
 	return &cp
 }
 
 func cloneProject(p *asset.Project) *asset.Project {
 	cp := *p
-	cp.ScopeDomains = cloneTags(p.ScopeDomains)
-	cp.ScopeCIDRs = cloneTags(p.ScopeCIDRs)
+	cp.ScopeDomains = cloneStrings(p.ScopeDomains)
+	cp.ScopeCIDRs = cloneStrings(p.ScopeCIDRs)
+	cp.EgressPolicy = cloneAttrs(p.EgressPolicy)
 	cp.Config = cloneAttrs(p.Config)
 	return &cp
 }
 
-func cloneJob(j *task.Job) *task.Job {
-	cp := *j
-	cp.Params = cloneAttrs(j.Params)
-	cp.InputRefs = cloneTags(j.InputRefs)
+func cloneScan(s *model.Scan) *model.Scan {
+	cp := *s
+	cp.Policy = append([]byte(nil), s.Policy...)
 	return &cp
 }
 
-func key(projectID string, t asset.Type, value string) string {
+func cloneStage(st *model.Stage) *model.Stage {
+	cp := *st
+	cp.Deps = cloneStrings(st.Deps)
+	cp.Inputs = append([]model.StageInput(nil), st.Inputs...)
+	cp.Policy = append([]byte(nil), st.Policy...)
+	return &cp
+}
+
+func cloneJob(j *model.Job) *model.Job {
+	cp := *j
+	cp.Inputs = append([]byte(nil), j.Inputs...)
+	return &cp
+}
+
+func cloneTarget(t *model.Target) *model.Target { cp := *t; return &cp }
+
+func cloneObservation(o *model.Observation) *model.Observation {
+	cp := *o
+	cp.Attrs = cloneAttrs(o.Attrs)
+	return &cp
+}
+
+func cloneEndpoint(e *model.Endpoint) *model.Endpoint {
+	cp := *e
+	cp.Params = append([]model.Param(nil), e.Params...)
+	return &cp
+}
+
+// ---------------------------------------------------------------------------
+// Projects
+// ---------------------------------------------------------------------------
+
+func assetKey(projectID string, t asset.Type, value string) string {
 	return projectID + "\x00" + string(t) + "\x00" + value
-}
-
-func (s *Store) UpsertAsset(_ context.Context, a *asset.Asset) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	existing, ok := s.assets[a.ID]
-	if !ok {
-		existing, ok = s.lookupByKey(a.ProjectID, a.Type, a.Value)
-	}
-	if !ok {
-		cp := *a
-		cp.Attrs = cloneAttrs(a.Attrs)
-		cp.Tags = cloneTags(a.Tags)
-		s.assets[a.ID] = &cp
-		s.assetsByKey[key(a.ProjectID, a.Type, a.Value)] = a.ID
-		return nil
-	}
-	mergeAttrs(existing, a)
-	mergeTags(existing, a)
-	if a.Source != "" {
-		existing.Source = a.Source
-	}
-	if a.SourceTaskID != "" {
-		existing.SourceTaskID = a.SourceTaskID
-	}
-	if !a.LastSeen.IsZero() {
-		existing.LastSeen = a.LastSeen
-	}
-	if existing.FirstSeen.IsZero() && !a.FirstSeen.IsZero() {
-		existing.FirstSeen = a.FirstSeen
-	}
-	return nil
-}
-
-func (s *Store) lookupByKey(projectID string, t asset.Type, value string) (*asset.Asset, bool) {
-	id, ok := s.assetsByKey[key(projectID, t, value)]
-	if !ok {
-		return nil, false
-	}
-	a, ok := s.assets[id]
-	return a, ok
-}
-
-func mergeAttrs(dst, src *asset.Asset) {
-	if len(src.Attrs) == 0 {
-		return
-	}
-	if dst.Attrs == nil {
-		dst.Attrs = map[string]any{}
-	}
-	for k, v := range src.Attrs {
-		dst.Attrs[k] = v
-	}
-}
-
-func mergeTags(dst, src *asset.Asset) {
-	if len(src.Tags) == 0 {
-		return
-	}
-	seen := map[string]struct{}{}
-	for _, t := range dst.Tags {
-		seen[t] = struct{}{}
-	}
-	for _, t := range src.Tags {
-		if _, ok := seen[t]; !ok {
-			seen[t] = struct{}{}
-			dst.Tags = append(dst.Tags, t)
-		}
-	}
-}
-
-func (s *Store) UpsertEdge(_ context.Context, e *asset.Edge) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	existing, ok := s.edges[e.ID]
-	if !ok {
-		cp := *e
-		cp.Attrs = cloneAttrs(e.Attrs)
-		s.edges[e.ID] = &cp
-		return nil
-	}
-	if len(e.Attrs) > 0 {
-		if existing.Attrs == nil {
-			existing.Attrs = map[string]any{}
-		}
-		for k, v := range e.Attrs {
-			existing.Attrs[k] = v
-		}
-	}
-	if !e.LastSeen.IsZero() {
-		existing.LastSeen = e.LastSeen
-	}
-	return nil
-}
-
-func (s *Store) RecordTaskFinding(_ context.Context, taskID, assetID string) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.taskFindings[taskID] == nil {
-		s.taskFindings[taskID] = map[string]struct{}{}
-	}
-	s.taskFindings[taskID][assetID] = struct{}{}
-	if s.assetTasks[assetID] == nil {
-		s.assetTasks[assetID] = map[string]struct{}{}
-	}
-	s.assetTasks[assetID][taskID] = struct{}{}
-	return nil
 }
 
 func (s *Store) CreateProject(_ context.Context, p *asset.Project) error {
@@ -193,8 +143,7 @@ func (s *Store) CreateProject(_ context.Context, p *asset.Project) error {
 	if _, ok := s.projects[p.ID]; ok {
 		return nil
 	}
-	cp := *cloneProject(p)
-	s.projects[p.ID] = &cp
+	s.projects[p.ID] = cloneProject(p)
 	return nil
 }
 
@@ -203,7 +152,7 @@ func (s *Store) GetProject(_ context.Context, id string) (*asset.Project, error)
 	defer s.mu.RUnlock()
 	p, ok := s.projects[id]
 	if !ok {
-		return nil, task.ErrNotFound
+		return nil, model.ErrNotFound
 	}
 	return cloneProject(p), nil
 }
@@ -213,10 +162,21 @@ func (s *Store) UpdateProjectScope(_ context.Context, id string, domains, cidrs 
 	defer s.mu.Unlock()
 	p, ok := s.projects[id]
 	if !ok {
-		return task.ErrNotFound
+		return model.ErrNotFound
 	}
-	p.ScopeDomains = domains
-	p.ScopeCIDRs = cidrs
+	p.ScopeDomains = cloneStrings(domains)
+	p.ScopeCIDRs = cloneStrings(cidrs)
+	return nil
+}
+
+func (s *Store) UpdateProjectEgress(_ context.Context, id string, egress map[string]any) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	p, ok := s.projects[id]
+	if !ok {
+		return model.ErrNotFound
+	}
+	p.EgressPolicy = cloneAttrs(egress)
 	return nil
 }
 
@@ -231,12 +191,95 @@ func (s *Store) ListProjects(_ context.Context) ([]*asset.Project, error) {
 	return out, nil
 }
 
+// ---------------------------------------------------------------------------
+// Assets / edges
+// ---------------------------------------------------------------------------
+
+func (s *Store) UpsertAsset(_ context.Context, a *asset.Asset) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	existing, ok := s.assets[a.ID]
+	if !ok {
+		existing, ok = s.lookupByKey(a.ProjectID, a.Type, a.Value)
+	}
+	if !ok {
+		s.assets[a.ID] = cloneAsset(a)
+		s.assetKeys[assetKey(a.ProjectID, a.Type, a.Value)] = a.ID
+		return nil
+	}
+	if existing.Attrs == nil {
+		existing.Attrs = map[string]any{}
+	}
+	for k, v := range a.Attrs {
+		existing.Attrs[k] = v
+	}
+	existing.Tags = mergeStrings(existing.Tags, a.Tags)
+	if a.Source != "" {
+		existing.Source = a.Source
+	}
+	if a.SourceScanID != "" {
+		existing.SourceScanID = a.SourceScanID
+	}
+	if !a.LastSeen.IsZero() {
+		existing.LastSeen = a.LastSeen
+	}
+	if existing.FirstSeen.IsZero() && !a.FirstSeen.IsZero() {
+		existing.FirstSeen = a.FirstSeen
+	}
+	return nil
+}
+
+func (s *Store) lookupByKey(projectID string, t asset.Type, value string) (*asset.Asset, bool) {
+	id, ok := s.assetKeys[assetKey(projectID, t, value)]
+	if !ok {
+		return nil, false
+	}
+	a, ok := s.assets[id]
+	return a, ok
+}
+
+func mergeStrings(dst, src []string) []string {
+	seen := map[string]struct{}{}
+	for _, v := range dst {
+		seen[v] = struct{}{}
+	}
+	for _, v := range src {
+		if _, ok := seen[v]; !ok {
+			seen[v] = struct{}{}
+			dst = append(dst, v)
+		}
+	}
+	return dst
+}
+
+func (s *Store) UpsertEdge(_ context.Context, e *asset.Edge) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	existing, ok := s.edges[e.ID]
+	if !ok {
+		cp := *e
+		cp.Attrs = cloneAttrs(e.Attrs)
+		s.edges[e.ID] = &cp
+		return nil
+	}
+	if existing.Attrs == nil {
+		existing.Attrs = map[string]any{}
+	}
+	for k, v := range e.Attrs {
+		existing.Attrs[k] = v
+	}
+	if !e.LastSeen.IsZero() {
+		existing.LastSeen = e.LastSeen
+	}
+	return nil
+}
+
 func (s *Store) GetAsset(_ context.Context, id string) (*asset.Asset, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	a, ok := s.assets[id]
 	if !ok {
-		return nil, task.ErrNotFound
+		return nil, model.ErrNotFound
 	}
 	return cloneAsset(a), nil
 }
@@ -255,14 +298,8 @@ func (s *Store) ListAssets(_ context.Context, q asset.AssetQuery) ([]*asset.Asse
 		if q.Tag != "" && !hasTag(a.Tags, q.Tag) {
 			continue
 		}
-		if q.TaskID != "" {
-			set, ok := s.taskFindings[q.TaskID]
-			if !ok {
-				continue
-			}
-			if _, ok := set[a.ID]; !ok {
-				continue
-			}
+		if q.ScanID != "" && !s.observedByScan(q.ScanID, a) {
+			continue
 		}
 		if q.Search != "" && !strings.Contains(a.Value, q.Search) {
 			continue
@@ -270,15 +307,47 @@ func (s *Store) ListAssets(_ context.Context, q asset.AssetQuery) ([]*asset.Asse
 		out = append(out, cloneAsset(a))
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Value < out[j].Value })
-	if q.Offset > 0 && q.Offset < len(out) {
-		out = out[q.Offset:]
-	} else if q.Offset >= len(out) {
-		return nil, nil
+	return paginate(out, q.Offset, q.Limit), nil
+}
+
+func (s *Store) observedByScan(scanID string, a *asset.Asset) bool {
+	for _, o := range s.observations {
+		if o.ScanID == scanID && o.SubjectValue == a.Value && asset.Type(o.SubjectType) == a.Type {
+			return true
+		}
 	}
-	if q.Limit > 0 && q.Limit < len(out) {
-		out = out[:q.Limit]
+	return false
+}
+
+func paginate[T any](in []T, offset, limit int) []T {
+	if offset > 0 {
+		if offset >= len(in) {
+			return nil
+		}
+		in = in[offset:]
 	}
-	return out, nil
+	if limit > 0 && limit < len(in) {
+		in = in[:limit]
+	}
+	return in
+}
+
+func containsType(types []asset.Type, t asset.Type) bool {
+	for _, x := range types {
+		if x == t {
+			return true
+		}
+	}
+	return false
+}
+
+func hasTag(tags []string, tag string) bool {
+	for _, t := range tags {
+		if t == tag {
+			return true
+		}
+	}
+	return false
 }
 
 func (s *Store) ListAssetEdges(_ context.Context, assetID string) ([]*asset.Edge, []*asset.Asset, error) {
@@ -305,110 +374,769 @@ func (s *Store) ListAssetEdges(_ context.Context, assetID string) ([]*asset.Edge
 	return edges, neighbors, nil
 }
 
-func containsType(types []asset.Type, t asset.Type) bool {
-	for _, x := range types {
-		if x == t {
-			return true
-		}
-	}
-	return false
-}
+// ---------------------------------------------------------------------------
+// Scans
+// ---------------------------------------------------------------------------
 
-func hasTag(tags []string, tag string) bool {
-	for _, t := range tags {
-		if t == tag {
-			return true
-		}
-	}
-	return false
-}
-
-func (s *Store) SaveTask(_ context.Context, t *task.Task) error {
+func (s *Store) CreateScan(_ context.Context, sc *model.Scan) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	cp := *t
-	cp.Params = cloneAttrs(t.Params)
-	cp.Stats = cloneAttrs(t.Stats)
-	s.tasks[t.ID] = &cp
+	if _, ok := s.scans[sc.ID]; ok {
+		return model.ErrConflict
+	}
+	s.scans[sc.ID] = cloneScan(sc)
 	return nil
 }
 
-func (s *Store) SaveJob(_ context.Context, j *task.Job) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	cp := *j
-	s.jobs[j.ID] = &cp
-	if j.TaskID != "" {
-		found := false
-		for _, id := range s.jobsByTask[j.TaskID] {
-			if id == j.ID {
-				found = true
-				break
-			}
-		}
-		if !found {
-			s.jobsByTask[j.TaskID] = append(s.jobsByTask[j.TaskID], j.ID)
-		}
-	}
-	return nil
-}
-
-func (s *Store) GetTask(_ context.Context, id string) (*task.Task, error) {
+func (s *Store) GetScan(_ context.Context, id string) (*model.Scan, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	t, ok := s.tasks[id]
+	sc, ok := s.scans[id]
 	if !ok {
-		return nil, task.ErrNotFound
+		return nil, model.ErrNotFound
 	}
-	cp := *t
-	cp.Params = cloneAttrs(t.Params)
-	cp.Stats = cloneAttrs(t.Stats)
-	return &cp, nil
+	return cloneScan(sc), nil
 }
 
-func (s *Store) ListActiveTasks(_ context.Context) ([]*task.Task, error) {
+func (s *Store) ListScans(_ context.Context, q model.ScanQuery) ([]*model.Scan, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	var out []*task.Task
-	for _, t := range s.tasks {
-		if !t.Status.Terminal() {
-			cp := *t
-			cp.Params = cloneAttrs(t.Params)
-			cp.Stats = cloneAttrs(t.Stats)
-			out = append(out, &cp)
+	var out []*model.Scan
+	for _, sc := range s.scans {
+		if q.ProjectID != "" && sc.ProjectID != q.ProjectID {
+			continue
 		}
-	}
-	return out, nil
-}
-
-func (s *Store) ListTasksByProject(_ context.Context, projectID string, limit int) ([]*task.Task, error) {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	var out []*task.Task
-	for _, t := range s.tasks {
-		if t.ProjectID == projectID {
-			cp := *t
-			cp.Params = cloneAttrs(t.Params)
-			cp.Stats = cloneAttrs(t.Stats)
-			out = append(out, &cp)
+		if len(q.Statuses) > 0 && !containsStatus(q.Statuses, sc.Status) {
+			continue
 		}
+		out = append(out, cloneScan(sc))
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].CreatedAt.After(out[j].CreatedAt) })
-	if limit > 0 && len(out) > limit {
-		out = out[:limit]
+	return paginate(out, q.Offset, q.Limit), nil
+}
+
+func containsStatus(statuses []model.ScanStatus, st model.ScanStatus) bool {
+	for _, x := range statuses {
+		if x == st {
+			return true
+		}
 	}
+	return false
+}
+
+func (s *Store) ListActiveScans(_ context.Context) ([]*model.Scan, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	var out []*model.Scan
+	for _, sc := range s.scans {
+		if sc.Status.Active() {
+			out = append(out, cloneScan(sc))
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].CreatedAt.Before(out[j].CreatedAt) })
 	return out, nil
 }
 
-func (s *Store) ListJobsByTask(_ context.Context, taskID string) ([]*task.Job, error) {
+func (s *Store) UpdateScanStatus(_ context.Context, id string, status model.ScanStatus, errMsg string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	sc, ok := s.scans[id]
+	if !ok {
+		return model.ErrNotFound
+	}
+	now := time.Now()
+	sc.Status = status
+	sc.Error = errMsg
+	if status == model.ScanRunning && sc.StartedAt == nil {
+		sc.StartedAt = &now
+	}
+	if status.Terminal() && sc.FinishedAt == nil {
+		sc.FinishedAt = &now
+	}
+	return nil
+}
+
+func (s *Store) UpdateScanProgress(_ context.Context, id string, p model.ScanProgress) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	sc, ok := s.scans[id]
+	if !ok {
+		return model.ErrNotFound
+	}
+	sc.Progress = p
+	return nil
+}
+
+// ---------------------------------------------------------------------------
+// Stages
+// ---------------------------------------------------------------------------
+
+func (s *Store) CreateStage(_ context.Context, st *model.Stage) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, ok := s.stages[st.ID]; ok {
+		return model.ErrConflict
+	}
+	s.stages[st.ID] = cloneStage(st)
+	return nil
+}
+
+func (s *Store) GetStage(_ context.Context, id string) (*model.Stage, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	ids := s.jobsByTask[taskID]
-	out := make([]*task.Job, 0, len(ids))
-	for _, id := range ids {
-		if j, ok := s.jobs[id]; ok {
+	st, ok := s.stages[id]
+	if !ok {
+		return nil, model.ErrNotFound
+	}
+	return cloneStage(st), nil
+}
+
+func (s *Store) ListStages(_ context.Context, scanID string) ([]*model.Stage, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	var out []*model.Stage
+	for _, st := range s.stages {
+		if st.ScanID == scanID {
+			out = append(out, cloneStage(st))
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].CreatedAt.Before(out[j].CreatedAt) })
+	return out, nil
+}
+
+func (s *Store) UpdateStageStatus(_ context.Context, id string, status model.StageStatus, errMsg string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	st, ok := s.stages[id]
+	if !ok {
+		return model.ErrNotFound
+	}
+	now := time.Now()
+	st.Status = status
+	st.Error = errMsg
+	if status == model.StageRunning && st.StartedAt == nil {
+		st.StartedAt = &now
+	}
+	if status.Terminal() && st.FinishedAt == nil {
+		st.FinishedAt = &now
+	}
+	return nil
+}
+
+func (s *Store) UpdateStageProgress(_ context.Context, id string, total, done, failed, findings int) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	st, ok := s.stages[id]
+	if !ok {
+		return model.ErrNotFound
+	}
+	st.TotalJobs = total
+	st.DoneJobs = done
+	st.FailedJobs = failed
+	st.Findings = findings
+	return nil
+}
+
+// ---------------------------------------------------------------------------
+// Jobs
+// ---------------------------------------------------------------------------
+
+func (s *Store) EnqueueJob(_ context.Context, j *model.Job) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.hasDedupLocked(j) {
+		return false, nil
+	}
+	cp := cloneJob(j)
+	if cp.Status == "" {
+		cp.Status = model.JobQueued
+	}
+	s.jobs[cp.ID] = cp
+	s.jobOrder = append(s.jobOrder, cp.ID)
+	return true, nil
+}
+
+func (s *Store) hasDedupLocked(j *model.Job) bool {
+	if j.DedupKey == "" {
+		return false
+	}
+	for _, existing := range s.jobs {
+		if existing.StageID == j.StageID && existing.DedupKey == j.DedupKey {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *Store) EnqueueJobs(ctx context.Context, jobs []*model.Job) (int, error) {
+	created := 0
+	for _, j := range jobs {
+		ok, err := s.EnqueueJob(ctx, j)
+		if err != nil {
+			return created, err
+		}
+		if ok {
+			created++
+		}
+	}
+	return created, nil
+}
+
+func (s *Store) GetJob(_ context.Context, id string) (*model.Job, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	j, ok := s.jobs[id]
+	if !ok {
+		return nil, model.ErrNotFound
+	}
+	return cloneJob(j), nil
+}
+
+func (s *Store) ListJobsByStage(_ context.Context, stageID string) ([]*model.Job, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	var out []*model.Job
+	for _, id := range s.jobOrder {
+		if j, ok := s.jobs[id]; ok && j.StageID == stageID {
 			out = append(out, cloneJob(j))
 		}
 	}
 	return out, nil
 }
+
+func (s *Store) CountJobsByStage(_ context.Context, stageID string) (*model.JobCounts, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	c := &model.JobCounts{}
+	for _, j := range s.jobs {
+		if j.StageID != stageID {
+			continue
+		}
+		c.Total++
+		switch j.Status {
+		case model.JobQueued:
+			c.Queued++
+		case model.JobLeased:
+			c.Leased++
+		case model.JobRunning:
+			c.Running++
+		case model.JobDone:
+			c.Done++
+		case model.JobFailed:
+			c.Failed++
+		case model.JobCancelled:
+			c.Cancelled++
+		case model.JobDead:
+			c.Dead++
+		}
+	}
+	return c, nil
+}
+
+func (s *Store) LeaseJob(_ context.Context, capability, owner string, ttl time.Duration) (*model.Job, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var best *model.Job
+	for _, id := range s.jobOrder {
+		j, ok := s.jobs[id]
+		if !ok || j.Capability != capability || j.Status != model.JobQueued {
+			continue
+		}
+		// Only jobs of scans that may make progress are leasable (pause drain).
+		if sc, ok := s.scans[j.ScanID]; !ok || (sc.Status != model.ScanPending && sc.Status != model.ScanRunning) {
+			continue
+		}
+		if best == nil || j.CreatedAt.Before(best.CreatedAt) {
+			best = j
+		}
+	}
+	if best == nil {
+		return nil, model.ErrNotFound
+	}
+	now := time.Now()
+	exp := now.Add(ttl)
+	best.Status = model.JobLeased
+	best.Attempt++
+	best.LeaseOwner = owner
+	best.LeaseExpiresAt = &exp
+	best.HeartbeatAt = &now
+	if best.StartedAt == nil {
+		best.StartedAt = &now
+	}
+	return cloneJob(best), nil
+}
+
+func (s *Store) Heartbeat(_ context.Context, jobID, owner string, ttl time.Duration) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	j, ok := s.jobs[jobID]
+	if !ok || j.LeaseOwner != owner || (j.Status != model.JobLeased && j.Status != model.JobRunning) {
+		return model.ErrLeaseLost
+	}
+	now := time.Now()
+	exp := now.Add(ttl)
+	j.HeartbeatAt = &now
+	j.LeaseExpiresAt = &exp
+	return nil
+}
+
+func (s *Store) CompleteJob(_ context.Context, jobID, owner string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	j, ok := s.jobs[jobID]
+	if !ok || j.LeaseOwner != owner || (j.Status != model.JobLeased && j.Status != model.JobRunning) {
+		return model.ErrLeaseLost
+	}
+	now := time.Now()
+	j.Status = model.JobDone
+	j.Error = ""
+	j.LeaseOwner = ""
+	j.LeaseExpiresAt = nil
+	j.FinishedAt = &now
+	return nil
+}
+
+func (s *Store) FailJob(_ context.Context, jobID, owner, errMsg string, retry bool) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	j, ok := s.jobs[jobID]
+	if !ok || j.LeaseOwner != owner || (j.Status != model.JobLeased && j.Status != model.JobRunning) {
+		return model.ErrLeaseLost
+	}
+	now := time.Now()
+	j.Error = errMsg
+	if retry && j.Attempt < j.MaxAttempts {
+		j.Status = model.JobQueued
+		j.LeaseOwner = ""
+		j.LeaseExpiresAt = nil
+		j.HeartbeatAt = nil
+		j.FinishedAt = nil
+		return nil
+	}
+	j.Status = model.JobFailed
+	j.LeaseOwner = ""
+	j.LeaseExpiresAt = nil
+	j.FinishedAt = &now
+	return nil
+}
+
+func (s *Store) RequeueExpired(_ context.Context) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	now := time.Now()
+	n := 0
+	for _, j := range s.jobs {
+		if j.Status != model.JobLeased && j.Status != model.JobRunning {
+			continue
+		}
+		if j.LeaseExpiresAt == nil || !j.LeaseExpiresAt.Before(now) {
+			continue
+		}
+		n++
+		if j.Attempt < j.MaxAttempts {
+			j.Status = model.JobQueued
+			j.LeaseOwner = ""
+			j.LeaseExpiresAt = nil
+			j.HeartbeatAt = nil
+			j.FinishedAt = nil
+			continue
+		}
+		j.Status = model.JobDead
+		j.Error = "lease expired"
+		j.LeaseOwner = ""
+		j.LeaseExpiresAt = nil
+		j.FinishedAt = &now
+	}
+	return n, nil
+}
+
+func (s *Store) CancelJobsByScan(_ context.Context, scanID string) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	now := time.Now()
+	n := 0
+	for _, j := range s.jobs {
+		if j.ScanID != scanID {
+			continue
+		}
+		if j.Status != model.JobQueued && j.Status != model.JobLeased && j.Status != model.JobRunning {
+			continue
+		}
+		n++
+		j.Status = model.JobCancelled
+		j.LeaseOwner = ""
+		j.LeaseExpiresAt = nil
+		j.FinishedAt = &now
+	}
+	return n, nil
+}
+
+// CountJobStatusByScan tallies jobs of a scan grouped by status.
+func (s *Store) CountJobStatusByScan(_ context.Context, scanID string) (*model.JobCounts, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	c := &model.JobCounts{}
+	for _, j := range s.jobs {
+		if j.ScanID != scanID {
+			continue
+		}
+		c.Total++
+		switch j.Status {
+		case model.JobQueued:
+			c.Queued++
+		case model.JobLeased:
+			c.Leased++
+		case model.JobRunning:
+			c.Running++
+		case model.JobDone:
+			c.Done++
+		case model.JobFailed:
+			c.Failed++
+		case model.JobCancelled:
+			c.Cancelled++
+		case model.JobDead:
+			c.Dead++
+		}
+	}
+	return c, nil
+}
+
+// RequeueFailedByScan requeues failed/dead jobs with attempt reset to 0.
+func (s *Store) RequeueFailedByScan(_ context.Context, scanID string) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	n := 0
+	for _, j := range s.jobs {
+		if j.ScanID != scanID || (j.Status != model.JobFailed && j.Status != model.JobDead) {
+			continue
+		}
+		n++
+		j.Status = model.JobQueued
+		j.Attempt = 0
+		j.Error = ""
+		j.LeaseOwner = ""
+		j.LeaseExpiresAt = nil
+		j.HeartbeatAt = nil
+		j.FinishedAt = nil
+	}
+	return n, nil
+}
+
+func (s *Store) ListQueuedCapabilities(_ context.Context) ([]string, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	seen := map[string]struct{}{}
+	var out []string
+	for _, j := range s.jobs {
+		if j.Status == model.JobQueued {
+			if _, ok := seen[j.Capability]; !ok {
+				seen[j.Capability] = struct{}{}
+				out = append(out, j.Capability)
+			}
+		}
+	}
+	sort.Strings(out)
+	return out, nil
+}
+
+// ---------------------------------------------------------------------------
+// Targets
+// ---------------------------------------------------------------------------
+
+func (s *Store) CreateTargetSet(_ context.Context, ts *model.TargetSet, targets []*model.Target) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, ok := s.targetSets[ts.ID]; ok {
+		return model.ErrConflict
+	}
+	cp := *ts
+	cp.ByType = map[string]int{}
+	for k, v := range ts.ByType {
+		cp.ByType[k] = v
+	}
+	s.targetSets[ts.ID] = &cp
+	for _, t := range targets {
+		s.targets[ts.ID] = append(s.targets[ts.ID], cloneTarget(t))
+	}
+	return nil
+}
+
+func (s *Store) AppendTargets(_ context.Context, targetSetID string, targets []*model.Target) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	ts, ok := s.targetSets[targetSetID]
+	if !ok {
+		return model.ErrNotFound
+	}
+	for _, t := range targets {
+		s.targets[targetSetID] = append(s.targets[targetSetID], cloneTarget(t))
+	}
+	ts.Count = len(s.targets[targetSetID])
+	return nil
+}
+
+func (s *Store) GetTargetSet(_ context.Context, id string) (*model.TargetSet, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	ts, ok := s.targetSets[id]
+	if !ok {
+		return nil, model.ErrNotFound
+	}
+	cp := *ts
+	cp.ByType = map[string]int{}
+	for k, v := range ts.ByType {
+		cp.ByType[k] = v
+	}
+	return &cp, nil
+}
+
+func (s *Store) ListTargetSets(_ context.Context, projectID string, limit int) ([]*model.TargetSet, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	var out []*model.TargetSet
+	for _, ts := range s.targetSets {
+		if projectID != "" && ts.ProjectID != projectID {
+			continue
+		}
+		cp := *ts
+		out = append(out, &cp)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].CreatedAt.After(out[j].CreatedAt) })
+	return paginate(out, 0, limit), nil
+}
+
+func (s *Store) ListTargets(_ context.Context, targetSetID string, fromSeq int64, limit int) ([]*model.Target, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	var out []*model.Target
+	for _, t := range s.targets[targetSetID] {
+		if int64(t.Seq) > fromSeq {
+			out = append(out, cloneTarget(t))
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Seq < out[j].Seq })
+	return paginate(out, 0, limit), nil
+}
+
+func (s *Store) CountTargetsByType(_ context.Context, targetSetID string) (map[model.TargetType]int, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	out := map[model.TargetType]int{}
+	for _, t := range s.targets[targetSetID] {
+		out[t.Type]++
+	}
+	return out, nil
+}
+
+func (s *Store) UpdateTargetState(_ context.Context, id, state string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, list := range s.targets {
+		for _, t := range list {
+			if t.ID == id {
+				t.State = state
+				return nil
+			}
+		}
+	}
+	return model.ErrNotFound
+}
+
+// ---------------------------------------------------------------------------
+// Observations
+// ---------------------------------------------------------------------------
+
+func observationKey(o *model.Observation) string {
+	return o.ScanID + "\x00" + o.StageID + "\x00" + string(o.SubjectType) + "\x00" + o.SubjectValue + "\x00" + o.State
+}
+
+func (s *Store) RecordObservation(_ context.Context, o *model.Observation) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	k := observationKey(o)
+	if existing, ok := s.observations[k]; ok {
+		if existing.Attrs == nil {
+			existing.Attrs = map[string]any{}
+		}
+		for kk, vv := range o.Attrs {
+			existing.Attrs[kk] = vv
+		}
+		existing.ObservedAt = o.ObservedAt
+		existing.Capability = o.Capability
+		return nil
+	}
+	s.observations[k] = cloneObservation(o)
+	return nil
+}
+
+func (s *Store) ListObservations(_ context.Context, q model.ObservationQuery) ([]*model.Observation, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	var out []*model.Observation
+	for _, o := range s.observations {
+		if q.ScanID != "" && o.ScanID != q.ScanID {
+			continue
+		}
+		if q.StageID != "" && o.StageID != q.StageID {
+			continue
+		}
+		if q.Capability != "" && o.Capability != q.Capability {
+			continue
+		}
+		if q.SubjectType != "" && string(o.SubjectType) != q.SubjectType {
+			continue
+		}
+		if q.SubjectValue != "" && o.SubjectValue != q.SubjectValue {
+			continue
+		}
+		if !q.Since.IsZero() && o.ObservedAt.Before(q.Since) {
+			continue
+		}
+		out = append(out, cloneObservation(o))
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].ObservedAt.After(out[j].ObservedAt) })
+	return paginate(out, q.Offset, q.Limit), nil
+}
+
+// ---------------------------------------------------------------------------
+// Endpoints
+// ---------------------------------------------------------------------------
+
+func endpointKey(e *model.Endpoint) string {
+	return e.ProjectID + "\x00" + strings.ToUpper(e.Method) + "\x00" + e.URL
+}
+
+func (s *Store) UpsertEndpoint(_ context.Context, e *model.Endpoint) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	k := endpointKey(e)
+	existing, ok := s.endpoints[k]
+	if !ok {
+		s.endpoints[k] = cloneEndpoint(e)
+		return nil
+	}
+	existing.Params = append([]model.Param(nil), e.Params...)
+	if e.ContentType != "" {
+		existing.ContentType = e.ContentType
+	}
+	if e.StatusCode != 0 {
+		existing.StatusCode = e.StatusCode
+	}
+	if e.Source != "" {
+		existing.Source = e.Source
+	}
+	existing.Confidence = e.Confidence
+	existing.LastSeen = e.LastSeen
+	return nil
+}
+
+func (s *Store) ListEndpoints(_ context.Context, q model.EndpointQuery) ([]*model.Endpoint, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	var out []*model.Endpoint
+	for _, e := range s.endpoints {
+		if q.ProjectID != "" && e.ProjectID != q.ProjectID {
+			continue
+		}
+		if q.Method != "" && !strings.EqualFold(e.Method, q.Method) {
+			continue
+		}
+		if q.Source != "" && e.Source != q.Source {
+			continue
+		}
+		if q.Search != "" && !strings.Contains(e.URL, q.Search) {
+			continue
+		}
+		out = append(out, cloneEndpoint(e))
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].URL < out[j].URL })
+	return paginate(out, q.Offset, q.Limit), nil
+}
+
+// ---------------------------------------------------------------------------
+// Stage outputs / cursors
+// ---------------------------------------------------------------------------
+
+func cloneOutput(o *model.StageOutput) *model.StageOutput {
+	cp := *o
+	cp.Record = append([]byte(nil), o.Record...)
+	return &cp
+}
+
+func (s *Store) AppendStageOutput(_ context.Context, o *model.StageOutput) (int64, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.outputSeq++
+	cp := cloneOutput(o)
+	cp.Seq = s.outputSeq
+	s.outputs[o.StageID] = append(s.outputs[o.StageID], cp)
+	return cp.Seq, nil
+}
+
+func (s *Store) ListStageOutputs(_ context.Context, stageID string, sinceSeq int64, limit int) ([]*model.StageOutput, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	var out []*model.StageOutput
+	for _, o := range s.outputs[stageID] {
+		if o.Seq > sinceSeq {
+			out = append(out, cloneOutput(o))
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Seq < out[j].Seq })
+	return paginate(out, 0, limit), nil
+}
+
+func cursorKey(stageID, source string) string { return stageID + "\x00" + source }
+
+func (s *Store) GetStageCursor(_ context.Context, stageID, source string) (int64, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.cursors[cursorKey(stageID, source)], nil
+}
+
+func (s *Store) SetStageCursor(_ context.Context, stageID, source string, seq int64) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.cursors[cursorKey(stageID, source)] = seq
+	return nil
+}
+
+// ---------------------------------------------------------------------------
+// Events
+// ---------------------------------------------------------------------------
+
+func (s *Store) AppendEvent(_ context.Context, ev *model.ScanEvent) (int64, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.eventSeq++
+	cp := *ev
+	cp.Seq = s.eventSeq
+	cp.Payload = cloneAttrs(ev.Payload)
+	s.events[ev.ScanID] = append(s.events[ev.ScanID], &cp)
+	return cp.Seq, nil
+}
+
+func (s *Store) ListEvents(_ context.Context, scanID string, sinceSeq int64, limit int) ([]*model.ScanEvent, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	var out []*model.ScanEvent
+	for _, ev := range s.events[scanID] {
+		if ev.Seq > sinceSeq {
+			cp := *ev
+			cp.Payload = cloneAttrs(ev.Payload)
+			out = append(out, &cp)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Seq < out[j].Seq })
+	return paginate(out, 0, limit), nil
+}
+
+// Compile-time interface conformance checks.
+var (
+	_ asset.Store        = (*Store)(nil)
+	_ asset.ProjectStore = (*Store)(nil)
+	_ asset.QueryStore   = (*Store)(nil)
+	_ model.Store        = (*Store)(nil)
+	_ model.OutputStore  = (*Store)(nil)
+	_ model.CursorStore  = (*Store)(nil)
+)

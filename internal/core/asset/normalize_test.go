@@ -169,6 +169,30 @@ func TestNormalizeVulnerabilityAndEndpoint(t *testing.T) {
 	require.Error(t, err)
 }
 
+func TestNormalizeWebApp(t *testing.T) {
+	cases := []struct {
+		raw  string
+		want string
+	}{
+		{"https://Example.COM:443/path?q=1#frag", "https://example.com"},
+		{"http://example.com:8080/a/b", "http://example.com:8080"},
+		{"example.com", "http://example.com"},
+		{"HTTPS://10.0.0.1:8443/x", "https://10.0.0.1:8443"},
+		{"http://[2001:db8::1]:8080/p", "http://[2001:db8::1]:8080"},
+	}
+	for _, c := range cases {
+		got, err := Normalize(TypeWebApp, c.raw)
+		require.NoError(t, err, c.raw)
+		require.Equal(t, c.want, got)
+	}
+	bad := []string{"", "ftp://example.com", "localhost", "http://"}
+	for _, raw := range bad {
+		_, err := Normalize(TypeWebApp, raw)
+		require.Error(t, err, raw)
+		require.True(t, errors.Is(err, ErrInvalidValue))
+	}
+}
+
 func TestIDDeterministic(t *testing.T) {
 	a := ID("p1", TypeSubdomain, "www.scanme.sh")
 	b := ID("p1", TypeSubdomain, "www.scanme.sh")

@@ -10,16 +10,19 @@ type Asset struct {
 	Attrs        map[string]any `json:"attrs,omitempty"`
 	Tags         []string       `json:"tags,omitempty"`
 	Source       string         `json:"source,omitempty"`
-	SourceTaskID string         `json:"source_task_id,omitempty"`
+	SourceScanID string         `json:"source_scan_id,omitempty"`
 	FirstSeen    time.Time      `json:"first_seen"`
 	LastSeen     time.Time      `json:"last_seen"`
 }
 
 type Project struct {
-	ID           string         `json:"id"`
-	Name         string         `json:"name"`
-	ScopeDomains []string       `json:"scope_domains"`
-	ScopeCIDRs   []string       `json:"scope_cidrs"`
+	ID           string   `json:"id"`
+	Name         string   `json:"name"`
+	ScopeDomains []string `json:"scope_domains"`
+	ScopeCIDRs   []string `json:"scope_cidrs"`
+	// EgressPolicy constrains outbound traffic of scans in this project
+	// (e.g. deny RFC1918/loopback/cloud-metadata). Nil means default safe set.
+	EgressPolicy map[string]any `json:"egress_policy,omitempty"`
 	Config       map[string]any `json:"config,omitempty"`
 	CreatedAt    time.Time      `json:"created_at"`
 }

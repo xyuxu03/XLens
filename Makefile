@@ -5,7 +5,7 @@ IT_ENV ?=
 
 export PATH := $(HOME)/tools/go/bin:$(HOME)/go/bin:$(PATH)
 
-.PHONY: all build lint vet test it run clean tidy templates build-syn
+.PHONY: all build lint vet test run clean tidy templates build-syn
 
 all: lint test build
 
@@ -24,9 +24,6 @@ lint:
 
 test:
 	$(GO) test -race -count=1 $(PKG)
-
-it:
-	XL_IT_NETWORK=1 $(GO) test -race -count=1 -run Integration $(PKG)
 
 run:
 	$(GO) run ./cmd/xlens serve

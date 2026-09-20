@@ -17,13 +17,14 @@ const (
 	TypeWAF           Type = "waf"
 	TypeVulnerability Type = "vulnerability"
 	TypeEndpoint      Type = "endpoint"
+	TypeWebApp        Type = "webapp"
 )
 
 func (t Type) Valid() bool {
 	switch t {
 	case TypeDomain, TypeSubdomain, TypeIP, TypeCIDR, TypePort, TypeService,
 		TypeURL, TypeTechnology, TypeCertificate, TypeASN, TypeCDN, TypeWAF,
-		TypeVulnerability, TypeEndpoint:
+		TypeVulnerability, TypeEndpoint, TypeWebApp:
 		return true
 	}
 	return false

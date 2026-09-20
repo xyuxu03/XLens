@@ -39,7 +39,7 @@ func TestGraphIngestCreatesAssetEdgeAndTarget(t *testing.T) {
 	sub, err := store.GetAsset(ctx, a.ID)
 	require.NoError(t, err)
 	require.Equal(t, "subfinder", sub.Source)
-	require.Equal(t, "t1", sub.SourceTaskID)
+	require.Equal(t, "t1", sub.SourceScanID)
 	require.Equal(t, "www.scanme.sh", sub.Value)
 	require.Equal(t, []string{"passive"}, sub.Tags)
 
@@ -57,9 +57,12 @@ func TestGraphIngestCreatesAssetEdgeAndTarget(t *testing.T) {
 	require.Len(t, edges, 2)
 	require.Len(t, neighbors, 3)
 
-	taskAssets, err := store.ListAssets(ctx, asset.AssetQuery{TaskID: "t1"})
+	taskAssets, err := store.ListAssets(ctx, asset.AssetQuery{ProjectID: "p1"})
 	require.NoError(t, err)
 	require.Len(t, taskAssets, 3)
+	for _, a := range taskAssets {
+		require.Equal(t, "t1", a.SourceScanID)
+	}
 }
 
 func TestGraphIngestMergesOnReingest(t *testing.T) {
@@ -80,7 +83,7 @@ func TestGraphIngestMergesOnReingest(t *testing.T) {
 	urls, err := store.ListAssets(ctx, asset.AssetQuery{ProjectID: "p1", Types: []asset.Type{asset.TypeURL}})
 	require.NoError(t, err)
 	require.Len(t, urls, 1)
-	require.Equal(t, "t2", urls[0].SourceTaskID)
+	require.Equal(t, "t2", urls[0].SourceScanID)
 	require.Equal(t, 200, urls[0].Attrs["status_code"])
 	require.Equal(t, "old", urls[0].Attrs["title"])
 	require.ElementsMatch(t, []string{"a", "b"}, urls[0].Tags)

@@ -1,0 +1,277 @@
+// Package reduce holds the per-capability Reducer registry: the third typed
+// seam (Contract / Converter / Reducer) that turns a capability result into
+// asset findings. Reducers are pure, PD-free and unit-testable (ADR 0006).
+package reduce
+
+import (
+	"fmt"
+	"strings"
+
+	"golang.org/x/net/publicsuffix"
+
+	"github.com/xyuxu/xlens/internal/capability"
+	"github.com/xyuxu/xlens/internal/core/asset"
+)
+
+// Reducer maps a capability result value to zero or more asset findings.
+type Reducer func(result any) []asset.Finding
+
+var registry = map[string]Reducer{}
+
+// Register adds a reducer for a capability name.
+func Register(capabilityName string, r Reducer) { registry[capabilityName] = r }
+
+// For returns the reducer for a capability, or false.
+func For(capabilityName string) (Reducer, bool) {
+	r, ok := registry[capabilityName]
+	return r, ok
+}
+
+func init() {
+	Register("subdomain", func(a any) []asset.Finding { return Subdomain(a.(capability.Subdomain)) })
+	Register("resolve", func(a any) []asset.Finding { return Resolve(a.(capability.ResolveResult)) })
+	Register("port_scan", func(a any) []asset.Finding { return Port(a.(capability.PortResult)) })
+	Register("http_probe", func(a any) []asset.Finding { return HTTP(a.(capability.ProbeResult)) })
+	Register("tls_inspect", func(a any) []asset.Finding { return TLS(a.(capability.TLSResult)) })
+}
+
+// Subdomain reduces a subdomain enumeration result.
+func Subdomain(r capability.Subdomain) []asset.Finding {
+	host := strings.ToLower(strings.TrimSpace(r.Host))
+	if host == "" {
+		return nil
+	}
+	f := asset.Finding{
+		Type:   asset.TypeSubdomain,
+		Value:  host,
+		Attrs:  map[string]any{"source": r.Source},
+		Source: firstNonEmpty(r.Source, "subdomain"),
+	}
+	if parent, err := publicsuffix.EffectiveTLDPlusOne(host); err == nil && !strings.EqualFold(parent, host) {
+		f.Relations = append(f.Relations, asset.FindingRelation{
+			Relation: asset.RelSubdomainOf,
+			Target:   asset.Ref{Type: asset.TypeDomain, Value: parent},
+		})
+	}
+	return []asset.Finding{f}
+}
+
+// Resolve reduces a DNS resolution result to a subdomain + its IPs (+CDN).
+func Resolve(r capability.ResolveResult) []asset.Finding {
+	name := strings.ToLower(strings.TrimSpace(r.Name))
+	if name == "" {
+		return nil
+	}
+	attrs := map[string]any{}
+	if r.CNAME != "" {
+		attrs["cname"] = r.CNAME
+	}
+	if r.Wildcard {
+		attrs["wildcard"] = true
+	}
+	if r.IsCDN {
+		attrs["cdn"] = r.CDNName
+	}
+	f := asset.Finding{
+		Type:   asset.TypeSubdomain,
+		Value:  name,
+		Attrs:  attrs,
+		Source: "resolve",
+	}
+	for _, ip := range r.IPs {
+		if ip == "" {
+			continue
+		}
+		f.Relations = append(f.Relations, asset.FindingRelation{
+			Relation: asset.RelResolvesTo,
+			Target:   asset.Ref{Type: asset.TypeIP, Value: ip},
+		})
+	}
+	if r.CNAME != "" {
+		f.Relations = append(f.Relations, asset.FindingRelation{
+			Relation: asset.RelCnamesTo,
+			Target:   asset.Ref{Type: asset.TypeSubdomain, Value: strings.ToLower(r.CNAME)},
+		})
+	}
+	if r.IsCDN && r.CDNName != "" {
+		cdn := strings.ToLower(r.CDNName)
+		f.Relations = append(f.Relations, asset.FindingRelation{
+			Relation: asset.RelProtectedBy,
+			Target:   asset.Ref{Type: asset.TypeCDN, Value: cdn},
+		})
+	}
+	out := []asset.Finding{f}
+	for _, ip := range r.IPs {
+		if ip == "" {
+			continue
+		}
+		out = append(out, asset.Finding{Type: asset.TypeIP, Value: ip, Source: "resolve"})
+	}
+	return out
+}
+
+// Port reduces an open-port result to a port asset bound to its IP.
+func Port(r capability.PortResult) []asset.Finding {
+	if r.IP == "" || r.Port <= 0 {
+		return nil
+	}
+	proto := r.Proto
+	if proto == "" {
+		proto = "tcp"
+	}
+	f := asset.Finding{
+		Type:   asset.TypePort,
+		Value:  fmt.Sprintf("%s/%d/%s", r.IP, r.Port, proto),
+		Attrs:  map[string]any{"tls": r.TLS},
+		Source: "port_scan",
+		Relations: []asset.FindingRelation{{
+			Relation: asset.RelListensOn,
+			Target:   asset.Ref{Type: asset.TypeIP, Value: r.IP},
+			Reversed: true, // edge: ip listens_on port
+		}},
+	}
+	return []asset.Finding{
+		{Type: asset.TypeIP, Value: r.IP, Source: "port_scan"},
+		f,
+	}
+}
+
+// HTTP reduces an http probe result to url/webapp/service/technology/cdn assets.
+func HTTP(r capability.ProbeResult) []asset.Finding {
+	if r.URL == "" {
+		return nil
+	}
+	attrs := map[string]any{}
+	if r.StatusCode != 0 {
+		attrs["status_code"] = r.StatusCode
+	}
+	if r.Title != "" {
+		attrs["title"] = r.Title
+	}
+	if r.WebServer != "" {
+		attrs["webserver"] = r.WebServer
+	}
+	if r.ContentLength != 0 {
+		attrs["content_length"] = r.ContentLength
+	}
+	if r.CDN {
+		attrs["cdn"] = r.CDNName
+	}
+	f := asset.Finding{
+		Type:   asset.TypeURL,
+		Value:  r.URL,
+		Attrs:  attrs,
+		Source: "http_probe",
+	}
+	var out []asset.Finding
+
+	// webapp (canonical origin)
+	if origin, err := asset.NormalizeOrigin(r.URL); err == nil {
+		out = append(out, asset.Finding{Type: asset.TypeWebApp, Value: origin, Source: "http_probe"})
+		f.Relations = append(f.Relations, asset.FindingRelation{
+			Relation: asset.RelBelongsTo,
+			Target:   asset.Ref{Type: asset.TypeWebApp, Value: origin},
+		})
+	}
+	// service (ip/port/scheme)
+	if r.HostIP != "" && r.Port != "" {
+		scheme := r.Scheme
+		if scheme == "" {
+			scheme = "http"
+		}
+		svc := fmt.Sprintf("%s/%s/%s", r.HostIP, r.Port, scheme)
+		out = append(out, asset.Finding{Type: asset.TypeService, Value: svc, Source: "http_probe"})
+		f.Relations = append(f.Relations, asset.FindingRelation{
+			Relation: asset.RelServedBy,
+			Target:   asset.Ref{Type: asset.TypeService, Value: svc},
+		})
+		// url host resolves to ip
+		f.Relations = append(f.Relations, asset.FindingRelation{
+			Relation: asset.RelResolvesTo,
+			Target:   asset.Ref{Type: asset.TypeIP, Value: r.HostIP},
+		})
+	}
+	// technologies
+	for _, tech := range r.Technologies {
+		t := strings.ToLower(strings.TrimSpace(tech))
+		if t == "" {
+			continue
+		}
+		out = append(out, asset.Finding{Type: asset.TypeTechnology, Value: t, Source: "http_probe"})
+		f.Relations = append(f.Relations, asset.FindingRelation{
+			Relation: asset.RelUsesTech,
+			Target:   asset.Ref{Type: asset.TypeTechnology, Value: t},
+		})
+	}
+	// cdn
+	if r.CDN && r.CDNName != "" {
+		cdn := strings.ToLower(r.CDNName)
+		out = append(out, asset.Finding{Type: asset.TypeCDN, Value: cdn, Source: "http_probe"})
+		f.Relations = append(f.Relations, asset.FindingRelation{
+			Relation: asset.RelProtectedBy,
+			Target:   asset.Ref{Type: asset.TypeCDN, Value: cdn},
+		})
+	}
+	out = append(out, f)
+	return out
+}
+
+// TLS reduces a TLS inspection result to a certificate asset (+issued_for host).
+func TLS(r capability.TLSResult) []asset.Finding {
+	fp := strings.ToLower(strings.TrimSpace(r.FingerprintSHA256))
+	if fp == "" {
+		return nil
+	}
+	attrs := map[string]any{
+		"cn":          r.CN,
+		"issuer_cn":   r.IssuerCN,
+		"self_signed": r.SelfSigned,
+		"expired":     r.Expired,
+		"wildcard":    r.WildcardCert,
+	}
+	if len(r.SANs) > 0 {
+		attrs["sans"] = r.SANs
+	}
+	if r.TLSVersion != "" {
+		attrs["tls_version"] = r.TLSVersion
+	}
+	if r.JarmHash != "" {
+		attrs["jarm"] = r.JarmHash
+	}
+	if !r.NotBefore.IsZero() {
+		attrs["not_before"] = r.NotBefore.UTC().Format("2006-01-02T15:04:05Z")
+	}
+	if !r.NotAfter.IsZero() {
+		attrs["not_after"] = r.NotAfter.UTC().Format("2006-01-02T15:04:05Z")
+	}
+	f := asset.Finding{
+		Type:   asset.TypeCertificate,
+		Value:  fp,
+		Attrs:  attrs,
+		Source: "tls_inspect",
+	}
+	if host := strings.ToLower(strings.TrimSpace(r.Host)); host != "" && !looksLikeIP(host) {
+		f.Relations = append(f.Relations, asset.FindingRelation{
+			Relation: asset.RelIssuedFor,
+			Target:   asset.Ref{Type: asset.TypeSubdomain, Value: host},
+		})
+	}
+	return []asset.Finding{f}
+}
+
+func looksLikeIP(s string) bool {
+	for _, c := range s {
+		if (c >= '0' && c <= '9') || c == '.' || c == ':' {
+			continue
+		}
+		return false
+	}
+	return true
+}
+
+func firstNonEmpty(a, b string) string {
+	if a != "" {
+		return a
+	}
+	return b
+}

@@ -76,3 +76,63 @@ func (f *FakeGenerator) Generate(ctx context.Context, q GeneratorQuery, emit fun
 	}
 	return nil
 }
+
+type FakePortScanner struct {
+	Results []PortResult
+	Err     error
+}
+
+func (f *FakePortScanner) Scan(ctx context.Context, q PortScanQuery, emit func(PortResult) error) error {
+	if f.Err != nil {
+		return f.Err
+	}
+	for _, r := range f.Results {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if err := emit(r); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+type FakeHTTPProber struct {
+	Results []ProbeResult
+	Err     error
+}
+
+func (f *FakeHTTPProber) Probe(ctx context.Context, q ProbeQuery, emit func(ProbeResult) error) error {
+	if f.Err != nil {
+		return f.Err
+	}
+	for _, r := range f.Results {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if err := emit(r); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+type FakeTLSInspector struct {
+	Results []TLSResult
+	Err     error
+}
+
+func (f *FakeTLSInspector) Inspect(ctx context.Context, q TLSQuery, emit func(TLSResult) error) error {
+	if f.Err != nil {
+		return f.Err
+	}
+	for _, r := range f.Results {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if err := emit(r); err != nil {
+			return err
+		}
+	}
+	return nil
+}

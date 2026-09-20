@@ -1,443 +1,593 @@
-# XLens 总体架构设计（第一阶段）
+# XLens 总体架构设计
 
 | | |
 |---|---|
-| 状态 | 已评审通过（决策记录见 §12） |
-| 日期 | 2026-09-19 |
-| 范围 | 源码分析 + 架构设计 + 技术选型 + 实施计划（另见 `implementation-plan.md`） |
-| 核心原则 | **XLens 拥有统一的资产模型、任务模型和能力接口，ProjectDiscovery 只是底层能力实现** |
+| 状态 | 已评审通过（含 P0 修订，决策记录见 `adr/0003`–`0005`） |
+| 日期 | 2026-09-20 |
+| 核心原则 | **XLens 是可控、可批量、可编排、可查询、可持续运行的 Scanner Platform；ProjectDiscovery 只是底层扫描引擎** |
 
 ---
 
-## 1. 背景与目标
+## 1. 定位与目标
 
-XLens 是面向 AI Agent 的资产发现 / 资产情报平台：
+XLens = **Scanner Platform + Asset Intelligence Platform + Agent Interface**。
 
-- 统一封装 ProjectDiscovery 全家桶能力（被动情报、DNS、端口、HTTP、TLS、爬虫、漏扫、OOB）
-- 双入口：人工 Web 操作（REST）+ Agent MCP 调用，共用同一 Core
-- 资产自动成图：Domain → Subdomain → IP → Port → Service → URL → Technology → Endpoint → Vulnerability，并支持反哺回路（TLS SAN 发现新域名后重新进入发现流程）
-- 单机 MVP 起步，架构预留横向扩展
+定位：
 
-第一阶段非目标：分布式多节点、多租户、漏洞利用、前端实现（仅定技术方向）。
+- **Scanner Core 是一等公民**：Scan / TargetSet / Policy / Pipeline / Scheduler / Queue / Worker / Rate 构成完整扫描平台，PD 仅经 Adapter 提供执行能力。
+- **批量是一等公民**：任何入口（单目标、列表、文件、ASN、IP Range）最终归一为一个 `Scan{target_set, policy, stages}`。
+- **可控性优先于自动闭环**：限速、并发、预算、暂停/恢复是显式的一等能力；自动反哺（SAN 回路等）是可开关的反馈机制，受预算与轮数约束。
+- **可持续运行**：Observation 时间线模型支持重扫 diff、资产变化、出现/消失检测。
+
+非目标（本阶段）：多租户、分布式调度（架构预留 Worker 拆分，MVP 单进程）、漏洞利用。
 
 ## 2. 设计原则
 
-1. **依赖倒置**：core 只依赖 capability 接口（ports）；所有 ProjectDiscovery 类型被限制在 adapter 层内，不外泄到上层。
-2. **零 fork、零源码复制**：12 个参考项目全部走 Go dependency（库）或数据依赖，已逐个源码验证可行。
-3. **API 即产品**：REST 与 MCP 是同一 service 层的两个薄壳，工具语义 = 能力语义，绝不暴露 PD CLI 参数。
-4. **Agent 安全优先**：scope 守卫、速率限制、安全模式、审计在 service 层强制执行，Agent 无法绕过。
-5. **流式优先**：每条 finding 到达即入库（幂等 upsert），天然支持部分结果、取消保留、实时进度。
+1. **控制面与执行面解耦**：Control Plane（REST/MCP/Service/Scheduler）与 Worker Plane（WorkerPool/Rate/Adapter）接口分离；MVP 同进程运行，未来可拆多 Worker。
+2. **状态必须可恢复**：PostgreSQL 兼作任务状态存储与持久化 Job Queue（lease + heartbeat + reaper），进程重启不丢在途任务。
+3. **强类型契约，拒绝隐式 DSL**：Stage 之间用显式 Input/Output 契约 + Converter 连接，不用 `Where/Filter/Tags` 拼查询（ADR 0004）。
+4. **展开必须预估**：ASN/CIDR/IP Range 等可展开目标在 planner 阶段先做 Expansion Estimate，超预算需显式确认（ADR 0004）。
+5. **PD 参数不外泄**：API/Policy 只表达 XLens 语义；Adapter 负责翻译成 PD 选项。core/capability 保持零 PD 依赖（depguard 强制）。
+6. **Observation 与 Asset 分离**：资产存 latest 状态，扫描历史存 append-only Observation（ADR 0005）。
 
 ## 3. 总体架构
 
 ```
-┌──────────────────────┐        ┌──────────────────────┐
-│  Web UI (SPA, 后期)   │        │  AI Agent (MCP Client)│
-└─────────┬────────────┘        └───────────┬───────────┘
-          │ REST + SSE                       │ MCP (stdio / streamable-http)
-┌─────────▼───────────────────────────────────▼─────────┐
-│ API 层（薄传输层，无业务逻辑）                          │
-│   ├─ REST: Gin, /api/v1, OpenAPI 3.1                   │
-│   └─ MCP : modelcontextprotocol/go-sdk, tools→service  │
-├─────────────────────────────────────────────────────────┤
-│ 应用服务层 service（REST 与 MCP 唯一的共用水位）          │
-│   ProjectService / AssetService / TaskService /         │
-│   DiscoveryService / QueryService                      │
-├─────────────────────────────────────────────────────────┤
-│ XLens Core（纯领域层，零 ProjectDiscovery import）       │
-│   ├─ asset    资产模型 / 归一化 / 幂等 upsert / scope 守卫 │
-│   ├─ task     Task→Job 引擎 / worker 池 / 重试 / 取消     │
-│   ├─ pipeline recipe 模板 + 事件触发规则                  │
-│   └─ event    事件总线（进度 / 新发现 → SSE）             │
-│   依赖倒置：core 只依赖 capability 接口                   │
-├─────────────────────────────────────────────────────────┤
-│ Capability 接口层（ports，XLens 自有契约，零 PD 依赖）    │
-│   SubdomainEnumerator / DomainResolver / PortScanner     │
-│   HTTPProber / TLSInspector / SubdomainGenerator        │
-│   CIDRTool(mapcidr) / ASNResolver(自实现)                │
-│   WebCrawler(二期) / VulnScanner(二期) / OOBDetector(二期) │
-├─────────────────────────────────────────────────────────┤
-│ Adapter 层（防腐层，实现 capability，包裹 PD 库）         │
-│   subfinder│dnsx│httpx│tlsx│naabu│alterx│mapcidr         │
-│   asn(自实现 Cymru DNS WHOIS)│nuclei(二期)│interactsh(二期) │
-├─────────────────────────────────────────────────────────┤
-│ Infrastructure                                          │
-│   PostgreSQL 16 │ 队列(进程内→Asynq) │ 配置/日志/SSE     │
-└─────────────────────────────────────────────────────────┘
+                            XLens（单二进制 MVP）
+        ┌────────────────────────────┴────────────────────────────┐
+        │                                                         │
+   CONTROL PLANE                                             WORKER PLANE
+        │                                                         │
+  ┌─────┴──────┐                                           ┌──────┴───────┐
+  │ Web / REST │                                           │ WorkerPool   │
+  │ MCP        │                                           │（MVP 同进程） │
+  └─────┬──────┘                                           └──────┬───────┘
+        │                                                         │
+  ┌─────┴────────────────┐                                        │
+  │ ScanService          │  create/pause/resume/cancel/append     │
+  │ QueryService         │  list/search                           │
+  │ ProfileService       │  domain/ip/cidr/webapp/service profile │
+  └─────┬────────────────┘                                        │
+        │                                                         │
+  ┌─────┴─────────────────────────────────────┐                  │
+  │ Planner                                   │  TargetSet 解析/  │
+  │  · 目标归一/去重/分类/展开                  │  展开预估/确认    │
+  │  · Pipeline 模板 → Scan 的 Stage DAG 物化   │                  │
+  └─────┬─────────────────────────────────────┘                  │
+        │                                                         │
+  ┌─────┴─────────────────────────────────────┐                  │
+  │ Scheduler（Scan 状态机）                    │                  │
+  │  · Stage 依赖解析 / 输入评估 / 批量切片入队  │                  │
+  │  · 反馈轮次与预算 / reaper（租约回收）       │                  │
+  └─────┬─────────────────────────────────────┘                  │
+        │                                                         │
+  ┌─────┴─────────────────────────────────────┐                  │
+  │ Job Queue（PostgreSQL）                    │◀─────────────────┘
+  │  FOR UPDATE SKIP LOCKED · lease · heartbeat│   lease 领取
+  └─────┬─────────────────────────────────────┘
+        │
+  ┌─────▼─────────────────────────────────────┐
+  │ Rate Controller（层级令牌桶）               │
+  │  global → scan → target-group → host       │
+  └─────┬─────────────────────────────────────┘
+        ▼
+  ┌─────────────────────────────────────────────┐
+  │ Capability Engine → PD Adapter → PD Tools    │
+  └─────┬───────────────────────────────────────┘
+        ▼
+  ┌─────────────────────────────────────────────┐
+  │ Finding Merger → Asset Store + Observation   │
+  │ （统一评估：含 relation target，见 §10.2）     │
+  └─────────────────────────────────────────────┘
 ```
 
-### 3.1 分层职责
+关键数据流：**Scheduler 不由 finding 事件逐资产驱动，而是主动评估"哪些目标/资产该进入这个 Stage"，按批切片入队**。Finding 只负责写资产与 Observation，并可节流地唤醒 Scheduler 做一次 Stage 重评估（反馈）。
 
-| 层 | 职责 | 禁止 |
+## 4. Scanner Core 包结构
+
+```
+internal/
+  scanner/
+    target/      TargetSet 解析/归一/去重/展开（domain|sub|ip|range|cidr|asn|url|batch|file）
+    policy/      ScanPolicy 四拆模型、preset、合并解析、快照
+    pipeline/    Pipeline 模板、Stage/契约注册、Converter 注册
+    planner/     target_set + policy + pipeline → Stage DAG 物化 + 展开预估
+    scheduler/   Scan/Stage 状态机、依赖调度、分片入队、反馈重评估、reaper
+    queue/       PG Job Queue（enqueue/lease/heartbeat/complete/fail/requeue）
+    worker/      WorkerPool、执行、ctx 取消传播、进度上报
+    rate/        层级令牌桶（global/scan/group/host）、跨 scan 共享、TTL 淘汰
+  capability/    能力接口 + DTO，零 PD 依赖
+  adapter/       PD 适配器 + Executor + policy→options 映射
+  core/asset/    资产模型/归一化/图/scope
+  core/event/    事件总线
+  storage/       PG repos + migrations + mem 实现（测试用）
+  service/       ScanService / QueryService / ProfileService
+  api/           REST + SSE
+  mcp/           工具集
+```
+
+## 5. 核心模型
+
+### 5.1 Scan
+
+```go
+type Scan struct {
+    ID         string
+    ProjectID  string
+    TargetSetID string
+    Policy     PolicySnapshot  // 解析后的四拆快照，保证可复现
+    Stages     []StageInstance // 可变 DAG：Pipeline 模板物化而来，运行中可追加（§5.4）
+    Status     ScanStatus      // pending|running|pausing|paused|cancelling|completed|failed|cancelled
+    Progress   ScanProgress
+    CreatedAt, StartedAt, FinishedAt time.Time
+}
+```
+
+Scan 生命周期除 create/pause/resume/cancel 外，还有两个语义不同、不可混用的操作：
+
+- **`retry_scan`**：只把该 Scan 内 `failed|dead` 的 Job 重新置回 `queued`（`attempt=0`），并重开对应 Stage；**不新建 Scan**，scan_id / 进度 / 事件流保持连续。适合失败重投、修复后重跑。
+- **`rescan`**：以同一 `TargetSet`（或从资产库按查询重新生成的 TargetSet）**新建一个 Scan**，用于时间点对比。"过去一个月新增了哪些资产"依赖新旧 Scan 的 Observation diff，因此必须是新 Scan，不能复用 scan_id。
+
+### 5.2 TargetSet / Target
+
+```go
+type TargetType string // domain|subdomain|ip|ip_range|cidr|asn|url
+
+type TargetSet struct {
+    ID, ProjectID, Name, Origin string  // origin: inline|file|asset_query
+    Count  int
+    ByType map[TargetType]int
+}
+type Target struct {
+    ID, TargetSetID string
+    Seq   int          // 稳定序号，分页游标
+    Type  TargetType
+    Value string       // 归一化
+    State string       // pending|expanded|done|skipped
+    ExpandedFrom string // 展开来源（如 ASN→prefix 的父目标）
+}
+```
+
+支持输入：单值、列表、文件（`domains.txt` 流式解析）、`AS12345`、`1.1.1.1-1.1.1.254`、CIDR。ASN/IP Range/CIDR 的展开在 planner 阶段落 `target` 表，不进内存。
+
+### 5.3 ScanPolicy（四拆，ADR 0005）
+
+```go
+type ScanPolicy struct {
+    Name       string                        // stealth|normal|aggressive|custom
+    Execution  map[string]ExecutionPolicy    // per capability
+    Capability map[string]CapabilityOptions  // per capability，强类型 schema 由能力拥有
+    Target     TargetPolicy
+    Pipeline   PipelineOptions
+}
+
+type ExecutionPolicy struct {                  // 只含调度/速度语义
+    Concurrency int           // 同能力并行 job 数（worker 槽位）
+    QPS         float64
+    PPS         int           // 端口扫描专用
+    Timeout     time.Duration // 单 job 超时
+    Retry       int
+    BatchSize   int
+    Delay       time.Duration // job 间最小间隔（stealth）
+}
+
+type TargetPolicy struct {
+    ScopeEnforcement string   // strict（丢弃域外 finding）| detect（打标留存）
+    MaxTargets       int
+    ExpansionBudget  ExpansionBudget // 见 §8.7
+    Include, Exclude []string        // 目标级包含/排除
+}
+
+type PipelineOptions struct {
+    FeedbackMaxRounds int
+    FeedbackBudget    int   // Stage 级预算
+    PauseMode         string // drain|graceful 默认
+}
+```
+
+`CapabilityOptions` 举例（由能力注册表定义并校验，不映射 PD CLI）：
+`dns{resolvers,types,drop_wildcard}`、`port{ports,top_ports,mode}`、`http{tech_detect,follow_redirect,headers,proxy}`、`crawl{depth,rate}`、`vuln{tags,severities,template_dirs}`。
+
+解析顺序：`preset → pipeline 默认 → 请求覆盖`，结果存 `PolicySnapshot` 于 Scan。
+
+### 5.4 Pipeline / Stage（强类型契约，ADR 0004）
+
+```go
+type Pipeline struct {       // 模板：仅决定 Scan 初始 Stage 集合
+    Name   string
+    Stages []StageTemplate
+}
+
+type StageTemplate struct {
+    Name       string
+    Capability string
+    Inputs     []InputEdge    // 强类型输入边（见下）
+    Batch      int
+    DependsOn  []string
+    Optional   bool
+    Feedback   *FeedbackPolicy // {Enabled, MaxRounds, Budget}
+}
+
+// 能力自声明契约
+type Contract struct {
+    Input  InputKind      // "resolve_names"|"probe_targets"|"port_targets"|"tls_hosts"|"crawl_root"|...
+    Output []asset.Type
+}
+
+// Stage 边 = 显式 Converter（注册、可单测），不是 Where 查询
+type InputEdge struct {
+    From    string          // "target_set" 或上游 Stage 名
+    Convert ConverterRef    // 如 PortRecord→ProbeTarget（含 scheme 启发）
+}
+```
+
+关键约定：
+- Stage 输入来源只有两种：**TargetSet 切片**或**上游 Stage 产出的强类型记录**（经 Converter）。资产库是其中一种 Provider（重扫时从资产表分页读取），但绝不出现自由谓词。
+- 例：`port→http` 的 Converter：`PortRecord{ip,port,proto} → []ProbeTarget`（80/8080→http、443/8443→https、其余 http+https 双试）。
+- **Scan 的 Stage DAG 可变**：Pipeline 只是初始模板；运行中可 `append stage`（依赖必须可满足），追加记入审计，每个 StageInstance 携带独立 policy 快照（P1-6）。
+
+内置 Pipeline 模板：
+
+| pipeline | stages |
+|---|---|
+| `dns` | dnsx(targets) |
+| `port_scan` | naabu(targets) |
+| `service_scan` | naabu → http(port→probe) → tls(url→tls_hosts) |
+| `discovery` | subfinder → dnsx(sub→names) → asn(ip→ips) |
+| `web_discovery` | http(targets) → tls(url) → katana(url, optional) |
+| `api_discovery` | katana → api-extract(endpoint) |
+| `full_recon` | subfinder → dnsx → naabu → http → tls → katana → api-extract |
+| `vulnerability_scan` | nuclei(url/ip 资产) |
+
+Pipeline 只是"初始 Stage 模板"，因此它同时承担**单能力执行**：`dns`/`port_scan`/`web_discovery`/`vulnerability_scan` 各自物化 1 个 Stage，就是"只做 DNS / 只扫端口 / 只做 HTTP / 只跑 Nuclei"。所有入口（REST/MCP/Web/CLI）的单能力调用都经 planner 物化为**单 Stage Scan**，再叠加一个可选的同步便利层（内部仍是 create_scan + 轮询，不新增执行路径）。由此保证限速、队列、scope、事件流在单能力与全量扫描下行为一致，不存在绕过路径。
+
+### 5.5 Task / StageInstance / Job
+
+- **StageInstance（对外可称 task/stage）**：Scan 内某 Stage 的一次执行，承载进度/计数/反馈轮次/预算消耗。
+- **Job**：执行单元，**强类型批量输入**：
+
+```go
+type Job struct {
+    ID, ScanID, StageID string
+    Capability string
+    InputKind  string          // 与 Contract.Input 对应
+    Inputs     json.RawMessage // []ProbeTarget / []ResolveName / []PortTarget ...
+    Status     JobStatus       // queued|leased|running|done|failed|cancelled|dead
+    Attempt, MaxAttempts int
+    LeaseOwner string
+    LeaseExpiresAt, HeartbeatAt *time.Time
+    Error string
+    CreatedAt, StartedAt, FinishedAt time.Time
+}
+```
+
+Job 去重键 `hash(stage_id, canonical(inputs))`，重启/重试幂等。Executor 在 adapter 边界把强类型 Inputs 翻译回 PD 原生形态（naabu 收 `ip/cidr` 字符串、tlsx 收 `host:port`、httpx 收 url/host）——**内部强类型，外部不强行抽象 PD 原生参数**。
+
+## 6. 批量扫描设计
+
+```
+TargetSet(10000 domains)
+  → planner：归一/去重/分类/展开（落 target 表）
+  → Scheduler：Stage 就绪 → 取输入（target 切片或资产分页）→ 按 batch_size 切片
+  → Job(batch=100) × 100 → WorkerPool 并发消费（受 ExecutionPolicy.concurrency 限）
+  → Finding Merger → 资产/Observation → 下一 Stage
+```
+
+- **一个 Scan、一个 Scheduler、N 个 Job**，不是 N 个 Scan。
+- **扇入**：Stage 完成 = 其全部 Job 终态；Scheduler 聚合计数后解锁下游。
+- **幂等**：去重键保证重启不重复建 Job；done chunk 跳过。
+- **Job 粒度显式受控**（ADR 0005 §粒度）：`min_batch` / `max_jobs_per_stage` 防止无限细化；port_scan 的 Job 单位是整个 CIDR shard（≤65536 地址），不是单端口。
+- 目标读取走 `target(scan_id, seq)` 游标分页，避免全量载入内存。
+
+## 7. Rate Limit / Concurrency 设计（ADR 0005）
+
+两级限流职责分明：
+
+- **inter-job（槽位）**：`ExecutionPolicy.concurrency` = 该能力并行 Job 数，WorkerPool 按能力占槽。
+- **intra-job（适配器内部）**：Adapter 把 ExecutionPolicy 翻译成 PD 内部参数（dnsx Concurrency / httpx Threads / naabu Rate）。两者相乘关系由 `OptionsFromPolicy` 约束，避免"4 并发 × 50 线程"失控。
+
+速率控制 = **层级令牌桶，跨 Scan 共享**：
+
+```
+global → scan → target-group（/24 或根域）→ host
+```
+
+一次发包须逐层取 token。策略字段：`global{pps,qps}`、`per_scan{}`、`per_group{granularity,rate}`、`per_host{rate}`。
+
+**并发优先级**：`config.engine.capabilities[c].concurrency` = 平台级该能力 worker 槽位上限（**跨 Scan 共享**，保证重叠扫描不超额）；`ScanPolicy.Execution[c].Concurrency` = 单 Scan 内该能力的并行 Job 上限；实际并行度 = `min(平台剩余槽位, scan policy)`。速率同时受全局上限（config）、scan、group、host 四层约束。
+
+难点与对策：**host 维度基数可能百万级** → 分片 map + TTL/LRU 淘汰（不活跃的 host 桶回收）；group 桶同理。Limiter 是无状态接口 + 进程内实现；未来拆 Worker 时可换 Redis 实现而不改契约。
+
+**实现选型**：底层直接采用 ProjectDiscovery `ratelimit` 库——`global`/`scan` 用 `Limiter`（整段 refill，比 `x/time/rate` 更贴合扫描器节奏），`group`/`host` 用 `MultiLimiter`（per-key 桶，`Remove(key)` 即淘汰），`AutoLimiter` 预留给未来的自适应降速。PD 工具自身也用该库，语义经过验证，避免手写分片桶的淘汰竞态。
+
+## 8. 五类目标扫描流程
+
+统一形态：`target 解析/展开 → Stage DAG → 资产 + Observation`。
+
+### 8.1 Domain
+```
+domain → subfinder → subdomain → dnsx → ip
+       → http → url/service/tech/cdn → tls → certificate
+feedback(可选)：certificate.SAN → dnsx（MaxRounds=2，Budget=stage 级）
+```
+
+### 8.2 Subdomain
+```
+subdomain → dnsx → ip → http → url/service → tls → cert
+```
+
+### 8.3 IP
+```
+ip → asn → asn(prefixes)
+   → naabu → port → http(经 Converter：仅 http 启发端口) → service/url → tls(TLS 端口) → cert
+```
+`port→http`/`ip→asn` 的接力由 Stage 契约驱动（§5.4）；relation target 统一经 Finding Merger 评估（§10.2）。
+
+### 8.4 IP Range
+```
+1.1.1.1-1.1.1.254 → mapcidr 展开为 CIDR 列表 → 同 8.5
+```
+
+### 8.5 CIDR
+```
+CIDR → 分片（≤65536 地址/shard）→ naabu → port → http → service/url → tls → cert
+```
+所有入口（REST/MCP/Web/CLI）统一经 planner 分片，逻辑只有一份。
+
+### 8.6 ASN
+```
+AS12345 → ASN 前缀解析 → ExpansionEstimate → （确认后）CIDR 列表 → 分片 → naabu → …
+```
+
+### 8.7 展开预估与两阶段确认（ADR 0004）
+
+可展开目标（asn/cidr/ip_range）在 planner 阶段**先估不扫**：
+
+```go
+type ExpansionEstimate struct {
+    Targets, Addresses, Prefixes int
+    EstDuration                  time.Duration // 按 policy 速率推算
+    Exceeds                      bool
+    Reason                       string
+}
+```
+
+`create_scan` 行为：`Exceeds && !confirm` → **不建 Scan**，返回 estimate + `requires_confirmation`；调用方显式 `confirm=true` 或收窄范围/降低预算后重提。预算维度：max_targets、max_addresses、max_prefixes。这是安全/法律约束，不只是性能约束。
+
+### 8.8 URL
+```
+url → http → url/service → tls → cert → katana → endpoint → api-extract → api
+```
+
+## 9. Web/API/Endpoint Discovery（ADR 0004）
+
+`api-detect` 不做单点启发式，改为**提取器注册表**，输出统一 `EndpointCandidate{Source, Confidence}`，合并去重后落 endpoint/api：
+
+| 提取器 | 来源 | 置信度 |
 |---|---|---|
-| api / mcp | 协议解析、鉴权、SSE/transport | 业务逻辑、直接调 adapter |
-| service | 用例编排、鉴权后的安全控制（scope/限速/安全模式）、事务边界 | import adapter 细节 |
-| core.asset | 实体、归一化、value-hash 去重、upsert 语义、scope 判定 | import projectdiscovery/* |
-| core.task | 状态机、Job DAG、worker 池、重试/超时/取消 | 直接操作存储细节（经 repo 接口） |
-| core.pipeline | recipe 定义、触发规则、反哺回路收敛 | — |
-| capability | 接口 + XLens 自有 DTO 定义 | 任何实现 |
-| adapter | PD 库调用、PD 类型→XLens DTO 转换、生命周期管理（Close/ctx） | PD 类型外泄 |
+| OpenAPIExtractor | 抓取并解析 `openapi.json`/`swagger.json`/`/docs`/`/redoc` | authoritative（含 method/params） |
+| GraphQLIntrospector | introspection 查询（policy 门控，默认关） | authoritative |
+| KatanaExtractor | 爬取 URL/表单/JS 引用 | candidate |
+| JSStaticExtractor | JS 静态提取 fetch/axios/XHR/`__NEXT_DATA__`/sourcemap | candidate |
+| HTMLFormExtractor | form action/method/inputs | candidate |
+| ResponseExtractor | 响应内容特征（json 等） | weak |
 
-### 3.2 依赖规则（golangci-lint depguard 编译期强制）
+诚实边界：**"全量 API"是目标不是保证**；只有可达的 spec 是权威来源，其余为候选并标注置信度。
 
-```
-api/mcp      → service
-service      → core + capability
-core         → capability（禁止 projectdiscovery/*）
-adapter/*    → capability + 对应 PD 库（禁止 import core 内部包反向依赖）
-组装          → cmd/xlens/main.go（wire 注入）
-```
+Endpoint 模型（独立表）：
 
-## 4. 技术选型
-
-| 项 | 选型 | 理由 |
-|---|---|---|
-| 后端语言 | **Go ≥ 1.26** | PD 依赖 go directive 已到 1.25/1.26；进程内嵌入零开销 |
-| REST | **Gin** + OpenAPI 3.1（oapi-codegen 可选） | 中间件生态成熟；SSE 简单 |
-| MCP | **`modelcontextprotocol/go-sdk`**（官方） | stdio + streamable-http 双 transport |
-| 存储 | **PostgreSQL 16** + **sqlc** + **goose** | 关系+JSONB；资产图用边表；类型安全 SQL |
-| 队列 | MVP：**进程内 worker pool**（chan + semaphore，按 capability 分池）；二期 Asynq+Redis | 单机起步，按队列抽象预留接口 |
-| 日志/配置 | **slog** / **koanf**（YAML + env） | 标准库化 |
-| 测试 | testify + testcontainers-go（Postgres）；网络冒烟测试 env 门控 | 见实施计划 |
-| 前端（后期） | **Vue 3 + TS + Vite + Naive UI**（vue-pure-admin / vben-admin 模板）+ ECharts + AntV G6 | 后台管理模板成熟，表格/任务密集型 UI 成本最低；团队已 React 则 antd pro 同等可行。前端只做 UI + API 调用，无任何扫描逻辑 |
-
-## 5. ProjectDiscovery 集成矩阵
-
-### 5.1 结论总览
-
-**12/12 项目全部以 Go dependency（库或数据）接入：0 fork、0 源码复制。**
-其中 asnmap 因外部服务依赖被否决（见决策 D4），ASN 能力自实现；interactsh 为可选组件默认关闭。
-
-| # | 项目 | 用途 | 验证结论 | 集成方式 | Adapter | Fork | 复制源码 |
-|---|---|---|---|---|---|---|---|
-| 1 | subfinder | 被动子域枚举 | runner-embeddable（官方 examples 即库用法） | Go dep | ✅ SubfinderAdapter | ❌ | ❌ |
-| 2 | dnsx | DNS 解析/探测 | library-ready（`libs/dnsx`） | Go dep | ✅ DnsxAdapter | ❌ | ❌ |
-| 3 | naabu | 端口扫描 | runner-embeddable（`pkg/runner` + OnResult） | Go dep | ✅ NaabuAdapter（MVP connect 模式） | ❌ | ❌ |
-| 4 | httpx | HTTP 探测/指纹/CDN/WAF | runner-embeddable（OnResult + DisableStdout） | Go dep | ✅ HttpxAdapter | ❌ | ❌ |
-| 5 | tlsx | TLS/证书检查 | library-ready（`pkg/tlsx`，httpx 本身就在用） | Go dep | ✅ TlsxAdapter | ❌ | ❌ |
-| 6 | katana | Web 爬取 | library-ready（standard 引擎纯 Go，headless 可选） | Go dep（**锁定 commit**，dev 版 API 与已发布版不兼容） | ✅ KatanaAdapter（二期） | ❌ | ❌ |
-| 7 | alterx | 子域变形生成 | library-ready（根包 Mutator，纯内存） | Go dep | ✅ AlterxAdapter | ❌ | ❌ |
-| 8 | mapcidr | CIDR/IP 数学 | library-ready（根包纯函数，零副作用） | Go dep（core/transform 直接调用） | 薄封装即可 | ❌ | ❌ |
-| 9 | **asnmap** | ASN 查询 | **否决：强依赖 asn.projectdiscovery.io + PDCP key，无离线模式** | **不引入** | **自实现 AsnAdapter（Cymru DNS WHOIS）** | ❌ | ❌ |
-| 10 | nuclei 引擎 | 漏洞扫描 | library-ready（`lib/nuclei` 一等公民 SDK） | Go dep（二期） | ✅ NucleiAdapter | ❌ | ❌ |
-| 11 | nuclei-templates | 模板语料 | 纯数据（≈13,800 YAML，MIT，含 checksum 清单） | **数据依赖**：git release 同步 + 版本 pin | TemplateSyncer（非 adapter） | ❌ | ❌（仅缓存数据目录） |
-| 12 | interactsh | OOB 盲检测 | client 库可用；server 需独立基础设施 | Go dep（**可选，默认关闭**） | ✅ InteractshAdapter（二期） | ❌ | ❌ |
-
-### 5.2 关键 API 证据（源码逐项验证）
-
-**subfinder** — `github.com/projectdiscovery/subfinder/v2`
-- `pkg/runner`：`NewRunner(*Options)`、`EnumerateSingleDomainWithCtx(ctx, domain, writers)`、`Options.ResultCallback func(*resolve.HostEntry)`（流式回调）、`Options.RemoveWildcard`（active 校验）
-- `pkg/passive`：低层 SDK（53 个被动源，`NewWithProviderConfig` 可编程注入 API keys）
-- 注意：不调 `ParseOptions()`（CLI 专用，含 os.Exit）；直接构造 `Options`；一半被动源需 provider API keys（YAML `map[string][]string`）
-
-**dnsx** — `github.com/projectdiscovery/dnsx/libs/dnsx`
-- `New(Options) (*DNSX)`、`Lookup(hostname) ([]string, error)`、`QueryMultiple(hostname) (*retryabledns.DNSData, error)`（含 PTR 反查）、`Trace`、`AXFR`、`CdnCheck`
-- 缺口：lib 无 ctx、无 wildcard 检测、无爆破（均在 internal/）→ **adapter 自补**：ctx 超时包装 + `projectdiscovery/utils/dns/wildcard` 过滤
-
-**naabu** — `github.com/projectdiscovery/naabu/v2/pkg/runner`
-- `NewRunner(*Options)`、`RunEnumeration(pctx context.Context)`、`Close()`、`Options.OnResult result.ResultFn`（`HostResult{Host, IP, Ports}`）
-- 扫描类型：SYN（需 root/CAP_NET_RAW + libpcap cgo）与 CONNECT（无特权）；`NewScanner` 在无特权时自动 SYN→CONNECT 降级；`DisableStdout` 供 SDK 使用
-- 官方 README 有 "as library" 章节
-
-**httpx** — `github.com/projectdiscovery/httpx/runner`
-- `New(*Options)`、`RunEnumeration()`、`Close()`、`Options.OnResult OnResultCallback func(Result)`、`DisableStdout`
-- `Result` 含：URL/StatusCode/Title/**Technologies**(wappalyzergo)/**CDN/CDNName**(cdncheck)/WebServer/A/AAAA/CNAMEs/`TLSData *clients.Response`(即 tlsx)/JarmHash/ASN/FaviconHash…
-- 注意：OnResult 在输出 goroutine 内串行调用 → adapter 内快速消费转 channel
-
-**tlsx** — `github.com/projectdiscovery/tlsx/pkg/tlsx`
-- `New(*clients.Options) (*Service)`、`Connect(host, ip, port) (*clients.Response, error)`
-- `Response` 含：**SubjectCN、SubjectAN(SANs)**、IssuerDN/CN、NotBefore/NotAfter、Expired/SelfSigned/MisMatched、FingerprintHash、JarmHash、Ja3/Ja3s、TLSVersion/Cipher
-- 缺口：pkg 层无并发 fan-out（CLI 在 internal/）→ adapter 驱动并发；openssl 模式需外部二进制（不用，用 ctls/auto）
-
-**katana** — `github.com/projectdiscovery/katana`（dev 版，**API 与 v1.x 不兼容，锁 commit**）
-- `types.NewCrawlerOptions(*types.Options)` → `standard.New(*types.CrawlerOptions)` → `crawler.Crawl(url)`；`Options.OnResult func(output.Result)`、`Options.Context`
-- standard 引擎纯 Go（net/http + goquery），零浏览器；headless/hybrid 走 go-rod（默认不用，开启需显式配置 Chrome，禁自动下载）
-
-**alterx** — `github.com/projectdiscovery/alterx`（根包；旧 `perms.NewPermutation` 已移除）
-- `New(*Options) (*Mutator)`、`Execute(ctx) <-chan string`；输入 = 已发现子域样本 + 可选词表/模式（内嵌默认值），输出 = 去重后的候选 FQDN 流
-
-**mapcidr** — `github.com/projectdiscovery/mapcidr`（根包纯函数）
-- 常用：`IPAddresses(IPAddressesAsStream)`、`CoalesceCIDRs`（聚合）、`GetCIDRFromIPRange`、`RemoveCIDRs`（集合差）、`SplitByNumber/SplitN`、`ShuffleCidrsWithSeed`（O(1) 内存全遍历）；旧名 `Expand/Aggregate/Filter` 已不存在
-
-**nuclei 引擎** — `github.com/projectdiscovery/nuclei/v3`（MIT，go 1.26）
-- SDK：`nuclei "github.com/projectdiscovery/nuclei/v3/lib"`
-  ```go
-  ne, _ := nuclei.NewNucleiEngineCtx(ctx,
-      nuclei.WithTemplatesOrWorkflows(nuclei.TemplateSources{Templates: []string{tmplDir}}),
-      nuclei.WithTemplateFilters(nuclei.TemplateFilters{Severity: "critical", Tags: []string{"cve"}}),
-      nuclei.WithInteractshOptions(nuclei.InteractshOpts{NoInteractsh: true}), // OOB 关闭时
-      nuclei.DisableUpdateCheck(),                    // 完全离线
-      nuclei.WithResultCallback(func(e *output.ResultEvent) { ... }))
-  ne.LoadTargets(targets, false)
-  ne.ExecuteCallbackWithCtx(ctx, nil)  // 取消时返回 ctx.Err()
-  defer ne.Close()
-  ```
-- 并发任务用 `NewThreadSafeNucleiEngineCtx` + `ExecuteNucleiWithOptsCtx`；`ResultEvent` 含 TemplateID、Info(severity/tags)、Host、Matched、IP、CURLCommand、Interaction(OOB)
-- 安全性（SDK 默认即安全）：headless/code/file/self-contained 模板**默认不启用**；`.nuclei-ignore` 排除 dos/fuzz/bruteforce；`WithSandboxOptions` 可限制本地网络访问
-- 隔离：`NUCLEI_CONFIG_DIR` 重定向到 XLens 数据目录；模板目录由 TemplateSyncer 管理；`DisableUpdateCheck` 阻止联网更新
-
-**nuclei-templates** — 纯数据
-- ≈13,800 个 YAML（http 11,364 / cloud 663 / file 447 / code 304 / network 282 / dast 251 …），`cves.json` 索引 + `templates-checksum.txt` 完整性清单，`profiles/` 含 21 个扫描画像，MIT（含 2025 版 LICENSE）
-- 管理方式：`tools/tmpl-sync` 从 git release 同步到数据目录（pin 版本 + checksum 校验），XLens 不 vendor 源码、不修改模板
-
-**interactsh** — `github.com/projectdiscovery/interactsh/pkg/client`（MIT）
-- `New(*Options)`（自动注册）、`URL()`（生成 OOB payload 域名）、`StartPolling(d, cb)` / `StopPolling()` / `Close()`（有状态机，必须按序）
-- 公共 oast.* 服务现需 PDCP API key → **默认关闭；开启时建议自托管 server**（独立 Docker 部署：需专用域名 + DNS 委派 + 公网 53/80/443/25，不在 XLens 进程内）
-
-### 5.3 ASN 能力自实现方案（替代 asnmap）
-
-**AsnAdapter（internal/adapter/asn）— Team Cymru DNS WHOIS**（纯 DNS、无 HTTP API、无 key、无外部服务依赖）：
-
-```
-IP → ASN/prefix : TXT 查询 <倒序IP>.origin.asn.cymru.com
-                  → "13335 | 8.8.8.0/24 | US | arin | 2014-09-12"
-ASN → org/country: TXT 查询 as13335.asn.cymru.com
-                  → "13335 | US | arin | 2000-01-01 | GOOGLE"
-底层: retryabledns（已在依赖树内，dnsx lib 同款）
+```go
+type Endpoint struct {
+    ID, ProjectID string
+    Method, URL   string
+    Params        []Param // {name, in: query|path|body, type?}
+    ContentType   string
+    StatusCode    int
+    Source        string // openapi|graphql|katana|js|form|response
+    Confidence    string // authoritative|candidate|weak
+    FirstSeen, LastSeen time.Time
+}
 ```
 
-- 批量策略：去重 + 进程内缓存（ASN 变化慢，TTL 长缓存）+ 限速（Cymru DNS WHOIS 服务要求低速率，≤60 qpm，超限退避）
-- **MVP 边界**：IP→ASN 标注 + ASN 实体画像（org/country）即可满足资产画像
-- **ASN→BGP 宣告网段扩张**（IP 段发现新入口）不在 MVP：Phase 2 离线导入 RouteViews / RIPE RIS MRT dump 到本地表（自托管、可配置第三方 provider 默认关闭）
+查询：`list_urls / list_endpoints / get_endpoint / list_apis / get_webapp_apis`。
 
-### 5.4 依赖治理
+## 10. Asset Model + Observation + Profile Query（ADR 0005）
 
-- **工具链**：Go ≥ 1.26（PD go directive 1.25–1.26）
-- **版本漂移**：PD 内部库存在小版本差（utils 0.11.2/0.11.3、gologger、ratelimit、retryabledns 1.0.115/1.0.116），Go MVS 自动取高版本；上线前跑全能力冒烟
-- **katana**：dev 分支 API 与已发布版不兼容 → go.mod 用 pseudo-version 锁 commit
-- **nuclei 依赖树重**（goja/rod/SQL 驱动/kerberos…）→ Phase 2 才引入，MVP 构建保持轻量；构建缓存 + 分阶段 Dockerfile
-- **gologger 全局噪音**：所有 adapter 初始化时统一配置（silent / 重定向 slog）
-- **XDG 副作用**：nuclei（`NUCLEI_CONFIG_DIR`）等在进程启动时统一重定向到 `XLENS_DATA_DIR`，隔离容器环境
+### 10.1 资产模型
+15 类资产 + 12 关系 + 归一化 + scope + 反向边。资产带 `scan_id` 来源；Endpoint 独立成表（§9）。
 
-## 6. Asset Model
+**WebApp 是物化资产类型**（`asset.TypeWebApp`），`value = canonical origin`（`scheme://host[:port]`，去 path/query/fragment）。Finding Merger 在观察到 URL/service 时 upsert 对应 WebApp，聚合 title/tech/cdn/waf/status/cert，并与 url、endpoint 建边（`belongs_to`）。这样 `get_webapp_profile` 有稳定主键，可承载 `first_seen/last_seen` 与"归属哪个 Scan"，而不是每次查询临时聚合 url/service 投影。
 
-### 6.1 实体与 ID
+### 10.2 Finding Merger 统一评估
+**所有 finding（含 relation target）都经 Finding Merger**：归一 → upsert 资产 → 写 Observation → （节流）唤醒 Scheduler 重评估相关 Stage。编排入口唯一。
 
-统一资产表 + 类型字段；`id = sha256(project_id | type | normalized_value)`，天然幂等 upsert（跨任务/跨轮去重）。
+**Result→Finding Reducer**：adapter 产出的是 `capability.*Result`（如 `ProbeResult`/`PortResult`），而 Merger 只认 `asset.Finding`。每个能力注册一个 **Reducer**（`capability.*Result → asset.Finding + []FindingRelation`），负责：资产类型/值/属性映射、关系声明（含 `Reversed` 反向边）、以及 Observation 的 `state` 映射（open/closed/alive/dead/new/gone/present）。Reducer 与 Converter 一样注册、可单测，是能力接入的第三个强类型接缝（Contract / Converter / Reducer）。
 
-| 实体 | normalized value | 关键属性（JSONB） | 产出能力 |
+### 10.3 Observation（扫描历史，append-only）
+
+```go
+type Observation struct {
+    ScanID, StageID, Capability string
+    Subject  asset.Ref          // ip/port/url/service/...
+    State    string             // open|closed|alive|dead|new|gone
+    Attrs    map[string]any
+    ObservedAt time.Time
+}
+```
+
+- 资产表存 latest；Observation 存时间线 → 支撑重扫 diff、端口/服务变化、资产出现/消失、置信度衰减。
+- **粒度控制**：每 (scan, stage, subject) 至多一条，避免包级爆炸。
+- **幂等**：租约重投导致 Job 可能重跑 → Observation 以 `(scan,stage,subject,state,time_bucket)` 去重。
+- **保留策略**：按项目配置 retention（如 90 天/每资产最近 N 条），防止存储爆胀。
+
+### 10.4 Profile Query（service 层聚合，不新建存储引擎）
+
+```
+get_domain_profile(root)    → subdomains/ips/ports/services/urls/technologies/
+                              certificates/endpoints/apis/vulns/discovery_history
+get_ip_profile(ip)          → asn/ports/services/urls/ptr/vulns
+get_cidr_profile(cidr)      → live_hosts/ports_summary/services_summary
+get_webapp_profile(url)     → service/tech/cert/endpoints/apis/vulns
+get_service_profile(ip:port)→ scheme/title/tech/cert/urls/vulns
+```
+
+统一分页/limit，支持 `since/until`（基于 Observation）。
+
+## 11. MCP 能力设计
+
+原则：**MCP = service 薄封装，与 REST 完全同权；Agent 可全流程自闭环（含建项目）**。
+
+```
+项目:   create_project, list_projects, get_project
+扫描:   create_scan, get_scan, list_scans, cancel_scan, pause_scan, resume_scan,
+        append_stage, get_scan_results, get_scan_events, estimate_scan
+便捷:   scan_domain, scan_subdomain, scan_ip, scan_cidr, scan_ip_range,
+        scan_asn, scan_url, scan_batch
+单能力: run_dns, scan_ports, probe_http, inspect_tls, crawl_web, run_nuclei
+查询:   list_assets, search_assets, get_asset, get_asset_graph,
+        list_urls, list_endpoints, get_endpoint, list_apis, get_webapp_apis
+画像:   get_domain_profile, get_ip_profile, get_cidr_profile,
+        get_webapp_profile, get_service_profile
+元信息: list_capabilities, list_pipelines, list_policies
+OOB:    oob_new_session, oob_get_interactions
+```
+
+- `scan_*` 统一语义：`create_scan(target/policy/pipeline) → handle`；`estimate_scan` 先行（§8.7）。
+- 长任务：返回 handle；`get_scan` 轮询；`get_scan_events(since_seq)` 增量取事件。
+- 所有 `scan_*` 与单能力工具都走同一 planner/scheduler，**无绕过路径**。
+
+## 12. ProjectDiscovery Adapter 设计
+
+保留分层与 depguard（ADR 0001），增强四点：
+
+1. **Policy→Options 映射**：`scanner/exec.OptionsFromPolicy` 把 `ExecutionPolicy + CapabilityOptions` 翻译成 **capability query DTO**（PD-free）；adapter 再把 query DTO 转成 PD 原生 Options。PD 参数不出 adapter 边界，且映射本身可在 scanner 层单测。
+2. **执行契约统一**：`scanner/exec` 提供 `model.Executor` 桥——强类型 `job.Inputs` 解码 → 调用 capability（PD-free 接口）→ `scanner/reduce` 归约 → `emit(asset.Finding)`。adapter 只实现 capability 接口，不接触 Job 模型。
+3. **资源复用**：同能力 runner/client 池化（避免每 job 重建 dnsx client、nuclei 全量模板加载的开销）。
+4. **能力补齐**：`ASNPrefixResolver`（ASN→全量前缀，供 §8.6）；`api-extract` 提取器（纯 Go，非 PD）。
+
+`capability` 包与 core 继续零 PD 类型泄漏。
+
+### 12.1 PD 引擎清单（13 个参考项目 → XLens 能力）
+
+| PD 项目 | XLens 能力 | 依赖形态 | 里程碑 |
 |---|---|---|---|
-| Domain | punycode 小写注册域 | registrar、whois 摘要 | 用户输入 / SAN |
-| Subdomain | punycode 小写 FQDN | 解析状态、cname 链、wildcard 标记、来源 source | subfinder/alterx/SAN |
-| IP / CIDR | netip 规范文本 | version、asn、geo、cdn_ip | dnsx/naabu/mapcidr |
-| Port | `ip:port/proto` | state、banner、confidence | naabu |
-| Service | `ip:port:scheme` | title、status_code、server 头、favicon hash、jarm | httpx |
-| URL | 规范化 URL | method、content_type、body hash | httpx/katana |
-| Technology | name(+version) | 指纹来源 | httpx(wappalyzergo) |
-| Certificate | sha256(PEM) | **CN、SAN[]、issuer、有效期、自签、指纹** | tlsx/httpx |
-| ASN | AS{number} | org、country | Asn(Cymru) |
-| CDN / WAF | type+name | severity | httpx(cdncheck) |
-| Vulnerability | template-id@target | severity、tags、curl 复现、OOB 交互 | nuclei（二期） |
-| Endpoint | 路径级 | method、参数、tag、来源（js/form/…） | katana（二期） |
+| subfinder | `subdomain`（被动枚举） | Go 库 | M1–M3 |
+| dnsx | `resolve`（DNS/CDN/泛解析） | Go 库 | M1–M3 |
+| alterx | `generate`（排列生成） | Go 库 | M1–M3 |
+| httpx | `http_probe` | Go 库 | M3 |
+| tlsx | `tls_inspect` | Go 库 | M3 |
+| naabu | `port_scan` | Go 库 | M2–M3 |
+| katana | `crawl` | Go 库 | M3 |
+| nuclei + nuclei-templates | `vuln_scan` | Go 库 + `tools/tmpl-sync` | M3 |
+| interactsh | `oob` | Go 库 | M3 |
+| mapcidr / ASN(Cymru 自实现) | `cidr` / `asn` | Go 库 | M1 |
+| **ratelimit** | `rate.Controller` 实现底座（非扫描能力） | Go 库 | **M2** |
+| **shuffledns** | `subdomain_bruteforce`（字典爆破） | 原生优先 + 可选 massdns 加速 | **Phase 2** |
+| **proxify** | `traffic_capture`（流量捕获/上游代理） | Go 库嵌入（MITM 监听） | **Phase 2** |
 
-### 6.2 关系（边表，方向统一 child → parent）
+**外部依赖约束**（与"单二进制 + PostgreSQL"形态的张力，全部标为可选/门控）：
+- `shuffledns` 的 massdns 加速路径需要外部 `massdns` 二进制（`adapters.shuffledns.massdns_path` 存在且显式启用才加载）；默认走原生 `wordlist × target → dnsx 解析 + 泛解析过滤`，保持单二进制。
+- `proxify` 的 MITM 需要安装根证书，且流量须"流经"代理（无头浏览器 / 配上游的 katana / 手工浏览）；作为 Phase 2 独立能力，不进 MVP。
+- ~~vulnx~~（漏洞情报）经评审**不纳入**：与 nuclei 扫描定位重叠，且引入 PD cloud API key 依赖。
 
-```
-(Subdomain)─subdomain_of→(Domain)          (Subdomain)─cnames_to→(Subdomain)
-(Subdomain)─resolves_to→(IP)
-(Port)─────binds_on───→(IP)
-(Service)──listens_on─→(Port)
-(URL)──────served_by──→(Service | Subdomain)
-(Endpoint)─belongs_to─→(URL)               (URL/Endpoint)─uses_tech→(Technology)
-(URL)──────has_vuln───→(Vulnerability)
-(Certificate)─issued_for→(Domain | Subdomain)   ← SAN 反哺入口
-(IP/CIDR)──announced_by→(ASN)
-(Service)──protected_by→(WAF | CDN)
-```
+## 13. Web UI 信息架构
 
-### 6.3 反哺回路（图是循环的，不是树）
+Vue 3 + TS + Vite + Naive UI；REST + SSE。
 
 ```
-tlsx.Certificate.SAN[] ─新域名→ scope 校验 → 入库 Subdomain → 自动触发 subfinder/dnsx/httpx（≤N 轮）
-dnsx 发现 IP 集合 → mapcidr.CoalesceCIDRs 聚合出网段画像（观察值聚合，非 BGP 宣告）→ scope 内 → naabu
-[二期] ASN → BGP 前缀 → mapcidr → 新 CIDR → naabu（离线 MRT 数据，见 §5.3）
-[二期] nuclei/interactsh → Vulnerability → has_vuln 边
+Dashboard       总览：scan 数/资产数/运行中/实时速率
+Projects        项目与 scope
+Targets         TargetSet 管理（文件上传、展开预览、estimate 预览）
+Scan Profiles   Policy 管理（preset + custom）
+Pipelines       内置/自定义 pipeline 查看
+Scans           列表（状态/进度/目标数/发现数/耗时）
+  └ 详情        目标、Policy 快照、实时速度、实时进度、当前 Stage、
+                成功/失败数、发现资产数、队列深度、并发占用、耗时、事件日志(SSE)
+Assets          Domains/IPs/Ports/Services/WebApps/Endpoints/APIs/
+                Certificates/Technologies/Findings
+Scan History    历史与 diff（基于 Observation 的出现/消失/变化）
 ```
 
-收敛控制三件套：**迭代轮数预算**（recipe 参数，默认 3）+ **全局已见集合**（value-hash 去重）+ **scope 守卫**（project 声明允许的域名/CIDR 白名单，所有自动入队前强制校验，防止 Agent 无界扫描）。
-
-### 6.4 存储模型（PostgreSQL）
+## 14. 数据库模型
 
 ```sql
-project(id, name, scope_domains jsonb, scope_cidrs jsonb, config jsonb, created_at)
-asset(id, project_id, type, value, value_hash, attrs jsonb, tags text[],
-      source_task_id, first_seen, last_seen)            -- UNIQUE(project_id, type, value_hash)
-edge(id, project_id, src_id, dst_id, relation, attrs jsonb, first_seen)
-task(id, project_id, kind, params jsonb, status, progress, stats jsonb, error, created_at, started_at, finished_at)
-job(id, task_id, capability, params jsonb, input_refs jsonb, status, attempt, error, timing…)
--- findings 不落独立大表：流式直接 upsert 进 asset/edge，按 source_task_id 回查任务结果
+project(id, name, scope_domains[], scope_cidrs[], egress_policy jsonb, created_at)
+
+target_set(id, project_id, name, origin, count, by_type jsonb, created_at)
+target(id, target_set_id, seq, type, value, state, expanded_from)
+  -- INDEX (target_set_id, seq)
+
+scan_policy(id, project_id, name, preset, spec jsonb, created_at)
+scan(id, project_id, target_set_id, policy_snapshot jsonb,
+     status, progress jsonb, stats jsonb, created_at, started_at, finished_at)
+scan_stage(id, scan_id, name, capability, status, round,
+           total_jobs, done_jobs, failed_jobs, findings, budget_used,
+           policy_snapshot jsonb, started_at, finished_at)
+
+job(id, scan_id, stage_id, capability, input_kind, inputs jsonb,
+    status, attempt, max_attempts, error,
+    lease_owner, lease_expires_at, heartbeat_at,
+    created_at, started_at, finished_at)
+  -- INDEX (status, capability, created_at) WHERE status IN ('queued','leased')
+
+asset(..., scan_id)
+edge(...)
+endpoint(id, project_id, method, url, params jsonb, content_type,
+         status_code, source, confidence, first_seen, last_seen)
+observation(id, scan_id, stage_id, capability, subject_type, subject_value,
+            state, attrs jsonb, observed_at)
+  -- UNIQUE (scan_id, stage_id, subject_type, subject_value, state, time_bucket)
+scan_event(id, scan_id, seq, type, payload jsonb, created_at)  -- SSE 回放
+stage_output(seq, stage_id, scan_id, record jsonb, created_at) -- 上游强类型记录
+stage_cursor(stage_id, source, last_seq)                       -- 物化游标（target seq / output seq，1-based）
 ```
 
-部分索引示例：`CREATE INDEX ON asset(project_id, type) WHERE type='subdomain'`；attrs JSONB GIN 索引按查询需要建。
+队列语义：worker 以 `FOR UPDATE SKIP LOCKED` 领取并置 `leased` + `lease_expires_at`；运行中周期续租（`heartbeat_at`）；reaper 回收过期租约（`attempt++`，超限置 `dead`）。**领取只服务 `pending|running` 状态的 scan**（PG join scan / mem 同语义）——这是 pause_drain 的存储级根基。满足：重启可恢复、worker 崩溃恢复、partial result、pause/resume。
 
-## 7. Task / Job Engine
+## 15. 安全边界
 
-```
-Task（用户可见：一次发现/扫描请求，REST/MCP 创建）
- └─ Job DAG（内部：一次 capability 调用，参数 + 输入资产引用）
-     └─ Worker 池（per-capability，独立并发/限速配置）
-```
+1. **Scope 强制在两个层面**：API 入口校验 + **Job 物化时强制**（planner/scheduler 对展开与反馈产物再过滤）。
+2. **Scope 留存策略**：`TargetPolicy.scope_enforcement = strict|detect`；strict 丢弃域外 finding，detect 打标留存（可见但不触发后续）。
+3. **Egress 策略（项目级）**：禁扫内网/云元数据（169.254.169.254 等）、代理出口配置；nuclei `RestrictLocalNetwork` 只是局部，平台层统一兜底。
+4. **展开预算确认**（§8.7）：安全/法律约束。
+5. **认证**：REST Bearer；`/mcp` 同走中间件；MCP stdio 本地免鉴权。
+6. depguard 分层规则保留。
 
-- **状态机**：`pending → planning → running → cancelling → completed | cancelled | failed(partial_ok)`
-- **短任务**（秒级，同步返回）：resolve_dns 单批、generate_subdomains、CIDR 计算、单次 ASN 查询、query/get_asset/get_task → REST 200 / MCP 直接返回
-- **长任务**（异步）：discover_domain、scan_ports、probe_http、inspect_tls、crawl_web、run_vulnerability_scan、整条 recipe → REST 202+task_id / MCP 返回任务句柄 + `get_task` 轮询（可选 MCP progress notification）
-- **Timeout**：job 级（per-capability 默认）+ task 级总预算
-- **Cancellation**：context 贯穿 adapter（subfinder/naabu/katana/nuclei 原生支持；dnsx/tlsx 由 adapter 包装超时）
-- **Retry**：仅瞬时错误（网络/限流）指数退避 ≤3；永久错误标记 job failed，**不阻断兄弟 job**（情报任务 best-effort 语义）
-- **Partial Result**：finding 即 upsert；取消/超时保留全部已发现资产
-- **Progress**：job 计数 + 事件总线 → SSE `GET /api/v1/tasks/{id}/events`；MCP 侧可选 notification
-- **并发治理**：per-capability 池（naabu 1–2、dnsx/httpx 高、nuclei 中）+ 全局速率 + per-project 配额
-- MVP 队列为进程内；接口按 `Queue` 抽象，二期换 Asynq（Redis）不改上层
+## 16. MVP 范围
 
-## 8. Discovery Pipeline
+**Phase A — Scanner Core（最高优先）**
+- Target/TargetSet + 解析（domain/sub/ip/range/cidr/asn/url/batch/file）
+- ScanPolicy 四拆 + preset + 快照
+- 强类型 Contract + Converter + Reducer + Pipeline 模板
+- PG 持久队列（lease/heartbeat/reaper）、Scheduler、WorkerPool、层级 RateController
+- 展开预估 + 两阶段确认
+- 五类目标流程；Scan 生命周期（create/pause(drain|graceful)/resume/cancel/retry/append_stage）
+- Finding Merger + Observation + REST（projects/scans/targets/policies/assets/events）
 
-**事件驱动 + recipe 模板**（非硬编码直线流程）：
+**Phase B — Agent Interface**
+- MCP 全套（项目/扫描/单能力/查询/画像/元信息）
+- Profile 查询五件套
 
-```yaml
-recipe: passive_recon        # MVP 主链路：安全（仅 DNS/HTTP 探测）
-steps:
-  - cap: subfinder   in: Domain            → Subdomain（流式）
-  - cap: dnsx        in: Subdomain         → IP（含 wildcard 过滤）
-  - cap: alterx      in: Subdomain(样本)   → 候选 → dnsx 验证
-  - cap: httpx       in: [Subdomain,IP+Port] → URL/Service/Technology/CDN/WAF
-  - cap: tlsx        in: URL:443           → Certificate(+Jarm/Ja3)
-rules:                        # 反哺触发（新增资产 + in_scope 才入队）
-  - Certificate.SAN 新增 → 重入 subfinder/dnsx/httpx（≤3 轮）
-  - IP 聚合网段(mapcidr) in_scope → naabu（port_scan recipe 内）
----
-recipe: port_scan            # 主动：naabu connect
-  - cap: naabu       in: IP | CIDR         → Port
-  - cap: httpx       in: Port              → Service
----
-recipe: vuln_scan   # 二期：nuclei(+interactsh 可选)
-recipe: web_crawl   # 二期：katana standard
-```
+**Phase C — Web / Endpoint**
+- Endpoint/API 提取器注册表 + list/query
+- Web UI（Scanner Platform 视图）
 
-- 每条 finding → 归一化 → upsert（去重）→ 若为**新增资产**且匹配 recipe 订阅类型 → scope 校验 → 自动入队下游 job
-- recipe 版本化存 DB（`full_recon/passive_recon/port_scan/web_crawl/vuln_scan`），Agent 可整条调用也可单步调用
+里程碑映射：Phase A = M1–M3，Phase B = M4–M5，Phase C = M6–M7（分阶段见 `development-plan.md`）。
 
-## 9. Web API / MCP 架构
+## 17. Phase 2 能力包（MVP 之后，契约先占位）
 
-**同一 service 层，两个薄壳**；工具语义 = 能力语义，不暴露 PD CLI 参数。
+以下能力不进 MVP，但**能力名先在 `capability` 注册表占位**，避免后期改动 policy schema 成为 breaking change：
 
-### 9.1 REST
+- `subdomain_bruteforce`：原生优先（`wordlist × target → dnsx 解析 + 泛解析过滤`，保持单二进制）；可选 shuffledns + massdns 加速器（配置门控）。
+- `traffic_capture`：基于 proxify 的 MITM 流量捕获，为 Endpoint/API 提取提供最高置信度来源；同时可作为项目级上游出口代理。输入需要目标流量流经代理（无头浏览器 / 上游 katana / 手工浏览）。
+- `vuln_intel`：**不纳入**（见 §12.1）。
 
-| 端点 | 说明 |
-|---|---|
-| POST /api/v1/projects、GET /projects/{id} | 项目与 scope 管理 |
-| POST /api/v1/tasks | 创建任务：`{recipe}` 或 `{capability, params}`（短任务同步返回结果） |
-| GET /api/v1/tasks/{id}、DELETE /api/v1/tasks/{id} | 状态 / 取消 |
-| GET /api/v1/tasks/{id}/events | SSE 实时进度 + 新发现 |
-| GET /api/v1/tasks/{id}/results | 按 source_task_id 查任务产出资产 |
-| GET /api/v1/assets?type=&q=&tag=&project_id= | 资产查询（分页/过滤） |
-| GET /api/v1/assets/{id}、GET /assets/{id}/graph?depth=n | 详情 / 关系子图 |
-| GET /api/v1/stats | 仪表盘统计 |
-
-鉴权：MVP 静态 Bearer Token；RBAC 多租户后续。
-
-### 9.2 MCP tools
-
-| tool | 后端 service | 模式 | 阶段 |
-|---|---|---|---|
-| discover_domain | Discovery.Run(subfinder+alterx+dnsx 验证) | 长 | MVP |
-| resolve_dns | Discovery.Run(dnsx) | 短 | MVP |
-| generate_subdomains | Discovery.Run(alterx) | 短 | MVP |
-| probe_http | Discovery.Run(httpx) | 短/长 | MVP |
-| inspect_tls | Discovery.Run(tlsx) | 短/长 | MVP |
-| scan_ports | Discovery.Run(naabu connect) | 长 | MVP |
-| discover_asn | Discovery.Run(AsnAdapter Cymru) | 短 | MVP |
-| query_assets / get_asset | Asset.Query / Get | 短 | MVP |
-| get_task / cancel_task | Task.Get / Cancel | 短 | MVP |
-| crawl_web | Discovery.Run(katana) | 长 | 二期 |
-| run_vulnerability_scan | Discovery.Run(nuclei + OOB 可选) | 长 | 二期 |
-
-安全控制（scope 守卫、限速、安全模式=仅被动能力、审计）统一在 service 层，REST 与 MCP 行为完全一致。
-
-## 10. 项目目录结构
+## 18. 实施优先级（冻结 schema/API 前必须落地 P0）
 
 ```
-xlens/
-├── cmd/xlens/main.go           # 单二进制：REST + MCP + worker（wire 注入）
-│                               #   子命令：serve / migrate / discover(冒烟)
-├── internal/
-│   ├── capability/             # ports：能力接口 + XLens 自有 DTO（零 PD 依赖）
-│   ├── adapter/                # 防腐层，PD 类型不出此层
-│   │   ├── subfinder/ dnsx/ httpx/ tlsx/ alterx/ naabu/
-│   │   ├── mapcidr/            # CIDRTool 实现（纯函数）
-│   │   ├── params/             # job params 解码工具
-│   │   ├── asn/                # 自实现：Cymru DNS WHOIS
-│   │   ├── nuclei/             # 二期：lib/nuclei SDK
-│   │   └── interactsh/         # 二期：可选，默认关闭
-│   ├── core/
-│   │   ├── asset/              # 模型、归一化、upsert、scope 守卫、Graph 摄取
-│   │   ├── task/               # Task/Job 引擎、worker 池
-│   │   ├── pipeline/           # recipe、触发规则（M3）
-│   │   └── event/              # 事件总线
-│   ├── service/                # 应用服务（REST/MCP 共用，M4）
-│   ├── api/                    # REST（Gin，M4）
-│   ├── mcp/                    # MCP（go-sdk，M4）
-│   ├── storage/                # Postgres repos + goose 迁移 + mem 测试实现
-│   └── config/
-├── migrations/                 # （由 internal/storage/migrations 内嵌取代）
-├── deploy/                     # docker-compose 等
-├── tools/tmpl-sync/            # nuclei-templates 数据同步器（pin + checksum）
-├── web/                        # 前端（后期）
-└── docs/                       # 设计 + 实施计划 + ADR
+P0：Job 强类型 Inputs；Stage 强类型契约 + Converter；展开预估 + 两阶段确认；
+    Observation；层级限速（host/group，跨 scan）；API 提取器注册表；
+    Policy 四拆（API 契约）；Scope@Job 物化 + egress 策略
+P1：可变 Stage DAG（append_stage）；pause_drain/pause_graceful；
+    PG 队列粒度策略 + LISTEN/NOTIFY；Observation 幂等 + retention
 ```
-
-单 Go module 起步，边界稳定后可拆 `xlens-core` 供第三方嵌入。
-
-## 11. MVP 范围（第一阶段）
-
-**包含**：
-- Project 管理 + scope 白名单
-- Asset/Edge 模型（Domain/Subdomain/IP/CIDR/Port/Service/URL/Technology/Certificate/ASN/CDN/WAF）
-- Task/Job 引擎（异步、进度、取消、重试、部分结果、per-capability 并发）
-- `passive_recon` recipe（subfinder→dnsx→httpx→tlsx + SAN 反哺）+ `port_scan` recipe（naabu connect）
-- Adapter 8 个：**subfinder、dnsx、httpx、tlsx、alterx、mapcidr(transform)、naabu(connect)、asn(Cymru 自实现)**
-- REST 全量 + SSE + MCP 12 个 tools
-- Postgres 单机、静态 Token、docker-compose 单容器编排
-
-**不含（二期）**：nuclei + 模板管理、interactsh（可选开关）、katana、naabu SYN 特权、WS（SSE 足够）、分布式 worker、前端、RBAC。
-
-## 12. 决策记录（已确认）
-
-| # | 决策 | 状态 |
-|---|---|---|
-| D1 | 存储 PostgreSQL 单选 | ✅ |
-| D2 | MVP adapter 集合（§11） | ✅ |
-| D3 | naabu MVP 用 connect 模式；SYN 后续特权容器 | ✅ |
-| D4 | **asn.projectdiscovery.io 外部服务否决 → 不引入 asnmap 库；ASN 由 AsnAdapter（Cymru DNS WHOIS）自实现；BGP 网段扩张二期离线数据** | ✅ |
-| D5 | **interactsh 为可选组件，xlens.yaml `oob` 节配置；enabled=false 或 server_url 未配置即不启用**（已实现：OOB 会话管理 + REST + MCP 工具，仅在启用时挂载）；nuclei 以 NoInteractsh 运行（oast 类模板降级非报错）；自托管 server 仅在开启时部署 | ✅ |
-| D6 | nuclei 引擎经 `lib/nuclei` SDK 接入（二期），模板作数据依赖（pin + checksum） | ✅ |
-| D7 | katana 锁 commit（dev 版 API 变更） | ✅ |
-| D8 | subfinder provider API keys 由 XLens 统一 secrets 管理（配置文件路径注入） | ✅ |
-| D9 | 前端 Vue 3 + TS + Vite + Naive UI（后期实施） | ✅ |
-
-## 13. 风险与缓解
-
-| 风险 | 缓解 |
-|---|---|
-| PD 共享库小版本漂移（utils/gologger/retryabledns 版本差） | Go MVS 取高版本；M1/M2 里程碑设全能力冒烟关卡 |
-| katana-dev API 与已发布版不兼容 | go.mod pseudo-version 锁 commit；升级走专门 PR + 合同测试 |
-| nuclei 依赖树庞大、构建变重 | 二期才引入；Dockerfile 分层缓存；模板目录独立卷 |
-| nuclei XDG 目录副作用（import 即建 ~/.config/nuclei） | 启动时设 `NUCLEI_CONFIG_DIR` 指向 XLens 数据目录 |
-| nuclei headless 模板可触发 Chrome 自动下载 | SDK 默认禁用 headless；开启需显式配置 `UseInstalledChrome`，容器内无浏览器时直接报错而非下载 |
-| Cymru DNS WHOIS 有速率要求 | 去重 + 长 TTL 缓存 + ≤60qpm 限速 + 退避；大批量 IP 场景二期评估 MRT 离线导入 |
-| naabu SYN 特权（root/CAP_NET_RAW + libpcap cgo） | MVP 仅 connect；SYN 走二期特权 worker profile |
-| subfinder 半数被动源需 API key | D8：provider-config 路径注入 + 无 key 降级（仅 NoKey 源） |
-| gologger 全局 stdout 噪音 | adapter 初始化统一 silent / 重定向 slog |
-| Agent 无界扫描 / 越界目标 | scope 守卫在 service 层强制 + 任务参数白名单校验 + 审计日志 |
-
-## 14. 后续扩展方向
-
-1. 分布式 worker（Asynq + Redis）与多节点扫描
-2. ASN→BGP 前缀扩张（离线 RouteViews/RIPE RIS 数据自托管）
-3. nuclei 模板管理 UI / 自定义模板 / 模板签名校验
-4. 截图、favicon 情报、被动指纹增强
-5. 变更监控（定时重扫 + 差异告警：webhook/Slack/Telegram）
-6. 图数据库 / 攻击面图谱可视化（前端 G6）
-7. RBAC、多租户、审计
-8. gRPC 插件系统（接入非 PD 能力，如 masscan/fscan 等）
-9. MCP resources / prompts（recon playbook 供 Agent 编排）
-10. pgvector 语义检索（资产情报问答）

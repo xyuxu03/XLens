@@ -13,29 +13,24 @@ engine:
   default_concurrency: 4
   default_timeout: "15m"
   default_max_attempts: 3
-  queue_size: 1024
+  # Platform-wide (cross-scan) rate ceilings; 0 = unlimited.
+  # Per-scan velocity is controlled by the scan policy preset.
+  rate:
+    global_qps: 0
+    global_pps: 0
+    per_group_qps: 0
+    per_group_pps: 0
+    per_host_qps: 0
+    per_host_pps: 0
+  # Optional per-capability platform worker slots (cross-scan shared).
   capabilities:
-    subfinder:
-      concurrency: 2
-      timeout: "10m"
-    dnsx:
-      concurrency: 16
-      timeout: "2m"
-    httpx:
-      concurrency: 8
-      timeout: "10m"
-    tlsx:
-      concurrency: 8
-      timeout: "5m"
-    naabu:
-      concurrency: 1
-      timeout: "30m"
-    alterx:
-      concurrency: 2
-      timeout: "5m"
-    asn:
-      concurrency: 4
-      timeout: "1m"
+    resolve:
+      concurrency: 200
+    http_probe:
+      concurrency: 100
+
+policy:
+  default_preset: "normal"   # stealth | normal | aggressive | custom
 
 adapters:
   subfinder:

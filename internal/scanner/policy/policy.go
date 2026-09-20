@@ -1,0 +1,184 @@
+// Package policy defines the XLens ScanPolicy four-way model (Execution /
+// Capability / Target / Pipeline), the built-in presets and the resolution
+// order preset → pipeline default → request override.
+//
+// The policy expresses XLens semantics only; it never maps ProjectDiscovery
+// CLI flags (that is the adapter's job, see ADR 0001 / architecture §5.3).
+package policy
+
+import (
+	"encoding/json"
+	"fmt"
+	"time"
+)
+
+// Preset names.
+const (
+	PresetStealth    = "stealth"
+	PresetNormal     = "normal"
+	PresetAggressive = "aggressive"
+	PresetCustom     = "custom"
+)
+
+// Scope enforcement modes.
+const (
+	ScopeStrict = "strict"
+	ScopeDetect = "detect"
+)
+
+// Pause modes.
+const (
+	PauseDrain    = "drain"
+	PauseGraceful = "graceful"
+)
+
+// ScanPolicy is the four-way policy. Execution and Capability are keyed by
+// capability name / typed per capability respectively.
+type ScanPolicy struct {
+	Name       string                     `json:"name"`
+	Execution  map[string]ExecutionPolicy `json:"execution,omitempty"`
+	Capability CapabilityOptions          `json:"capability"`
+	Target     TargetPolicy               `json:"target"`
+	Pipeline   PipelineOptions            `json:"pipeline"`
+}
+
+// ExecutionPolicy carries scheduling/velocity semantics only, per capability.
+type ExecutionPolicy struct {
+	Concurrency int           `json:"concurrency,omitempty"`
+	QPS         float64       `json:"qps,omitempty"`
+	PPS         int           `json:"pps,omitempty"`
+	Timeout     time.Duration `json:"timeout,omitempty"`
+	Retry       int           `json:"retry,omitempty"`
+	BatchSize   int           `json:"batch_size,omitempty"`
+	Delay       time.Duration `json:"delay,omitempty"`
+}
+
+// CapabilityOptions is the strongly typed per-capability option schema owned by
+// the capability registry.
+type CapabilityOptions struct {
+	Subdomain  SubdomainOptions  `json:"subdomain"`
+	DNS        DNSOptions        `json:"dns"`
+	Port       PortOptions       `json:"port"`
+	HTTP       HTTPOptions       `json:"http"`
+	TLS        TLSOptions        `json:"tls"`
+	Crawl      CrawlOptions      `json:"crawl"`
+	Vuln       VulnOptions       `json:"vuln"`
+	Bruteforce BruteforceOptions `json:"bruteforce"`
+}
+
+type SubdomainOptions struct {
+	Sources        []string `json:"sources,omitempty"`
+	ExcludeSources []string `json:"exclude_sources,omitempty"`
+	Recursive      bool     `json:"recursive,omitempty"`
+}
+
+type DNSOptions struct {
+	Resolvers    []string `json:"resolvers,omitempty"`
+	Types        []string `json:"types,omitempty"`
+	DropWildcard bool     `json:"drop_wildcard,omitempty"`
+	CDNCheck     bool     `json:"cdn_check,omitempty"`
+}
+
+type PortOptions struct {
+	Ports        string   `json:"ports,omitempty"`
+	TopPorts     string   `json:"top_ports,omitempty"`
+	Mode         string   `json:"mode,omitempty"` // connect|syn
+	ExcludeHosts []string `json:"exclude_hosts,omitempty"`
+}
+
+type HTTPOptions struct {
+	TechDetect      bool              `json:"tech_detect,omitempty"`
+	FollowRedirects bool              `json:"follow_redirects,omitempty"`
+	Headers         map[string]string `json:"headers,omitempty"`
+	Proxy           string            `json:"proxy,omitempty"`
+	CDNDetect       bool              `json:"cdn_detect,omitempty"`
+}
+
+type TLSOptions struct {
+	Mode string `json:"mode,omitempty"`
+	SNI  string `json:"sni,omitempty"`
+}
+
+type CrawlOptions struct {
+	Depth      int      `json:"depth,omitempty"`
+	RateLimit  int      `json:"rate_limit,omitempty"`
+	OutOfScope []string `json:"out_of_scope,omitempty"`
+	JSExtract  bool     `json:"js_extract,omitempty"`
+}
+
+type VulnOptions struct {
+	Tags         []string `json:"tags,omitempty"`
+	Severities   []string `json:"severities,omitempty"`
+	TemplateDirs []string `json:"template_dirs,omitempty"`
+}
+
+type BruteforceOptions struct {
+	Wordlist     string `json:"wordlist,omitempty"`
+	WordlistFile string `json:"wordlist_file,omitempty"`
+	UseMassdns   bool   `json:"use_massdns,omitempty"`
+}
+
+// TargetPolicy controls scope, sizes and expansion budgets.
+type TargetPolicy struct {
+	ScopeEnforcement string          `json:"scope_enforcement,omitempty"`
+	MaxTargets       int             `json:"max_targets,omitempty"`
+	ExpansionBudget  ExpansionBudget `json:"expansion_budget"`
+	Include          []string        `json:"include,omitempty"`
+	Exclude          []string        `json:"exclude,omitempty"`
+}
+
+// ExpansionBudget bounds the expansion of expansive targets (asn/cidr/range).
+type ExpansionBudget struct {
+	MaxTargets   int   `json:"max_targets,omitempty"`
+	MaxAddresses int64 `json:"max_addresses,omitempty"`
+	MaxPrefixes  int   `json:"max_prefixes,omitempty"`
+}
+
+// PipelineOptions controls feedback rounds and lifecycle defaults.
+type PipelineOptions struct {
+	FeedbackMaxRounds int    `json:"feedback_max_rounds,omitempty"`
+	FeedbackBudget    int    `json:"feedback_budget,omitempty"`
+	PauseMode         string `json:"pause_mode,omitempty"`
+}
+
+// Snapshot serializes the policy for storage in scan.policy_snapshot.
+func (p *ScanPolicy) Snapshot() (json.RawMessage, error) {
+	b, err := json.Marshal(p)
+	if err != nil {
+		return nil, fmt.Errorf("marshal policy: %w", err)
+	}
+	return b, nil
+}
+
+// Validate checks structural invariants. Capability-name validation against the
+// pipeline registry is done by the planner (avoids a policy→pipeline import).
+func (p *ScanPolicy) Validate() error {
+	if p == nil {
+		return fmt.Errorf("nil policy")
+	}
+	switch p.Target.ScopeEnforcement {
+	case "", ScopeStrict, ScopeDetect:
+	default:
+		return fmt.Errorf("bad scope_enforcement %q", p.Target.ScopeEnforcement)
+	}
+	switch p.Pipeline.PauseMode {
+	case "", PauseDrain, PauseGraceful:
+	default:
+		return fmt.Errorf("bad pause_mode %q", p.Pipeline.PauseMode)
+	}
+	if p.Target.MaxTargets < 0 {
+		return fmt.Errorf("max_targets must be >= 0")
+	}
+	if b := p.Target.ExpansionBudget; b.MaxTargets < 0 || b.MaxAddresses < 0 || b.MaxPrefixes < 0 {
+		return fmt.Errorf("expansion budget must be >= 0")
+	}
+	for name, e := range p.Execution {
+		if e.Concurrency < 0 {
+			return fmt.Errorf("execution.%s.concurrency must be >= 0", name)
+		}
+		if e.QPS < 0 || e.PPS < 0 || e.Retry < 0 || e.BatchSize < 0 || e.Delay < 0 || e.Timeout < 0 {
+			return fmt.Errorf("execution.%s: negative value", name)
+		}
+	}
+	return nil
+}

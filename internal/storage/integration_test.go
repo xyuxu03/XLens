@@ -10,7 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/xyuxu/xlens/internal/core/asset"
-	"github.com/xyuxu/xlens/internal/core/task"
+	"github.com/xyuxu/xlens/internal/scanner/model"
 	"github.com/xyuxu/xlens/internal/storage"
 )
 
@@ -23,109 +23,267 @@ func testDSN(t *testing.T) string {
 	return dsn
 }
 
-func TestIntegrationRoundtrip(t *testing.T) {
+func newStore(t *testing.T) (*storage.Store, context.Context) {
+	t.Helper()
 	dsn := testDSN(t)
 	ctx := context.Background()
 	require.NoError(t, storage.Migrate(ctx, dsn))
 	pool, err := storage.Connect(ctx, dsn)
 	require.NoError(t, err)
-	defer pool.Close()
+	t.Cleanup(pool.Close)
+	return storage.NewStore(pool), ctx
+}
 
-	projects := storage.NewProjectRepo(pool)
-	assets := storage.NewAssetRepo(pool)
-	tasks := storage.NewTaskRepo(pool)
+const testScopeCIDR = "10.0.0.0/8"
 
-	pid := fmt.Sprintf("p-%d", time.Now().UnixNano())
+func TestProjectAssetRoundtrip(t *testing.T) {
+	st, ctx := newStore(t)
+	suffix := time.Now().UnixNano()
+	pid := fmt.Sprintf("p-%d", suffix)
 	now := time.Now().UTC().Truncate(time.Microsecond)
-	require.NoError(t, projects.CreateProject(ctx, &asset.Project{
-		ID: pid, Name: fmt.Sprintf("it-%d", time.Now().UnixNano()),
-		ScopeDomains: []string{"scanme.sh"}, ScopeCIDRs: []string{"10.0.0.0/8"}, CreatedAt: now,
+
+	require.NoError(t, st.CreateProject(ctx, &asset.Project{
+		ID: pid, Name: fmt.Sprintf("it-%d", suffix),
+		ScopeDomains: []string{"scanme.sh"}, ScopeCIDRs: []string{testScopeCIDR},
+		EgressPolicy: map[string]any{"deny_private": true}, CreatedAt: now,
 	}))
+	p, err := st.GetProject(ctx, pid)
+	require.NoError(t, err)
+	require.Equal(t, true, p.EgressPolicy["deny_private"])
 
 	sub := &asset.Asset{
 		ID: asset.ID(pid, asset.TypeSubdomain, "www.scanme.sh"), ProjectID: pid,
 		Type: asset.TypeSubdomain, Value: "www.scanme.sh",
 		Attrs: map[string]any{"ip": "1.2.3.4"}, Tags: []string{"passive"},
-		Source: "subfinder", SourceTaskID: "t-1", FirstSeen: now, LastSeen: now,
+		Source: "subfinder", SourceScanID: "s-1", FirstSeen: now, LastSeen: now,
 	}
-	require.NoError(t, assets.UpsertAsset(ctx, sub))
-
+	require.NoError(t, st.UpsertAsset(ctx, sub))
 	sub.Attrs = map[string]any{"status": "ok"}
-	sub.SourceTaskID = "t-2"
-	require.NoError(t, assets.UpsertAsset(ctx, sub))
+	sub.SourceScanID = "s-2"
+	require.NoError(t, st.UpsertAsset(ctx, sub))
 
-	got, err := assets.GetAsset(ctx, sub.ID)
+	got, err := st.GetAsset(ctx, sub.ID)
 	require.NoError(t, err)
-	require.Equal(t, "www.scanme.sh", got.Value)
 	require.Equal(t, "subfinder", got.Source)
-	require.Equal(t, "t-2", got.SourceTaskID)
+	require.Equal(t, "s-2", got.SourceScanID)
 	require.Equal(t, "1.2.3.4", got.Attrs["ip"])
 	require.Equal(t, "ok", got.Attrs["status"])
-	require.ElementsMatch(t, []string{"passive"}, got.Tags)
 
 	ip := &asset.Asset{
 		ID: asset.ID(pid, asset.TypeIP, "1.2.3.4"), ProjectID: pid,
 		Type: asset.TypeIP, Value: "1.2.3.4", FirstSeen: now, LastSeen: now,
 	}
-	require.NoError(t, assets.UpsertAsset(ctx, ip))
-	edge := &asset.Edge{
+	require.NoError(t, st.UpsertAsset(ctx, ip))
+	require.NoError(t, st.UpsertEdge(ctx, &asset.Edge{
 		ID:        asset.EdgeID(pid, sub.ID, ip.ID, asset.RelResolvesTo),
 		ProjectID: pid, SrcID: sub.ID, DstID: ip.ID, Relation: asset.RelResolvesTo,
 		FirstSeen: now, LastSeen: now,
-	}
-	require.NoError(t, assets.UpsertEdge(ctx, edge))
-	require.NoError(t, assets.RecordTaskFinding(ctx, "t-1", sub.ID))
-	require.NoError(t, assets.RecordTaskFinding(ctx, "t-2", sub.ID))
-
-	listed, err := assets.ListAssets(ctx, asset.AssetQuery{ProjectID: pid, Types: []asset.Type{asset.TypeSubdomain}})
-	require.NoError(t, err)
-	require.Len(t, listed, 1)
-
-	taskScoped, err := assets.ListAssets(ctx, asset.AssetQuery{TaskID: "t-1"})
-	require.NoError(t, err)
-	require.Len(t, taskScoped, 1)
-
-	edges, neighbors, err := assets.ListAssetEdges(ctx, sub.ID)
+	}))
+	edges, neighbors, err := st.ListAssetEdges(ctx, sub.ID)
 	require.NoError(t, err)
 	require.Len(t, edges, 1)
 	require.Len(t, neighbors, 2)
 
-	tsk := &task.Task{
-		ID: "t-1", ProjectID: pid, Kind: "capability:subfinder",
-		Params: map[string]any{"domain": "scanme.sh"}, Status: task.TaskRunning,
-		Progress: task.Progress{TotalJobs: 1, Findings: 3}, CreatedAt: now, StartedAt: now,
+	_, err = st.GetAsset(ctx, "no-such")
+	require.ErrorIs(t, err, model.ErrNotFound)
+}
+
+func TestScanStageTargetRoundtrip(t *testing.T) {
+	st, ctx := newStore(t)
+	suffix := time.Now().UnixNano()
+	pid := fmt.Sprintf("p-%d", suffix)
+	now := time.Now().UTC()
+	require.NoError(t, st.CreateProject(ctx, &asset.Project{ID: pid, Name: fmt.Sprintf("it-%d", suffix), CreatedAt: now}))
+
+	tsID := fmt.Sprintf("ts-%d", suffix)
+	ts := &model.TargetSet{ID: tsID, ProjectID: pid, Name: "dns", Origin: "inline", Count: 2,
+		ByType: map[string]int{"domain": 2}, CreatedAt: now}
+	targets := []*model.Target{
+		{ID: fmt.Sprintf("tg-%d-1", suffix), TargetSetID: tsID, Seq: 1, Type: model.TargetDomain, Value: "scanme.sh", State: model.TargetStatePending},
+		{ID: fmt.Sprintf("tg-%d-2", suffix), TargetSetID: tsID, Seq: 2, Type: model.TargetDomain, Value: "example.com", State: model.TargetStatePending},
 	}
-	require.NoError(t, tasks.SaveTask(ctx, tsk))
-	require.NoError(t, tasks.SaveJob(ctx, &task.Job{
-		ID: "j-1", TaskID: "t-1", Capability: "subfinder", Status: task.JobRunning,
-		Attempt: 1, MaxAttempts: 3, CreatedAt: now, StartedAt: now,
+	require.NoError(t, st.CreateTargetSet(ctx, ts, targets))
+	gotTS, err := st.GetTargetSet(ctx, tsID)
+	require.NoError(t, err)
+	require.Equal(t, 2, gotTS.Count)
+	require.Equal(t, 2, gotTS.ByType["domain"])
+
+	list, err := st.ListTargets(ctx, tsID, 0, 10)
+	require.NoError(t, err)
+	require.Len(t, list, 2)
+	require.Equal(t, "scanme.sh", list[0].Value)
+
+	require.NoError(t, st.UpdateTargetState(ctx, targets[0].ID, model.TargetStateDone))
+	one, err := st.ListTargets(ctx, tsID, 1, 10)
+	require.NoError(t, err)
+	require.Len(t, one, 1)
+	require.Equal(t, "example.com", one[0].Value)
+
+	scanID := fmt.Sprintf("sc-%d", suffix)
+	require.NoError(t, st.CreateScan(ctx, &model.Scan{
+		ID: scanID, ProjectID: pid, TargetSetID: tsID, Pipeline: "dns",
+		Policy: []byte(`{"name":"normal"}`), Status: model.ScanPending, CreatedAt: now,
 	}))
-
-	loaded, err := tasks.GetTask(ctx, "t-1")
+	require.NoError(t, st.UpdateScanStatus(ctx, scanID, model.ScanRunning, ""))
+	require.NoError(t, st.UpdateScanProgress(ctx, scanID, model.ScanProgress{TotalJobs: 2, Done: 1}))
+	s, err := st.GetScan(ctx, scanID)
 	require.NoError(t, err)
-	require.Equal(t, task.TaskRunning, loaded.Status)
-	require.Equal(t, 1, loaded.Progress.TotalJobs)
-	require.Equal(t, 3, loaded.Progress.Findings)
-	require.Equal(t, "scanme.sh", loaded.Params["domain"])
+	require.Equal(t, model.ScanRunning, s.Status)
+	require.NotNil(t, s.StartedAt)
+	require.Equal(t, 1, s.Progress.Done)
 
-	actives, err := tasks.ListActiveTasks(ctx)
+	stageID := fmt.Sprintf("stg-%d", suffix)
+	require.NoError(t, st.CreateStage(ctx, &model.Stage{
+		ID: stageID, ScanID: scanID, Name: "dns", Capability: "dnsx",
+		Status: model.StagePending, Policy: []byte(`{}`), CreatedAt: now,
+	}))
+	require.NoError(t, st.UpdateStageStatus(ctx, stageID, model.StageRunning, ""))
+	require.NoError(t, st.UpdateStageProgress(ctx, stageID, 2, 1, 0, 1))
+	stg, err := st.GetStage(ctx, stageID)
 	require.NoError(t, err)
-	require.Len(t, actives, 1)
+	require.Equal(t, model.StageRunning, stg.Status)
+	require.Equal(t, 1, stg.Findings)
 
-	jobs, err := tasks.ListJobsByTask(ctx, "t-1")
+	active, err := st.ListActiveScans(ctx)
 	require.NoError(t, err)
-	require.Len(t, jobs, 1)
-	require.Equal(t, task.JobRunning, jobs[0].Status)
-	require.Equal(t, 3, jobs[0].MaxAttempts)
+	require.GreaterOrEqual(t, len(active), 1)
+}
 
-	tsk.Status = task.TaskCompleted
-	tsk.PartialOK = false
-	tsk.FinishedAt = now
-	require.NoError(t, tasks.SaveTask(ctx, tsk))
-	loaded, err = tasks.GetTask(ctx, "t-1")
+func TestJobQueueLeaseAndReaper(t *testing.T) {
+	st, ctx := newStore(t)
+	suffix := time.Now().UnixNano()
+	pid := fmt.Sprintf("p-%d", suffix)
+	now := time.Now().UTC()
+	require.NoError(t, st.CreateProject(ctx, &asset.Project{ID: pid, Name: fmt.Sprintf("it-%d", suffix), CreatedAt: now}))
+	tsID := fmt.Sprintf("ts-%d", suffix)
+	require.NoError(t, st.CreateTargetSet(ctx, &model.TargetSet{ID: tsID, ProjectID: pid, Name: "x", Origin: "inline", Count: 0, CreatedAt: now}, nil))
+	scanID := fmt.Sprintf("sc-%d", suffix)
+	require.NoError(t, st.CreateScan(ctx, &model.Scan{ID: scanID, ProjectID: pid, TargetSetID: tsID, Pipeline: "dns", Status: model.ScanPending, CreatedAt: now}))
+	stageID := fmt.Sprintf("stg-%d", suffix)
+	require.NoError(t, st.CreateStage(ctx, &model.Stage{ID: stageID, ScanID: scanID, Name: "dns", Capability: "dnsx", Status: model.StageRunning, CreatedAt: now}))
+
+	j := &model.Job{
+		ID: fmt.Sprintf("j-%d", suffix), ScanID: scanID, StageID: stageID, Capability: "dnsx",
+		InputKind: "resolve_names", Inputs: []byte(`[{"name":"scanme.sh"}]`), DedupKey: "k1",
+		Status: model.JobQueued, MaxAttempts: 3, CreatedAt: now,
+	}
+	created, err := st.EnqueueJob(ctx, j)
 	require.NoError(t, err)
-	require.Equal(t, task.TaskCompleted, loaded.Status)
+	require.True(t, created)
 
-	_, err = assets.GetAsset(ctx, "no-such")
-	require.ErrorIs(t, err, task.ErrNotFound)
+	dup := *j
+	dup.ID = fmt.Sprintf("j-%d-dup", suffix)
+	created, err = st.EnqueueJob(ctx, &dup)
+	require.NoError(t, err)
+	require.False(t, created, "duplicate dedup_key must not enqueue")
+
+	leased, err := st.LeaseJob(ctx, "dnsx", "w1", time.Minute)
+	require.NoError(t, err)
+	require.Equal(t, j.ID, leased.ID)
+	require.Equal(t, model.JobLeased, leased.Status)
+	require.Equal(t, 1, leased.Attempt)
+	require.Equal(t, "w1", leased.LeaseOwner)
+
+	// No more queued jobs for this capability.
+	_, err = st.LeaseJob(ctx, "dnsx", "w1", time.Minute)
+	require.ErrorIs(t, err, model.ErrNotFound)
+
+	// Heartbeat by the wrong owner loses the lease.
+	require.ErrorIs(t, st.Heartbeat(ctx, j.ID, "w2", time.Minute), model.ErrLeaseLost)
+	require.NoError(t, st.Heartbeat(ctx, j.ID, "w1", time.Minute))
+
+	// Expired lease is requeued by the reaper.
+	j2 := &model.Job{
+		ID: fmt.Sprintf("j2-%d", suffix), ScanID: scanID, StageID: stageID, Capability: "dnsx",
+		InputKind: "resolve_names", Inputs: []byte(`[{"name":"example.com"}]`), DedupKey: "k2",
+		Status: model.JobQueued, MaxAttempts: 3, CreatedAt: now,
+	}
+	_, err = st.EnqueueJob(ctx, j2)
+	require.NoError(t, err)
+	expired, err := st.LeaseJob(ctx, "dnsx", "w1", -time.Second)
+	require.NoError(t, err)
+	require.Equal(t, j2.ID, expired.ID)
+	n, err := st.RequeueExpired(ctx)
+	require.NoError(t, err)
+	require.Equal(t, 1, n)
+	released, err := st.GetJob(ctx, j2.ID)
+	require.NoError(t, err)
+	require.Equal(t, model.JobQueued, released.Status)
+
+	// Fail with retry requeues; second lease then completes.
+	released2, err := st.LeaseJob(ctx, "dnsx", "w1", time.Minute)
+	require.NoError(t, err)
+	require.NoError(t, st.FailJob(ctx, released2.ID, "w1", "boom", true))
+	afterFail, err := st.GetJob(ctx, released2.ID)
+	require.NoError(t, err)
+	require.Equal(t, model.JobQueued, afterFail.Status)
+
+	// Complete the first leased job.
+	require.NoError(t, st.CompleteJob(ctx, j.ID, "w1"))
+	done, err := st.GetJob(ctx, j.ID)
+	require.NoError(t, err)
+	require.Equal(t, model.JobDone, done.Status)
+
+	counts, err := st.CountJobsByStage(ctx, stageID)
+	require.NoError(t, err)
+	require.Equal(t, 3, counts.Total)
+
+	caps, err := st.ListQueuedCapabilities(ctx)
+	require.NoError(t, err)
+	require.Contains(t, caps, "dnsx")
+
+	cancelled, err := st.CancelJobsByScan(ctx, scanID)
+	require.NoError(t, err)
+	require.GreaterOrEqual(t, cancelled, 1)
+}
+
+func TestObservationEndpointEvent(t *testing.T) {
+	st, ctx := newStore(t)
+	suffix := time.Now().UnixNano()
+	pid := fmt.Sprintf("p-%d", suffix)
+	now := time.Now().UTC()
+	require.NoError(t, st.CreateProject(ctx, &asset.Project{ID: pid, Name: fmt.Sprintf("it-%d", suffix), CreatedAt: now}))
+	tsID := fmt.Sprintf("ts-%d", suffix)
+	require.NoError(t, st.CreateTargetSet(ctx, &model.TargetSet{ID: tsID, ProjectID: pid, Name: "x", Origin: "inline", CreatedAt: now}, nil))
+	scanID := fmt.Sprintf("sc-%d", suffix)
+	require.NoError(t, st.CreateScan(ctx, &model.Scan{ID: scanID, ProjectID: pid, TargetSetID: tsID, Pipeline: "dns", Status: model.ScanRunning, CreatedAt: now}))
+
+	obs := &model.Observation{
+		ID: fmt.Sprintf("o-%d-1", suffix), ScanID: scanID, StageID: "s1", Capability: "dnsx",
+		SubjectType: asset.TypeSubdomain, SubjectValue: "www.scanme.sh", State: "alive",
+		Attrs: map[string]any{"ip": "1.2.3.4"}, ObservedAt: now,
+	}
+	require.NoError(t, st.RecordObservation(ctx, obs))
+	obs.ID = fmt.Sprintf("o-%d-2", suffix)
+	obs.Attrs = map[string]any{"cdn": "cloudflare"}
+	require.NoError(t, st.RecordObservation(ctx, obs))
+
+	obsList, err := st.ListObservations(ctx, model.ObservationQuery{ScanID: scanID, SubjectType: string(asset.TypeSubdomain)})
+	require.NoError(t, err)
+	require.Len(t, obsList, 1, "observation dedup key must upsert")
+	require.Equal(t, "cloudflare", obsList[0].Attrs["cdn"])
+	require.Equal(t, "1.2.3.4", obsList[0].Attrs["ip"])
+
+	ep := &model.Endpoint{
+		ID: fmt.Sprintf("e-%d", suffix), ProjectID: pid, Method: "GET", URL: "https://scanme.sh/api/v1",
+		Params: []model.Param{{Name: "q", In: "query"}}, ContentType: "application/json", StatusCode: 200,
+		Source: "openapi", Confidence: "authoritative", FirstSeen: now, LastSeen: now,
+	}
+	require.NoError(t, st.UpsertEndpoint(ctx, ep))
+	ep.StatusCode = 401
+	require.NoError(t, st.UpsertEndpoint(ctx, ep))
+	eps, err := st.ListEndpoints(ctx, model.EndpointQuery{ProjectID: pid})
+	require.NoError(t, err)
+	require.Len(t, eps, 1)
+	require.Equal(t, 401, eps[0].StatusCode)
+	require.Len(t, eps[0].Params, 1)
+
+	seq1, err := st.AppendEvent(ctx, &model.ScanEvent{ScanID: scanID, Type: "scan.started", CreatedAt: now})
+	require.NoError(t, err)
+	_, err = st.AppendEvent(ctx, &model.ScanEvent{ScanID: scanID, Type: "stage.started", Payload: map[string]any{"stage": "dns"}, CreatedAt: now})
+	require.NoError(t, err)
+	events, err := st.ListEvents(ctx, scanID, seq1, 10)
+	require.NoError(t, err)
+	require.Len(t, events, 1)
+	require.Equal(t, "stage.started", events[0].Type)
 }

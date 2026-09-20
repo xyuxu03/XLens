@@ -46,7 +46,7 @@ WantedBy=multi-user.target
 
 ## 运维要点
 
-- **优雅停机**：SIGTERM → HTTP 先关 → engine drain（最长 10s）→ 中断任务标记 `interrupted by restart`（partial_ok，资产保留）
+- **优雅停机**：SIGTERM → HTTP 先关；在途 job 由 PG 租约队列接管，重启后经 reaper 回收续跑（ADR 0003）
 - **DNS**：若环境存在 fake-ip（Clash TUN 等），必须配置 `adapters.dnsx.resolvers` 直连 resolver，否则解析结果被污染
 - **升级**：替换二进制/镜像 → 重启（goose 迁移自动执行）；vendor 同步升级命令：`go mod tidy && go mod vendor`
 - **日志**：JSON 格式（`log.format: json`）可直接接入采集

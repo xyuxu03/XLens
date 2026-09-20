@@ -9,7 +9,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/xyuxu/xlens/internal/core/asset"
-	"github.com/xyuxu/xlens/internal/core/task"
+	"github.com/xyuxu/xlens/internal/scanner/model"
 )
 
 type ProjectRepo struct {
@@ -30,36 +30,37 @@ func (r *ProjectRepo) CreateProject(ctx context.Context, p *asset.Project) error
 		cidrs = []string{}
 	}
 	_, err := r.db.Exec(ctx, `
-INSERT INTO project (id, name, scope_domains, scope_cidrs, config, created_at)
-VALUES ($1, $2, $3, $4, $5, $6)
+INSERT INTO project (id, name, scope_domains, scope_cidrs, egress_policy, config, created_at)
+VALUES ($1, $2, $3, $4, $5, $6, $7)
 ON CONFLICT (id) DO NOTHING`,
-		p.ID, p.Name, mustJSON(domains), mustJSON(cidrs), mustJSON(p.Config), p.CreatedAt)
+		p.ID, p.Name, mustJSON(domains), mustJSON(cidrs), mustJSON(p.EgressPolicy), mustJSON(p.Config), p.CreatedAt)
 	return err
 }
 
-func (r *ProjectRepo) GetProject(ctx context.Context, id string) (*asset.Project, error) {
-	return r.get(ctx, `SELECT id, name, scope_domains, scope_cidrs, config, created_at FROM project WHERE id = $1`, id)
+const projectSelect = `SELECT id, name, scope_domains, scope_cidrs, egress_policy, config, created_at FROM project`
+
+func scanProject(row pgx.CollectableRow) (*asset.Project, error) {
+	var pr asset.Project
+	var domainsRaw, cidrsRaw, egressRaw, configRaw []byte
+	if err := row.Scan(&pr.ID, &pr.Name, &domainsRaw, &cidrsRaw, &egressRaw, &configRaw, &pr.CreatedAt); err != nil {
+		return nil, err
+	}
+	pr.ScopeDomains = stringSlice(domainsRaw)
+	pr.ScopeCIDRs = stringSlice(cidrsRaw)
+	pr.EgressPolicy = attrs(egressRaw)
+	pr.Config = attrs(configRaw)
+	return &pr, nil
 }
 
-func (r *ProjectRepo) get(ctx context.Context, sqlStr string, args ...any) (*asset.Project, error) {
-	rows, err := r.db.Query(ctx, sqlStr, args...)
+func (r *ProjectRepo) GetProject(ctx context.Context, id string) (*asset.Project, error) {
+	rows, err := r.db.Query(ctx, projectSelect+` WHERE id = $1`, id)
 	if err != nil {
 		return nil, err
 	}
-	p, err := pgx.CollectOneRow(rows, func(row pgx.CollectableRow) (*asset.Project, error) {
-		var pr asset.Project
-		var domainsRaw, cidrsRaw, configRaw []byte
-		if err := row.Scan(&pr.ID, &pr.Name, &domainsRaw, &cidrsRaw, &configRaw, &pr.CreatedAt); err != nil {
-			return nil, err
-		}
-		pr.ScopeDomains = stringSlice(domainsRaw)
-		pr.ScopeCIDRs = stringSlice(cidrsRaw)
-		pr.Config = attrs(configRaw)
-		return &pr, nil
-	})
+	p, err := pgx.CollectOneRow(rows, scanProject)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
-			return nil, task.ErrNotFound
+			return nil, model.ErrNotFound
 		}
 		return nil, err
 	}
@@ -79,27 +80,28 @@ func (r *ProjectRepo) UpdateProjectScope(ctx context.Context, id string, domains
 		return err
 	}
 	if tag.RowsAffected() == 0 {
-		return task.ErrNotFound
+		return model.ErrNotFound
+	}
+	return nil
+}
+
+func (r *ProjectRepo) UpdateProjectEgress(ctx context.Context, id string, egress map[string]any) error {
+	tag, err := r.db.Exec(ctx, `UPDATE project SET egress_policy = $2 WHERE id = $1`, id, mustJSON(egress))
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return model.ErrNotFound
 	}
 	return nil
 }
 
 func (r *ProjectRepo) ListProjects(ctx context.Context) ([]*asset.Project, error) {
-	rows, err := r.db.Query(ctx, `SELECT id, name, scope_domains, scope_cidrs, config, created_at FROM project ORDER BY name`)
+	rows, err := r.db.Query(ctx, projectSelect+` ORDER BY name`)
 	if err != nil {
 		return nil, err
 	}
-	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (*asset.Project, error) {
-		var pr asset.Project
-		var domainsRaw, cidrsRaw, configRaw []byte
-		if err := row.Scan(&pr.ID, &pr.Name, &domainsRaw, &cidrsRaw, &configRaw, &pr.CreatedAt); err != nil {
-			return nil, err
-		}
-		pr.ScopeDomains = stringSlice(domainsRaw)
-		pr.ScopeCIDRs = stringSlice(cidrsRaw)
-		pr.Config = attrs(configRaw)
-		return &pr, nil
-	})
+	return pgx.CollectRows(rows, scanProject)
 }
 
 func stringSlice(raw []byte) []string {

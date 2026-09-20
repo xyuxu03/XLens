@@ -1,0 +1,368 @@
+package pipeline
+
+import (
+	"encoding/json"
+	"net/url"
+	"strconv"
+	"strings"
+
+	"github.com/xyuxu/xlens/internal/scanner/model"
+)
+
+// ConvertFunc transforms a batch of strongly typed records.
+type ConvertFunc func(items []json.RawMessage) ([]json.RawMessage, error)
+
+// Converter is an explicit, registered, unit-testable stage edge.
+type Converter struct {
+	Name string
+	From InputKind
+	To   InputKind
+	Fn   ConvertFunc
+}
+
+var converters = map[string]Converter{}
+
+func register(c Converter) { converters[c.Name] = c }
+
+// ConverterByName looks up a converter.
+func ConverterByName(name string) (Converter, bool) {
+	c, ok := converters[name]
+	return c, ok
+}
+
+// ConverterNames lists registered converter names.
+func ConverterNames() []string {
+	out := make([]string, 0, len(converters))
+	for name := range converters {
+		out = append(out, name)
+	}
+	return out
+}
+
+func decodeAll[T any](items []json.RawMessage) ([]T, error) {
+	out := make([]T, 0, len(items))
+	for _, raw := range items {
+		var v T
+		if err := json.Unmarshal(raw, &v); err != nil {
+			return nil, err
+		}
+		out = append(out, v)
+	}
+	return out, nil
+}
+
+func encodeAll[T any](in []T) ([]json.RawMessage, error) {
+	out := make([]json.RawMessage, 0, len(in))
+	for _, v := range in {
+		b, err := json.Marshal(v)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, b)
+	}
+	return out, nil
+}
+
+// SchemesForPort returns the HTTP schemes to try for an open port.
+func SchemesForPort(port int, tls bool) []string {
+	switch {
+	case tls || port == 443 || port == 8443 || port == 9443:
+		return []string{"https"}
+	case port == 80 || port == 8080 || port == 8000 || port == 8888 || port == 3000:
+		return []string{"http"}
+	default:
+		return []string{"http", "https"}
+	}
+}
+
+// hostPortURL builds a URL, omitting default ports and bracketing IPv6.
+func hostPortURL(scheme, host string, port int) string {
+	if (scheme == "http" && port == 80) || (scheme == "https" && port == 443) {
+		port = 0
+	}
+	if strings.Contains(host, ":") && !strings.HasPrefix(host, "[") {
+		host = "[" + host + "]"
+	}
+	if port == 0 {
+		return scheme + "://" + host
+	}
+	return scheme + "://" + host + ":" + strconv.Itoa(port)
+}
+
+func init() {
+	register(Converter{Name: "targets_to_resolve_names", From: InputTargets, To: InputResolveNames, Fn: targetsToResolveNames})
+	register(Converter{Name: "targets_to_port_targets", From: InputTargets, To: InputPortTargets, Fn: targetsToPortTargets})
+	register(Converter{Name: "targets_to_probe_targets", From: InputTargets, To: InputProbeTargets, Fn: targetsToProbeTargets})
+	register(Converter{Name: "targets_to_tls_hosts", From: InputTargets, To: InputTLSHosts, Fn: targetsToTLSHosts})
+	register(Converter{Name: "targets_to_crawl_roots", From: InputTargets, To: InputCrawlRoots, Fn: targetsToCrawlRoots})
+	register(Converter{Name: "targets_to_vuln_targets", From: InputTargets, To: InputVulnTargets, Fn: targetsToVulnTargets})
+	register(Converter{Name: "subdomain_records_to_resolve_names", From: InputSubdomainRecords, To: InputResolveNames, Fn: subdomainRecordsToResolveNames})
+	register(Converter{Name: "resolve_records_to_port_targets", From: InputResolveRecords, To: InputPortTargets, Fn: resolveRecordsToPortTargets})
+	register(Converter{Name: "resolve_records_to_asn_targets", From: InputResolveRecords, To: InputASNTargets, Fn: resolveRecordsToASNTargets})
+	register(Converter{Name: "port_records_to_probe_targets", From: InputPortRecords, To: InputProbeTargets, Fn: portRecordsToProbeTargets})
+	register(Converter{Name: "port_records_to_tls_hosts", From: InputPortRecords, To: InputTLSHosts, Fn: portRecordsToTLSHosts})
+	register(Converter{Name: "probe_records_to_tls_hosts", From: InputProbeRecords, To: InputTLSHosts, Fn: probeRecordsToTLSHosts})
+	register(Converter{Name: "probe_records_to_crawl_roots", From: InputProbeRecords, To: InputCrawlRoots, Fn: probeRecordsToCrawlRoots})
+	register(Converter{Name: "probe_records_to_vuln_targets", From: InputProbeRecords, To: InputVulnTargets, Fn: probeRecordsToVulnTargets})
+}
+
+func targetsToResolveNames(items []json.RawMessage) ([]json.RawMessage, error) {
+	ts, err := decodeAll[model.Target](items)
+	if err != nil {
+		return nil, err
+	}
+	var out []model.ResolveName
+	for _, t := range ts {
+		if t.Type == model.TargetDomain || t.Type == model.TargetSubdomain {
+			out = append(out, model.ResolveName{Name: t.Value})
+		}
+	}
+	return encodeAll(out)
+}
+
+func targetsToPortTargets(items []json.RawMessage) ([]json.RawMessage, error) {
+	ts, err := decodeAll[model.Target](items)
+	if err != nil {
+		return nil, err
+	}
+	var out []model.PortTarget
+	for _, t := range ts {
+		switch t.Type {
+		case model.TargetIP, model.TargetCIDR, model.TargetIPRange, model.TargetDomain, model.TargetSubdomain:
+			out = append(out, model.PortTarget{Host: t.Value})
+		case model.TargetURL:
+			if h := urlHost(t.Value); h != "" {
+				out = append(out, model.PortTarget{Host: h})
+			}
+		}
+	}
+	return encodeAll(out)
+}
+
+func targetsToProbeTargets(items []json.RawMessage) ([]json.RawMessage, error) {
+	ts, err := decodeAll[model.Target](items)
+	if err != nil {
+		return nil, err
+	}
+	var out []model.ProbeTarget
+	for _, t := range ts {
+		switch t.Type {
+		case model.TargetURL:
+			out = append(out, model.ProbeTarget{URL: t.Value})
+		case model.TargetDomain, model.TargetSubdomain, model.TargetIP:
+			out = append(out, model.ProbeTarget{URL: hostPortURL("http", t.Value, 80)})
+			out = append(out, model.ProbeTarget{URL: hostPortURL("https", t.Value, 443)})
+		}
+	}
+	return encodeAll(out)
+}
+
+func targetsToTLSHosts(items []json.RawMessage) ([]json.RawMessage, error) {
+	ts, err := decodeAll[model.Target](items)
+	if err != nil {
+		return nil, err
+	}
+	var out []model.TLSHost
+	for _, t := range ts {
+		switch t.Type {
+		case model.TargetDomain, model.TargetSubdomain, model.TargetIP:
+			out = append(out, model.TLSHost{Host: t.Value, Port: 443})
+		case model.TargetURL:
+			host, port := urlHostPort(t.Value, 443)
+			if host != "" {
+				out = append(out, model.TLSHost{Host: host, Port: port})
+			}
+		}
+	}
+	return encodeAll(out)
+}
+
+func targetsToCrawlRoots(items []json.RawMessage) ([]json.RawMessage, error) {
+	ts, err := decodeAll[model.Target](items)
+	if err != nil {
+		return nil, err
+	}
+	var out []model.CrawlRoot
+	for _, t := range ts {
+		switch t.Type {
+		case model.TargetURL:
+			out = append(out, model.CrawlRoot{URL: t.Value})
+		case model.TargetDomain, model.TargetSubdomain, model.TargetIP:
+			out = append(out, model.CrawlRoot{URL: hostPortURL("https", t.Value, 443)})
+		}
+	}
+	return encodeAll(out)
+}
+
+func targetsToVulnTargets(items []json.RawMessage) ([]json.RawMessage, error) {
+	ts, err := decodeAll[model.Target](items)
+	if err != nil {
+		return nil, err
+	}
+	var out []model.VulnTarget
+	for _, t := range ts {
+		switch t.Type {
+		case model.TargetURL, model.TargetDomain, model.TargetSubdomain, model.TargetIP:
+			out = append(out, model.VulnTarget{Target: t.Value})
+		}
+	}
+	return encodeAll(out)
+}
+
+func subdomainRecordsToResolveNames(items []json.RawMessage) ([]json.RawMessage, error) {
+	recs, err := decodeAll[model.SubdomainRecord](items)
+	if err != nil {
+		return nil, err
+	}
+	var out []model.ResolveName
+	for _, r := range recs {
+		if r.Host != "" {
+			out = append(out, model.ResolveName{Name: r.Host})
+		}
+	}
+	return encodeAll(out)
+}
+
+func resolveRecordsToPortTargets(items []json.RawMessage) ([]json.RawMessage, error) {
+	recs, err := decodeAll[model.ResolveRecord](items)
+	if err != nil {
+		return nil, err
+	}
+	var out []model.PortTarget
+	for _, r := range recs {
+		for _, ip := range r.IPs {
+			if ip != "" {
+				out = append(out, model.PortTarget{Host: ip})
+			}
+		}
+	}
+	return encodeAll(out)
+}
+
+func resolveRecordsToASNTargets(items []json.RawMessage) ([]json.RawMessage, error) {
+	recs, err := decodeAll[model.ResolveRecord](items)
+	if err != nil {
+		return nil, err
+	}
+	var out []model.IPTarget
+	for _, r := range recs {
+		for _, ip := range r.IPs {
+			if ip != "" {
+				out = append(out, model.IPTarget{IP: ip})
+			}
+		}
+	}
+	return encodeAll(out)
+}
+
+func portRecordsToProbeTargets(items []json.RawMessage) ([]json.RawMessage, error) {
+	recs, err := decodeAll[model.PortRecord](items)
+	if err != nil {
+		return nil, err
+	}
+	var out []model.ProbeTarget
+	for _, r := range recs {
+		if r.IP == "" || r.Port <= 0 {
+			continue
+		}
+		for _, scheme := range SchemesForPort(r.Port, r.TLS) {
+			out = append(out, model.ProbeTarget{URL: hostPortURL(scheme, r.IP, r.Port)})
+		}
+	}
+	return encodeAll(out)
+}
+
+func portRecordsToTLSHosts(items []json.RawMessage) ([]json.RawMessage, error) {
+	recs, err := decodeAll[model.PortRecord](items)
+	if err != nil {
+		return nil, err
+	}
+	var out []model.TLSHost
+	for _, r := range recs {
+		if r.IP == "" || r.Port <= 0 {
+			continue
+		}
+		if !r.TLS && !isTLSPort(r.Port) {
+			continue
+		}
+		out = append(out, model.TLSHost{Host: r.IP, Port: r.Port})
+	}
+	return encodeAll(out)
+}
+
+func probeRecordsToTLSHosts(items []json.RawMessage) ([]json.RawMessage, error) {
+	recs, err := decodeAll[model.ProbeRecord](items)
+	if err != nil {
+		return nil, err
+	}
+	var out []model.TLSHost
+	for _, r := range recs {
+		if r.URL == "" || (!r.TLS && !strings.HasPrefix(r.URL, "https://")) {
+			continue
+		}
+		host, port := urlHostPort(r.URL, 443)
+		if host != "" {
+			out = append(out, model.TLSHost{Host: host, Port: port})
+		}
+	}
+	return encodeAll(out)
+}
+
+func probeRecordsToCrawlRoots(items []json.RawMessage) ([]json.RawMessage, error) {
+	recs, err := decodeAll[model.ProbeRecord](items)
+	if err != nil {
+		return nil, err
+	}
+	var out []model.CrawlRoot
+	for _, r := range recs {
+		if r.URL != "" && r.StatusCode > 0 {
+			out = append(out, model.CrawlRoot{URL: r.URL})
+		}
+	}
+	return encodeAll(out)
+}
+
+func probeRecordsToVulnTargets(items []json.RawMessage) ([]json.RawMessage, error) {
+	recs, err := decodeAll[model.ProbeRecord](items)
+	if err != nil {
+		return nil, err
+	}
+	var out []model.VulnTarget
+	for _, r := range recs {
+		if r.URL != "" && r.StatusCode > 0 {
+			out = append(out, model.VulnTarget{Target: r.URL})
+		}
+	}
+	return encodeAll(out)
+}
+
+func isTLSPort(port int) bool {
+	switch port {
+	case 443, 8443, 9443, 4443, 10443:
+		return true
+	}
+	return false
+}
+
+func urlHost(raw string) string {
+	h, _ := urlHostPort(raw, 0)
+	return h
+}
+
+func urlHostPort(raw string, def int) (string, int) {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || u.Host == "" {
+		return "", 0
+	}
+	host := u.Hostname()
+	if host == "" {
+		return "", 0
+	}
+	port := def
+	if p := u.Port(); p != "" {
+		if n, err := strconv.Atoi(p); err == nil {
+			port = n
+		}
+	}
+	return host, port
+}
