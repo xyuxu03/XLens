@@ -22,7 +22,9 @@ import (
 	"github.com/xyuxu/xlens/internal/adapter/dnsx"
 	"github.com/xyuxu/xlens/internal/adapter/httpx"
 	"github.com/xyuxu/xlens/internal/adapter/interactsh"
+	"github.com/xyuxu/xlens/internal/adapter/katana"
 	"github.com/xyuxu/xlens/internal/adapter/naabu"
+	"github.com/xyuxu/xlens/internal/adapter/nuclei"
 	"github.com/xyuxu/xlens/internal/adapter/subfinder"
 	"github.com/xyuxu/xlens/internal/adapter/tlsx"
 	"github.com/xyuxu/xlens/internal/api"
@@ -199,7 +201,30 @@ func buildExecutors(c *config.Config, log *slog.Logger) ([]task.Executor, func()
 	if err != nil {
 		return nil, nil, err
 	}
-	naabuAdapter := naabu.New(naabu.Config{}, log)
+	naabuAdapter := naabu.New(naabu.Config{
+		ScanType: c.Adapters.Naabu.ScanMode,
+		Rate:     c.Adapters.Naabu.Rate,
+		Retries:  c.Adapters.Naabu.Retries,
+		Timeout:  c.Adapters.Naabu.Timeout,
+	}, log)
+	katanaAdapter := katana.New(katana.Config{
+		DefaultDepth: c.Adapters.Katana.Depth,
+		RateLimit:    c.Adapters.Katana.RateLimit,
+		Concurrency:  c.Adapters.Katana.Concurrency,
+		Timeout:      c.Adapters.Katana.Timeout,
+	}, log)
+	nucleiAdapter := nuclei.New(nuclei.Config{
+		TemplateDirs:         c.Adapters.Nuclei.TemplateDirs,
+		Severities:           c.Adapters.Nuclei.Severities,
+		Tags:                 c.Adapters.Nuclei.Tags,
+		TemplateThreads:      c.Adapters.Nuclei.TemplateThreads,
+		HostThreads:          c.Adapters.Nuclei.HostThreads,
+		Timeout:              c.Adapters.Nuclei.Timeout,
+		RestrictLocalNetwork: c.Adapters.Nuclei.RestrictLocalNetwork,
+		OOBEnabled:           c.OOB.Enabled && c.OOB.ServerURL != "",
+		OOBServerURL:         c.OOB.ServerURL,
+		OOBToken:             c.OOB.Token,
+	}, log)
 	execs := []task.Executor{
 		subfinder.NewExecutor(subfinderAdapter),
 		dnsx.NewExecutor(dnsxAdapter),
@@ -208,6 +233,8 @@ func buildExecutors(c *config.Config, log *slog.Logger) ([]task.Executor, func()
 		alterx.NewExecutor(alterxAdapter, dnsxAdapter),
 		naabu.NewExecutor(naabuAdapter),
 		asn.NewExecutor(asnAdapter),
+		katana.NewExecutor(katanaAdapter),
+		nuclei.NewExecutor(nucleiAdapter),
 	}
 	return execs, func() {}, nil
 }

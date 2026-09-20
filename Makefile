@@ -5,7 +5,7 @@ IT_ENV ?=
 
 export PATH := $(HOME)/tools/go/bin:$(HOME)/go/bin:$(PATH)
 
-.PHONY: all build lint vet test it run clean tidy
+.PHONY: all build lint vet test it run clean tidy templates
 
 all: lint test build
 
@@ -39,3 +39,7 @@ tidy:
 
 clean:
 	rm -f $(BIN)
+
+templates:
+	$(GO) build -mod=vendor -o tmpl-sync ./tools/tmpl-sync
+	./tmpl-sync --source "$(TMPL_SOURCE)" --target "$(TMPL_TARGET)" $(if $(TMPL_VERSION),--version $(TMPL_VERSION))

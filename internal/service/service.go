@@ -76,6 +76,50 @@ func New(projects asset.ProjectStore, assets asset.Store, tasks task.Store,
 	}
 	s.query = qs
 	s.recipes = map[string]Recipe{
+		"vuln_scan": {
+			Name:        "vuln_scan",
+			Description: "漏洞扫描（nuclei 模板，沙箱化执行；OOB 未配置时 oast 模板自动降级）",
+			Build: func(p map[string]any) ([]*task.Job, error) {
+				targets, err := stringSliceParam(p, "targets")
+				if err != nil {
+					return nil, err
+				}
+				jobParams := map[string]any{"targets": targets}
+				if v, ok := p["tags"].([]any); ok && len(v) > 0 {
+					jobParams["tags"] = v
+				} else if v, ok := p["tags"].([]string); ok && len(v) > 0 {
+					jobParams["tags"] = v
+				}
+				if v, ok := p["severities"].([]any); ok && len(v) > 0 {
+					jobParams["severities"] = v
+				} else if v, ok := p["severities"].([]string); ok && len(v) > 0 {
+					jobParams["severities"] = v
+				}
+				return []*task.Job{
+					{Capability: "nuclei", Params: jobParams},
+				}, nil
+			},
+		},
+		"web_crawl": {
+			Name:        "web_crawl",
+			Description: "Web 爬取（katana standard 引擎，纯 Go 无浏览器）",
+			Build: func(p map[string]any) ([]*task.Job, error) {
+				url, _ := p["url"].(string)
+				if url == "" {
+					return nil, fmt.Errorf("%w: web_crawl requires url", ErrBadRequest)
+				}
+				if _, err := asset.Normalize(asset.TypeURL, url); err != nil {
+					return nil, fmt.Errorf("%w: web_crawl invalid url %q", ErrBadRequest, url)
+				}
+				jobParams := map[string]any{"url": url}
+				if d, ok := p["depth"].(float64); ok && d > 0 {
+					jobParams["depth"] = int(d)
+				}
+				return []*task.Job{
+					{Capability: "katana", Params: jobParams},
+				}, nil
+			},
+		},
 		"port_scan": {
 			Name:        "port_scan",
 			Description: "主动端口扫描（naabu connect 模式，入参 IP/CIDR/主机；大网段自动分片）",
@@ -300,6 +344,8 @@ func defaultCapabilities() map[string]capabilityValidator {
 		"alterx":    validateAlterx,
 		"naabu":     validateHostListParam("targets"),
 		"asn":       validateHostListParam("ips"),
+		"nuclei":    validateHostListParam("targets"),
+		"katana":    validateKatanaParam,
 	}
 }
 
@@ -370,6 +416,23 @@ func validateHostListParam(key string) capabilityValidator {
 		}
 		return nil
 	}
+}
+
+func validateKatanaParam(p map[string]any, scope *asset.Scope) error {
+	if p == nil {
+		return fmt.Errorf("%w: url required", ErrBadRequest)
+	}
+	raw, _ := p["url"].(string)
+	if raw == "" {
+		return fmt.Errorf("%w: url required", ErrBadRequest)
+	}
+	if _, err := asset.Normalize(asset.TypeURL, raw); err != nil {
+		return fmt.Errorf("%w: invalid url %q", ErrBadRequest, raw)
+	}
+	if !targetInScope(raw, scope) {
+		return fmt.Errorf("%w: %s", ErrOutOfScope, raw)
+	}
+	return nil
 }
 
 func validateAlterx(p map[string]any, scope *asset.Scope) error {

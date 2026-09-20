@@ -1,0 +1,17 @@
+id: xlens-it-probe
+
+info:
+  name: XLens Integration Probe Template
+  author: xlens
+  severity: info
+  description: Test template matching any 200 response, used by XLens integration tests.
+  tags: xlens,it
+
+http:
+  - method: GET
+    path:
+      - "{{BaseURL}}"
+    matchers:
+      - type: status
+        status:
+          - 200

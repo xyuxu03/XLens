@@ -1,0 +1,22 @@
+validators:
+
+- name: anthropic-api-key
+  rule_ids:
+    - np.anthropic.1
+
+  http:
+    method: GET
+    url: "https://api.anthropic.com/v1/models"
+    auth:
+      type: header
+      secret_group: "token"
+      header_name: "x-api-key"
+    headers:
+      - name: "anthropic-version"
+        value: "2023-06-01"
+
+    # Success codes indicate valid API key
+    success_codes: [200]  # 200 = valid key, returns list of available models
+
+    # Failure codes indicate invalid or unauthorized key
+    failure_codes: [401, 403]

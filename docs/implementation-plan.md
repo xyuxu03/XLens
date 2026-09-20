@@ -174,20 +174,28 @@
 
 ---
 
-## M7（二期）nuclei + 模板（2 周）
+## M7（二期）nuclei + 模板（2 周）✅ 已完成
 
 > interactsh 可选组件已提前完成（M6 后单独提交，符合 D5）：`adapter/interactsh`（pkg/client 封装 +
 > StopPolling→Close 生命周期）+ service OOB 会话注册表（TTL/懒回收）+ REST `/api/v1/oob/sessions` +
 > MCP `oob_new_session`/`oob_get_interactions`（仅在启用时挂载）+ 配置驱动（未配置不启用）。
 
-- [ ] `tools/tmpl-sync`：git release 同步 nuclei-templates 到数据目录（pin tag + `templates-checksum.txt` 校验 + `.nuclei-ignore` 保留）
-- [ ] **NucleiAdapter**：`NewNucleiEngineCtx` + `WithTemplatesOrWorkflows(本地目录)` + `WithTemplateFilters`（severity/tags 白名单）+ `DisableUpdateCheck` + `WithResultCallback`；`NUCLEI_CONFIG_DIR` 重定向
-- [ ] 并发任务：`NewThreadSafeNucleiEngineCtx` + `ExecuteNucleiWithOptsCtx`（worker 池每 job 独立引擎参数）
-- [ ] 危险面控制：headless/code/file/self-contained 模板保持默认禁用；`WithSandboxOptions`
-- [ ] `vuln_scan` recipe + Vulnerability/has_vuln 落图 + oast 交互关联 attrs
-- [ ] ResultEvent→资产映射（TemplateID/severity/tags/Host/Matched/CURLCommand）
+- [x] `tools/tmpl-sync`：git release 同步 nuclei-templates 到数据目录（pin tag + `templates-checksum.txt` 校验 + `.nuclei-ignore` 保留）
+- [x] **NucleiAdapter**：`NewNucleiEngineCtx` + `WithTemplatesOrWorkflows(本地目录)` + `WithTemplateFilters`（severity/tags 白名单）+ `DisableUpdateCheck` + `WithResultCallback`；`NUCLEI_CONFIG_DIR` 重定向
+- [x] 并发任务：`NewThreadSafeNucleiEngineCtx` + `ExecuteNucleiWithOptsCtx`（worker 池每 job 独立引擎参数）
+- [x] 危险面控制：headless/code/file/self-contained 模板保持默认禁用；`WithSandboxOptions`
+- [x] `vuln_scan` recipe + Vulnerability/has_vuln 落图 + oast 交互关联 attrs
+- [x] ResultEvent→资产映射（TemplateID/severity/tags/Host/Matched/CURLCommand）
 
-**DoD**：对靶机（本地 vuln 容器）vuln_scan 产出 Vulnerability 资产；OOB 关闭时 oast 模板降级无报错；模板版本 pin 可复现。
+**DoD**：✅ 全部完成：
+- tmpl-sync 实测同步本地参考模板库：13,777 模板 sha1 全量校验通过 + manifest.json（版本/计数/checksum-sha256）pin 可复现
+- 真实 nuclei 引擎（v3.11.1 lib SDK）全链路测试 PASS：模板加载→目标探测→匹配→Vulnerability 资产 + has_vuln 反向边（本地 httptest 靶标，确定性）
+- vuln_scan 配方 + nuclei/katana scope 校验（越界 targets/url → 403）+ MCP run_vulnerability_scan
+- OOB 联动：oob 未启用时 NoInteractsh:true（oast 模板降级非报错）；启用时透传 server/token
+- 沙箱：headless/code/file 模板保持默认禁用；`restrict_local_network` 可配置（默认 false——fake-ip DNS 环境下 networkpolicy 会把 198.18.x 判为 bogon 拦截扫描，主防线是 service 层 scope）
+
+> M7 实现备注：lib SDK 直构必须补全 InteractshOpts 默认值（CacheSize 5000 等，否则 gcache panic）与
+> Headless 并发 ≥1（SDK 校验）；NUCLEI_CONFIG_DIR 经 preinit 包前置重定向（package init 时序）。
 
 ## M8（二期）katana + SYN 特权（1.5 周）
 

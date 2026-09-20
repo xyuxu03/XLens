@@ -150,3 +150,45 @@ func TestRecipePassiveRecon(t *testing.T) {
 }
 
 var _ = time.Second
+
+func TestVulnScanAndWebCrawlRecipes(t *testing.T) {
+	svc, engine, _ := testenv.New(t)
+	ctx := context.Background()
+	p := testenv.NewProject(t, svc)
+
+	_, err := svc.CreateTask(ctx, service.CreateTaskRequest{
+		ProjectID: p.ID, Recipe: "vuln_scan",
+		Params: map[string]any{"targets": []string{"evil.com"}},
+	})
+	require.ErrorIs(t, err, service.ErrOutOfScope)
+
+	_, err = svc.CreateTask(ctx, service.CreateTaskRequest{
+		ProjectID: p.ID, Recipe: "web_crawl",
+		Params: map[string]any{"url": "https://evil.com/"},
+	})
+	require.ErrorIs(t, err, service.ErrOutOfScope)
+
+	t1, err := svc.CreateTask(ctx, service.CreateTaskRequest{
+		ProjectID: p.ID, Recipe: "web_crawl",
+		Params:  map[string]any{"url": "https://www.scanme.sh/", "depth": 2},
+		WaitSec: 5,
+	})
+	require.NoError(t, err)
+	require.NoError(t, engine.Wait(ctx, t1.ID))
+	got, err := svc.GetTask(ctx, t1.ID)
+	require.NoError(t, err)
+	require.Equal(t, task.TaskCompleted, got.Status)
+	require.Equal(t, "recipe:web_crawl", got.Kind)
+
+	t2, err := svc.CreateTask(ctx, service.CreateTaskRequest{
+		ProjectID: p.ID, Recipe: "vuln_scan",
+		Params:  map[string]any{"targets": []string{"https://www.scanme.sh"}},
+		WaitSec: 5,
+	})
+	require.NoError(t, err)
+	require.NoError(t, engine.Wait(ctx, t2.ID))
+	got, err = svc.GetTask(ctx, t2.ID)
+	require.NoError(t, err)
+	require.Equal(t, task.TaskCompleted, got.Status)
+	require.Equal(t, "recipe:vuln_scan", got.Kind)
+}

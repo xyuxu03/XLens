@@ -87,6 +87,19 @@ func NewMCPServer(deps ServerDeps) (*mcpsdk.Server, error) {
 		Name:        "cancel_task",
 		Description: "取消任务（已发现资产保留）",
 	}, cancelTask(svc))
+	if available["nuclei"] {
+		mcpsdk.AddTool(s, &mcpsdk.Tool{
+			Name:        "run_vulnerability_scan",
+			Description: "漏洞扫描（nuclei 模板，需先由 tmpl-sync 同步模板目录）",
+		}, runVulnScan(svc))
+	}
+	if available["katana"] {
+		mcpsdk.AddTool(s, &mcpsdk.Tool{
+			Name:        "crawl_web",
+			Description: "Web 爬取（katana standard 引擎，纯 Go 无浏览器）",
+		}, crawlWeb(svc))
+	}
+
 	if svc.OOBEnabled() {
 		mcpsdk.AddTool(s, &mcpsdk.Tool{
 			Name:        "oob_new_session",
@@ -420,6 +433,54 @@ func cancelTask(svc *service.Service) mcpsdk.ToolHandlerFor[cancelTaskIn, TaskOu
 			FailedJobs: t.Progress.FailedJobs, Findings: t.Progress.Findings,
 			Error: t.Error, Finished: t.Status.Terminal(),
 		}, nil
+	}
+}
+
+type runVulnScanIn struct {
+	ProjectID  string   `json:"project_id"`
+	Targets    []string `json:"targets"`
+	Tags       []string `json:"tags,omitempty"`
+	Severities []string `json:"severities,omitempty"`
+	WaitSec    int      `json:"wait_sec,omitempty"`
+}
+
+func runVulnScan(svc *service.Service) mcpsdk.ToolHandlerFor[runVulnScanIn, TaskOut] {
+	return func(ctx context.Context, req *mcpsdk.CallToolRequest, in runVulnScanIn) (*mcpsdk.CallToolResult, TaskOut, error) {
+		params := map[string]any{"targets": in.Targets}
+		if len(in.Tags) > 0 {
+			params["tags"] = in.Tags
+		}
+		if len(in.Severities) > 0 {
+			params["severities"] = in.Severities
+		}
+		out, err := runTask(ctx, svc, service.CreateTaskRequest{
+			ProjectID: in.ProjectID, Capability: "nuclei",
+			Params:  params,
+			WaitSec: normalizeWait(in.WaitSec),
+		})
+		return nil, out, err
+	}
+}
+
+type crawlWebIn struct {
+	ProjectID string `json:"project_id"`
+	URL       string `json:"url"`
+	Depth     int    `json:"depth,omitempty"`
+	WaitSec   int    `json:"wait_sec,omitempty"`
+}
+
+func crawlWeb(svc *service.Service) mcpsdk.ToolHandlerFor[crawlWebIn, TaskOut] {
+	return func(ctx context.Context, req *mcpsdk.CallToolRequest, in crawlWebIn) (*mcpsdk.CallToolResult, TaskOut, error) {
+		params := map[string]any{"url": in.URL}
+		if in.Depth > 0 {
+			params["depth"] = in.Depth
+		}
+		out, err := runTask(ctx, svc, service.CreateTaskRequest{
+			ProjectID: in.ProjectID, Capability: "katana",
+			Params:  params,
+			WaitSec: normalizeWait(in.WaitSec),
+		})
+		return nil, out, err
 	}
 }
 

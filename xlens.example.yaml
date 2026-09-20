@@ -45,6 +45,21 @@ adapters:
   dnsx:
     resolvers: []
     concurrency: 16
+  nuclei:
+    template_dirs: ["./data/nuclei-templates"]
+    severities: ""
+    tags: []
+    template_threads: 25
+    host_threads: 10
+    restrict_local_network: false
+  katana:
+    depth: 3
+    rate_limit: 150
+    concurrency: 10
+  naabu:
+    scan_mode: "c"
+    rate: 1000
+    retries: 2
 
 oob:
   enabled: false

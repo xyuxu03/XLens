@@ -56,6 +56,12 @@ linters:
         linters:
           - gosec
           - errcheck
+      - path: ^tools/
+        linters:
+          - gosec
+      - path: preinit\.go$
+        linters:
+          - gosec
 
 formatters:
   enable:

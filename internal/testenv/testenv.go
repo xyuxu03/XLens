@@ -55,6 +55,8 @@ var DefaultExecs = []*Exec{
 		return nil
 	}},
 	{Name: "httpx", Fn: func(ctx context.Context, job *task.Job, emit task.EmitFunc) error { return nil }},
+	{Name: "nuclei", Fn: func(ctx context.Context, job *task.Job, emit task.EmitFunc) error { return nil }},
+	{Name: "katana", Fn: func(ctx context.Context, job *task.Job, emit task.EmitFunc) error { return nil }},
 	{Name: "tlsx", Fn: func(ctx context.Context, job *task.Job, emit task.EmitFunc) error { return nil }},
 	{Name: "alterx", Fn: func(ctx context.Context, job *task.Job, emit task.EmitFunc) error { return nil }},
 }

@@ -34,6 +34,33 @@ type OOBConfig struct {
 type AdaptersConfig struct {
 	Subfinder SubfinderConfig `koanf:"subfinder"`
 	DNSX      DNSXConfig      `koanf:"dnsx"`
+	Nuclei    NucleiConfig    `koanf:"nuclei"`
+	Katana    KatanaConfig    `koanf:"katana"`
+	Naabu     NaabuConfig     `koanf:"naabu"`
+}
+
+type NucleiConfig struct {
+	TemplateDirs         []string      `koanf:"template_dirs"`
+	Severities           string        `koanf:"severities"`
+	Tags                 []string      `koanf:"tags"`
+	TemplateThreads      int           `koanf:"template_threads"`
+	HostThreads          int           `koanf:"host_threads"`
+	Timeout              time.Duration `koanf:"timeout"`
+	RestrictLocalNetwork bool          `koanf:"restrict_local_network"`
+}
+
+type KatanaConfig struct {
+	Depth       int           `koanf:"depth"`
+	RateLimit   int           `koanf:"rate_limit"`
+	Concurrency int           `koanf:"concurrency"`
+	Timeout     time.Duration `koanf:"timeout"`
+}
+
+type NaabuConfig struct {
+	ScanMode string        `koanf:"scan_mode"`
+	Rate     int           `koanf:"rate"`
+	Retries  int           `koanf:"retries"`
+	Timeout  time.Duration `koanf:"timeout"`
 }
 
 type SubfinderConfig struct {
