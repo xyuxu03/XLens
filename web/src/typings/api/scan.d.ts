@@ -1,0 +1,143 @@
+declare namespace Api {
+  /**
+   * namespace Scan
+   *
+   * backend api module: "scans" (M4 service.ScanService)
+   */
+  namespace Scan {
+    /** scan lifecycle status */
+    type ScanStatus = 'pending' | 'running' | 'pausing' | 'paused' | 'cancelling' | 'completed' | 'failed' | 'cancelled';
+
+    /** stage (task) status */
+    type StageStatus = 'pending' | 'running' | 'done' | 'failed' | 'cancelled';
+
+    /** job status */
+    type JobStatus = 'queued' | 'leased' | 'running' | 'done' | 'failed' | 'cancelled' | 'dead';
+
+    interface ScanProgress {
+      total_jobs: number;
+      queued: number;
+      leased: number;
+      running: number;
+      done: number;
+      failed: number;
+      cancelled: number;
+      findings: number;
+    }
+
+    /** model.Scan */
+    interface Scan {
+      id: string;
+      project_id: string;
+      target_set_id: string;
+      pipeline: string;
+      policy_snapshot?: Record<string, unknown>;
+      status: ScanStatus;
+      progress: ScanProgress;
+      error?: string;
+      created_at: string;
+      started_at?: string;
+      finished_at?: string;
+    }
+
+    interface StageInput {
+      from: string;
+      convert?: string;
+      feedback?: boolean;
+    }
+
+    interface StageFeedback {
+      enabled: boolean;
+      max_rounds?: number;
+      budget?: number;
+    }
+
+    /** model.Stage */
+    interface Stage {
+      id: string;
+      scan_id: string;
+      name: string;
+      capability: string;
+      status: StageStatus;
+      round: number;
+      deps?: string[];
+      inputs?: StageInput[];
+      feedback?: StageFeedback;
+      optional?: boolean;
+      batch?: number;
+      policy_snapshot?: Record<string, unknown>;
+      total_jobs: number;
+      done_jobs: number;
+      failed_jobs: number;
+      findings: number;
+      budget_used: number;
+      error?: string;
+      created_at: string;
+      started_at?: string;
+      finished_at?: string;
+    }
+
+    /** service.ScanDetail: a scan with its stages (flattened) */
+    interface ScanDetail extends Scan {
+      stages: Stage[];
+    }
+
+    /** model.Job */
+    interface Job {
+      id: string;
+      scan_id: string;
+      stage_id: string;
+      capability: string;
+      input_kind: string;
+      inputs: Record<string, unknown>[];
+      status: JobStatus;
+      attempt: number;
+      max_attempts: number;
+      error?: string;
+      created_at: string;
+      started_at?: string;
+      finished_at?: string;
+    }
+
+    /** target.Skipped: a rejected raw target with reason */
+    interface Skipped {
+      raw: string;
+      reason: string;
+    }
+
+    /** service.CreateScanRequest */
+    interface CreateScanRequest {
+      project_id: string;
+      name?: string;
+      targets: string[];
+      preset?: Policy.PolicyPreset;
+      pipeline?: string;
+      override?: Policy.ScanPolicy;
+      confirm?: boolean;
+    }
+
+    /** service.CreateScanResult */
+    interface CreateScanResult {
+      scan?: Scan;
+      estimate?: Policy.ExpansionEstimate;
+      requires_confirmation: boolean;
+      skipped?: Skipped[];
+    }
+
+    /** pause mode (drain in-flight jobs | graceful wait completion) */
+    type PauseMode = 'drain' | 'graceful';
+
+    /** service.ScanResults */
+    interface ScanResults {
+      scan_id: string;
+      assets: Asset.Asset[];
+      observations: Observation.Observation[];
+    }
+
+    interface ListScansParams extends Common.PaginatingParams {
+      project_id?: string;
+      /** single status filter (backend takes one `status` query param) */
+      status?: ScanStatus;
+    }
+  }
+}

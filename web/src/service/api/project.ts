@@ -1,0 +1,21 @@
+import { request } from '../request';
+
+/** list projects (GET /projects) — bare array */
+export function fetchListProjects() {
+  return request<Api.Project.Project[]>({ url: '/projects' });
+}
+
+/** get project (GET /projects/:id) */
+export function fetchGetProject(id: string) {
+  return request<Api.Project.Project>({ url: `/projects/${id}` });
+}
+
+/** create project (POST /projects) */
+export function fetchCreateProject(data: Api.Project.CreateProject) {
+  return request<Api.Project.Project>({ url: '/projects', method: 'post', data });
+}
+
+/** update project scope (PATCH /projects/:id/scope) */
+export function fetchUpdateProjectScope(id: string, data: Api.Project.UpdateProjectScope) {
+  return request<Api.Project.Project>({ url: `/projects/${id}/scope`, method: 'patch', data });
+}

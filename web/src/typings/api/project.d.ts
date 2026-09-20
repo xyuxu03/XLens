@@ -1,0 +1,42 @@
+declare namespace Api {
+  /**
+   * namespace Project
+   *
+   * backend api module: "projects"
+   */
+  namespace Project {
+    /** project egress policy (project-level) */
+    type EgressPolicy = {
+      block_private?: boolean;
+      block_cloud_metadata?: boolean;
+      proxy?: string;
+      [key: string]: unknown;
+    };
+
+    interface Project {
+      id: string;
+      name: string;
+      scope_domains: string[];
+      scope_cidrs: string[];
+      egress_policy?: EgressPolicy;
+      config?: Record<string, unknown>;
+      created_at: string;
+    }
+
+    interface CreateProject {
+      name: string;
+      scope_domains?: string[];
+      scope_cidrs?: string[];
+      egress_policy?: EgressPolicy;
+    }
+
+    interface UpdateProjectScope {
+      scope_domains: string[];
+      scope_cidrs: string[];
+    }
+
+    interface UpdateProjectEgress {
+      egress_policy: EgressPolicy;
+    }
+  }
+}

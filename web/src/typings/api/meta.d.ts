@@ -1,0 +1,52 @@
+declare namespace Api {
+  /**
+   * namespace Meta
+   *
+   * backend api module: "meta" (M4: policies presets + pipelines templates)
+   */
+  namespace Meta {
+    /** service.StageInfo (one stage of a pipeline template) */
+    interface StageInfo {
+      name: string;
+      capability: string;
+      optional?: boolean;
+      feedback?: boolean;
+    }
+
+    /** service.PipelineInfo (built-in pipeline template) */
+    interface PipelineInfo {
+      name: string;
+      stages: StageInfo[];
+    }
+
+    /** GET /pipelines response */
+    interface PipelinesResponse {
+      pipelines: PipelineInfo[];
+    }
+
+    /** GET /policies response */
+    interface PoliciesResponse {
+      presets: string[];
+    }
+
+    /** service.Profile: subject + assets grouped by type (all five profile queries share this shape) */
+    interface Profile {
+      subject: string;
+      subdomains?: Asset.Asset[];
+      ips?: Asset.Asset[];
+      ports?: Asset.Asset[];
+      services?: Asset.Asset[];
+      urls?: Asset.Asset[];
+      webapps?: Asset.Asset[];
+      technologies?: Asset.Asset[];
+      certificates?: Asset.Asset[];
+      asns?: Asset.Asset[];
+      cdns?: Asset.Asset[];
+      vulnerabilities?: Asset.Asset[];
+      other?: Asset.Asset[];
+    }
+
+    /** profile kind → query param name used by the five /profiles/* endpoints */
+    type ProfileKind = 'domain' | 'ip' | 'cidr' | 'webapp' | 'service';
+  }
+}

@@ -5,8 +5,10 @@ dist/
 *.test
 *.out
 coverage/
-.env
+/.env
 xlens.yaml
 tmp/
 data/
-web/
+
+# the frontend dev env (ignored above by the Go `*.test` pattern)
+!web/.env.test

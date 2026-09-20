@@ -1,0 +1,38 @@
+declare namespace Api {
+  /**
+   * namespace Endpoint
+   *
+   * backend api module: "endpoints" / "apis" (M6)
+   */
+  namespace Endpoint {
+    type EndpointSource = 'openapi' | 'graphql' | 'katana' | 'js' | 'form' | 'response' | 'manual';
+    type EndpointConfidence = 'authoritative' | 'candidate' | 'weak';
+
+    interface Param {
+      name: string;
+      in?: 'query' | 'path' | 'body' | 'header';
+      type?: string;
+    }
+
+    interface Endpoint {
+      id: string;
+      project_id: string;
+      method: string;
+      url: string;
+      params?: Param[];
+      content_type?: string;
+      status_code?: number;
+      source: EndpointSource;
+      confidence: EndpointConfidence;
+      first_seen: string;
+      last_seen: string;
+    }
+
+    interface EndpointQuery extends Common.PaginatingParams {
+      project_id?: string;
+      method?: string;
+      search?: string;
+      source?: EndpointSource;
+    }
+  }
+}

@@ -1,0 +1,328 @@
+import type { HttpHandler } from 'msw';
+import { http, HttpResponse, delay } from 'msw';
+import * as fx from './fixtures';
+
+const API = '/api/v1';
+const ok = (data: unknown) => HttpResponse.json(data as Record<string, unknown> | unknown[]);
+const notFound = () => HttpResponse.json({ error: 'not found' }, { status: 404 });
+const created = (data: unknown) => HttpResponse.json(data as Record<string, unknown> | unknown[], { status: 201 });
+const accepted = (data: unknown) => HttpResponse.json(data as Record<string, unknown> | unknown[], { status: 202 });
+
+/** Auth (mock-only; the real M4 backend authenticates via a static Bearer token). */
+function authHandlers(): HttpHandler[] {
+  return [
+    http.post(`${API}/auth/login`, async () => {
+      await delay(150);
+      return HttpResponse.json({ token: 'xlens-mock-token', refreshToken: 'xlens-mock-refresh' });
+    }),
+    http.get(`${API}/auth/getUserInfo`, () =>
+      HttpResponse.json({ userId: 'u-0001', userName: 'admin', roles: ['R_SUPER'], buttons: [] })
+    ),
+    http.post(`${API}/auth/refreshToken`, () =>
+      HttpResponse.json({ token: 'xlens-mock-token-2', refreshToken: 'xlens-mock-refresh-2' })
+    )
+  ];
+}
+
+function projectHandlers(): HttpHandler[] {
+  return [
+    http.get(`${API}/projects`, () => ok(fx.projects)),
+    http.get(`${API}/projects/:id`, ({ params }) => {
+      const p = fx.projects.find(x => x.id === params.id);
+      return p ? ok(p) : notFound();
+    }),
+    http.post(`${API}/projects`, async ({ request }) => {
+      const body = (await request.json()) as Api.Project.CreateProject;
+      if (!body.name) return HttpResponse.json({ error: 'project name is required' }, { status: 422 });
+      const p: Api.Project.Project = {
+        id: `proj_${Date.now()}`,
+        name: body.name,
+        scope_domains: body.scope_domains || [],
+        scope_cidrs: body.scope_cidrs || [],
+        egress_policy: body.egress_policy,
+        config: {},
+        created_at: new Date().toISOString()
+      };
+      fx.projects.push(p);
+      return created(p);
+    }),
+    http.patch(`${API}/projects/:id/scope`, async ({ params, request }) => {
+      const p = fx.projects.find(x => x.id === params.id);
+      if (!p) return notFound();
+      const body = (await request.json()) as Api.Project.UpdateProjectScope;
+      p.scope_domains = body.scope_domains || [];
+      p.scope_cidrs = body.scope_cidrs || [];
+      return ok(p);
+    })
+  ];
+}
+
+function targetHandlers(): HttpHandler[] {
+  return [
+    http.post(`${API}/targets/parse`, async ({ request }) => {
+      const body = (await request.json()) as Api.Target.ParseTargetsRequest;
+      const preview = parseTargets(body.targets || []);
+      return ok(preview);
+    })
+  ];
+}
+
+/** mirror target.Parse: classify raw values into domain/ip/cidr/asn/url/... */
+function parseTargets(raw: string[]): Api.Target.ParsePreview {
+  const targets: Api.Target.Target[] = [];
+  const skipped: Api.Scan.Skipped[] = [];
+  const byType: Partial<Record<Api.Target.TargetType, number>> = {};
+  let seq = 1;
+  for (const line of raw) {
+    const value = line.trim();
+    if (!value) continue;
+    const type = classifyTarget(value);
+    if (!type) {
+      skipped.push({ raw: value, reason: 'unrecognized target' });
+      continue;
+    }
+    byType[type] = (byType[type] || 0) + 1;
+    targets.push({ id: `t-${seq}`, target_set_id: '', seq, type, value, state: 'pending' });
+    seq += 1;
+  }
+  return { targets, skipped, by_type: byType, count: targets.length };
+}
+
+function classifyTarget(value: string): Api.Target.TargetType | null {
+  if (/^AS\d+$/i.test(value)) return 'asn';
+  if (/^https?:\/\//.test(value)) return 'url';
+  if (/^\d{1,3}(\.\d{1,3}){3}\/\d{1,2}$/.test(value)) return 'cidr';
+  if (/^\d{1,3}(\.\d{1,3}){3}-\d{1,3}(\.\d{1,3}){3}$/.test(value)) return 'ip_range';
+  if (/^\d{1,3}(\.\d{1,3}){3}$/.test(value)) return 'ip';
+  if (/^[a-z0-9][a-z0-9.-]*\.[a-z]{2,}$/i.test(value)) return 'domain';
+  return null;
+}
+
+function estimateFor(count: number, requiresAsn: boolean): Api.Policy.ExpansionEstimate {
+  const addresses = requiresAsn ? count * 65536 : count;
+  return {
+    targets: count,
+    addresses,
+    prefixes: requiresAsn ? count : 0,
+    requires_asn: requiresAsn,
+    est_duration: count * 1e9 * 2, // ~2s per target, ns
+    exceeds: addresses > 1_000_000,
+    reasons: addresses > 1_000_000 ? ['exceeds expansion budget'] : undefined
+  };
+}
+
+function scanHandlers(): HttpHandler[] {
+  return [
+    http.get(`${API}/scans`, ({ request }) => {
+      const url = new URL(request.url);
+      const projectId = url.searchParams.get('project_id');
+      const status = url.searchParams.get('status') as Api.Scan.ScanStatus | null;
+      let items = fx.scans;
+      if (projectId) items = items.filter(s => s.project_id === projectId);
+      if (status) items = items.filter(s => s.status === status);
+      return ok(items);
+    }),
+    http.get(`${API}/scans/:id`, ({ params }) => {
+      const s = fx.scans.find(x => x.id === params.id);
+      if (!s) return notFound();
+      const detail: Api.Scan.ScanDetail = { ...s, stages: fx.stages[s.id] || [] };
+      return ok(detail);
+    }),
+    http.get(`${API}/scans/:id/results`, ({ params, request }) => {
+      const url = new URL(request.url);
+      const limit = Number(url.searchParams.get('limit') || '500');
+      const assets = fx.assets.filter(a => a.source_scan_id === params.id).slice(0, limit);
+      const observations = (fx.observations[params.id as string] || []).slice(0, limit);
+      return ok({ scan_id: params.id, assets, observations });
+    }),
+    http.get(`${API}/scans/:id/events`, ({ params, request }) => {
+      const url = new URL(request.url);
+      const since = Number(url.searchParams.get('since') || '0');
+      const evs = (fx.scanEvents[params.id as string] || []).filter(e => e.seq > since);
+      return ok(evs);
+    }),
+    http.post(`${API}/scans/_/estimate`, async ({ request }) => {
+      const body = (await request.json()) as Api.Scan.CreateScanRequest;
+      const preview = parseTargets(body.targets || []);
+      const requiresAsn = preview.by_type.asn !== undefined || preview.by_type.cidr !== undefined;
+      return ok({ estimate: estimateFor(preview.count, requiresAsn), skipped: preview.skipped });
+    }),
+    http.post(`${API}/scans`, async ({ request }) => {
+      const body = (await request.json()) as Api.Scan.CreateScanRequest;
+      const preview = parseTargets(body.targets || []);
+      const requiresAsn = preview.by_type.asn !== undefined || preview.by_type.cidr !== undefined;
+      const estimate = estimateFor(preview.count, requiresAsn);
+      if (estimate.exceeds && !body.confirm) {
+        return accepted({ estimate, requires_confirmation: true, skipped: preview.skipped });
+      }
+      const scan: Api.Scan.Scan = {
+        id: `scan_${Date.now()}`,
+        project_id: body.project_id,
+        target_set_id: `ts_${Date.now()}`,
+        pipeline: body.pipeline || 'dns',
+        policy_snapshot: { name: body.preset || 'normal' },
+        status: 'pending',
+        progress: { total_jobs: preview.count, queued: preview.count, leased: 0, running: 0, done: 0, failed: 0, cancelled: 0, findings: 0 },
+        created_at: new Date().toISOString()
+      };
+      fx.scans.unshift(scan);
+      fx.stages[scan.id] = buildStagesForPipeline(body.pipeline || 'dns', scan.id);
+      return created({ scan, estimate, requires_confirmation: false, skipped: preview.skipped });
+    }),
+    http.post(`${API}/scans/:id/pause`, async ({ params, request }) => {
+      const s = fx.scans.find(x => x.id === params.id);
+      if (!s) return notFound();
+      const body = (await request.json().catch(() => ({}))) as { mode?: string };
+      void body;
+      s.status = 'paused';
+      return accepted({ status: 'pausing' });
+    }),
+    http.post(`${API}/scans/:id/resume`, ({ params }) => {
+      const s = fx.scans.find(x => x.id === params.id);
+      if (!s) return notFound();
+      s.status = 'running';
+      return accepted({ status: 'resumed' });
+    }),
+    http.post(`${API}/scans/:id/cancel`, ({ params }) => {
+      const s = fx.scans.find(x => x.id === params.id);
+      if (!s) return notFound();
+      s.status = 'cancelled';
+      return accepted({ status: 'cancelled' });
+    }),
+    http.post(`${API}/scans/:id/retry`, ({ params }) => {
+      const s = fx.scans.find(x => x.id === params.id);
+      if (!s) return notFound();
+      s.status = 'running';
+      return accepted({ status: 'retrying' });
+    }),
+    http.post(`${API}/scans/:id/append_stage`, async ({ params, request }) => {
+      const s = fx.scans.find(x => x.id === params.id);
+      if (!s) return notFound();
+      const stage = (await request.json()) as Partial<Api.Scan.Stage>;
+      const list = (fx.stages[s.id] = fx.stages[s.id] || []);
+      list.push({
+        id: `stage_${Date.now()}`,
+        scan_id: s.id,
+        name: stage.name || 'custom',
+        capability: stage.capability || 'resolve',
+        status: 'pending',
+        round: 0,
+        total_jobs: 0,
+        done_jobs: 0,
+        failed_jobs: 0,
+        findings: 0,
+        budget_used: 0,
+        created_at: new Date().toISOString()
+      });
+      return created({ status: 'appended' });
+    })
+  ];
+}
+
+function buildStagesForPipeline(pipeline: string, scanId: string): Api.Scan.Stage[] {
+  const tpl = fx.pipelines.find(p => p.name === pipeline);
+  const stages = (tpl?.stages || [{ name: 'dnsx', capability: 'resolve' }]);
+  return stages.map((s, i) => ({
+    id: `stage_${scanId}_${i}`,
+    scan_id: scanId,
+    name: s.name,
+    capability: s.capability,
+    status: i === 0 ? 'running' : 'pending',
+    round: 1,
+    total_jobs: 0,
+    done_jobs: 0,
+    failed_jobs: 0,
+    findings: 0,
+    budget_used: 0,
+    created_at: new Date().toISOString()
+  }));
+}
+
+function assetHandlers(): HttpHandler[] {
+  return [
+    http.get(`${API}/assets`, ({ request }) => {
+      const url = new URL(request.url);
+      const type = url.searchParams.get('type') as Api.Asset.AssetType | null;
+      const search = (url.searchParams.get('search') || '').toLowerCase();
+      const scanId = url.searchParams.get('scan_id');
+      const limit = Number(url.searchParams.get('limit') || '200');
+      const offset = Number(url.searchParams.get('offset') || '0');
+      let items = fx.assets;
+      if (type) items = items.filter(a => a.type === type);
+      if (scanId) items = items.filter(a => a.source_scan_id === scanId);
+      if (search) items = items.filter(a => a.value.toLowerCase().includes(search));
+      return ok(items.slice(offset, offset + limit));
+    }),
+    http.get(`${API}/assets/:id`, ({ params }) => {
+      const a = fx.assets.find(x => x.id === params.id);
+      return a ? ok(a) : notFound();
+    }),
+    http.get(`${API}/assets/:id/graph`, ({ params }) => {
+      const a = fx.assets.find(x => x.id === params.id);
+      if (!a) return notFound();
+      return ok({ asset: a, edges: [], peers: [] });
+    })
+  ];
+}
+
+function endpointHandlers(): HttpHandler[] {
+  return [
+    http.get(`${API}/endpoints`, ({ request }) => {
+      const url = new URL(request.url);
+      const search = (url.searchParams.get('search') || '').toLowerCase();
+      let items = fx.endpoints;
+      if (search) items = items.filter(e => e.url.toLowerCase().includes(search));
+      return ok(items);
+    })
+  ];
+}
+
+function metaHandlers(): HttpHandler[] {
+  return [
+    http.get(`${API}/policies`, () => ok({ presets: fx.presets })),
+    http.get(`${API}/pipelines`, () => ok({ pipelines: fx.pipelines }))
+  ];
+}
+
+function profileHandlers(): HttpHandler[] {
+  const build = (subject: string): Api.Meta.Profile => ({
+    subject,
+    subdomains: fx.assets.filter(a => a.type === 'subdomain'),
+    ips: fx.assets.filter(a => a.type === 'ip'),
+    ports: fx.assets.filter(a => a.type === 'port'),
+    services: fx.assets.filter(a => a.type === 'service'),
+    urls: fx.assets.filter(a => a.type === 'url'),
+    webapps: fx.assets.filter(a => a.type === 'webapp'),
+    technologies: fx.assets.filter(a => a.type === 'technology'),
+    certificates: fx.assets.filter(a => a.type === 'certificate'),
+    asns: fx.assets.filter(a => a.type === 'asn'),
+    cdns: fx.assets.filter(a => a.type === 'cdn'),
+    vulnerabilities: fx.assets.filter(a => a.type === 'vulnerability'),
+    other: []
+  });
+  const handler = ({ request }: { request: Request }) => {
+    const url = new URL(request.url);
+    const subject = url.searchParams.get('root') || url.searchParams.get('ip') || url.searchParams.get('cidr') || url.searchParams.get('origin') || url.searchParams.get('service') || '';
+    return ok(build(subject));
+  };
+  return [
+    http.get(`${API}/profiles/domain`, handler),
+    http.get(`${API}/profiles/ip`, handler),
+    http.get(`${API}/profiles/cidr`, handler),
+    http.get(`${API}/profiles/webapp`, handler),
+    http.get(`${API}/profiles/service`, handler)
+  ];
+}
+
+export function setupMockHandlers(): HttpHandler[] {
+  return [
+    ...authHandlers(),
+    ...projectHandlers(),
+    ...targetHandlers(),
+    ...scanHandlers(),
+    ...assetHandlers(),
+    ...endpointHandlers(),
+    ...metaHandlers(),
+    ...profileHandlers()
+  ];
+}

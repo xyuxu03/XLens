@@ -1,0 +1,51 @@
+import { request } from '../request';
+
+/** list scans (GET /scans) — bare array */
+export function fetchListScans(params?: Api.Scan.ListScansParams) {
+  return request<Api.Scan.Scan[]>({ url: '/scans', params });
+}
+
+/** get scan detail with stages (GET /scans/:id → service.ScanDetail) */
+export function fetchGetScan(id: string) {
+  return request<Api.Scan.ScanDetail>({ url: `/scans/${id}` });
+}
+
+/** create scan (POST /scans → CreateScanResult; 202 when confirmation required) */
+export function fetchCreateScan(data: Api.Scan.CreateScanRequest) {
+  return request<Api.Scan.CreateScanResult>({ url: '/scans', method: 'post', data });
+}
+
+/** estimate scan (POST /scans/:id/estimate with CreateScanRequest body) */
+export function fetchEstimateScan(data: Api.Scan.CreateScanRequest) {
+  return request<Api.Scan.CreateScanResult>({ url: '/scans/_/estimate', method: 'post', data });
+}
+
+/** pause scan (POST /scans/:id/pause) */
+export function fetchPauseScan(id: string, mode: Api.Scan.PauseMode = 'drain') {
+  return request<{ status: string }>({ url: `/scans/${id}/pause`, method: 'post', data: { mode } });
+}
+
+/** resume scan (POST /scans/:id/resume) */
+export function fetchResumeScan(id: string) {
+  return request<{ status: string }>({ url: `/scans/${id}/resume`, method: 'post' });
+}
+
+/** cancel scan (POST /scans/:id/cancel) */
+export function fetchCancelScan(id: string) {
+  return request<{ status: string }>({ url: `/scans/${id}/cancel`, method: 'post' });
+}
+
+/** retry scan (POST /scans/:id/retry) — re-queues failed jobs */
+export function fetchRetryScan(id: string) {
+  return request<{ status: string }>({ url: `/scans/${id}/retry`, method: 'post' });
+}
+
+/** append stage (POST /scans/:id/append_stage) */
+export function fetchAppendStage(id: string, stage: Partial<Api.Scan.Stage>) {
+  return request<{ status: string }>({ url: `/scans/${id}/append_stage`, method: 'post', data: stage });
+}
+
+/** scan results: assets + observations (GET /scans/:id/results) */
+export function fetchScanResults(id: string, limit = 500) {
+  return request<Api.Scan.ScanResults>({ url: `/scans/${id}/results`, params: { limit } });
+}

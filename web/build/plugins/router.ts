@@ -1,0 +1,101 @@
+import type { RouteMeta } from 'vue-router';
+import ElegantVueRouter from '@elegant-router/vue/vite';
+import type { RouteKey } from '@elegant-router/types';
+
+export function setupElegantRouter() {
+  return ElegantVueRouter({
+    layouts: {
+      base: 'src/layouts/base-layout/index.vue',
+      blank: 'src/layouts/blank-layout/index.vue'
+    },
+    routePathTransformer(routeName, routePath) {
+      const key = routeName as RouteKey;
+
+      if (key === 'login') {
+        const modules: UnionKey.LoginModule[] = ['pwd-login', 'code-login', 'register', 'reset-pwd', 'bind-wechat'];
+
+        const moduleReg = modules.join('|');
+
+        return `/login/:module(${moduleReg})?`;
+      }
+
+      return routePath;
+    },
+    onRouteMetaGen(routeName) {
+      const key = routeName as RouteKey;
+
+      const constantRoutes: RouteKey[] = ['login', '403', '404', '500'];
+
+      /** hidden detail pages: key → menu key to activate */
+      const hiddenRoutes: Partial<Record<RouteKey, RouteKey>> = {
+        tasks_detail: 'tasks_scans',
+        'project-detail': 'projects',
+        profile: 'assets_overview',
+        'iframe-page': 'dashboard'
+      };
+
+      const iconMap: Partial<Record<RouteKey, string>> = {
+        dashboard: 'mdi:view-dashboard-outline',
+        projects: 'mdi:folder-outline',
+        'project-detail': 'mdi:folder-open-outline',
+        tasks: 'mdi:radar',
+        tasks_new: 'mdi:plus-box-multiple-outline',
+        tasks_scans: 'mdi:clipboard-list-outline',
+        tasks_history: 'mdi:history',
+        assets: 'mdi:database-outline',
+        assets_overview: 'mdi:apps',
+        assets_domains: 'mdi:domain',
+        assets_ips: 'mdi:ip-outline',
+        assets_ports: 'mdi:ethernet-cable',
+        assets_services: 'mdi:web',
+        assets_webapps: 'mdi:application',
+        assets_endpoints: 'mdi:api',
+        assets_certificates: 'mdi:certificate',
+        assets_technologies: 'mdi:chip',
+        assets_findings: 'mdi:shield-alert-outline',
+        settings: 'mdi:cog-outline',
+        settings_scan: 'mdi:tune-vertical',
+        settings_mcp: 'mdi:console-network-outline',
+        settings_about: 'mdi:information-outline'
+      };
+
+      const orderMap: Partial<Record<RouteKey, number>> = {
+        dashboard: 1,
+        projects: 2,
+        tasks: 3,
+        assets: 4,
+        settings: 5,
+        tasks_new: 1,
+        tasks_scans: 2,
+        tasks_history: 3,
+        settings_scan: 1,
+        settings_mcp: 2,
+        settings_about: 3
+      };
+
+      const meta: Partial<RouteMeta> = {
+        title: key,
+        i18nKey: `route.${key}` as App.I18n.I18nKey
+      };
+
+      if (constantRoutes.includes(key)) {
+        meta.constant = true;
+      }
+
+      if (hiddenRoutes[key]) {
+        meta.hideInMenu = true;
+        meta.activeMenu = hiddenRoutes[key];
+      }
+
+      if (iconMap[key]) {
+        meta.icon = iconMap[key];
+      }
+
+      if (orderMap[key]) {
+        meta.order = orderMap[key];
+      }
+
+      return meta;
+    }
+  });
+}

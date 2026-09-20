@@ -1,0 +1,124 @@
+<script setup lang="ts">
+import { computed, h, onMounted, ref } from 'vue';
+import { NTag, NProgress, NButton } from 'naive-ui';
+import { useRouter } from 'vue-router';
+import { fetchListScans, fetchCancelScan, fetchPauseScan, fetchResumeScan, fetchRetryScan } from '@/service/api';
+import { scanStatusMeta, formatDuration, formatFromNow } from '@/utils/format';
+
+const router = useRouter();
+const loading = ref(false);
+const scans = ref<Api.Scan.Scan[]>([]);
+const statusFilter = ref<Api.Scan.ScanStatus | ''>('');
+
+async function load() {
+  loading.value = true;
+  const params: Api.Scan.ListScansParams = { limit: 100 };
+  if (statusFilter.value) params.status = statusFilter.value;
+  const { data, error } = await fetchListScans(params);
+  if (!error && data) scans.value = data;
+  loading.value = false;
+}
+
+onMounted(load);
+
+const statusOptions = computed(() => [
+  { label: '全部', value: '' },
+  { label: '运行中', value: 'running' },
+  { label: '已暂停', value: 'paused' },
+  { label: '已完成', value: 'completed' },
+  { label: '失败', value: 'failed' },
+  { label: '已取消', value: 'cancelled' }
+]);
+
+type LifecycleAction = 'cancel' | 'pause' | 'resume' | 'retry';
+
+async function doAction(scan: Api.Scan.Scan, action: LifecycleAction) {
+  const fn = { cancel: fetchCancelScan, pause: fetchPauseScan, resume: fetchResumeScan, retry: fetchRetryScan }[action];
+  const { error } = await fn(scan.id);
+  if (!error) load();
+}
+
+const columns = [
+  { title: 'ID', key: 'id', width: 130, render: (row: Api.Scan.Scan) => h('span', { class: 'font-mono text-xs' }, row.id) },
+  { title: 'Pipeline', key: 'pipeline', width: 140, render: (row: Api.Scan.Scan) => h('span', { class: 'font-mono' }, row.pipeline) },
+  {
+    title: '状态',
+    key: 'status',
+    width: 100,
+    render: (row: Api.Scan.Scan) => {
+      const m = scanStatusMeta(row.status);
+      return h(NTag, { size: 'small', type: m.color, bordered: false }, { default: () => m.label });
+    }
+  },
+  {
+    title: '进度',
+    key: 'progress',
+    width: 170,
+    render: (row: Api.Scan.Scan) =>
+      h('div', { class: 'flex items-center gap-2' }, [
+        h(NProgress, {
+          type: 'line',
+          percentage: row.progress.total_jobs ? Math.round((row.progress.done / row.progress.total_jobs) * 100) : 0,
+          height: 4,
+          showIndicator: false,
+          class: 'flex-1'
+        }),
+        h('span', { class: 'font-mono text-xs text-gray-500 tabular-nums' }, `${row.progress.done}/${row.progress.total_jobs}`)
+      ])
+  },
+  { title: '发现', key: 'findings', width: 70, render: (row: Api.Scan.Scan) => row.progress.findings },
+  { title: '耗时', key: 'duration', width: 100, render: (row: Api.Scan.Scan) => formatDuration(row.started_at, row.finished_at) },
+  { title: '创建', key: 'created_at', width: 120, render: (row: Api.Scan.Scan) => formatFromNow(row.created_at) },
+  {
+    title: '操作',
+    key: 'actions',
+    width: 190,
+    fixed: 'right' as const,
+    render: (row: Api.Scan.Scan) => {
+      const btns = [];
+      btns.push(h(NButton, { size: 'tiny', quaternary: true, onClick: () => router.push(`/tasks/detail/${row.id}`) }, { default: () => '详情' }));
+      if (row.status === 'running') {
+        btns.push(h(NButton, { size: 'tiny', quaternary: true, type: 'warning', onClick: () => doAction(row, 'pause') }, { default: () => '暂停' }));
+      }
+      if (row.status === 'paused') {
+        btns.push(h(NButton, { size: 'tiny', quaternary: true, type: 'info', onClick: () => doAction(row, 'resume') }, { default: () => '恢复' }));
+      }
+      if (row.status === 'failed') {
+        btns.push(h(NButton, { size: 'tiny', quaternary: true, type: 'warning', onClick: () => doAction(row, 'retry') }, { default: () => '重试' }));
+      }
+      if (['running', 'paused', 'pending'].includes(row.status)) {
+        btns.push(h(NButton, { size: 'tiny', quaternary: true, type: 'error', onClick: () => doAction(row, 'cancel') }, { default: () => '取消' }));
+      }
+      return h('div', { class: 'flex gap-1' }, btns);
+    }
+  }
+];
+</script>
+
+<template>
+  <div class="h-full p-4">
+    <NCard :bordered="false" class="card-wrapper">
+      <template #header>
+        <span class="text-base font-medium">扫描任务</span>
+      </template>
+      <template #header-extra>
+        <NSpace :size="12" align="center">
+          <NSelect v-model:value="statusFilter" :options="statusOptions" size="small" placeholder="状态筛选" style="width: 140px" @update:value="load" />
+          <NButton size="small" @click="load">
+            <template #icon><SvgIcon icon="mdi:refresh" /></template>
+            刷新
+          </NButton>
+          <NButton size="small" type="primary" @click="router.push('/tasks/new')">
+            <template #icon><SvgIcon icon="mdi:plus" /></template>
+            新建扫描
+          </NButton>
+        </NSpace>
+      </template>
+      <NDataTable :columns="columns" :data="scans" :loading="loading" :bordered="false" size="small" :single-line="false">
+        <template #empty><NEmpty description="暂无扫描任务" /></template>
+      </NDataTable>
+    </NCard>
+  </div>
+</template>
+
+<style scoped></style>
