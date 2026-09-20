@@ -48,6 +48,25 @@ var templates = map[string]Template{
 			{Name: "resolve", Capability: CapResolve, Inputs: []InputEdge{{From: TargetSetSource, Convert: "targets_to_resolve_names"}}},
 		},
 	},
+	// Single-capability pipelines (MCP 单能力工具经同一 planner 物化，architecture §5.4).
+	"http_probe": {
+		Name: "http_probe",
+		Stages: []StageTemplate{
+			{Name: "http", Capability: CapHTTPProbe, Inputs: []InputEdge{{From: TargetSetSource, Convert: "targets_to_probe_targets"}}},
+		},
+	},
+	"tls_inspect": {
+		Name: "tls_inspect",
+		Stages: []StageTemplate{
+			{Name: "tls", Capability: CapTLSInspect, Inputs: []InputEdge{{From: TargetSetSource, Convert: "targets_to_tls_hosts"}}},
+		},
+	},
+	"crawl": {
+		Name: "crawl",
+		Stages: []StageTemplate{
+			{Name: "crawl", Capability: CapCrawl, Inputs: []InputEdge{{From: TargetSetSource, Convert: "targets_to_crawl_roots"}}},
+		},
+	},
 	"port_scan": {
 		Name: "port_scan",
 		Stages: []StageTemplate{

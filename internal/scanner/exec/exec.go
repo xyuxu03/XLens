@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/xyuxu/xlens/internal/capability"
+	"github.com/xyuxu/xlens/internal/core/asset"
 	"github.com/xyuxu/xlens/internal/scanner/model"
 	"github.com/xyuxu/xlens/internal/scanner/rate"
 	"github.com/xyuxu/xlens/internal/scanner/reduce"
@@ -388,6 +389,47 @@ func Generate(g capability.SubdomainGenerator, base capability.GeneratorQuery) *
 			return err
 		}
 		return g.Generate(ctx, q, func(candidate string) error { return em(candidate) })
+	}
+	return e
+}
+
+// APIExtract builds an Executor for the api_extract capability (M6): crawl
+// records are mined by the extractor registry; origins are derived from the
+// record URLs for spec probing.
+func APIExtract(x capability.APIExtractor, base capability.ExtractQuery) *Executor {
+	e := &Executor{capability: "api_extract"}
+	e.run = func(ctx context.Context, job *model.Job, records []json.RawMessage, emit model.EmitFunc) error {
+		crawled, err := decode[model.CrawlRecord](records)
+		if err != nil {
+			return err
+		}
+		q := base
+		q.Records = q.Records[:0]
+		seenOrigin := map[string]bool{}
+		var hosts []string
+		for _, r := range crawled {
+			if r.URL == "" {
+				continue
+			}
+			q.Records = append(q.Records, capability.ExtractRecord{
+				URL: r.URL, Method: r.Method, StatusCode: r.StatusCode,
+			})
+			if origin, err := asset.NormalizeOrigin(r.URL); err == nil && !seenOrigin[origin] {
+				seenOrigin[origin] = true
+				q.Origins = append(q.Origins, origin)
+			}
+			if h := urlHost(r.URL); h != "" {
+				hosts = append(hosts, h)
+			}
+		}
+		if err := e.throttle(ctx, job, hosts); err != nil {
+			return err
+		}
+		em, err := e.sink(ctx, job, "api_extract", emit)
+		if err != nil {
+			return err
+		}
+		return x.Extract(ctx, q, func(res capability.ExtractCandidate) error { return em(res) })
 	}
 	return e
 }

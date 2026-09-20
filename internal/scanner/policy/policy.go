@@ -62,6 +62,7 @@ type CapabilityOptions struct {
 	HTTP       HTTPOptions       `json:"http"`
 	TLS        TLSOptions        `json:"tls"`
 	Crawl      CrawlOptions      `json:"crawl"`
+	Extract    ExtractOptions    `json:"extract"`
 	Vuln       VulnOptions       `json:"vuln"`
 	Bruteforce BruteforceOptions `json:"bruteforce"`
 }
@@ -104,6 +105,21 @@ type CrawlOptions struct {
 	RateLimit  int      `json:"rate_limit,omitempty"`
 	OutOfScope []string `json:"out_of_scope,omitempty"`
 	JSExtract  bool     `json:"js_extract,omitempty"`
+}
+
+// ExtractOptions gates the M6 extractor registry. GraphQL introspection is a
+// privileged operation and defaults to off (architecture §9).
+type ExtractOptions struct {
+	OpenAPI  bool `json:"openapi,omitempty"`
+	GraphQL  bool `json:"graphql,omitempty"`
+	JS       bool `json:"js,omitempty"`
+	Forms    bool `json:"forms,omitempty"`
+	Response bool `json:"response,omitempty"`
+}
+
+// DefaultExtract enables everything except GraphQL introspection.
+func DefaultExtract() ExtractOptions {
+	return ExtractOptions{OpenAPI: true, JS: true, Forms: true, Response: true}
 }
 
 type VulnOptions struct {

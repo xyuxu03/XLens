@@ -5,6 +5,7 @@ package merger
 
 import (
 	"context"
+	"encoding/json"
 	"log/slog"
 	"net/netip"
 	"strings"
@@ -25,6 +26,7 @@ const (
 // Store is the persistence surface the merger needs.
 type Store interface {
 	asset.Store
+	model.EndpointStore
 	RecordObservation(ctx context.Context, o *model.Observation) error
 }
 
@@ -67,7 +69,8 @@ func New(store Store, cfg Config, log *slog.Logger) *Merger {
 func (m *Merger) WithClock(now func() time.Time) *Merger { m.now = now; return m }
 
 // Process ingests one finding. It returns false when the finding was dropped by
-// egress or strict scope enforcement.
+// egress or strict scope enforcement. Endpoint findings additionally upsert
+// the canonical endpoint table (M6, architecture §9).
 func (m *Merger) Process(ctx context.Context, f asset.Finding) (bool, error) {
 	if ip, ok := findingIP(f); ok && !m.cfg.Egress.Allowed(ip) {
 		m.log.Debug("finding dropped by egress policy", "type", f.Type, "value", f.Value, "ip", ip)
@@ -84,6 +87,11 @@ func (m *Merger) Process(ctx context.Context, f asset.Finding) (bool, error) {
 	if err != nil {
 		return false, err
 	}
+	if f.Type == asset.TypeEndpoint {
+		if err := m.upsertEndpoint(ctx, f); err != nil {
+			return false, err
+		}
+	}
 	obs := &model.Observation{
 		ID:           uuid.NewString(),
 		ScanID:       m.cfg.ScanID,
@@ -99,6 +107,70 @@ func (m *Merger) Process(ctx context.Context, f asset.Finding) (bool, error) {
 		return false, err
 	}
 	return true, nil
+}
+
+// upsertEndpoint maps an Endpoint finding ("METHOD URL" + attrs) onto the
+// canonical endpoint row, keyed (project, method, url) with first/last seen.
+func (m *Merger) upsertEndpoint(ctx context.Context, f asset.Finding) error {
+	method, u, _ := strings.Cut(f.Value, " ")
+	if u == "" {
+		u = method
+		method = "GET"
+	}
+	if u == "" {
+		return nil
+	}
+	now := m.now()
+	e := &model.Endpoint{
+		ID:          uuid.NewString(),
+		ProjectID:   m.cfg.ProjectID,
+		Method:      method,
+		URL:         u,
+		ContentType: strAttr(f.Attrs, "content_type"),
+		StatusCode:  intAttr(f.Attrs, "status_code"),
+		Source:      firstNonEmpty(strAttr(f.Attrs, "source"), f.Source, "manual"),
+		Confidence:  firstNonEmpty(strAttr(f.Attrs, "confidence"), "candidate"),
+		FirstSeen:   now,
+		LastSeen:    now,
+	}
+	if raw, ok := f.Attrs["params"]; ok {
+		if b, err := json.Marshal(raw); err == nil {
+			_ = json.Unmarshal(b, &e.Params)
+		}
+	}
+	return m.store.UpsertEndpoint(ctx, e)
+}
+
+func strAttr(attrs map[string]any, key string) string {
+	if attrs == nil {
+		return ""
+	}
+	if v, ok := attrs[key].(string); ok {
+		return v
+	}
+	return ""
+}
+
+func intAttr(attrs map[string]any, key string) int {
+	if attrs == nil {
+		return 0
+	}
+	if v, ok := attrs[key].(int); ok {
+		return v
+	}
+	if v, ok := attrs[key].(float64); ok {
+		return int(v)
+	}
+	return 0
+}
+
+func firstNonEmpty(vals ...string) string {
+	for _, v := range vals {
+		if v != "" {
+			return v
+		}
+	}
+	return ""
 }
 
 // findingIP extracts a network IP from a finding when it carries one.

@@ -17,8 +17,8 @@
 | **M2 执行面** | queue / worker / rate + 适配器执行器重建 + Finding Merger/Observation | §7 §10 §12 — **已完成（含池化/速率注入/findings 回填/PG 队列集成）** |
 | **M3 Scheduler** | Scan 状态机 / 依赖调度 / 反馈 / reaper / pause-resume | §3 §5.5 §6 — **已完成（含 SAN 反馈回路）** |
 | **M4 Service + REST** | ScanService/QueryService/ProfileService + REST/SSE/scope 强制/estimate + serve 全量组装 | §10.4 §11 §15 — **已完成（真实网络验收通过）** |
-| **M5 MCP** | 全量工具集（项目/扫描/单能力/查询/画像/元信息/OOB） | §11 |
-| **M6 Endpoint 提取** | 提取器注册表 + endpoint 存储与查询 | §9 |
+| **M5 MCP** | 官方 go-sdk；47 工具全量集；stdio + /mcp 同端口同鉴权 | §11 — **已完成（client 全闭环 PG + 真实冒烟）** |
+| **M6 Endpoint 提取** | 6 提取器注册表 + 合并去重 + endpoint 表 + REST/MCP 查询 | §9 — **已完成（fixture 金样本 + E2E）** |
 | **M7 Web UI + 验收** | Vue3 控制台 + E2E + 部署加固 | §13 |
 
 对应架构文档 MVP 范围：Phase A = M1–M3，Phase B = M4–M5，Phase C = M6–M7。
@@ -174,26 +174,61 @@ domain（dns pipeline，真实 dnsx 解析 scanme.sh→IP）、
 ip/service_scan（真实 naabu connect 80/443 → httpx → tlsx 证书，ip→port→service→url→webapp→certificate 全链 + 7 observations）、
 cidr /32（展开分片路径 port_scan）；SSE 事件流零重复；pause(graceful)/cancel 生效。
 
-## M5 MCP
+## M5 MCP — 已完成
 
-- 重新接入官方 go-sdk；stdio + streamable-http（同端口、同鉴权）
-- 全量工具集：create_project/list_projects、create_scan/estimate_scan/get_scan/
-  list_scans/cancel/pause/resume/append_stage/get_scan_results/get_scan_events、
-  便捷 scan_*（domain/sub/ip/cidr/ip_range/asn/url/batch）、单能力、查询/画像、
-  list_pipelines/policies、OOB（oob_new_session/oob_get_interactions）
-- 长任务返回句柄；`get_scan` 轮询 + `get_scan_events(since_seq)` 增量
+- **官方 go-sdk 接入**：`github.com/modelcontextprotocol/go-sdk v1.8.0`（vendor 随仓库）
+- `internal/mcp`：**47 个工具**（服务层薄封装，与 REST 完全同权）——
+  项目（create/list/get_project）、扫描全生命周期（create_scan/estimate_scan/
+  get_scan/list_scans/cancel/pause/resume/retry/append_stage/get_scan_results/
+  get_scan_events）、便捷 scan_*（domain/subdomain/ip/cidr/ip_range/asn/url/batch，
+  按目标类型选择 pipeline）、单能力 6 件（run_dns/scan_ports/probe_http/
+  inspect_tls/crawl_web/run_nuclei，新增单阶段模板 http_probe/tls_inspect/crawl，
+  全部经同一 planner 物化为单 Stage Scan，无绕过路径）、查询（list/search/
+  get_asset/graph/list_urls/list_endpoints/get_endpoint/list_apis/get_webapp_apis）、
+  画像 5 件（参数按画像命名：root/ip/cidr/origin/service）、元信息
+  （list_capabilities/list_pipelines/list_policies）、OOB（oob_new_session/
+  oob_get_interactions，oob.enabled 配置驱动）
+- **传输**：`/mcp` streamable-HTTP 挂主 HTTP 端口、同一 Bearer 鉴权（MCP stdio 本地免鉴权，
+  `xlens mcp` 子命令）；长任务返回句柄，`get_scan` 轮询 + `get_scan_events(since_seq)` 增量
+- **service 扩展**：ASN 目标预解析（AS→前缀→CIDR targets，estimator 统一走展开预算
+  两阶段确认，§8.6）；OOBService（会话注册表 + 交互缓冲 + 裁剪）；`Estimate` 回填
+  `RequiresConfirmation`；`ListCapabilities` 元信息
+- cmd 重构：`buildRuntime` serve/mcp 共用（单进程控制面+执行面），可选组件注入
+  （ASN 解析器、OOB detector、nuclei OOB 联动）
 
-**测试**：进程内 MCP client 全闭环（建项目 → estimate → 确认 → 扫描 → 画像查询）。
+**测试**：进程内 MCP client（官方 SDK）全闭环（PG runtime）：建项目 → list meta →
+estimate（超预算 requires_confirmation）→ create_scan 无 confirm 被拒 → scan_domain
+跑到 completed（findings 回填）→ events/results/list_assets/domain_profile →
+终态 scan 上 resume 得到干净 tool error；`/mcp` 无 token 401 / 有 token 过闸；
+真实 serve 冒烟：MCP initialize 握手 + tools/list（47）+ run_dns 对 scanme.sh
+真实解析出 IP 落图。
 
-## M6 Endpoint 提取
+## M6 Endpoint 提取 — 已完成
 
-- 提取器注册表：OpenAPIExtractor / GraphQLIntrospector（policy 门控，默认关）/
-  KatanaExtractor / JSStaticExtractor / HTMLFormExtractor / ResponseExtractor
-- 统一输出 `EndpointCandidate{Source, Confidence}` → 合并去重 → endpoint 表
-  upsert（first_seen/last_seen）
-- `list_urls/list_endpoints/get_endpoint/list_apis/get_webapp_apis`（REST + MCP）
+- `internal/extract` 提取器注册表（纯 Go，无 PD）：**OpenAPIExtractor**（6 个 spec 位置
+  + docs/redoc 页面内嵌 spec URL 发现；OpenAPI3/Swagger2 paths→method+参数，
+  authoritative）、**GraphQLIntrospector**（introspection 查询 → Query/Mutation/
+  Subscription 操作，policy 门控默认关）、**KatanaExtractor**（爬取记录本身，
+  静态资源过滤）、**JSStaticExtractor**（fetch/axios/$.ajax/xhr.open + API 路径字面量，
+  模板字面量支持，跨域引用丢弃）、**HTMLFormExtractor**（tokenizer 解析 form
+  action/method/命名输入，GET→query/其它→body）、**ResponseExtractor**
+  （JSON 响应字段提示，weak）；`Merge` 按 (method, url) 去重，
+  authoritative > candidate > weak，参数取并集
+- capability `APIExtractor` 接口（PD-free）+ `adapter/apiextract` + `exec.APIExtract`
+  builder（crawl 记录 → origins 派生 + 记录集；policy `ExtractOptions` 门控，
+  `DefaultExtract` = 全开除 GraphQL）+ `api_extract` Reducer（Endpoint finding
+  `METHOD URL` + belongs_to webapp 反向边）
+- **merger 端点 upsert**：Endpoint finding → endpoint 表（(project,method,url) 键、
+  first_seen/last_seen、params 持久化）——第三个查询面与资产图并存
+- 存储：`GetEndpoint`（PG+mem）；service/REST 查询：list_urls、get_endpoint、
+  list_apis（authoritative 过滤）、get_webapp_apis（origin 前缀）——REST 与 MCP 同步交付
+- api_discovery 管线（crawl→api_extract）全链可用
 
-**测试**：各提取器本地 fixture 金样本测试；合并去重单测。
+**测试**：6 个提取器 fixture 金样本（OpenAPI 含参数/requestBody、docs 页内嵌 spec、
+GraphQL introspection 响应、JS 多模式调用 + 跨域丢弃、表单 GET/POST 参数语义、
+JSON 响应字段）+ 合并去重/置信度优先/参数并集单测 + **api_discovery E2E**
+（mem + 本地 fixture 服务器 + 真 apiextract 适配器：endpoint 表/资产/边/
+QueryService 全断言）。
 
 ## M7 Web UI + 验收
 

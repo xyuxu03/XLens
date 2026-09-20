@@ -18,6 +18,7 @@ import (
 	"github.com/xyuxu/xlens/internal/api"
 	"github.com/xyuxu/xlens/internal/capability"
 	"github.com/xyuxu/xlens/internal/core/asset"
+	xlmcp "github.com/xyuxu/xlens/internal/mcp"
 	"github.com/xyuxu/xlens/internal/scanner/cancel"
 	"github.com/xyuxu/xlens/internal/scanner/count"
 	"github.com/xyuxu/xlens/internal/scanner/exec"
@@ -81,12 +82,29 @@ func newRuntime(t *testing.T, token string, execs map[string]model.Executor) *ru
 	go func() { _ = sch.Run(runCtx) }()
 	go func() { _ = wpool.Run(runCtx) }()
 
-	svc := service.New(store, store, store, planner.New(mapcidr.New()), sch, nil)
+	svc := service.New(store, store, store, planner.New(mapcidr.New()), sch, nil, nil, nil)
 
 	gin.SetMode(gin.TestMode)
 	router := gin.New()
 	router.Use(gin.Recovery())
 	api.New(svc, token).Mount(router)
+	// MCP streamable HTTP on the same server + same auth (M5 parity with serve).
+	mcpHandler := xlmcp.HTTPHandler(svc, "test")
+	router.Any("/mcp", func(gc *gin.Context) {
+		if token != "" {
+			h := gc.GetHeader("Authorization")
+			if h != "Bearer "+token {
+				gc.Header("WWW-Authenticate", "Bearer")
+				gc.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+				return
+			}
+		}
+		mcpHandler.ServeHTTP(gc.Writer, gc.Request)
+	})
+	health := func(gc *gin.Context) {
+		gc.JSON(http.StatusOK, gin.H{"status": "ok", "version": "test"})
+	}
+	router.GET("/health", health)
 	srv := httptest.NewServer(router)
 	t.Cleanup(srv.Close)
 	return &runtime{store: store, srv: srv, svc: svc}

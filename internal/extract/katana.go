@@ -1,0 +1,92 @@
+package extract
+
+import (
+	"context"
+	"net/http"
+	"strings"
+)
+
+// KatanaExtractor mines the crawl records themselves: every crawled HTTP
+// endpoint (page, form-ish URL, API-looking path) becomes a candidate.
+type KatanaExtractor struct{}
+
+func (KatanaExtractor) Name() string { return SourceKatana }
+
+func (e KatanaExtractor) Extract(ctx context.Context, client *http.Client, req Request, emit func(Candidate) error) error {
+	for _, r := range req.Records {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if r.URL == "" || isStaticAsset(r.URL) {
+			continue
+		}
+		method := strings.ToUpper(r.Method)
+		if method == "" {
+			method = http.MethodGet
+		}
+		if err := emit(Candidate{
+			Method:     method,
+			URL:        r.URL,
+			StatusCode: r.StatusCode,
+			Source:     SourceKatana,
+			Confidence: ConfidenceCandidate,
+		}); err != nil {
+			return err
+		}
+	}
+	return ctx.Err()
+}
+
+// JSStaticExtractor fetches JavaScript assets discovered by the crawl and
+// mines fetch/axios/XHR/API-path literals from their source.
+type JSStaticExtractor struct{}
+
+func (JSStaticExtractor) Name() string { return SourceJS }
+
+func (e JSStaticExtractor) Extract(ctx context.Context, client *http.Client, req Request, emit func(Candidate) error) error {
+	seen := map[string]bool{}
+	for _, r := range req.Records {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if r.URL == "" || !isJSAsset(r.URL) || seen[r.URL] {
+			continue
+		}
+		seen[r.URL] = true
+		body, _, ok := fetch(ctx, client, r.URL)
+		if !ok {
+			continue
+		}
+		for _, cand := range mineJS(string(body), r.URL) {
+			if err := emit(cand); err != nil {
+				return err
+			}
+		}
+	}
+	return ctx.Err()
+}
+
+func isStaticAsset(u string) bool {
+	p := strings.ToLower(u)
+	if i := strings.IndexAny(p, "?#"); i >= 0 {
+		p = p[:i]
+	}
+	for _, ext := range []string{
+		".js", ".mjs", ".css", ".png", ".jpg", ".jpeg", ".gif", ".svg", ".ico",
+		".woff", ".woff2", ".ttf", ".eot", ".map", ".txt", ".xml", ".pdf",
+		".zip", ".gz", ".mp4", ".webm", ".webp", ".avif",
+	} {
+		if strings.HasSuffix(p, ext) {
+			return true
+		}
+	}
+	return false
+}
+
+func isJSAsset(u string) bool {
+	p := strings.ToLower(u)
+	if i := strings.IndexAny(p, "?#"); i >= 0 {
+		p = p[:i]
+	}
+	return strings.HasSuffix(p, ".js") || strings.HasSuffix(p, ".mjs")
+}

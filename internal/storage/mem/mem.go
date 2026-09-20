@@ -1042,6 +1042,17 @@ func (s *Store) UpsertEndpoint(_ context.Context, e *model.Endpoint) error {
 	return nil
 }
 
+func (s *Store) GetEndpoint(_ context.Context, id string) (*model.Endpoint, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	for _, e := range s.endpoints {
+		if e.ID == id {
+			return cloneEndpoint(e), nil
+		}
+	}
+	return nil, model.ErrNotFound
+}
+
 func (s *Store) ListEndpoints(_ context.Context, q model.EndpointQuery) ([]*model.Endpoint, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()

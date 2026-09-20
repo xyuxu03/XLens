@@ -66,7 +66,11 @@ func (r *Router) Mount(e *gin.Engine) {
 	api.GET("/assets", r.listAssets)
 	api.GET("/assets/:id", r.getAsset)
 	api.GET("/assets/:id/graph", r.getAssetGraph)
+	api.GET("/urls", r.listURLs)
 	api.GET("/endpoints", r.listEndpoints)
+	api.GET("/endpoints/:id", r.getEndpoint)
+	api.GET("/apis", r.listAPIs)
+	api.GET("/webapp-apis", r.webappAPIs)
 	// Profiles.
 	api.GET("/profiles/domain", r.domainProfile)
 	api.GET("/profiles/ip", r.ipProfile)
@@ -323,6 +327,26 @@ func (r *Router) listEndpoints(c *gin.Context) {
 	}
 	endpoints, err := r.svc.Queries.ListEndpoints(c.Request.Context(), q)
 	response(c, endpoints, err, http.StatusOK)
+}
+
+func (r *Router) getEndpoint(c *gin.Context) {
+	e, err := r.svc.Queries.GetEndpoint(c.Request.Context(), c.Param("id"))
+	response(c, e, err, http.StatusOK)
+}
+
+func (r *Router) listURLs(c *gin.Context) {
+	urls, err := r.svc.Queries.ListURLs(c.Request.Context(), c.Query("project_id"), intQuery(c, "limit", 500))
+	response(c, urls, err, http.StatusOK)
+}
+
+func (r *Router) listAPIs(c *gin.Context) {
+	apis, err := r.svc.Queries.ListAPIs(c.Request.Context(), c.Query("project_id"), intQuery(c, "limit", 500))
+	response(c, apis, err, http.StatusOK)
+}
+
+func (r *Router) webappAPIs(c *gin.Context) {
+	apis, err := r.svc.Queries.WebAppAPIs(c.Request.Context(), c.Query("project_id"), c.Query("origin"), intQuery(c, "limit", 500))
+	response(c, apis, err, http.StatusOK)
 }
 
 // ---------------------------------------------------------------------------

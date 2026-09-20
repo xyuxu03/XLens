@@ -15,6 +15,48 @@ func init() {
 	// generate emits candidates that are unverified until the resolve stage
 	// runs; they are stage outputs only, never findings.
 	Register("generate", func(any) []asset.Finding { return nil })
+	// api_extract candidates become Endpoint assets; the merger additionally
+	// upserts the canonical endpoint table (M6).
+	Register("api_extract", func(a any) []asset.Finding { return APIExtract(a.(capability.ExtractCandidate)) })
+}
+
+// APIExtract reduces an extractor candidate to an Endpoint finding keyed
+// "METHOD URL" with a belongs_to edge on the webapp origin.
+func APIExtract(r capability.ExtractCandidate) []asset.Finding {
+	u := strings.TrimSpace(r.URL)
+	if u == "" || !strings.Contains(u, "://") {
+		return nil
+	}
+	method := strings.ToUpper(strings.TrimSpace(r.Method))
+	if method == "" {
+		method = "GET"
+	}
+	attrs := map[string]any{
+		"confidence": r.Confidence,
+		"source":     r.Source,
+	}
+	if r.ContentType != "" {
+		attrs["content_type"] = r.ContentType
+	}
+	if r.StatusCode > 0 {
+		attrs["status_code"] = r.StatusCode
+	}
+	if len(r.Params) > 0 {
+		attrs["params"] = r.Params
+	}
+	f := asset.Finding{
+		Type:   asset.TypeEndpoint,
+		Value:  method + " " + u,
+		Attrs:  attrs,
+		Source: r.Source,
+	}
+	if origin, err := asset.NormalizeOrigin(u); err == nil {
+		f.Relations = append(f.Relations, asset.FindingRelation{
+			Relation: asset.RelBelongsTo,
+			Target:   asset.Ref{Type: asset.TypeWebApp, Value: origin},
+		})
+	}
+	return []asset.Finding{f}
 }
 
 // Crawl reduces a crawl result to a URL finding (source-tagged). Endpoint

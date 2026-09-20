@@ -3,6 +3,7 @@ package storage
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -52,6 +53,21 @@ func scanEndpoint(row pgx.CollectableRow) (*model.Endpoint, error) {
 		e.Params = nil
 	}
 	return &e, nil
+}
+
+func (r *EndpointRepo) GetEndpoint(ctx context.Context, id string) (*model.Endpoint, error) {
+	rows, err := r.db.Query(ctx, endpointSelect+" WHERE id = $1", id)
+	if err != nil {
+		return nil, err
+	}
+	e, err := pgx.CollectOneRow(rows, scanEndpoint)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, model.ErrNotFound
+		}
+		return nil, err
+	}
+	return e, nil
 }
 
 func (r *EndpointRepo) ListEndpoints(ctx context.Context, q model.EndpointQuery) ([]*model.Endpoint, error) {

@@ -102,6 +102,17 @@ func GeneratorQuery(e policy.ExecutionPolicy, o policy.BruteforceOptions) capabi
 	return q
 }
 
+// ExtractQuery builds the api_extract capability query (M6 gates).
+func ExtractQuery(e policy.ExecutionPolicy, o policy.ExtractOptions) capability.ExtractQuery {
+	return capability.ExtractQuery{
+		OpenAPI:  o.OpenAPI,
+		GraphQL:  o.GraphQL,
+		JS:       o.JS,
+		Forms:    o.Forms,
+		Response: o.Response,
+	}
+}
+
 func splitComma(s string) []string {
 	var out []string
 	for _, p := range strings.Split(s, ",") {

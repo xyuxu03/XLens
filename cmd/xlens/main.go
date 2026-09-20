@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"crypto/subtle"
 	"errors"
 	"flag"
 	"fmt"
@@ -16,9 +17,11 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"github.com/xyuxu/xlens/internal/adapter/alterx"
+	"github.com/xyuxu/xlens/internal/adapter/apiextract"
 	"github.com/xyuxu/xlens/internal/adapter/asn"
 	"github.com/xyuxu/xlens/internal/adapter/dnsx"
 	"github.com/xyuxu/xlens/internal/adapter/httpx"
+	"github.com/xyuxu/xlens/internal/adapter/interactsh"
 	"github.com/xyuxu/xlens/internal/adapter/katana"
 	"github.com/xyuxu/xlens/internal/adapter/mapcidr"
 	"github.com/xyuxu/xlens/internal/adapter/naabu"
@@ -26,7 +29,9 @@ import (
 	"github.com/xyuxu/xlens/internal/adapter/subfinder"
 	"github.com/xyuxu/xlens/internal/adapter/tlsx"
 	"github.com/xyuxu/xlens/internal/api"
+	"github.com/xyuxu/xlens/internal/capability"
 	"github.com/xyuxu/xlens/internal/config"
+	xlmcp "github.com/xyuxu/xlens/internal/mcp"
 	"github.com/xyuxu/xlens/internal/scanner/cancel"
 	"github.com/xyuxu/xlens/internal/scanner/count"
 	"github.com/xyuxu/xlens/internal/scanner/exec"
@@ -51,6 +56,8 @@ func main() {
 	switch os.Args[1] {
 	case "serve":
 		runServe(os.Args[2:])
+	case "mcp":
+		runMCP(os.Args[2:])
 	case "migrate":
 		runMigrate(os.Args[2:])
 	case "version":
@@ -62,7 +69,7 @@ func main() {
 }
 
 func usage() {
-	fmt.Fprintln(os.Stderr, "usage: xlens <serve|migrate|version> [flags]")
+	fmt.Fprintln(os.Stderr, "usage: xlens <serve|mcp|migrate|version> [flags]")
 }
 
 func loadConfig(fs *flag.FlagSet) *config.Config {
@@ -107,38 +114,39 @@ func runMigrate(args []string) {
 	log.Info("migrations applied")
 }
 
-// runServe assembles the full Scanner Platform runtime (M4): PG store,
-// planner, persistent queue, hierarchical rate controller, PD adapters behind
-// typed executors, scheduler + worker pool, and the REST/SSE API. Control
-// plane and worker plane run in one process (MVP, architecture §2).
-func runServe(args []string) {
-	fs := flag.NewFlagSet("serve", flag.ExitOnError)
-	c := loadConfig(fs)
-	log := setupLog(c)
-	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
-	defer stop()
+// runtime is the fully assembled in-process Scanner Platform (MVP: control
+// plane + worker plane in one binary, architecture §2). Shared by serve
+// (REST/SSE + streamable-HTTP MCP) and the stdio MCP subcommand.
+type runtime struct {
+	store    *storage.Store
+	svc      *service.Services
+	sch      *scheduler.Scheduler
+	wpool    *worker.Pool
+	execs    map[string]model.Executor
+	rateCtl  *rate.Controller
+	oob      *service.OOBService
+	workers  chan struct{} // closed when the worker pool drains
+	closeFns []func()
+}
 
-	// Storage.
+// buildRuntime wires storage, rate, planner, queue, executors (real PD
+// adapters behind typed executors), emit factory, scheduler and worker pool,
+// then starts the background loops.
+func buildRuntime(ctx context.Context, c *config.Config, log *slog.Logger) (*runtime, error) {
 	db, err := storage.Connect(ctx, c.Database.DSN)
 	if err != nil {
-		log.Error("connect database", "err", err)
-		os.Exit(1)
+		return nil, fmt.Errorf("connect database: %w", err)
 	}
-	defer db.Close()
 	if err := storage.Migrate(ctx, c.Database.DSN); err != nil {
-		log.Error("migration failed", "err", err)
-		os.Exit(1)
+		db.Close()
+		return nil, fmt.Errorf("migrate: %w", err)
 	}
 	store := storage.NewStore(db)
 
-	// Platform rate ceilings (global → scan → group → host, cross-scan shared).
 	rateCtl := rate.New(rateConfig(c))
-	defer rateCtl.Close()
 	go sweepRateBuckets(ctx, rateCtl, log)
 
-	// Scanner core.
-	cidr := mapcidr.New()
-	pl := planner.New(cidr)
+	pl := planner.New(mapcidr.New())
 	q := queue.New(store,
 		queue.WithLeaseTTL(60*time.Second),
 		queue.WithMaxAttempts(c.Engine.DefaultMaxAttempts),
@@ -149,12 +157,34 @@ func runServe(args []string) {
 		WithCancels(reg).
 		WithFindings(findings)
 
-	execs, closers, err := buildExecutors(c, store, rateCtl, log)
+	// AS pre-resolution (scan_asn): the asn adapter serves both the executor
+	// and the service-side prefix expansion (architecture §8.6).
+	asnAd, err := asn.New(asn.Config{}, log)
 	if err != nil {
-		log.Error("build executors", "err", err)
-		os.Exit(1)
+		log.Warn("asn resolver disabled", "err", err)
 	}
-	defer closeAll(closers, log)
+	execs, closers, err2 := buildExecutors(c, store, rateCtl, asnAd, log)
+	if err2 != nil {
+		rateCtl.Close()
+		db.Close()
+		return nil, fmt.Errorf("build executors: %w", err2)
+	}
+	var asnResolver capability.ASNResolver
+	if asnAd != nil {
+		asnResolver = asnAd
+	}
+	var oob *service.OOBService
+	if c.OOB.Enabled {
+		oobDetector := interactsh.New(interactsh.Config{
+			ServerURL:    c.OOB.ServerURL,
+			Token:        c.OOB.Token,
+			PollInterval: c.OOB.PollInterval,
+		}, log)
+		oob = service.NewOOBService(oobDetector, log)
+		log.Info("oob component enabled", "server", c.OOB.ServerURL)
+	} else {
+		oob = service.NewOOBService(nil, log)
+	}
 
 	emit := service.NewEmitFactory(store, store, findings, log)
 	wpool := worker.New(q, execs, emit, worker.Config{
@@ -163,27 +193,82 @@ func runServe(args []string) {
 		LeaseTTL: 60 * time.Second,
 	}, log).WithCancels(reg)
 
+	svc := service.New(store, store, store, pl, sch, asnResolver, oob, log)
+
 	go func() {
 		if err := sch.Run(ctx); err != nil && !errors.Is(err, context.Canceled) {
 			log.Error("scheduler stopped", "err", err)
 		}
 	}()
-	workersDone := make(chan struct{})
+	workers := make(chan struct{})
 	go func() {
-		defer close(workersDone)
+		defer close(workers)
 		_ = wpool.Run(ctx)
 	}()
 
-	// API (REST + SSE on top of the service layer).
-	svc := service.New(store, store, store, pl, sch, log)
+	return &runtime{
+		store:    store,
+		svc:      svc,
+		sch:      sch,
+		wpool:    wpool,
+		execs:    execs,
+		rateCtl:  rateCtl,
+		oob:      oob,
+		workers:  workers,
+		closeFns: append([]func(){db.Close}, closers...),
+	}, nil
+}
+
+func (rt *runtime) close(log *slog.Logger) {
+	if rt.oob != nil {
+		rt.oob.Close()
+	}
+	rt.rateCtl.Close()
+	for _, fn := range rt.closeFns {
+		fn()
+	}
+	_ = log
+}
+
+// runServe assembles the runtime and serves REST/SSE + streamable-HTTP MCP
+// on one port with one Bearer token (M4 + M5).
+func runServe(args []string) {
+	fs := flag.NewFlagSet("serve", flag.ExitOnError)
+	c := loadConfig(fs)
+	log := setupLog(c)
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+
+	rt, err := buildRuntime(ctx, c, log)
+	if err != nil {
+		log.Error("startup", "err", err)
+		os.Exit(1)
+	}
+	defer rt.close(log)
+
 	router := gin.New()
 	router.Use(gin.Recovery())
-	api.New(svc, c.Token).Mount(router)
+	api.New(rt.svc, c.Token).Mount(router)
 	health := func(gc *gin.Context) {
 		gc.JSON(http.StatusOK, gin.H{"status": "ok", "version": version})
 	}
 	router.GET("/health", health)
 	router.GET("/api/v1/health", health)
+
+	// MCP streamable HTTP on the same port and the same Bearer authentication
+	// (architecture §11; stdio is the only auth-exempt transport, §15.5).
+	mcpHandler := xlmcp.HTTPHandler(rt.svc, version)
+	router.Any("/mcp", func(gc *gin.Context) {
+		if c.Token != "" {
+			h := gc.GetHeader("Authorization")
+			if subtle.ConstantTimeCompare([]byte(h), []byte("Bearer "+c.Token)) != 1 {
+				gc.Header("WWW-Authenticate", "Bearer")
+				gc.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+				return
+			}
+		}
+		mcpHandler.ServeHTTP(gc.Writer, gc.Request)
+	})
 
 	srv := &http.Server{
 		Addr:              c.Listen,
@@ -192,7 +277,7 @@ func runServe(args []string) {
 	}
 	go func() {
 		log.Info("xlens listening", "addr", c.Listen, "version", version,
-			"capabilities", len(execs), "workers", wpool.Capabilities())
+			"capabilities", len(rt.execs), "workers", rt.wpool.Capabilities())
 		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			log.Error("http server error", "err", err)
 			os.Exit(1)
@@ -205,17 +290,42 @@ func runServe(args []string) {
 	defer cancel()
 	_ = srv.Shutdown(shutCtx)
 	select {
-	case <-workersDone:
+	case <-rt.workers:
 	case <-time.After(15 * time.Second):
 		log.Warn("workers did not drain in time")
 	}
 	log.Info("stopped")
 }
 
+// runMCP serves the same platform over MCP stdio (local agent usage, no
+// authentication per architecture §15.5).
+func runMCP(args []string) {
+	fs := flag.NewFlagSet("mcp", flag.ExitOnError)
+	c := loadConfig(fs)
+	log := setupLog(c)
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+
+	rt, err := buildRuntime(ctx, c, log)
+	if err != nil {
+		log.Error("startup", "err", err)
+		os.Exit(1)
+	}
+	defer rt.close(log)
+
+	log.Info("xlens mcp (stdio) ready", "capabilities", len(rt.execs))
+	if err := xlmcp.ServeStdio(ctx, rt.svc, version); err != nil && !errors.Is(err, context.Canceled) {
+		log.Error("mcp stdio", "err", err)
+		os.Exit(1)
+	}
+	log.Info("stopped")
+}
+
 // buildExecutors wires the PD adapters behind typed executors with base
 // queries derived from the platform config. PD parameters never cross this
-// boundary (architecture §12).
-func buildExecutors(c *config.Config, outputs exec.OutputStore, rateCtl *rate.Controller, log *slog.Logger) (map[string]model.Executor, []func(), error) {
+// boundary (architecture §12). asnAd is shared with the service layer (AS
+// pre-resolution for scan_asn).
+func buildExecutors(c *config.Config, outputs exec.OutputStore, rateCtl *rate.Controller, asnAd *asn.Adapter, log *slog.Logger) (map[string]model.Executor, []func(), error) {
 	var closers []func()
 
 	subAd := subfinder.New(subfinder.Config{
@@ -260,11 +370,8 @@ func buildExecutors(c *config.Config, outputs exec.OutputStore, rateCtl *rate.Co
 		RestrictLocalNetwork: c.Adapters.Nuclei.RestrictLocalNetwork,
 	}, log)
 	closers = append(closers, vulnAd.Close)
-	asnAd, err := asn.New(asn.Config{}, log)
-	if err != nil {
-		return nil, nil, err
-	}
 	genAd := alterx.New(log)
+	extractAd := apiextract.New(apiextract.Config{}, log)
 
 	// Base queries translate platform config into capability semantics; the
 	// per-stage policy snapshot governs scheduling (concurrency/batch) on the
@@ -311,6 +418,13 @@ func buildExecutors(c *config.Config, outputs exec.OutputStore, rateCtl *rate.Co
 			TemplateDirs: c.Adapters.Nuclei.TemplateDirs,
 		})).WithOutputs(outputs).WithRate(rateCtl, rate.ClassQPS),
 		"asn_resolve": exec.ASN(asnAd).WithOutputs(outputs).WithRate(rateCtl, rate.ClassQPS),
+		"api_extract": exec.APIExtract(extractAd, exec.ExtractQuery(defaultExec, policy.DefaultExtract())).
+			WithOutputs(outputs).WithRate(rateCtl, rate.ClassQPS),
+	}
+	if asnAd == nil {
+		// No ASN resolver (adapter init failed): drop the capability instead
+		// of wiring a nil executor.
+		delete(execs, "asn_resolve")
 	}
 	return execs, closers, nil
 }
@@ -353,11 +467,5 @@ func sweepRateBuckets(ctx context.Context, ctl *rate.Controller, log *slog.Logge
 				log.Debug("rate buckets swept", "count", n)
 			}
 		}
-	}
-}
-
-func closeAll(closers []func(), log *slog.Logger) {
-	for _, fn := range closers {
-		fn()
 	}
 }

@@ -1,0 +1,252 @@
+package mcp
+
+import (
+	"context"
+	"errors"
+
+	mcp "github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/xyuxu/xlens/internal/scanner/model"
+	"github.com/xyuxu/xlens/internal/scanner/policy"
+	"github.com/xyuxu/xlens/internal/service"
+)
+
+// registerScanTools registers the project / scan / convenience /
+// single-capability tools. Every scan-producing tool funnels through
+// ScanService.Create — the same planner→scheduler path as REST, no bypass
+// (architecture §5.4 / §11).
+func registerScanTools(s *mcp.Server, svc *service.Services) {
+	scans := svc.Scans
+
+	// ----- Projects ---------------------------------------------------------
+
+	type createProjectIn struct {
+		Name         string         `json:"name" jsonschema:"project name"`
+		ScopeDomains []string       `json:"scope_domains,omitempty"`
+		ScopeCIDRs   []string       `json:"scope_cidrs,omitempty"`
+		EgressPolicy map[string]any `json:"egress_policy,omitempty"`
+	}
+	mcp.AddTool(s, &mcp.Tool{Name: "create_project", Description: "Create a project (scope + egress configuration)."},
+		func(ctx context.Context, req *mcp.CallToolRequest, in createProjectIn) (*mcp.CallToolResult, any, error) {
+			p, err := svc.Projects.Create(ctx, service.CreateProjectRequest{
+				Name: in.Name, ScopeDomains: in.ScopeDomains, ScopeCIDRs: in.ScopeCIDRs, EgressPolicy: in.EgressPolicy,
+			})
+			return toolOut(p, err)
+		})
+
+	type listProjectsIn struct{}
+	mcp.AddTool(s, &mcp.Tool{Name: "list_projects", Description: "List all projects."},
+		func(ctx context.Context, req *mcp.CallToolRequest, _ listProjectsIn) (*mcp.CallToolResult, any, error) {
+			ps, err := svc.Projects.List(ctx)
+			return toolOut(ps, err)
+		})
+
+	type getProjectIn struct {
+		ProjectID string `json:"project_id" jsonschema:"project ID"`
+	}
+	mcp.AddTool(s, &mcp.Tool{Name: "get_project", Description: "Get a project by ID."},
+		func(ctx context.Context, req *mcp.CallToolRequest, in getProjectIn) (*mcp.CallToolResult, any, error) {
+			return toolOut(svc.Projects.Get(ctx, in.ProjectID))
+		})
+
+	// ----- Scan creation ----------------------------------------------------
+
+	type createScanIn struct {
+		ProjectID string             `json:"project_id"`
+		Targets   []string           `json:"targets" jsonschema:"raw targets (domains, subdomains, IPs, CIDRs, ranges, ASN, URLs)"`
+		Pipeline  string             `json:"pipeline,omitempty" jsonschema:"pipeline template name"`
+		Preset    string             `json:"preset,omitempty" jsonschema:"stealth|normal|aggressive|custom"`
+		Name      string             `json:"name,omitempty"`
+		Confirm   bool               `json:"confirm,omitempty" jsonschema:"set true to confirm an over-budget expansion estimate"`
+		Override  *policy.ScanPolicy `json:"override,omitempty"`
+	}
+	mcp.AddTool(s, &mcp.Tool{Name: "create_scan", Description: "Create a scan from raw targets and a pipeline template. Returns the scan handle, or (when the expansion estimate exceeds the budget) an estimate that requires confirm=true."},
+		func(ctx context.Context, req *mcp.CallToolRequest, in createScanIn) (*mcp.CallToolResult, any, error) {
+			return toolOut(scans.Create(ctx, service.CreateScanRequest{
+				ProjectID: in.ProjectID, Name: in.Name, Targets: in.Targets,
+				Pipeline: in.Pipeline, Preset: in.Preset, Override: in.Override, Confirm: in.Confirm,
+			}))
+		})
+
+	type estimateScanIn struct {
+		ProjectID string             `json:"project_id"`
+		Targets   []string           `json:"targets"`
+		Pipeline  string             `json:"pipeline,omitempty"`
+		Preset    string             `json:"preset,omitempty"`
+		Override  *policy.ScanPolicy `json:"override,omitempty"`
+	}
+	mcp.AddTool(s, &mcp.Tool{Name: "estimate_scan", Description: "Preview a scan: parse + validate targets and compute the expansion estimate without creating anything."},
+		func(ctx context.Context, req *mcp.CallToolRequest, in estimateScanIn) (*mcp.CallToolResult, any, error) {
+			return toolOut(scans.Estimate(ctx, service.CreateScanRequest{
+				ProjectID: in.ProjectID, Targets: in.Targets,
+				Pipeline: in.Pipeline, Preset: in.Preset, Override: in.Override,
+			}))
+		})
+
+	// Convenience scan_*: thin wrappers choosing the pipeline per target kind
+	// (architecture §11). Single semantic: create_scan → handle.
+	type oneTargetIn struct {
+		ProjectID string `json:"project_id"`
+		Target    string `json:"target" jsonschema:"single raw target"`
+		Preset    string `json:"preset,omitempty"`
+		Confirm   bool   `json:"confirm,omitempty"`
+	}
+	convenience := map[string]struct {
+		pipeline string
+		desc     string
+	}{
+		"scan_domain":    {"discovery", "Scan a root domain: passive subdomain enumeration + DNS resolution + ASN mapping."},
+		"scan_subdomain": {"dns", "Resolve a subdomain to its IPs (DNS records + assets)."},
+		"scan_ip":        {"service_scan", "Scan one IP: ports → HTTP/TLS service fingerprinting."},
+		"scan_cidr":      {"port_scan", "Scan a CIDR block (sharded, estimate-gated)."},
+		"scan_ip_range":  {"port_scan", "Scan an IP range a-b (expanded to CIDRs, estimate-gated)."},
+		"scan_asn":       {"port_scan", "Scan an AS number (prefixes resolved first, estimate-gated, confirm for large ASNs)."},
+		"scan_url":       {"web_discovery", "Scan a URL: HTTP probe + TLS + crawl."},
+	}
+	for name, spec := range convenience {
+		pipeline, desc := spec.pipeline, spec.desc
+		mcp.AddTool(s, &mcp.Tool{Name: name, Description: desc},
+			func(ctx context.Context, req *mcp.CallToolRequest, in oneTargetIn) (*mcp.CallToolResult, any, error) {
+				return toolOut(scans.Create(ctx, service.CreateScanRequest{
+					ProjectID: in.ProjectID, Targets: []string{in.Target},
+					Pipeline: pipeline, Preset: in.Preset, Confirm: in.Confirm,
+				}))
+			})
+	}
+
+	type scanBatchIn struct {
+		ProjectID string   `json:"project_id"`
+		Targets   []string `json:"targets"`
+		Pipeline  string   `json:"pipeline" jsonschema:"pipeline template for the batch"`
+		Preset    string   `json:"preset,omitempty"`
+		Confirm   bool     `json:"confirm,omitempty"`
+	}
+	mcp.AddTool(s, &mcp.Tool{Name: "scan_batch", Description: "Scan a batch of mixed targets with one explicit pipeline."},
+		func(ctx context.Context, req *mcp.CallToolRequest, in scanBatchIn) (*mcp.CallToolResult, any, error) {
+			return toolOut(scans.Create(ctx, service.CreateScanRequest{
+				ProjectID: in.ProjectID, Targets: in.Targets,
+				Pipeline: in.Pipeline, Preset: in.Preset, Confirm: in.Confirm,
+			}))
+		})
+
+	// Single-capability runs: one stage, same execution path (§5.4).
+	type singleCapIn struct {
+		ProjectID string   `json:"project_id"`
+		Targets   []string `json:"targets"`
+		Preset    string   `json:"preset,omitempty"`
+	}
+	singleCaps := map[string]struct {
+		pipeline string
+		desc     string
+	}{
+		"run_dns":     {"dns", "Resolve names via DNS (A/AAAA/CNAME/PTR records)."},
+		"scan_ports":  {"port_scan", "TCP port scan (connect mode)."},
+		"probe_http":  {"http_probe", "HTTP probe only (title/status/tech/CDN)."},
+		"inspect_tls": {"tls_inspect", "TLS certificate inspection only."},
+		"crawl_web":   {"crawl", "Web crawl only (URL discovery)."},
+		"run_nuclei":  {"vulnerability_scan", "Nuclei vulnerability scan."},
+	}
+	for name, spec := range singleCaps {
+		pipeline, desc := spec.pipeline, spec.desc
+		mcp.AddTool(s, &mcp.Tool{Name: name, Description: "Run a single capability as a one-stage scan: " + desc},
+			func(ctx context.Context, req *mcp.CallToolRequest, in singleCapIn) (*mcp.CallToolResult, any, error) {
+				return toolOut(scans.Create(ctx, service.CreateScanRequest{
+					ProjectID: in.ProjectID, Targets: in.Targets,
+					Pipeline: pipeline, Preset: in.Preset,
+				}))
+			})
+	}
+
+	// ----- Scan lifecycle & read --------------------------------------------
+
+	type scanIDIn struct {
+		ScanID string `json:"scan_id"`
+	}
+	mcp.AddTool(s, &mcp.Tool{Name: "get_scan", Description: "Get one scan with its stages and progress."},
+		func(ctx context.Context, req *mcp.CallToolRequest, in scanIDIn) (*mcp.CallToolResult, any, error) {
+			return toolOut(scans.Get(ctx, in.ScanID))
+		})
+
+	type listScansIn struct {
+		ProjectID string `json:"project_id,omitempty"`
+		Status    string `json:"status,omitempty" jsonschema:"pending|running|pausing|paused|cancelling|completed|failed|cancelled"`
+		Limit     int    `json:"limit,omitempty"`
+	}
+	mcp.AddTool(s, &mcp.Tool{Name: "list_scans", Description: "List scans, newest first."},
+		func(ctx context.Context, req *mcp.CallToolRequest, in listScansIn) (*mcp.CallToolResult, any, error) {
+			q := model.ScanQuery{ProjectID: in.ProjectID, Limit: in.Limit}
+			if in.Status != "" && model.ScanStatus(in.Status).Valid() {
+				q.Statuses = []model.ScanStatus{model.ScanStatus(in.Status)}
+			}
+			return toolOut(scans.List(ctx, q))
+		})
+
+	mcp.AddTool(s, &mcp.Tool{Name: "cancel_scan", Description: "Cancel a scan (interrupt in-flight jobs, cancel queued)."},
+		func(ctx context.Context, req *mcp.CallToolRequest, in scanIDIn) (*mcp.CallToolResult, any, error) {
+			return toolOut(statusOK("cancelled"), scans.Cancel(ctx, in.ScanID))
+		})
+
+	type pauseScanIn struct {
+		ScanID string `json:"scan_id"`
+		Mode   string `json:"mode,omitempty" jsonschema:"drain|graceful (default drain)"`
+	}
+	mcp.AddTool(s, &mcp.Tool{Name: "pause_scan", Description: "Pause a scan (drain: finish in-flight; graceful: also interrupt them)."},
+		func(ctx context.Context, req *mcp.CallToolRequest, in pauseScanIn) (*mcp.CallToolResult, any, error) {
+			mode := in.Mode
+			if mode == "" {
+				mode = "drain"
+			}
+			return toolOut(statusOK("pausing"), scans.Pause(ctx, in.ScanID, mode))
+		})
+
+	mcp.AddTool(s, &mcp.Tool{Name: "resume_scan", Description: "Resume a paused scan."},
+		func(ctx context.Context, req *mcp.CallToolRequest, in scanIDIn) (*mcp.CallToolResult, any, error) {
+			return toolOut(statusOK("resumed"), scans.Resume(ctx, in.ScanID))
+		})
+
+	mcp.AddTool(s, &mcp.Tool{Name: "retry_scan", Description: "Retry a scan's failed/dead jobs (same scan, progress kept)."},
+		func(ctx context.Context, req *mcp.CallToolRequest, in scanIDIn) (*mcp.CallToolResult, any, error) {
+			return toolOut(statusOK("retrying"), scans.Retry(ctx, in.ScanID))
+		})
+
+	type appendStageIn struct {
+		ScanID string       `json:"scan_id"`
+		Stage  *model.Stage `json:"stage" jsonschema:"stage to append (name/capability/inputs/deps)"`
+	}
+	mcp.AddTool(s, &mcp.Tool{Name: "append_stage", Description: "Append a stage to a scan (mutable DAG)."},
+		func(ctx context.Context, req *mcp.CallToolRequest, in appendStageIn) (*mcp.CallToolResult, any, error) {
+			return toolOut(statusOK("appended"), scans.AppendStage(ctx, in.ScanID, in.Stage))
+		})
+
+	type resultsIn struct {
+		ScanID string `json:"scan_id"`
+		Limit  int    `json:"limit,omitempty"`
+	}
+	mcp.AddTool(s, &mcp.Tool{Name: "get_scan_results", Description: "Get the assets and observations produced by a scan."},
+		func(ctx context.Context, req *mcp.CallToolRequest, in resultsIn) (*mcp.CallToolResult, any, error) {
+			return toolOut(scans.Results(ctx, in.ScanID, in.Limit))
+		})
+
+	type eventsIn struct {
+		ScanID   string `json:"scan_id"`
+		SinceSeq int64  `json:"since_seq,omitempty" jsonschema:"return only events with seq greater than this (incremental polling)"`
+		Limit    int    `json:"limit,omitempty"`
+	}
+	mcp.AddTool(s, &mcp.Tool{Name: "get_scan_events", Description: "Get scan events (stage transitions, job enqueues). Poll with since_seq for increments."},
+		func(ctx context.Context, req *mcp.CallToolRequest, in eventsIn) (*mcp.CallToolResult, any, error) {
+			return toolOut(scans.Events(ctx, in.ScanID, in.SinceSeq, in.Limit))
+		})
+}
+
+func statusOK(status string) map[string]string { return map[string]string{"status": status} }
+
+// toolOut adapts (value, error) to the typed tool result contract: errors
+// become tool errors (visible to the agent), values become structured
+// content. ErrConfirmationRequired is NOT an error — it carries the estimate
+// the agent needs to decide.
+func toolOut(v any, err error) (*mcp.CallToolResult, any, error) {
+	if err != nil && !errors.Is(err, service.ErrConfirmationRequired) {
+		return nil, nil, err
+	}
+	return nil, v, nil
+}

@@ -168,6 +168,7 @@ type ObservationStore interface {
 // EndpointStore persists discovered web/API endpoints.
 type EndpointStore interface {
 	UpsertEndpoint(ctx context.Context, e *Endpoint) error
+	GetEndpoint(ctx context.Context, id string) (*Endpoint, error)
 	ListEndpoints(ctx context.Context, q EndpointQuery) ([]*Endpoint, error)
 }
 

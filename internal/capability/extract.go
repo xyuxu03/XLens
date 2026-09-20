@@ -1,0 +1,47 @@
+package capability
+
+import "context"
+
+// ExtractQuery is the api_extract capability input: webapp origins to probe
+// for specs plus the crawl records to mine.
+type ExtractQuery struct {
+	Origins []string
+	Records []ExtractRecord
+	// Gates mirror the policy extract options (GraphQL introspection is off
+	// by default, architecture §9).
+	OpenAPI  bool
+	GraphQL  bool
+	JS       bool
+	Forms    bool
+	Response bool
+}
+
+// ExtractRecord is one crawl observation handed to the extractor.
+type ExtractRecord struct {
+	URL        string `json:"url"`
+	Method     string `json:"method,omitempty"`
+	StatusCode int    `json:"status_code,omitempty"`
+}
+
+// ExtractParam is one endpoint parameter.
+type ExtractParam struct {
+	Name string `json:"name"`
+	In   string `json:"in,omitempty"` // query|path|body|header|response
+	Type string `json:"type,omitempty"`
+}
+
+// ExtractCandidate is the unified extractor output (ADR 0004 / §9).
+type ExtractCandidate struct {
+	Method      string         `json:"method"`
+	URL         string         `json:"url"`
+	Params      []ExtractParam `json:"params,omitempty"`
+	ContentType string         `json:"content_type,omitempty"`
+	StatusCode  int            `json:"status_code,omitempty"`
+	Source      string         `json:"source"`     // openapi|graphql|katana|js|form|response
+	Confidence  string         `json:"confidence"` // authoritative|candidate|weak
+}
+
+// APIExtractor mines endpoint/API candidates (M6 extractor registry).
+type APIExtractor interface {
+	Extract(ctx context.Context, q ExtractQuery, emit func(ExtractCandidate) error) error
+}

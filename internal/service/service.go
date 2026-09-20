@@ -15,6 +15,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/xyuxu/xlens/internal/capability"
 	"github.com/xyuxu/xlens/internal/core/asset"
 	"github.com/xyuxu/xlens/internal/scanner/count"
 	"github.com/xyuxu/xlens/internal/scanner/merger"
@@ -24,25 +25,32 @@ import (
 	"github.com/xyuxu/xlens/internal/scanner/worker"
 )
 
-// Services aggregates the M4 services.
+// Services aggregates the M4/M5 services.
 type Services struct {
 	Projects *ProjectService
 	Scans    *ScanService
 	Queries  *QueryService
 	Profiles *ProfileService
+	OOB      *OOBService
 }
 
-// New wires all services.
+// New wires all services. asn (optional) pre-resolves AS-prefixed targets
+// into CIDR targets before planning (architecture §8.6); oob (optional)
+// manages interactsh sessions.
 func New(store emitStore, projects asset.ProjectStore, queries asset.QueryStore,
-	pl *planner.Planner, sch *scheduler.Scheduler, log *slog.Logger) *Services {
+	pl *planner.Planner, sch *scheduler.Scheduler, asn capability.ASNResolver, oob *OOBService, log *slog.Logger) *Services {
 	if log == nil {
 		log = slog.Default()
 	}
+	if oob == nil {
+		oob = NewOOBService(nil, log)
+	}
 	return &Services{
 		Projects: NewProjectService(projects),
-		Scans:    NewScanService(store, projects, queries, pl, sch, log),
+		Scans:    NewScanService(store, projects, queries, pl, sch, asn, log),
 		Queries:  NewQueryService(queries, store),
 		Profiles: NewProfileService(queries),
+		OOB:      oob,
 	}
 }
 

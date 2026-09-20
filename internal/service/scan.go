@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/xyuxu/xlens/internal/capability"
 	"github.com/xyuxu/xlens/internal/core/asset"
 	"github.com/xyuxu/xlens/internal/scanner/model"
 	"github.com/xyuxu/xlens/internal/scanner/pipeline"
@@ -27,13 +28,17 @@ type ScanService struct {
 	queries  asset.QueryStore
 	planner  *planner.Planner
 	sch      *scheduler.Scheduler
-	log      *slog.Logger
+	// asn (optional) pre-resolves AS-number targets into CIDR targets before
+	// planning, so the expansion estimate/confirmation flow covers them
+	// (architecture §8.6).
+	asn capability.ASNResolver
+	log *slog.Logger
 }
 
 // NewScanService builds a ScanService.
 func NewScanService(store emitStore, projects asset.ProjectStore, queries asset.QueryStore,
-	pl *planner.Planner, sch *scheduler.Scheduler, log *slog.Logger) *ScanService {
-	return &ScanService{store: store, projects: projects, queries: queries, planner: pl, sch: sch, log: log}
+	pl *planner.Planner, sch *scheduler.Scheduler, asn capability.ASNResolver, log *slog.Logger) *ScanService {
+	return &ScanService{store: store, projects: projects, queries: queries, planner: pl, sch: sch, asn: asn, log: log}
 }
 
 // CreateScanRequest is the payload for scan creation.
@@ -79,14 +84,19 @@ func (s *ScanService) ParseTargets(raw []string) *ParsePreview {
 }
 
 // Estimate previews a scan: parse + validate targets and compute the
-// expansion estimate without creating anything.
+// expansion estimate without creating anything. The result mirrors
+// RequiresConfirmation so callers know whether create_scan will need
+// confirm=true.
 func (s *ScanService) Estimate(ctx context.Context, req CreateScanRequest) (*CreateScanResult, error) {
 	plan, skipped, err := s.plan(ctx, req)
 	if err != nil {
 		return nil, err
 	}
-	_ = plan
-	return &CreateScanResult{Skipped: skipped, Estimate: plan.Estimate}, nil
+	return &CreateScanResult{
+		Skipped:              skipped,
+		Estimate:             plan.Estimate,
+		RequiresConfirmation: plan.RequiresConfirmation,
+	}, nil
 }
 
 // Create parses, validates, plans and persists a scan, then wakes the
@@ -144,6 +154,10 @@ func (s *ScanService) plan(ctx context.Context, req CreateScanRequest) (*planner
 	if len(targets) == 0 {
 		return nil, nil, errValidation("no valid targets")
 	}
+	targets, err = s.expandASNs(ctx, targets)
+	if err != nil {
+		return nil, nil, err
+	}
 	if err := enforceEntryScope(proj, targets); err != nil {
 		return nil, nil, err
 	}
@@ -161,6 +175,52 @@ func (s *ScanService) plan(ctx context.Context, req CreateScanRequest) (*planner
 		return nil, nil, err
 	}
 	return plan, skipped, nil
+}
+
+// expandASNs resolves AS-number targets (e.g. "AS15133") into their announced
+// CIDR prefixes before planning, so the estimate/confirmation gate covers
+// the real address space (architecture §8.6). Non-ASN targets pass through.
+func (s *ScanService) expandASNs(ctx context.Context, targets []*model.Target) ([]*model.Target, error) {
+	if s.asn == nil {
+		for _, t := range targets {
+			if t.Type == model.TargetASN {
+				return nil, errValidation("ASN targets require an ASN resolver (not configured)")
+			}
+		}
+		return targets, nil
+	}
+	out := make([]*model.Target, 0, len(targets))
+	for _, t := range targets {
+		if t.Type != model.TargetASN {
+			out = append(out, t)
+			continue
+		}
+		num, err := parseASN(t.Value)
+		if err != nil {
+			return nil, errValidation(err.Error())
+		}
+		rec, err := s.asn.ResolveASN(ctx, num)
+		if err != nil {
+			return nil, fmt.Errorf("resolve %s: %w", t.Value, err)
+		}
+		for _, prefix := range rec.Prefixes {
+			out = append(out, &model.Target{
+				Type:         model.TargetCIDR,
+				Value:        prefix,
+				ExpandedFrom: t.Value,
+			})
+		}
+	}
+	return out, nil
+}
+
+func parseASN(v string) (uint32, error) {
+	v = strings.TrimPrefix(strings.ToUpper(strings.TrimSpace(v)), "AS")
+	var n uint32
+	if _, err := fmt.Sscanf(v, "%d", &n); err != nil || n == 0 {
+		return 0, fmt.Errorf("invalid ASN %q", v)
+	}
+	return n, nil
 }
 
 // enforceEntryScope applies scope validation at the API boundary: with a
@@ -341,6 +401,31 @@ type StageInfo struct {
 // ListPolicies returns the built-in policy presets.
 func ListPolicies() []string {
 	return policy.PresetNames()
+}
+
+// CapabilityInfo describes a registered capability for the meta surface.
+type CapabilityInfo struct {
+	Name   string `json:"name"`
+	Input  string `json:"input"`
+	Output string `json:"output,omitempty"`
+	Phase  int    `json:"phase"`
+}
+
+// ListCapabilities returns the capability registry (meta info).
+func ListCapabilities() []CapabilityInfo {
+	names := pipeline.CapabilityNames()
+	sort.Strings(names)
+	out := make([]CapabilityInfo, 0, len(names))
+	for _, n := range names {
+		info, _ := pipeline.Capability(n)
+		out = append(out, CapabilityInfo{
+			Name:   n,
+			Input:  string(info.Contract.Input),
+			Output: string(info.Contract.Output),
+			Phase:  info.Phase,
+		})
+	}
+	return out
 }
 
 // PolicyInfo describes the default policy preset platform default.

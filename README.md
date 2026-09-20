@@ -8,7 +8,7 @@ Domain → Subdomain → IP → Port → Service → URL → Technology/Certific
                  └── TLS SAN 反哺 ←──┘
 ```
 
-> **状态**：M0 地基、M1 Scanner Core、M2 执行面（队列/worker/限速/池化/速率注入/findings 回填）、M3 Scheduler（含 SAN 反馈回路）、M4 Service + REST + `serve` 全量组装已完成并经真实网络验收（REST 三条流程 + SSE + 生命周期）；按 [开发规划](docs/development-plan.md) M5–M7 推进。
+> **状态**：M0–M6 已完成——Scanner Core、执行面、Scheduler（含 SAN 反馈回路）、Service + REST + `serve` 全量组装（真实网络验收通过）、**MCP 47 工具（官方 go-sdk，/mcp 同端口同鉴权 + stdio 子命令）**、**M6 Endpoint 提取器注册表（6 提取器 + 合并去重 + endpoint 表）**；按 [开发规划](docs/development-plan.md) 仅剩 M7 Web UI。
 
 ## 文档
 
@@ -16,6 +16,12 @@ Domain → Subdomain → IP → Port → Service → URL → Technology/Certific
 - [开发规划](docs/development-plan.md)（里程碑 M1–M7）
 - ADR：[0001 分层与依赖规则](docs/adr/0001-monorepo-and-layers.md) · [0002 CIDRTool 与反向边](docs/adr/0002-cidrtool-and-reversed-relations.md) · [0003 持久化队列](docs/adr/0003-scanner-core-persistent-queue.md) · [0004 强类型契约与展开预算](docs/adr/0004-typed-contracts-expansion-budget.md) · [0005 Observation/Policy/限速](docs/adr/0005-observation-policy-rate.md) · [0006 单能力/retry-rescan/WebApp/Phase2](docs/adr/0006-single-capability-retry-webapp.md)
 - [开发环境](docs/dev-environment.md) · [部署](deploy/README.md)
+
+## 入口
+
+- **REST/SSE**：`GET /api/v1/...`（projects/targets/policies/pipelines/scans/assets/urls/endpoints/apis/profiles + SSE `scans/:id/stream`），Bearer 鉴权
+- **MCP**：`/mcp` streamable-HTTP（同一端口、同一 Bearer）或 `xlens mcp`（stdio，本地免鉴权）——47 个工具（项目/扫描/便捷 scan_*/单能力/查询/画像/元信息/OOB）
+- 所有入口走同一 `planner→scheduler→queue→worker→exec→reduce→merger` 执行路径，无绕过
 
 ## 分层（depguard 编译期强制）
 
