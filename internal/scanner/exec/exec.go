@@ -4,10 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/url"
 	"time"
 
 	"github.com/xyuxu/xlens/internal/capability"
 	"github.com/xyuxu/xlens/internal/scanner/model"
+	"github.com/xyuxu/xlens/internal/scanner/rate"
 	"github.com/xyuxu/xlens/internal/scanner/reduce"
 )
 
@@ -25,6 +27,8 @@ type Executor struct {
 	capability string
 	outputs    OutputStore
 	run        Runner
+	rateCtl    *rate.Controller
+	rateClass  rate.Class
 }
 
 // Capability returns the capability name.
@@ -42,8 +46,8 @@ func (e *Executor) Execute(ctx context.Context, job *model.Job, emit model.EmitF
 	return e.run(ctx, job, records, emit)
 }
 
-// sink returns a capability-style callback that records the typed output record
-// (for downstream stages) and reduces the result into findings.
+// sink returns a capability-style callback that records the typed output
+// records (for downstream stages) and reduces the result into findings.
 func (e *Executor) sink(ctx context.Context, job *model.Job, capName string, emit model.EmitFunc) (func(result any) error, error) {
 	red, ok := reduce.For(capName)
 	if !ok {
@@ -51,7 +55,7 @@ func (e *Executor) sink(ctx context.Context, job *model.Job, capName string, emi
 	}
 	return func(result any) error {
 		if e.outputs != nil {
-			if rec, ok := toRecord(capName, result); ok {
+			for _, rec := range toRecords(capName, result) {
 				if _, err := e.outputs.AppendStageOutput(ctx, &model.StageOutput{
 					StageID:   job.StageID,
 					ScanID:    job.ScanID,
@@ -91,17 +95,22 @@ func Resolve(r capability.DomainResolver, base capability.ResolveQuery) *Executo
 		if err != nil {
 			return err
 		}
+		hosts := make([]string, 0, len(names))
+		for _, n := range names {
+			if n.Name != "" {
+				hosts = append(hosts, n.Name)
+			}
+		}
+		if err := e.throttle(ctx, job, hosts); err != nil {
+			return err
+		}
 		em, err := e.sink(ctx, job, "resolve", emit)
 		if err != nil {
 			return err
 		}
 		q := base
 		q.Names = q.Names[:0]
-		for _, n := range names {
-			if n.Name != "" {
-				q.Names = append(q.Names, n.Name)
-			}
-		}
+		q.Names = append(q.Names, hosts...)
 		return r.Resolve(ctx, q, func(res capability.ResolveResult) error { return em(res) })
 	}
 	return e
@@ -115,13 +124,22 @@ func Subdomain(en capability.SubdomainEnumerator, base capability.SubdomainQuery
 		if err != nil {
 			return err
 		}
+		hosts := make([]string, 0, len(targets))
+		for _, t := range targets {
+			if t.Value != "" {
+				hosts = append(hosts, t.Value)
+			}
+		}
+		if err := e.throttle(ctx, job, hosts); err != nil {
+			return err
+		}
 		em, err := e.sink(ctx, job, "subdomain", emit)
 		if err != nil {
 			return err
 		}
-		for _, t := range targets {
+		for _, h := range hosts {
 			q := base
-			q.Domain = t.Value
+			q.Domain = h
 			if err := en.Enumerate(ctx, q, func(s capability.Subdomain) error { return em(s) }); err != nil {
 				return err
 			}
@@ -139,17 +157,22 @@ func Port(s capability.PortScanner, base capability.PortScanQuery) *Executor {
 		if err != nil {
 			return err
 		}
+		hosts := make([]string, 0, len(targets))
+		for _, t := range targets {
+			if t.Host != "" {
+				hosts = append(hosts, t.Host)
+			}
+		}
+		if err := e.throttle(ctx, job, hosts); err != nil {
+			return err
+		}
 		em, err := e.sink(ctx, job, "port_scan", emit)
 		if err != nil {
 			return err
 		}
 		q := base
 		q.Targets = q.Targets[:0]
-		for _, t := range targets {
-			if t.Host != "" {
-				q.Targets = append(q.Targets, t.Host)
-			}
-		}
+		q.Targets = append(q.Targets, hosts...)
 		return s.Scan(ctx, q, func(res capability.PortResult) error { return em(res) })
 	}
 	return e
@@ -161,6 +184,17 @@ func HTTP(p capability.HTTPProber, base capability.ProbeQuery) *Executor {
 	e.run = func(ctx context.Context, job *model.Job, records []json.RawMessage, emit model.EmitFunc) error {
 		targets, err := decode[model.ProbeTarget](records)
 		if err != nil {
+			return err
+		}
+		hosts := make([]string, 0, len(targets))
+		for _, t := range targets {
+			if t.URL != "" {
+				if h := urlHost(t.URL); h != "" {
+					hosts = append(hosts, h)
+				}
+			}
+		}
+		if err := e.throttle(ctx, job, hosts); err != nil {
 			return err
 		}
 		em, err := e.sink(ctx, job, "http_probe", emit)
@@ -183,17 +217,14 @@ func HTTP(p capability.HTTPProber, base capability.ProbeQuery) *Executor {
 func TLS(ti capability.TLSInspector, base capability.TLSQuery) *Executor {
 	e := &Executor{capability: "tls_inspect"}
 	e.run = func(ctx context.Context, job *model.Job, records []json.RawMessage, emit model.EmitFunc) error {
-		hosts, err := decode[model.TLSHost](records)
-		if err != nil {
-			return err
-		}
-		em, err := e.sink(ctx, job, "tls_inspect", emit)
+		hostsIn, err := decode[model.TLSHost](records)
 		if err != nil {
 			return err
 		}
 		q := base
 		q.Hosts = q.Hosts[:0]
-		for _, h := range hosts {
+		hostList := make([]string, 0, len(hostsIn))
+		for _, h := range hostsIn {
 			if h.Host == "" {
 				continue
 			}
@@ -202,8 +233,169 @@ func TLS(ti capability.TLSInspector, base capability.TLSQuery) *Executor {
 			} else {
 				q.Hosts = append(q.Hosts, h.Host)
 			}
+			hostList = append(hostList, h.Host)
+		}
+		if err := e.throttle(ctx, job, hostList); err != nil {
+			return err
+		}
+		em, err := e.sink(ctx, job, "tls_inspect", emit)
+		if err != nil {
+			return err
 		}
 		return ti.Inspect(ctx, q, func(res capability.TLSResult) error { return em(res) })
 	}
 	return e
+}
+
+// Crawl builds an Executor for the crawl capability.
+func Crawl(c capability.WebCrawler, base capability.CrawlQuery) *Executor {
+	e := &Executor{capability: "crawl"}
+	e.run = func(ctx context.Context, job *model.Job, records []json.RawMessage, emit model.EmitFunc) error {
+		roots, err := decode[model.CrawlRoot](records)
+		if err != nil {
+			return err
+		}
+		hosts := make([]string, 0, len(roots))
+		for _, r := range roots {
+			if r.URL != "" {
+				if h := urlHost(r.URL); h != "" {
+					hosts = append(hosts, h)
+				}
+			}
+		}
+		if err := e.throttle(ctx, job, hosts); err != nil {
+			return err
+		}
+		em, err := e.sink(ctx, job, "crawl", emit)
+		if err != nil {
+			return err
+		}
+		for _, root := range roots {
+			if root.URL == "" {
+				continue
+			}
+			q := base
+			q.Root = root.URL
+			if err := c.Crawl(ctx, q, func(res capability.CrawlResult) error { return em(res) }); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	return e
+}
+
+// VulnScan builds an Executor for the vuln_scan capability.
+func VulnScan(s capability.VulnerabilityScanner, base capability.VulnScanQuery) *Executor {
+	e := &Executor{capability: "vuln_scan"}
+	e.run = func(ctx context.Context, job *model.Job, records []json.RawMessage, emit model.EmitFunc) error {
+		targets, err := decode[model.VulnTarget](records)
+		if err != nil {
+			return err
+		}
+		hosts := make([]string, 0, len(targets))
+		q := base
+		q.Targets = q.Targets[:0]
+		for _, t := range targets {
+			if t.Target == "" {
+				continue
+			}
+			q.Targets = append(q.Targets, t.Target)
+			if h := urlHost(t.Target); h != "" {
+				hosts = append(hosts, h)
+			} else {
+				hosts = append(hosts, t.Target)
+			}
+		}
+		if err := e.throttle(ctx, job, hosts); err != nil {
+			return err
+		}
+		em, err := e.sink(ctx, job, "vuln_scan", emit)
+		if err != nil {
+			return err
+		}
+		return s.Scan(ctx, q, func(res capability.VulnResult) error { return em(res) })
+	}
+	return e
+}
+
+// ASN builds an Executor for the asn_resolve capability: each IPTarget is
+// resolved to its ASN record; prefixes are emitted as CIDRTarget records.
+func ASN(r capability.ASNResolver) *Executor {
+	e := &Executor{capability: "asn_resolve"}
+	e.run = func(ctx context.Context, job *model.Job, records []json.RawMessage, emit model.EmitFunc) error {
+		targets, err := decode[model.IPTarget](records)
+		if err != nil {
+			return err
+		}
+		hosts := make([]string, 0, len(targets))
+		for _, t := range targets {
+			if t.IP != "" {
+				hosts = append(hosts, t.IP)
+			}
+		}
+		if err := e.throttle(ctx, job, hosts); err != nil {
+			return err
+		}
+		em, err := e.sink(ctx, job, "asn_resolve", emit)
+		if err != nil {
+			return err
+		}
+		for _, t := range targets {
+			if t.IP == "" {
+				continue
+			}
+			rec, err := r.ResolveIP(ctx, t.IP)
+			if err != nil {
+				if ctx.Err() != nil {
+					return ctx.Err()
+				}
+				continue
+			}
+			if err := em(*rec); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	return e
+}
+
+// Generate builds an Executor for the generate capability: candidates are
+// stage outputs only (unverified until the resolve stage runs), so the
+// generate reducer emits no findings.
+func Generate(g capability.SubdomainGenerator, base capability.GeneratorQuery) *Executor {
+	e := &Executor{capability: "generate"}
+	e.run = func(ctx context.Context, job *model.Job, records []json.RawMessage, emit model.EmitFunc) error {
+		names, err := decode[model.ResolveName](records)
+		if err != nil {
+			return err
+		}
+		hosts := make([]string, 0, len(names))
+		q := base
+		q.Samples = q.Samples[:0]
+		for _, n := range names {
+			if n.Name != "" {
+				q.Samples = append(q.Samples, n.Name)
+				hosts = append(hosts, n.Name)
+			}
+		}
+		if err := e.throttle(ctx, job, hosts); err != nil {
+			return err
+		}
+		em, err := e.sink(ctx, job, "generate", emit)
+		if err != nil {
+			return err
+		}
+		return g.Generate(ctx, q, func(candidate string) error { return em(candidate) })
+	}
+	return e
+}
+
+func urlHost(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" {
+		return ""
+	}
+	return u.Hostname()
 }

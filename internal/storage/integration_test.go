@@ -31,6 +31,10 @@ func newStore(t *testing.T) (*storage.Store, context.Context) {
 	pool, err := storage.Connect(ctx, dsn)
 	require.NoError(t, err)
 	t.Cleanup(pool.Close)
+	// Isolate every test: integration tests share one physical database.
+	_, err = pool.Exec(ctx, `TRUNCATE project, target_set, target, scan, scan_stage, job,
+		asset, edge, endpoint, observation, scan_event, stage_output, stage_cursor CASCADE`)
+	require.NoError(t, err)
 	return storage.NewStore(pool), ctx
 }
 
@@ -149,6 +153,59 @@ func TestScanStageTargetRoundtrip(t *testing.T) {
 	require.GreaterOrEqual(t, len(active), 1)
 }
 
+func TestStageFeedbackRoundtrip(t *testing.T) {
+	st, ctx := newStore(t)
+	suffix := time.Now().UnixNano()
+	pid := fmt.Sprintf("p-%d", suffix)
+	now := time.Now().UTC()
+	require.NoError(t, st.CreateProject(ctx, &asset.Project{ID: pid, Name: fmt.Sprintf("it-%d", suffix), CreatedAt: now}))
+	tsID := fmt.Sprintf("ts-%d", suffix)
+	require.NoError(t, st.CreateTargetSet(ctx, &model.TargetSet{ID: tsID, ProjectID: pid, Name: "x", Origin: "inline", Count: 0, CreatedAt: now}, nil))
+	scanID := fmt.Sprintf("sc-%d", suffix)
+	require.NoError(t, st.CreateScan(ctx, &model.Scan{ID: scanID, ProjectID: pid, TargetSetID: tsID, Pipeline: "full_recon", Status: model.ScanRunning, CreatedAt: now}))
+
+	stageID := fmt.Sprintf("stg-%d", suffix)
+	stage := &model.Stage{
+		ID: stageID, ScanID: scanID, Name: "resolve", Capability: "resolve", Status: model.StagePending, CreatedAt: now,
+		Deps:     []string{"subdomain"},
+		Inputs:   []model.StageInput{{From: "subdomain", Convert: "subdomain_records_to_resolve_names"}, {From: "tls", Convert: "tls_records_to_resolve_names", Feedback: true}},
+		Feedback: &model.StageFeedback{Enabled: true, MaxRounds: 2, Budget: 5000},
+	}
+	require.NoError(t, st.CreateStage(ctx, stage))
+
+	// Roundtrip: feedback policy and marked feedback edge persist.
+	got, err := st.GetStage(ctx, stageID)
+	require.NoError(t, err)
+	require.NotNil(t, got.Feedback)
+	require.True(t, got.Feedback.Enabled)
+	require.Equal(t, 2, got.Feedback.MaxRounds)
+	require.Equal(t, 5000, got.Feedback.Budget)
+	require.Len(t, got.Inputs, 2)
+	require.False(t, got.Inputs[0].Feedback)
+	require.True(t, got.Inputs[1].Feedback)
+
+	// Feedback counters advance.
+	require.NoError(t, st.UpdateStageFeedback(ctx, stageID, 1, 42))
+	got, err = st.GetStage(ctx, stageID)
+	require.NoError(t, err)
+	require.Equal(t, 1, got.Round)
+	require.Equal(t, 42, got.BudgetUsed)
+
+	listed, err := st.ListStages(ctx, scanID)
+	require.NoError(t, err)
+	require.Len(t, listed, 1)
+	require.NotNil(t, listed[0].Feedback)
+
+	// Stages without feedback persist nil.
+	plainID := fmt.Sprintf("stg-%d-plain", suffix)
+	require.NoError(t, st.CreateStage(ctx, &model.Stage{
+		ID: plainID, ScanID: scanID, Name: "tls", Capability: "tls_inspect", Status: model.StagePending, CreatedAt: now,
+	}))
+	plain, err := st.GetStage(ctx, plainID)
+	require.NoError(t, err)
+	require.Nil(t, plain.Feedback)
+}
+
 func TestJobQueueLeaseAndReaper(t *testing.T) {
 	st, ctx := newStore(t)
 	suffix := time.Now().UnixNano()
@@ -226,7 +283,7 @@ func TestJobQueueLeaseAndReaper(t *testing.T) {
 
 	counts, err := st.CountJobsByStage(ctx, stageID)
 	require.NoError(t, err)
-	require.Equal(t, 3, counts.Total)
+	require.Equal(t, 2, counts.Total, "dedup-rejected job must not count")
 
 	caps, err := st.ListQueuedCapabilities(ctx)
 	require.NoError(t, err)

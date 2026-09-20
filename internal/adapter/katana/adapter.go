@@ -58,11 +58,15 @@ func (a *Adapter) Crawl(ctx context.Context, q capability.CrawlQuery, emit func(
 	if depth <= 0 {
 		depth = 3
 	}
+	rateLimit := q.RateLimit
+	if rateLimit <= 0 {
+		rateLimit = a.cfg.RateLimit
+	}
 	opts := &types.Options{
 		MaxDepth:     depth,
 		Concurrency:  a.cfg.Concurrency,
 		Parallelism:  a.cfg.Concurrency,
-		RateLimit:    a.cfg.RateLimit,
+		RateLimit:    rateLimit,
 		Strategy:     "depth-first",
 		FieldScope:   "rdn",
 		BodyReadSize: math.MaxInt32,

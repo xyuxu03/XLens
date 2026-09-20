@@ -41,6 +41,7 @@ const (
 	InputProbeTargets     InputKind = "probe_targets"
 	InputProbeRecords     InputKind = "probe_records"
 	InputTLSHosts         InputKind = "tls_hosts"
+	InputTLSRecords       InputKind = "tls_records"
 	InputCrawlRoots       InputKind = "crawl_roots"
 	InputCrawlRecords     InputKind = "crawl_records"
 	InputVulnTargets      InputKind = "vuln_targets"
@@ -76,7 +77,7 @@ var capabilities = map[string]CapabilityInfo{
 	CapHTTPProbe: {Name: CapHTTPProbe, Phase: 1, Contract: Contract{
 		Input: InputProbeTargets, Output: InputProbeRecords, Assets: []asset.Type{asset.TypeURL, asset.TypeService, asset.TypeTechnology, asset.TypeCDN, asset.TypeWebApp}}},
 	CapTLSInspect: {Name: CapTLSInspect, Phase: 1, Contract: Contract{
-		Input: InputTLSHosts, Output: "", Assets: []asset.Type{asset.TypeCertificate}}},
+		Input: InputTLSHosts, Output: InputTLSRecords, Assets: []asset.Type{asset.TypeCertificate}}},
 	CapCrawl: {Name: CapCrawl, Phase: 1, Contract: Contract{
 		Input: InputCrawlRoots, Output: InputCrawlRecords, Assets: []asset.Type{asset.TypeURL, asset.TypeEndpoint}}},
 	CapAPIExtract: {Name: CapAPIExtract, Phase: 1, Contract: Contract{

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -31,9 +32,18 @@ type Config struct {
 	RestrictLocalNetwork bool
 }
 
+// Adapter pools one ThreadSafeNucleiEngine per template-directory set. The
+// engine loads templates once (the shared parser cache makes subsequent
+// filtered loads cheap) and ExecuteNucleiWithOptsCtx runs per-job targets
+// concurrently against it, so the 13k-template reload per job is eliminated
+// (architecture §12.3).
 type Adapter struct {
-	cfg Config
-	log *slog.Logger
+	cfg  Config
+	log  *slog.Logger
+	mu   sync.Mutex
+	engs map[string]*nucleilib.ThreadSafeNucleiEngine
+	// Note: httpx/naabu-style runners bake per-job targets into construction
+	// and are therefore NOT pooled; nuclei is the pathological case.
 }
 
 var silenceOnce sync.Once
@@ -54,36 +64,30 @@ func New(cfg Config, log *slog.Logger) *Adapter {
 	silenceOnce.Do(func() {
 		gologger.DefaultLogger.SetMaxLevel(levels.LevelError)
 	})
-	return &Adapter{cfg: cfg, log: log}
+	return &Adapter{cfg: cfg, log: log, engs: map[string]*nucleilib.ThreadSafeNucleiEngine{}}
 }
 
-func (a *Adapter) Scan(ctx context.Context, q capability.VulnScanQuery, emit func(capability.VulnResult) error) error {
-	dirs := q.TemplateDirs
-	if len(dirs) == 0 {
-		dirs = a.cfg.TemplateDirs
+// Close releases all pooled engines. Call at shutdown.
+func (a *Adapter) Close() {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	for k, e := range a.engs {
+		e.Close()
+		delete(a.engs, k)
 	}
-	if len(dirs) == 0 {
-		return fmt.Errorf("no template directories configured (adapters.nuclei.template_dirs / tools/tmpl-sync)")
+}
+
+func (a *Adapter) engineFor(dirs []string) (*nucleilib.ThreadSafeNucleiEngine, error) {
+	key := dirsKey(dirs)
+	a.mu.Lock()
+	if e, ok := a.engs[key]; ok {
+		a.mu.Unlock()
+		return e, nil
 	}
-	severities := q.Severities
-	if len(severities) == 0 && a.cfg.Severities != "" {
-		severities = strings.Split(a.cfg.Severities, ",")
-	}
-	tags := q.Tags
-	if len(tags) == 0 {
-		tags = a.cfg.Tags
-	}
-	filters := nucleilib.TemplateFilters{}
-	if len(severities) > 0 {
-		filters.Severity = strings.Join(severities, ",")
-	}
-	if len(tags) > 0 {
-		filters.Tags = tags
-	}
+	a.mu.Unlock()
 
 	opts := []nucleilib.NucleiSDKOptions{
 		nucleilib.WithTemplatesOrWorkflows(nucleilib.TemplateSources{Templates: dirs}),
-		nucleilib.WithTemplateFilters(filters),
 		nucleilib.DisableUpdateCheck(),
 		nucleilib.WithSandboxOptions(false, a.cfg.RestrictLocalNetwork),
 		nucleilib.WithConcurrency(nucleilib.Concurrency{
@@ -115,9 +119,61 @@ func (a *Adapter) Scan(ctx context.Context, q capability.VulnScanQuery, emit fun
 		}))
 	}
 
+	// The engine is process-scoped, not job-scoped: bound to Background so a
+	// finished job does not tear it down. Per-job context is passed to
+	// ExecuteNucleiWithOptsCtx below.
+	e, err := nucleilib.NewThreadSafeNucleiEngineCtx(context.Background(), opts...)
+	if err != nil {
+		return nil, fmt.Errorf("create nuclei engine: %w", err)
+	}
+	if err := e.GlobalLoadAllTemplates(); err != nil {
+		e.Close()
+		return nil, fmt.Errorf("load templates: %w", err)
+	}
+
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if existing, ok := a.engs[key]; ok {
+		// Another goroutine won the race; drop ours.
+		e.Close()
+		return existing, nil
+	}
+	a.engs[key] = e
+	return e, nil
+}
+
+func (a *Adapter) Scan(ctx context.Context, q capability.VulnScanQuery, emit func(capability.VulnResult) error) error {
+	dirs := q.TemplateDirs
+	if len(dirs) == 0 {
+		dirs = a.cfg.TemplateDirs
+	}
+	if len(dirs) == 0 {
+		return fmt.Errorf("no template directories configured (adapters.nuclei.template_dirs / tools/tmpl-sync)")
+	}
+	severities := q.Severities
+	if len(severities) == 0 && a.cfg.Severities != "" {
+		severities = strings.Split(a.cfg.Severities, ",")
+	}
+	tags := q.Tags
+	if len(tags) == 0 {
+		tags = a.cfg.Tags
+	}
+	filters := nucleilib.TemplateFilters{}
+	if len(severities) > 0 {
+		filters.Severity = strings.Join(severities, ",")
+	}
+	if len(tags) > 0 {
+		filters.Tags = tags
+	}
+
+	engine, err := a.engineFor(dirs)
+	if err != nil {
+		return err
+	}
+
 	var emitMu sync.Mutex
 	var emitErr error
-	opts = append(opts, nucleilib.WithResultCallback(func(event *output.ResultEvent) {
+	cb := func(event *output.ResultEvent) {
 		if event == nil || event.TemplateID == "" {
 			return
 		}
@@ -129,20 +185,11 @@ func (a *Adapter) Scan(ctx context.Context, q capability.VulnScanQuery, emit fun
 		if err := emit(toVulnResult(event)); err != nil {
 			emitErr = err
 		}
-	}))
-
-	engine, err := nucleilib.NewNucleiEngineCtx(ctx, opts...)
-	if err != nil {
-		return fmt.Errorf("create nuclei engine: %w", err)
-	}
-	defer engine.Close()
-
-	if err := engine.LoadAllTemplates(); err != nil {
-		return fmt.Errorf("load templates: %w", err)
 	}
 
-	engine.LoadTargets(q.Targets, false)
-	if err := engine.ExecuteCallbackWithCtx(ctx); err != nil {
+	if err := engine.ExecuteNucleiWithOptsCtx(ctx, q.Targets,
+		nucleilib.WithTemplateFilters(filters),
+		nucleilib.WithResultCallback(cb)); err != nil {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
@@ -151,6 +198,12 @@ func (a *Adapter) Scan(ctx context.Context, q capability.VulnScanQuery, emit fun
 	emitMu.Lock()
 	defer emitMu.Unlock()
 	return emitErr
+}
+
+func dirsKey(dirs []string) string {
+	sorted := append([]string(nil), dirs...)
+	sort.Strings(sorted)
+	return strings.Join(sorted, "\x00")
 }
 
 func toVulnResult(e *output.ResultEvent) capability.VulnResult {

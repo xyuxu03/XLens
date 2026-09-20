@@ -1,0 +1,410 @@
+// Package api exposes the M4 REST surface (/api/v1): projects, targets
+// (parse preview), policies, pipelines, scans (create/estimate/lifecycle/
+// results/events), assets, endpoints, profiles and SSE event streams. It is
+// a thin transport over the service layer; no business logic lives here.
+package api
+
+import (
+	"crypto/subtle"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"strconv"
+	"time"
+
+	"github.com/gin-gonic/gin"
+
+	"github.com/xyuxu/xlens/internal/core/asset"
+	"github.com/xyuxu/xlens/internal/scanner/model"
+	"github.com/xyuxu/xlens/internal/service"
+)
+
+// Router mounts the REST API on a gin engine.
+type Router struct {
+	svc   *service.Services
+	token string
+}
+
+// New builds the Router. A non-empty token requires Bearer authentication on
+// every /api/v1 route.
+func New(svc *service.Services, token string) *Router {
+	return &Router{svc: svc, token: token}
+}
+
+// Mount registers all routes on the engine.
+func (r *Router) Mount(e *gin.Engine) {
+	api := e.Group("/api/v1")
+	if r.token != "" {
+		api.Use(r.auth())
+	}
+	// Projects.
+	api.POST("/projects", r.createProject)
+	api.GET("/projects", r.listProjects)
+	api.GET("/projects/:id", r.getProject)
+	api.PATCH("/projects/:id/scope", r.updateProjectScope)
+	// Targets: parse + normalization preview (no persistence; scans carry
+	// their targets inline).
+	api.POST("/targets/parse", r.parseTargets)
+	// Meta.
+	api.GET("/policies", r.listPolicies)
+	api.GET("/pipelines", r.listPipelines)
+	// Scans.
+	api.POST("/scans", r.createScan)
+	api.GET("/scans", r.listScans)
+	api.GET("/scans/:id", r.getScan)
+	api.POST("/scans/:id/estimate", r.estimateScan)
+	api.POST("/scans/:id/pause", r.pauseScan)
+	api.POST("/scans/:id/resume", r.resumeScan)
+	api.POST("/scans/:id/cancel", r.cancelScan)
+	api.POST("/scans/:id/retry", r.retryScan)
+	api.POST("/scans/:id/append_stage", r.appendStage)
+	api.GET("/scans/:id/results", r.scanResults)
+	api.GET("/scans/:id/events", r.scanEvents)
+	api.GET("/scans/:id/stream", r.scanStream)
+	// Assets / endpoints.
+	api.GET("/assets", r.listAssets)
+	api.GET("/assets/:id", r.getAsset)
+	api.GET("/assets/:id/graph", r.getAssetGraph)
+	api.GET("/endpoints", r.listEndpoints)
+	// Profiles.
+	api.GET("/profiles/domain", r.domainProfile)
+	api.GET("/profiles/ip", r.ipProfile)
+	api.GET("/profiles/cidr", r.cidrProfile)
+	api.GET("/profiles/webapp", r.webappProfile)
+	api.GET("/profiles/service", r.serviceProfile)
+}
+
+func (r *Router) auth() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		h := c.GetHeader("Authorization")
+		want := "Bearer " + r.token
+		if h == "" || subtle.ConstantTimeCompare([]byte(h), []byte(want)) != 1 {
+			c.Header("WWW-Authenticate", "Bearer")
+			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+			return
+		}
+	}
+}
+
+// ---------------------------------------------------------------------------
+// Projects
+// ---------------------------------------------------------------------------
+
+func (r *Router) createProject(c *gin.Context) {
+	var req service.CreateProjectRequest
+	if !bind(c, &req) {
+		return
+	}
+	p, err := r.svc.Projects.Create(c.Request.Context(), req)
+	response(c, p, err, http.StatusCreated)
+}
+
+func (r *Router) listProjects(c *gin.Context) {
+	ps, err := r.svc.Projects.List(c.Request.Context())
+	response(c, ps, err, http.StatusOK)
+}
+
+func (r *Router) getProject(c *gin.Context) {
+	p, err := r.svc.Projects.Get(c.Request.Context(), c.Param("id"))
+	response(c, p, err, http.StatusOK)
+}
+
+func (r *Router) updateProjectScope(c *gin.Context) {
+	var req struct {
+		ScopeDomains []string `json:"scope_domains"`
+		ScopeCIDRs   []string `json:"scope_cidrs"`
+	}
+	if !bind(c, &req) {
+		return
+	}
+	p, err := r.svc.Projects.UpdateScope(c.Request.Context(), c.Param("id"), req.ScopeDomains, req.ScopeCIDRs)
+	response(c, p, err, http.StatusOK)
+}
+
+// ---------------------------------------------------------------------------
+// Targets
+// ---------------------------------------------------------------------------
+
+func (r *Router) parseTargets(c *gin.Context) {
+	var req struct {
+		Targets []string `json:"targets"`
+	}
+	if !bind(c, &req) {
+		return
+	}
+	c.JSON(http.StatusOK, r.svc.Scans.ParseTargets(req.Targets))
+}
+
+// ---------------------------------------------------------------------------
+// Meta
+// ---------------------------------------------------------------------------
+
+func (r *Router) listPolicies(c *gin.Context) {
+	c.JSON(http.StatusOK, gin.H{"presets": service.ListPolicies()})
+}
+
+func (r *Router) listPipelines(c *gin.Context) {
+	c.JSON(http.StatusOK, gin.H{"pipelines": service.ListPipelines()})
+}
+
+// ---------------------------------------------------------------------------
+// Scans
+// ---------------------------------------------------------------------------
+
+func (r *Router) createScan(c *gin.Context) {
+	var req service.CreateScanRequest
+	if !bind(c, &req) {
+		return
+	}
+	res, err := r.svc.Scans.Create(c.Request.Context(), req)
+	if errors.Is(err, service.ErrConfirmationRequired) {
+		c.JSON(http.StatusAccepted, res)
+		return
+	}
+	response(c, res, err, http.StatusCreated)
+}
+
+func (r *Router) estimateScan(c *gin.Context) {
+	var req service.CreateScanRequest
+	if !bind(c, &req) {
+		return
+	}
+	res, err := r.svc.Scans.Estimate(c.Request.Context(), req)
+	response(c, res, err, http.StatusOK)
+}
+
+func (r *Router) listScans(c *gin.Context) {
+	q := model.ScanQuery{
+		ProjectID: c.Query("project_id"),
+		Limit:     intQuery(c, "limit", 100),
+		Offset:    intQuery(c, "offset", 0),
+	}
+	if st := c.Query("status"); st != "" && model.ScanStatus(st).Valid() {
+		q.Statuses = []model.ScanStatus{model.ScanStatus(st)}
+	}
+	scans, err := r.svc.Scans.List(c.Request.Context(), q)
+	response(c, scans, err, http.StatusOK)
+}
+
+func (r *Router) getScan(c *gin.Context) {
+	sc, err := r.svc.Scans.Get(c.Request.Context(), c.Param("id"))
+	response(c, sc, err, http.StatusOK)
+}
+
+func (r *Router) pauseScan(c *gin.Context) {
+	var req struct {
+		Mode string `json:"mode"`
+	}
+	if !bind(c, &req) {
+		return
+	}
+	if req.Mode == "" {
+		req.Mode = "drain"
+	}
+	response(c, gin.H{"status": "pausing"}, r.svc.Scans.Pause(c.Request.Context(), c.Param("id"), req.Mode), http.StatusAccepted)
+}
+
+func (r *Router) resumeScan(c *gin.Context) {
+	response(c, gin.H{"status": "resumed"}, r.svc.Scans.Resume(c.Request.Context(), c.Param("id")), http.StatusAccepted)
+}
+
+func (r *Router) cancelScan(c *gin.Context) {
+	response(c, gin.H{"status": "cancelled"}, r.svc.Scans.Cancel(c.Request.Context(), c.Param("id")), http.StatusAccepted)
+}
+
+func (r *Router) retryScan(c *gin.Context) {
+	response(c, gin.H{"status": "retrying"}, r.svc.Scans.Retry(c.Request.Context(), c.Param("id")), http.StatusAccepted)
+}
+
+func (r *Router) appendStage(c *gin.Context) {
+	var st model.Stage
+	if !bind(c, &st) {
+		return
+	}
+	response(c, gin.H{"status": "appended"}, r.svc.Scans.AppendStage(c.Request.Context(), c.Param("id"), &st), http.StatusCreated)
+}
+
+func (r *Router) scanResults(c *gin.Context) {
+	res, err := r.svc.Scans.Results(c.Request.Context(), c.Param("id"), intQuery(c, "limit", 500))
+	response(c, res, err, http.StatusOK)
+}
+
+func (r *Router) scanEvents(c *gin.Context) {
+	events, err := r.svc.Scans.Events(c.Request.Context(), c.Param("id"), int64Query(c, "since", 0), intQuery(c, "limit", 200))
+	response(c, events, err, http.StatusOK)
+}
+
+// scanStream is the SSE endpoint: it replays events since the cursor and then
+// streams new ones (1s poll against the persisted scan event log — the same
+// source get_scan_events(since_seq) uses, so replay and live views match).
+func (r *Router) scanStream(c *gin.Context) {
+	scanID := c.Param("id")
+	if _, err := r.svc.Scans.Get(c.Request.Context(), scanID); err != nil {
+		mapError(c, err)
+		return
+	}
+	c.Header("Content-Type", "text/event-stream")
+	c.Header("Cache-Control", "no-cache")
+	c.Header("X-Accel-Buffering", "no")
+
+	since := int64Query(c, "since", 0)
+	flusher, ok := c.Writer.(http.Flusher)
+	if !ok {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "streaming unsupported"})
+		return
+	}
+	ticker := time.NewTicker(time.Second)
+	defer ticker.Stop()
+	for {
+		events, err := r.svc.Scans.Events(c.Request.Context(), scanID, since, 200)
+		if err != nil {
+			_, _ = fmt.Fprintf(c.Writer, "event: error\ndata: %s\n\n", err.Error())
+			flusher.Flush()
+			return
+		}
+		for _, ev := range events {
+			payload, _ := json.Marshal(ev)
+			_, _ = fmt.Fprintf(c.Writer, "id: %d\nevent: %s\ndata: %s\n\n", ev.Seq, ev.Type, payload)
+			since = ev.Seq
+		}
+		if len(events) > 0 {
+			flusher.Flush()
+		} else {
+			_, _ = fmt.Fprint(c.Writer, ": keepalive\n\n")
+			flusher.Flush()
+		}
+		select {
+		case <-c.Request.Context().Done():
+			return
+		case <-ticker.C:
+		}
+	}
+}
+
+// ---------------------------------------------------------------------------
+// Assets / endpoints
+// ---------------------------------------------------------------------------
+
+func (r *Router) listAssets(c *gin.Context) {
+	q := asset.AssetQuery{
+		ProjectID: c.Query("project_id"),
+		Search:    c.Query("search"),
+		Tag:       c.Query("tag"),
+		ScanID:    c.Query("scan_id"),
+		Limit:     intQuery(c, "limit", 200),
+		Offset:    intQuery(c, "offset", 0),
+	}
+	if t := c.Query("type"); t != "" && asset.Type(t).Valid() {
+		q.Types = []asset.Type{asset.Type(t)}
+	}
+	assets, err := r.svc.Queries.ListAssets(c.Request.Context(), q)
+	response(c, assets, err, http.StatusOK)
+}
+
+func (r *Router) getAsset(c *gin.Context) {
+	a, err := r.svc.Queries.GetAsset(c.Request.Context(), c.Param("id"))
+	response(c, a, err, http.StatusOK)
+}
+
+func (r *Router) getAssetGraph(c *gin.Context) {
+	g, err := r.svc.Queries.GetAssetGraph(c.Request.Context(), c.Param("id"))
+	response(c, g, err, http.StatusOK)
+}
+
+func (r *Router) listEndpoints(c *gin.Context) {
+	q := model.EndpointQuery{
+		ProjectID: c.Query("project_id"),
+		Method:    c.Query("method"),
+		Search:    c.Query("search"),
+		Source:    c.Query("source"),
+		Limit:     intQuery(c, "limit", 200),
+		Offset:    intQuery(c, "offset", 0),
+	}
+	endpoints, err := r.svc.Queries.ListEndpoints(c.Request.Context(), q)
+	response(c, endpoints, err, http.StatusOK)
+}
+
+// ---------------------------------------------------------------------------
+// Profiles
+// ---------------------------------------------------------------------------
+
+func (r *Router) domainProfile(c *gin.Context) {
+	p, err := r.svc.Profiles.DomainProfile(c.Request.Context(), c.Query("project_id"), c.Query("root"), intQuery(c, "limit", 500))
+	response(c, p, err, http.StatusOK)
+}
+
+func (r *Router) ipProfile(c *gin.Context) {
+	p, err := r.svc.Profiles.IPProfile(c.Request.Context(), c.Query("project_id"), c.Query("ip"), intQuery(c, "limit", 500))
+	response(c, p, err, http.StatusOK)
+}
+
+func (r *Router) cidrProfile(c *gin.Context) {
+	p, err := r.svc.Profiles.CIDRProfile(c.Request.Context(), c.Query("project_id"), c.Query("cidr"), intQuery(c, "limit", 500))
+	response(c, p, err, http.StatusOK)
+}
+
+func (r *Router) webappProfile(c *gin.Context) {
+	p, err := r.svc.Profiles.WebAppProfile(c.Request.Context(), c.Query("project_id"), c.Query("origin"), intQuery(c, "limit", 500))
+	response(c, p, err, http.StatusOK)
+}
+
+func (r *Router) serviceProfile(c *gin.Context) {
+	p, err := r.svc.Profiles.ServiceProfile(c.Request.Context(), c.Query("project_id"), c.Query("service"), intQuery(c, "limit", 500))
+	response(c, p, err, http.StatusOK)
+}
+
+// ---------------------------------------------------------------------------
+// Helpers
+// ---------------------------------------------------------------------------
+
+func bind(c *gin.Context, v any) bool {
+	if err := c.ShouldBindJSON(v); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return false
+	}
+	return true
+}
+
+func response(c *gin.Context, body any, err error, okStatus int) {
+	if err != nil {
+		mapError(c, err)
+		return
+	}
+	if body == nil && okStatus == http.StatusNoContent {
+		c.Status(http.StatusNoContent)
+		return
+	}
+	c.JSON(okStatus, body)
+}
+
+func mapError(c *gin.Context, err error) {
+	switch {
+	case errors.Is(err, model.ErrNotFound):
+		c.JSON(http.StatusNotFound, gin.H{"error": "not found"})
+	case errors.Is(err, model.ErrConflict):
+		c.JSON(http.StatusConflict, gin.H{"error": "conflict"})
+	case service.IsValidation(err):
+		c.JSON(http.StatusUnprocessableEntity, gin.H{"error": err.Error()})
+	default:
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+	}
+}
+
+func intQuery(c *gin.Context, name string, def int) int {
+	if v := c.Query(name); v != "" {
+		if n, err := strconv.Atoi(v); err == nil {
+			return n
+		}
+	}
+	return def
+}
+
+func int64Query(c *gin.Context, name string, def int64) int64 {
+	if v := c.Query(name); v != "" {
+		if n, err := strconv.ParseInt(v, 10, 64); err == nil {
+			return n
+		}
+	}
+	return def
+}

@@ -6,11 +6,13 @@ package scheduler
 import (
 	"context"
 	"log/slog"
+	"sync/atomic"
 	"time"
 
 	"github.com/google/uuid"
 
 	"github.com/xyuxu/xlens/internal/scanner/cancel"
+	"github.com/xyuxu/xlens/internal/scanner/count"
 	"github.com/xyuxu/xlens/internal/scanner/model"
 	"github.com/xyuxu/xlens/internal/scanner/queue"
 )
@@ -34,6 +36,7 @@ const (
 	EvStageFailed    = "stage_failed"
 	EvStageCancelled = "stage_cancelled"
 	EvStageAppended  = "stage_appended"
+	EvStageFeedback  = "stage_feedback"
 	EvJobsEnqueued   = "jobs_enqueued"
 )
 
@@ -49,12 +52,14 @@ type Config struct {
 
 // Scheduler coordinates scans against the store and queue.
 type Scheduler struct {
-	store model.Store
-	q     *queue.Queue
-	cfg   Config
-	log   *slog.Logger
-	now   func() time.Time
-	newID func() string
+	store    model.Store
+	q        *queue.Queue
+	cfg      Config
+	log      *slog.Logger
+	now      func() time.Time
+	newID    func() string
+	findings *count.StageFindings
+	wake     atomic.Pointer[chan struct{}]
 	// cancelReg interrupts in-flight job contexts (pause_graceful / cancel).
 	cancelReg *cancel.Registry
 }
@@ -91,8 +96,26 @@ func (s *Scheduler) WithIDs(f func() string) *Scheduler      { s.newID = f; retu
 // WithCancels injects the shared job-cancel registry (used by the worker pool).
 func (s *Scheduler) WithCancels(r *cancel.Registry) *Scheduler { s.cancelReg = r; return s }
 
+// WithFindings injects the shared stage findings counter (bumped by the
+// worker emit path); the scheduler folds it into Stage.Findings.
+func (s *Scheduler) WithFindings(c *count.StageFindings) *Scheduler { s.findings = c; return s }
+
+// stageFindings returns the effective findings count of a stage: the stored
+// value, or the in-process counter when it is ahead (restarts keep the
+// persisted value authoritative until new findings arrive).
+func (s *Scheduler) stageFindings(st *model.Stage) int {
+	n := st.Findings
+	if c := s.findings.Get(st.ID); c > n {
+		n = c
+	}
+	return n
+}
+
 // Run evaluates active scans until ctx is done. Returns ctx.Err().
 func (s *Scheduler) Run(ctx context.Context) error {
+	wake := make(chan struct{}, 1)
+	s.wake.Store(&wake)
+	defer s.wake.Store(nil)
 	for {
 		if err := s.tick(ctx); err != nil {
 			s.log.Warn("scheduler tick", "err", err)
@@ -100,15 +123,24 @@ func (s *Scheduler) Run(ctx context.Context) error {
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
+		case <-wake:
 		case <-time.After(s.cfg.PollInterval):
 		}
 	}
 }
 
 // WakeScan triggers immediate evaluation of one scan (used after append_stage,
-// resume, retry, or throttled finding events).
+// resume, retry, or throttled finding events). The wake is funneled through
+// the single Run loop so evaluations never race (concurrent evaluate calls
+// otherwise emit duplicate scan_started / stage_started events).
 func (s *Scheduler) WakeScan(ctx context.Context, scanID string) error {
-	return s.evaluateScan(ctx, scanID)
+	if v := s.wake.Load(); v != nil {
+		select {
+		case *v <- struct{}{}:
+		default:
+		}
+	}
+	return nil
 }
 
 func (s *Scheduler) tick(ctx context.Context) error {

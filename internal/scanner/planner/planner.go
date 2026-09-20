@@ -127,6 +127,14 @@ func (p *Planner) Plan(req Request) (*Plan, error) {
 
 	stages := make([]*model.Stage, 0, len(tmpl.Stages))
 	for _, st := range tmpl.Stages {
+		var fb *model.StageFeedback
+		if st.Feedback != nil && st.Feedback.Enabled {
+			fb = &model.StageFeedback{
+				Enabled:   true,
+				MaxRounds: st.Feedback.MaxRounds,
+				Budget:    st.Feedback.Budget,
+			}
+		}
 		stages = append(stages, &model.Stage{
 			ID:         "stage_" + p.newID(),
 			ScanID:     scanID,
@@ -135,6 +143,7 @@ func (p *Planner) Plan(req Request) (*Plan, error) {
 			Status:     model.StagePending,
 			Deps:       depsOf(st),
 			Inputs:     inputsOf(st),
+			Feedback:   fb,
 			Optional:   st.Optional,
 			Batch:      batchFor(pol, st.Capability),
 			Policy:     stagePolicySnapshot(pol, st.Capability),
@@ -232,7 +241,7 @@ func depsOf(st pipeline.StageTemplate) []string {
 	var deps []string
 	seen := map[string]bool{}
 	for _, e := range st.Inputs {
-		if e.From == pipeline.TargetSetSource || seen[e.From] {
+		if e.Feedback || e.From == pipeline.TargetSetSource || seen[e.From] {
 			continue
 		}
 		seen[e.From] = true
@@ -244,7 +253,7 @@ func depsOf(st pipeline.StageTemplate) []string {
 func inputsOf(st pipeline.StageTemplate) []model.StageInput {
 	out := make([]model.StageInput, 0, len(st.Inputs))
 	for _, e := range st.Inputs {
-		out = append(out, model.StageInput{From: e.From, Convert: e.Convert})
+		out = append(out, model.StageInput{From: e.From, Convert: e.Convert, Feedback: e.Feedback})
 	}
 	return out
 }

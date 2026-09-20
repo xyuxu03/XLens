@@ -48,6 +48,16 @@ func (s ScanStatus) Active() bool {
 	return false
 }
 
+// Valid reports whether s is a known scan status.
+func (s ScanStatus) Valid() bool {
+	switch s {
+	case ScanPending, ScanRunning, ScanPausing, ScanPaused, ScanCancelling,
+		ScanCompleted, ScanFailed, ScanCancelled:
+		return true
+	}
+	return false
+}
+
 type StageStatus string
 
 const (
@@ -158,9 +168,24 @@ func (s *Scan) ProgressMap() map[string]any {
 // ("target_set") or an upstream stage name, through an explicit converter
 // (empty = identity, kinds must match). It is self-describing so appended
 // stages carry their own edges (ADR 0004 / 0006).
+//
+// A Feedback edge is only consumed when the stage re-opens for a feedback
+// round (e.g. certificate SANs → DNS re-resolve); it never gates the stage's
+// first materialization and is excluded from Deps.
 type StageInput struct {
-	From    string `json:"from"`
-	Convert string `json:"convert,omitempty"`
+	From     string `json:"from"`
+	Convert  string `json:"convert,omitempty"`
+	Feedback bool   `json:"feedback,omitempty"`
+}
+
+// StageFeedback controls a stage's re-evaluation loop (architecture §5.4):
+// when a feedback edge yields new records after the stage settled, the stage
+// re-opens for another round until MaxRounds or Budget (jobs enqueued across
+// feedback rounds) is exhausted.
+type StageFeedback struct {
+	Enabled   bool `json:"enabled"`
+	MaxRounds int  `json:"max_rounds,omitempty"`
+	Budget    int  `json:"budget,omitempty"`
 }
 
 // Stage is one execution of a pipeline node inside a scan. Deps holds the
@@ -175,6 +200,7 @@ type Stage struct {
 	Round      int             `json:"round"`
 	Deps       []string        `json:"deps,omitempty"`
 	Inputs     []StageInput    `json:"inputs,omitempty"`
+	Feedback   *StageFeedback  `json:"feedback,omitempty"`
 	Optional   bool            `json:"optional,omitempty"`
 	Batch      int             `json:"batch,omitempty"`
 	Policy     json.RawMessage `json:"policy_snapshot,omitempty"`

@@ -148,7 +148,7 @@ WITH next AS (
     WHERE j.status = 'queued' AND j.capability = $1
       AND s.status IN ('pending', 'running')
     ORDER BY j.created_at
-    FOR UPDATE SKIP LOCKED OF j
+    FOR UPDATE OF j SKIP LOCKED
     LIMIT 1
 )
 UPDATE job SET

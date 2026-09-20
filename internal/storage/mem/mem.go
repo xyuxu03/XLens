@@ -537,6 +537,18 @@ func (s *Store) UpdateStageProgress(_ context.Context, id string, total, done, f
 	return nil
 }
 
+func (s *Store) UpdateStageFeedback(_ context.Context, id string, round, budgetUsed int) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	st, ok := s.stages[id]
+	if !ok {
+		return model.ErrNotFound
+	}
+	st.Round = round
+	st.BudgetUsed = budgetUsed
+	return nil
+}
+
 // ---------------------------------------------------------------------------
 // Jobs
 // ---------------------------------------------------------------------------

@@ -14,9 +14,9 @@
 |---|---|---|
 | **M0 地基** | 数据模型 + 存储层 + PD 适配器/能力契约/资产模型 | §4 §14 — **已完成** |
 | **M1 Scanner Core 纯逻辑** | target / policy / pipeline / planner | §5 §8.7 — **已完成** |
-| **M2 执行面** | queue / worker / rate + 适配器执行器重建 + Finding Merger/Observation | §7 §10 §12 — **核心已交付** |
-| **M3 Scheduler** | Scan 状态机 / 依赖调度 / 反馈 / reaper / pause-resume | §3 §5.5 §6 — **核心已交付** |
-| **M4 Service + REST** | ScanService/QueryService/ProfileService + REST/SSE/scope 强制/estimate | §10.4 §11 §15 |
+| **M2 执行面** | queue / worker / rate + 适配器执行器重建 + Finding Merger/Observation | §7 §10 §12 — **已完成（含池化/速率注入/findings 回填/PG 队列集成）** |
+| **M3 Scheduler** | Scan 状态机 / 依赖调度 / 反馈 / reaper / pause-resume | §3 §5.5 §6 — **已完成（含 SAN 反馈回路）** |
+| **M4 Service + REST** | ScanService/QueryService/ProfileService + REST/SSE/scope 强制/estimate + serve 全量组装 | §10.4 §11 §15 — **已完成（真实网络验收通过）** |
 | **M5 MCP** | 全量工具集（项目/扫描/单能力/查询/画像/元信息/OOB） | §11 |
 | **M6 Endpoint 提取** | 提取器注册表 + endpoint 存储与查询 | §9 |
 | **M7 Web UI + 验收** | Vue3 控制台 + E2E + 部署加固 | §13 |
@@ -66,7 +66,7 @@ Reducer/WebApp/ratelimit 等章节；新增 `adr/0006`。
 **测试**：表驱动单测（归一化边界、展开预估/预算触发、preset 合并优先级、Converter 启发、
 模板 DAG 依赖、ASN 两阶段确认、CIDR/ip_range 分片）。无 DB、无网络；`make all` 绿。
 
-## M2 执行面 — 进行中（核心组件已交付）
+## M2 执行面 — 已完成（核心组件 + M4 前置尾巴已交付）
 
 已交付：
 
@@ -76,19 +76,32 @@ Reducer/WebApp/ratelimit 等章节；新增 `adr/0006`。
   `Limiter`，group/host 用 per-id 桶），跨 scan 共享、`Sweep` TTL 淘汰、`ForgetScan`
 - `scanner/worker`：按能力 WorkerPool（`Config.Slots`）、lease→heartbeat（ttl/3，lease 丢失
   自动取消 job ctx）→execute→complete/fail 闭环；pause/cancel 中断的 job 以 retry 重新入队
-- `scanner/reduce`：Reducer 注册表（第三个强类型接缝）——subdomain/resolve/port/http/tls
-  → `asset.Finding`（含 WebApp 物化、反向边、technology/cdn/certificate 提取）
+- `scanner/reduce`：Reducer 注册表（第三个强类型接缝）——subdomain/resolve/port/http/tls/
+  crawl/vuln/asn/generate → `asset.Finding`（含 WebApp 物化、反向边、has_vuln 反向边、
+  cidr announced_by asn）
 - `scanner/merger`：统一 Finding 摄取——egress 兜底（默认禁私有/loopback/链路本地/云元数据）、
   scope `strict|detect`（detect 打 `out_of_scope` 标签）、资产图 upsert + Observation append-only
 - `scanner/exec`：capability（PD-free）→ `model.Executor` 桥——强类型 Inputs 解码、调用能力、
-  Reducer 归约；`OptionsFromPolicy`（policy → capability query 翻译，PD 参数不出边界）
-
-待办（M2 收尾 / 随 M3）：PG 队列集成测试（`XLENS_TEST_DSN`）、速率控制器注入 adapter 的
-intra-job 请求路径、adapter runner/client 池化、网络冒烟（`XL_IT_NETWORK=1`）。
+  Reducer 归约；query builder（policy → capability query 翻译，PD 参数不出边界）；
+  9 个 executor builder（resolve/subdomain/port/http/tls/crawl/vuln/asn/generate）
+- **速率注入 intra-job**（M4 前置）：`exec.Executor.WithRate(rate.Controller, class)` 在
+  调 adapter 前逐 item 取 token（global→scan→group→host 跨 scan 共享；group 派生：
+  IP→/24(v4)或/48(v6)，域名→注册域）；`CrawlQuery.RateLimit` 落 katana；PPS 归 port_scan
+- **adapter runner/client 池化**（M4 前置）：nuclei 用 `ThreadSafeNucleiEngine`（模板一次
+  加载、共享 parser 缓存、per-job targets/filters/callback）；dnsx client、tlsx service、
+  subfinder runner 按选项哈希经 `adapter/adapterpool` 池化（独占 checkout + 回调注入）；
+  httpx/naabu 因目标内嵌构造保持 per-call（注释说明）
+- **PG 队列集成测试**（M4 前置）：`XLENS_TEST_DSN` 门控全部跑通——修复
+  `FOR UPDATE OF j SKIP LOCKED` 语法错误（此前 PG 测试从未真正执行）、
+  truncate CASCADE 测试隔离、修正 dedup 断言
+- **findings 计数回填**（M4 前置）：`scanner/count.StageFindings`（emit 路径 atomic 计数）
+  → scheduler `WithFindings` 折叠进 `Stage.Findings`（`UpdateStageProgress` 持久化，
+  重启后以存量为准取 max）→ `ScanProgress.Findings`
+- **网络冒烟**：真实 adapter 对 scanme.sh 全链路（见 M4 验收）
 
 **测试**：mem 全链路（lease 竞争/续租/reaper 回收/重试上限/失败重投）、`-race` worker、
-限速层级与淘汰、Reducer/merger（scope strict/detect、egress、Observation）、exec 端到端
-（fake capability → reduce → merger → mem store）。
+限速层级与淘汰（含 burst 后 pacing 断言）、Reducer/merger（scope strict/detect、egress、
+Observation）、exec 端到端（fake capability → reduce → merger → mem store，9 builder 全覆盖）。
 
 ## M3 Scheduler — 核心已交付
 
@@ -112,20 +125,54 @@ intra-job 请求路径、adapter runner/client 池化、网络冒烟（`XL_IT_NE
 - `scanner/cancel`：进程内 (scan, job)→cancel 注册表，worker 挂接、scheduler 触发
 - `scanner/exec`：executor 增加阶段输出记录（capability result → model 记录 → stage_output）
 
-待办（M3 收尾）：反馈轮次/预算计数（Round/BudgetUsed 字段已建，递增逻辑随 SAN 反哺模板）、
-`LISTEN/NOTIFY` 替代轮询、findings 计数回填 stage。
+M4 前置尾巴已交付（原 M3 收尾项）：
+
+- **反馈轮次/预算递增**：`full_recon` 的 resolve stage 挂 `Feedback` 边
+  （tls 证书 SAN → `tls_records_to_resolve_names` → dnsx 再解析，架构 §8.1）；
+  `tls_inspect` 契约改为产出 `tls_records`（`model.TLSRecord` 落 stage_output）；
+  反馈边允许前向引用（`InputEdge.Feedback`，不进 Deps、不 gate 首轮物化）；
+  scheduler `checkFeedback`：settled stage 在反馈边有未消费记录且
+  `Round < MaxRounds && BudgetUsed < Budget` 时重开（pending → 物化增量消费 →
+  `Round++`、反馈轮入队数计入 `BudgetUsed`）；`0003_stage_feedback.sql` 持久化
+  feedback jsonb；事件 `stage_feedback`
+- **findings 回填 stage**：见 M2（`scanner/count` + scheduler 折叠）
+- **WakeScan 单线程化**：wake 信号统一走 Run 循环，消除并发 evaluate 造成的
+  scan_started/stage_started 重复事件
+
+遗留（非硬前提）：`LISTEN/NOTIFY` 替代轮询（M4 后优化）。
 
 **测试**：端到端（planner→scheduler→worker→exec→reduce→merger→mem，service_scan 三阶段
-依赖解锁与资产落地）、pause(graceful)/resume/cancel 生命周期、`-race`。
+依赖解锁与资产落地）、pause(graceful)/resume/cancel 生命周期、`-race`、
+**SAN 反馈回路 E2E**（full_recon 7 stage 全 fake 链路：round=1、budget≥1、SAN 子域/IP 落图、
+findings 回填、scan completed）、stage feedback PG roundtrip。
 
-## M4 Service + REST
+## M4 Service + REST — 已完成
 
-- ScanService（create/estimate/pause/resume/cancel/append/get/list/results）、
-  QueryService（assets/graph/urls/endpoints）、ProfileService（五个 profile 查询）
-- REST `/api/v1`：projects/targets/policies/scans/assets/events + SSE；Bearer 鉴权
-- scope 双层强制（入口 + Job 物化）；egress 默认兜底（禁内网/云元数据）
+- **全量组装进 `xlens serve`**（MVP 单进程控制面+执行面）：PG pool → Migrate →
+  storage.Store → planner(mapcidr) → queue → rate.Controller（engine.rate 配置 + 桶清扫）→
+  9 能力真实 adapter + 池化 executor（含 rate 注入）→ merger emit factory
+  （项目 scope/egress + scan scope_enforcement + findings 计数）→ cancel registry →
+  scheduler + worker pool → service → REST/SSE
+- `internal/service`：ScanService（create/estimate/pause/resume/cancel/retry/append/get/
+  list/results/events、ParseTargets 预览）、ProjectService（scope/egress）、
+  QueryService（assets/graph/endpoints）、ProfileService（domain/ip/cidr/webapp/service
+  五画像，现存储聚合不新建引擎）
+- `internal/api` REST `/api/v1`：projects(+scope PATCH)、targets/parse、policies、
+  pipelines、scans 全生命周期、scans/:id/results、scans/:id/events、
+  **scans/:id/stream（SSE，since_seq 回放 + 1s 轮询直播 + keepalive）**、
+  assets(+graph)、endpoints、profiles 五件套；Bearer 鉴权（token 非空即启用）
+- scope 双层强制（入口 `enforceEntryScope` 422 + merger Job 物化层）；
+  egress 项目级（deny_private/deny_metadata/allow_cidrs/deny_cidrs），默认安全
+- 展开两阶段确认：`Exceeds && !confirm` → 202 + estimate + requires_confirmation
 
-**测试**：契约测试（handler+service，mem 后端）；安全测试（跨项目/scope 过滤/egress）。
+**测试**：**PG 后端 E2E**（`cmd/xlens/e2e_pg_test.go`，XLENS_TEST_DSN 门控）——
+全 runtime（真实 PG 队列/调度/worker/merger + fake 能力）跑 REST 全流程：
+project → scan → completed → findings 回填 → results/assets/observations → events；
+estimate/confirm（/8 超预算 202）；scope 越界 422；Bearer 401。
+**真实网络验收**：`xlens serve`（本地便携 PG）+ REST 三条流程全通——
+domain（dns pipeline，真实 dnsx 解析 scanme.sh→IP）、
+ip/service_scan（真实 naabu connect 80/443 → httpx → tlsx 证书，ip→port→service→url→webapp→certificate 全链 + 7 observations）、
+cidr /32（展开分片路径 port_scan）；SSE 事件流零重复；pause(graceful)/cancel 生效。
 
 ## M5 MCP
 

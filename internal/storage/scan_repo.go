@@ -167,23 +167,34 @@ func (r *ScanRepo) CreateStage(ctx context.Context, st *model.Stage) error {
 		inputs = []model.StageInput{}
 	}
 	_, err := r.db.Exec(ctx, `
-INSERT INTO scan_stage (id, scan_id, name, capability, status, round, deps, inputs, optional, batch, policy_snapshot,
+INSERT INTO scan_stage (id, scan_id, name, capability, status, round, deps, inputs, feedback, optional, batch, policy_snapshot,
     total_jobs, done_jobs, failed_jobs, findings, budget_used, error, created_at, started_at, finished_at)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20)`,
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21)`,
 		st.ID, st.ScanID, st.Name, st.Capability, string(st.Status), st.Round, mustJSON(deps), mustJSON(inputs),
-		st.Optional, st.Batch, rawJSON(st.Policy), st.TotalJobs, st.DoneJobs, st.FailedJobs,
+		stageFeedbackJSON(st.Feedback), st.Optional, st.Batch, rawJSON(st.Policy), st.TotalJobs, st.DoneJobs, st.FailedJobs,
 		st.Findings, st.BudgetUsed, st.Error, st.CreatedAt, st.StartedAt, st.FinishedAt)
 	return err
 }
 
-const stageSelect = `SELECT id, scan_id, name, capability, status, round, deps, inputs, optional, batch, policy_snapshot,
+func stageFeedbackJSON(fb *model.StageFeedback) []byte {
+	if fb == nil || !fb.Enabled {
+		return []byte("null")
+	}
+	b, err := json.Marshal(fb)
+	if err != nil {
+		return []byte("null")
+	}
+	return b
+}
+
+const stageSelect = `SELECT id, scan_id, name, capability, status, round, deps, inputs, feedback, optional, batch, policy_snapshot,
     total_jobs, done_jobs, failed_jobs, findings, budget_used, error, created_at, started_at, finished_at FROM scan_stage`
 
 func scanStage(row pgx.CollectableRow) (*model.Stage, error) {
 	var st model.Stage
 	var status string
-	var depsRaw, inputsRaw, policyRaw []byte
-	if err := row.Scan(&st.ID, &st.ScanID, &st.Name, &st.Capability, &status, &st.Round, &depsRaw, &inputsRaw,
+	var depsRaw, inputsRaw, feedbackRaw, policyRaw []byte
+	if err := row.Scan(&st.ID, &st.ScanID, &st.Name, &st.Capability, &status, &st.Round, &depsRaw, &inputsRaw, &feedbackRaw,
 		&st.Optional, &st.Batch, &policyRaw, &st.TotalJobs, &st.DoneJobs, &st.FailedJobs,
 		&st.Findings, &st.BudgetUsed, &st.Error, &st.CreatedAt, &st.StartedAt, &st.FinishedAt); err != nil {
 		return nil, err
@@ -192,6 +203,9 @@ func scanStage(row pgx.CollectableRow) (*model.Stage, error) {
 	st.Deps = stringSlice(depsRaw)
 	if len(inputsRaw) > 0 {
 		_ = json.Unmarshal(inputsRaw, &st.Inputs)
+	}
+	if len(feedbackRaw) > 0 && string(feedbackRaw) != "null" {
+		_ = json.Unmarshal(feedbackRaw, &st.Feedback)
 	}
 	st.Policy = json.RawMessage(policyRaw)
 	return &st, nil
@@ -249,6 +263,18 @@ func (r *ScanRepo) UpdateStageProgress(ctx context.Context, id string, total, do
 	tag, err := r.db.Exec(ctx, `
 UPDATE scan_stage SET total_jobs = $2, done_jobs = $3, failed_jobs = $4, findings = $5 WHERE id = $1`,
 		id, total, done, failed, findings)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return model.ErrNotFound
+	}
+	return nil
+}
+
+func (r *ScanRepo) UpdateStageFeedback(ctx context.Context, id string, round, budgetUsed int) error {
+	tag, err := r.db.Exec(ctx, `
+UPDATE scan_stage SET round = $2, budget_used = $3 WHERE id = $1`, id, round, budgetUsed)
 	if err != nil {
 		return err
 	}

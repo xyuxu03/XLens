@@ -105,6 +105,9 @@ type StageStore interface {
 	ListStages(ctx context.Context, scanID string) ([]*Stage, error)
 	UpdateStageStatus(ctx context.Context, id string, status StageStatus, errMsg string) error
 	UpdateStageProgress(ctx context.Context, id string, total, done, failed, findings int) error
+	// UpdateStageFeedback advances the feedback round and budget counters of a
+	// stage (SAN feedback loop, architecture §5.4).
+	UpdateStageFeedback(ctx context.Context, id string, round, budgetUsed int) error
 }
 
 // JobStore persists the durable job queue and its lease lifecycle.

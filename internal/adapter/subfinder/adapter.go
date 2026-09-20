@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"strings"
 	"sync"
 
 	"github.com/projectdiscovery/goflags"
@@ -12,6 +13,7 @@ import (
 	"github.com/projectdiscovery/subfinder/v2/pkg/resolve"
 	subrunner "github.com/projectdiscovery/subfinder/v2/pkg/runner"
 
+	"github.com/xyuxu/xlens/internal/adapter/adapterpool"
 	"github.com/xyuxu/xlens/internal/capability"
 )
 
@@ -29,8 +31,17 @@ func DefaultConfig() Config {
 }
 
 type Adapter struct {
-	cfg Config
-	log *slog.Logger
+	cfg     Config
+	log     *slog.Logger
+	runners *adapterpool.Pool[*subRunner]
+}
+
+// subRunner couples a subfinder runner with its options so the result
+// callback can be swapped per job while the runner is checked out
+// exclusively (one runner per job, reused across jobs with identical options).
+type subRunner struct {
+	r    *subrunner.Runner
+	opts *subrunner.Options
 }
 
 var silenceOnce sync.Once
@@ -51,7 +62,7 @@ func New(cfg Config, log *slog.Logger) *Adapter {
 	silenceOnce.Do(func() {
 		gologger.DefaultLogger.SetMaxLevel(levels.LevelError)
 	})
-	return &Adapter{cfg: cfg, log: log}
+	return &Adapter{cfg: cfg, log: log, runners: adapterpool.New[*subRunner]()}
 }
 
 func (a *Adapter) Enumerate(ctx context.Context, q capability.SubdomainQuery, emit func(capability.Subdomain) error) error {
@@ -59,25 +70,40 @@ func (a *Adapter) Enumerate(ctx context.Context, q capability.SubdomainQuery, em
 	if len(sources) == 0 {
 		sources = a.cfg.Sources
 	}
-	opts := &subrunner.Options{
-		Threads:            a.cfg.Threads,
-		Timeout:            a.cfg.TimeoutSec,
-		MaxEnumerationTime: a.cfg.MaxEnumMinutes,
-		ProviderConfig:     a.cfg.ProviderConfig,
+	poolKey := strings.Join(sources, ",") + "|" + q.Timeout.String()
+	item, err := a.runners.Acquire(poolKey, func() (*subRunner, error) {
+		opts := &subrunner.Options{
+			Threads:            a.cfg.Threads,
+			Timeout:            a.cfg.TimeoutSec,
+			MaxEnumerationTime: a.cfg.MaxEnumMinutes,
+			ProviderConfig:     a.cfg.ProviderConfig,
+		}
+		if len(sources) > 0 {
+			opts.Sources = goflags.StringSlice(sources)
+		}
+		if len(a.cfg.ExcludeSources) > 0 {
+			opts.ExcludeSources = goflags.StringSlice(a.cfg.ExcludeSources)
+		}
+		if q.Timeout > 0 {
+			opts.Timeout = int(q.Timeout.Seconds())
+		}
+		r, err := subrunner.NewRunner(opts)
+		if err != nil {
+			return nil, fmt.Errorf("create subfinder runner: %w", err)
+		}
+		return &subRunner{r: r, opts: opts}, nil
+	})
+	if err != nil {
+		return err
 	}
-	if len(sources) > 0 {
-		opts.Sources = goflags.StringSlice(sources)
-	}
-	if len(a.cfg.ExcludeSources) > 0 {
-		opts.ExcludeSources = goflags.StringSlice(a.cfg.ExcludeSources)
-	}
-	if q.Timeout > 0 {
-		opts.Timeout = int(q.Timeout.Seconds())
-	}
+	sr := item.Val
+	defer a.runners.Release(item)
 
 	var mu sync.Mutex
 	var emitErr error
-	opts.ResultCallback = func(entry *resolve.HostEntry) {
+	// Swap the callback under exclusive checkout: the pooled runner is owned
+	// by exactly one job at a time, so mutation is race-free.
+	sr.opts.ResultCallback = func(entry *resolve.HostEntry) {
 		if entry == nil || entry.Host == "" {
 			return
 		}
@@ -91,11 +117,7 @@ func (a *Adapter) Enumerate(ctx context.Context, q capability.SubdomainQuery, em
 		}
 	}
 
-	runner, err := subrunner.NewRunner(opts)
-	if err != nil {
-		return fmt.Errorf("create subfinder runner: %w", err)
-	}
-	if _, err := runner.EnumerateSingleDomainWithCtx(ctx, q.Domain, nil); err != nil {
+	if _, err := sr.r.EnumerateSingleDomainWithCtx(ctx, q.Domain, nil); err != nil {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}

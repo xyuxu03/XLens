@@ -8,7 +8,7 @@ Domain → Subdomain → IP → Port → Service → URL → Technology/Certific
                  └── TLS SAN 反哺 ←──┘
 ```
 
-> **状态**：M0 地基、M1 Scanner Core、M2 执行面（queue/worker/rate/reduce/merger/exec）、M3 Scheduler 核心（状态机/依赖扇入/物化/生命周期/cancel 注册表）已完成；按 [开发规划](docs/development-plan.md) M4–M7 推进，当前 `xlens serve` 仅提供 health。
+> **状态**：M0 地基、M1 Scanner Core、M2 执行面（队列/worker/限速/池化/速率注入/findings 回填）、M3 Scheduler（含 SAN 反馈回路）、M4 Service + REST + `serve` 全量组装已完成并经真实网络验收（REST 三条流程 + SSE + 生命周期）；按 [开发规划](docs/development-plan.md) M5–M7 推进。
 
 ## 文档
 

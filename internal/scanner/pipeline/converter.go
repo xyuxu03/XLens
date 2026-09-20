@@ -104,6 +104,7 @@ func init() {
 	register(Converter{Name: "probe_records_to_tls_hosts", From: InputProbeRecords, To: InputTLSHosts, Fn: probeRecordsToTLSHosts})
 	register(Converter{Name: "probe_records_to_crawl_roots", From: InputProbeRecords, To: InputCrawlRoots, Fn: probeRecordsToCrawlRoots})
 	register(Converter{Name: "probe_records_to_vuln_targets", From: InputProbeRecords, To: InputVulnTargets, Fn: probeRecordsToVulnTargets})
+	register(Converter{Name: "tls_records_to_resolve_names", From: InputTLSRecords, To: InputResolveNames, Fn: tlsRecordsToResolveNames})
 }
 
 func targetsToResolveNames(items []json.RawMessage) ([]json.RawMessage, error) {
@@ -332,6 +333,32 @@ func probeRecordsToVulnTargets(items []json.RawMessage) ([]json.RawMessage, erro
 		if r.URL != "" && r.StatusCode > 0 {
 			out = append(out, model.VulnTarget{Target: r.URL})
 		}
+	}
+	return encodeAll(out)
+}
+
+// tlsRecordsToResolveNames turns TLS inspection records (certificate SANs and
+// CN) back into resolve names — the SAN feedback edge (architecture §8.1).
+func tlsRecordsToResolveNames(items []json.RawMessage) ([]json.RawMessage, error) {
+	recs, err := decodeAll[model.TLSRecord](items)
+	if err != nil {
+		return nil, err
+	}
+	seen := map[string]bool{}
+	var out []model.ResolveName
+	add := func(name string) {
+		name = strings.ToLower(strings.TrimSpace(strings.TrimSuffix(name, ".")))
+		if name == "" || seen[name] {
+			return
+		}
+		seen[name] = true
+		out = append(out, model.ResolveName{Name: name})
+	}
+	for _, r := range recs {
+		for _, san := range r.SANs {
+			add(san)
+		}
+		add(r.CN)
 	}
 	return encodeAll(out)
 }

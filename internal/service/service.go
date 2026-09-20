@@ -1,0 +1,234 @@
+// Package service implements the M4 service layer: ScanService (create /
+// estimate / lifecycle / results), ProjectService, QueryService and
+// ProfileService, sitting on the scanner core (planner + scheduler + store)
+// and the asset stores. It is the single orchestration seam shared by REST
+// and (M5) MCP — no entry point bypasses it (architecture §10.4).
+package service
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"log/slog"
+	"net/netip"
+	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/xyuxu/xlens/internal/core/asset"
+	"github.com/xyuxu/xlens/internal/scanner/count"
+	"github.com/xyuxu/xlens/internal/scanner/merger"
+	"github.com/xyuxu/xlens/internal/scanner/model"
+	"github.com/xyuxu/xlens/internal/scanner/planner"
+	"github.com/xyuxu/xlens/internal/scanner/scheduler"
+	"github.com/xyuxu/xlens/internal/scanner/worker"
+)
+
+// Services aggregates the M4 services.
+type Services struct {
+	Projects *ProjectService
+	Scans    *ScanService
+	Queries  *QueryService
+	Profiles *ProfileService
+}
+
+// New wires all services.
+func New(store emitStore, projects asset.ProjectStore, queries asset.QueryStore,
+	pl *planner.Planner, sch *scheduler.Scheduler, log *slog.Logger) *Services {
+	if log == nil {
+		log = slog.Default()
+	}
+	return &Services{
+		Projects: NewProjectService(projects),
+		Scans:    NewScanService(store, projects, queries, pl, sch, log),
+		Queries:  NewQueryService(queries, store),
+		Profiles: NewProfileService(queries),
+	}
+}
+
+// ---------------------------------------------------------------------------
+// Project service
+// ---------------------------------------------------------------------------
+
+// ProjectService manages projects (scope + egress configuration).
+type ProjectService struct {
+	projects asset.ProjectStore
+}
+
+// NewProjectService builds a ProjectService.
+func NewProjectService(p asset.ProjectStore) *ProjectService { return &ProjectService{projects: p} }
+
+// CreateProjectRequest is the payload for project creation.
+type CreateProjectRequest struct {
+	Name         string         `json:"name"`
+	ScopeDomains []string       `json:"scope_domains"`
+	ScopeCIDRs   []string       `json:"scope_cidrs"`
+	EgressPolicy map[string]any `json:"egress_policy"`
+}
+
+// Create makes a new project.
+func (s *ProjectService) Create(ctx context.Context, req CreateProjectRequest) (*asset.Project, error) {
+	if req.Name == "" {
+		return nil, errValidation("project name is required")
+	}
+	if _, err := merger.NewScope(req.ScopeDomains, req.ScopeCIDRs); err != nil {
+		return nil, errValidation(err.Error())
+	}
+	p := &asset.Project{
+		ID:           "proj_" + uuid.NewString(),
+		Name:         req.Name,
+		ScopeDomains: req.ScopeDomains,
+		ScopeCIDRs:   req.ScopeCIDRs,
+		EgressPolicy: req.EgressPolicy,
+		CreatedAt:    time.Now().UTC(),
+	}
+	if err := s.projects.CreateProject(ctx, p); err != nil {
+		return nil, err
+	}
+	return p, nil
+}
+
+// Get returns a project.
+func (s *ProjectService) Get(ctx context.Context, id string) (*asset.Project, error) {
+	return s.projects.GetProject(ctx, id)
+}
+
+// List returns all projects.
+func (s *ProjectService) List(ctx context.Context) ([]*asset.Project, error) {
+	return s.projects.ListProjects(ctx)
+}
+
+// UpdateScope replaces a project's scope.
+func (s *ProjectService) UpdateScope(ctx context.Context, id string, domains, cidrs []string) (*asset.Project, error) {
+	if _, err := merger.NewScope(domains, cidrs); err != nil {
+		return nil, errValidation(err.Error())
+	}
+	if err := s.projects.UpdateProjectScope(ctx, id, domains, cidrs); err != nil {
+		return nil, err
+	}
+	return s.projects.GetProject(ctx, id)
+}
+
+// ---------------------------------------------------------------------------
+// Shared helpers
+// ---------------------------------------------------------------------------
+
+// ValidationError marks request-level validation failures (HTTP 400/422).
+type ValidationError struct{ Msg string }
+
+func (e *ValidationError) Error() string { return e.Msg }
+
+func errValidation(msg string) error { return &ValidationError{Msg: msg} }
+
+// IsValidation reports whether err is a request validation error.
+func IsValidation(err error) bool {
+	var ve *ValidationError
+	return errors.As(err, &ve)
+}
+
+// egressFromProject parses a project egress map into a merger policy; nil or
+// unparseable maps fall back to the safe default.
+func egressFromProject(m map[string]any) *merger.EgressPolicy {
+	if m == nil {
+		return merger.DefaultEgress()
+	}
+	e := merger.DefaultEgress()
+	if v, ok := m["deny_private"].(bool); ok {
+		e.DenyPrivate = v
+	}
+	if v, ok := m["deny_metadata"].(bool); ok {
+		e.DenyMetadata = v
+	}
+	for _, raw := range stringSliceOf(m["allow_cidrs"]) {
+		if p, err := netip.ParsePrefix(raw); err == nil {
+			e.AllowCIDRs = append(e.AllowCIDRs, p.Masked())
+		}
+	}
+	for _, raw := range stringSliceOf(m["deny_cidrs"]) {
+		if p, err := netip.ParsePrefix(raw); err == nil {
+			e.DenyCIDRs = append(e.DenyCIDRs, p.Masked())
+		}
+	}
+	return e
+}
+
+func stringSliceOf(v any) []string {
+	switch t := v.(type) {
+	case []string:
+		return t
+	case []any:
+		out := make([]string, 0, len(t))
+		for _, x := range t {
+			if s, ok := x.(string); ok {
+				out = append(out, s)
+			}
+		}
+		return out
+	case string:
+		return []string{t}
+	}
+	return nil
+}
+
+// emitStore is the persistence surface the emit factory needs: the scanner
+// store plus the asset upserts the merger performs. Both storage.Store (PG)
+// and storage/mem.Store satisfy it.
+type emitStore interface {
+	model.Store
+	asset.Store
+}
+
+// NewEmitFactory builds the worker emit factory: per job it constructs a
+// Finding Merger bound to the job's project/scan/stage, the project's scope
+// and egress policy, the scan's scope enforcement mode, and bumps the shared
+// stage findings counter on every ingested finding (the scheduler folds the
+// counter into Stage.Findings).
+func NewEmitFactory(store emitStore, projects asset.ProjectStore, findings *count.StageFindings, log *slog.Logger) worker.EmitFactory {
+	if findings == nil {
+		findings = count.NewStageFindings()
+	}
+	if log == nil {
+		log = slog.Default()
+	}
+	return func(job *model.Job) (model.EmitFunc, error) {
+		scan, err := store.GetScan(context.Background(), job.ScanID)
+		if err != nil {
+			return nil, err
+		}
+		proj, err := projects.GetProject(context.Background(), scan.ProjectID)
+		if err != nil {
+			return nil, err
+		}
+		scope, err := merger.NewScope(proj.ScopeDomains, proj.ScopeCIDRs)
+		if err != nil {
+			return nil, err
+		}
+		enforcement := ""
+		if len(scan.Policy) > 0 {
+			var pol struct {
+				Target struct {
+					ScopeEnforcement string `json:"scope_enforcement"`
+				} `json:"target"`
+			}
+			if json.Unmarshal(scan.Policy, &pol) == nil {
+				enforcement = pol.Target.ScopeEnforcement
+			}
+		}
+		m := merger.New(store, merger.Config{
+			ProjectID:   scan.ProjectID,
+			ScanID:      job.ScanID,
+			StageID:     job.StageID,
+			Capability:  job.Capability,
+			Scope:       scope,
+			Enforcement: enforcement,
+			Egress:      egressFromProject(proj.EgressPolicy),
+		}, log)
+		return func(ctx context.Context, f asset.Finding) error {
+			ok, err := m.Process(ctx, f)
+			if ok {
+				findings.Inc(job.StageID)
+			}
+			return err
+		}, nil
+	}
+}

@@ -111,6 +111,7 @@ type ASNResolver interface {
 type CrawlQuery struct {
 	Root       string
 	Depth      int
+	RateLimit  int
 	Timeout    time.Duration
 	OutOfScope []string
 }

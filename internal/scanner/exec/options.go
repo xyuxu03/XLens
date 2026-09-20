@@ -1,6 +1,8 @@
 package exec
 
 import (
+	"strings"
+
 	"github.com/xyuxu/xlens/internal/capability"
 	"github.com/xyuxu/xlens/internal/scanner/policy"
 )
@@ -61,4 +63,51 @@ func TLSQuery(e policy.ExecutionPolicy, o policy.TLSOptions) capability.TLSQuery
 		Timeout:     e.Timeout,
 		Concurrency: e.Concurrency,
 	}
+}
+
+// CrawlQuery builds the crawl capability query.
+func CrawlQuery(e policy.ExecutionPolicy, o policy.CrawlOptions) capability.CrawlQuery {
+	q := capability.CrawlQuery{
+		Depth:      o.Depth,
+		Timeout:    e.Timeout,
+		OutOfScope: o.OutOfScope,
+	}
+	if o.RateLimit > 0 {
+		q.RateLimit = o.RateLimit
+	} else if e.QPS > 0 {
+		q.RateLimit = int(e.QPS)
+	}
+	return q
+}
+
+// VulnScanQuery builds the vuln_scan capability query.
+func VulnScanQuery(e policy.ExecutionPolicy, o policy.VulnOptions) capability.VulnScanQuery {
+	return capability.VulnScanQuery{
+		Tags:         o.Tags,
+		Severities:   o.Severities,
+		TemplateDirs: o.TemplateDirs,
+		Timeout:      e.Timeout,
+	}
+}
+
+// GeneratorQuery builds the generate capability query.
+func GeneratorQuery(e policy.ExecutionPolicy, o policy.BruteforceOptions) capability.GeneratorQuery {
+	q := capability.GeneratorQuery{}
+	if o.Wordlist != "" {
+		q.Words = splitComma(o.Wordlist)
+	}
+	if e.BatchSize > 0 {
+		q.Limit = e.BatchSize
+	}
+	return q
+}
+
+func splitComma(s string) []string {
+	var out []string
+	for _, p := range strings.Split(s, ",") {
+		if p = strings.TrimSpace(p); p != "" {
+			out = append(out, p)
+		}
+	}
+	return out
 }

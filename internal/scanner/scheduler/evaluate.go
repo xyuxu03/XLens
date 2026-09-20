@@ -94,7 +94,7 @@ func (s *Scheduler) driveRunning(ctx context.Context, sc *model.Scan, stages []*
 			if err != nil {
 				return err
 			}
-			if err := s.store.UpdateStageProgress(ctx, st.ID, counts.Total, counts.Done, counts.Failed, st.Findings); err != nil {
+			if err := s.store.UpdateStageProgress(ctx, st.ID, counts.Total, counts.Done, counts.Failed, s.stageFindings(st)); err != nil {
 				return err
 			}
 			if counts.Active() > 0 {
@@ -110,11 +110,78 @@ func (s *Scheduler) driveRunning(ctx context.Context, sc *model.Scan, stages []*
 			_ = s.event(ctx, sc.ID, typ, map[string]any{"stage": st.Name})
 			changed = true
 		}
+		// 3. Feedback re-opens: settled stages with new records on a feedback
+		// edge (e.g. certificate SANs → DNS re-resolve) run another round.
+		fbChanged, err := s.checkFeedback(ctx, sc, stages)
+		if err != nil {
+			return err
+		}
+		if fbChanged {
+			changed = true
+		}
 		if !changed {
 			break
 		}
 	}
 	return s.settleScan(ctx, sc)
+}
+
+// checkFeedback re-opens a settled stage when a feedback edge has new upstream
+// records and the feedback budget (rounds / jobs) is not exhausted. The
+// re-opened stage is set back to pending; the regular materialization pass
+// then consumes only the unconsumed records (cursor-based), so feedback rounds
+// are incremental and restart-safe.
+func (s *Scheduler) checkFeedback(ctx context.Context, sc *model.Scan, stages []*model.Stage) (bool, error) {
+	byName := map[string]*model.Stage{}
+	for _, st := range stages {
+		byName[st.Name] = st
+	}
+	for _, st := range stages {
+		if st.Status != model.StageDone || st.Feedback == nil || !st.Feedback.Enabled {
+			continue
+		}
+		if st.Feedback.MaxRounds > 0 && st.Round >= st.Feedback.MaxRounds {
+			continue
+		}
+		if st.Feedback.Budget > 0 && st.BudgetUsed >= st.Feedback.Budget {
+			continue
+		}
+		for _, edge := range st.Inputs {
+			if !edge.Feedback {
+				continue
+			}
+			src, ok := byName[edge.From]
+			if !ok || src.Status != model.StageDone {
+				continue
+			}
+			key := materializeCursorKey(edge.From)
+			lastSeq, err := s.store.GetStageCursor(ctx, st.ID, key)
+			if err != nil {
+				return false, err
+			}
+			records, _, err := s.readSource(ctx, sc, edge.From, lastSeq, byName)
+			if err != nil {
+				return false, err
+			}
+			if len(records) == 0 {
+				continue
+			}
+			if err := s.store.UpdateStageStatus(ctx, st.ID, model.StagePending, "feedback"); err != nil {
+				return false, err
+			}
+			if err := s.store.UpdateStageFeedback(ctx, st.ID, st.Round+1, st.BudgetUsed); err != nil {
+				return false, err
+			}
+			_ = s.event(ctx, sc.ID, EvStageFeedback, map[string]any{
+				"stage":   st.Name,
+				"round":   st.Round + 1,
+				"records": len(records),
+			})
+			s.log.Debug("feedback round", "scan", sc.ID, "stage", st.Name, "round", st.Round+1, "records", len(records))
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 // settleScan finalizes the scan when all stages are terminal.

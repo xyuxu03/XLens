@@ -66,6 +66,13 @@ func (s *Scheduler) fillStage(ctx context.Context, sc *model.Scan, st *model.Sta
 		}
 	}
 	if total > 0 {
+		// Feedback rounds (Round > 0) account their enqueued jobs against the
+		// stage feedback budget (architecture §5.4).
+		if st.Round > 0 && st.Feedback != nil && st.Feedback.Enabled {
+			if err := s.store.UpdateStageFeedback(ctx, st.ID, st.Round, st.BudgetUsed+total); err != nil {
+				return err
+			}
+		}
 		_ = s.event(ctx, sc.ID, EvJobsEnqueued, map[string]any{"stage": st.Name, "jobs": total})
 	}
 	return nil
@@ -148,7 +155,7 @@ func (s *Scheduler) refreshStage(ctx context.Context, stageID string) error {
 	if err != nil {
 		return err
 	}
-	return s.store.UpdateStageProgress(ctx, stageID, counts.Total, counts.Done, counts.Failed, st.Findings)
+	return s.store.UpdateStageProgress(ctx, stageID, counts.Total, counts.Done, counts.Failed, s.stageFindings(st))
 }
 
 func materializeCursorKey(source string) string {

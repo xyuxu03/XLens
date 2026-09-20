@@ -15,6 +15,7 @@ import (
 	"github.com/projectdiscovery/tlsx/pkg/tlsx"
 	"github.com/projectdiscovery/tlsx/pkg/tlsx/clients"
 
+	"github.com/xyuxu/xlens/internal/adapter/adapterpool"
 	"github.com/xyuxu/xlens/internal/capability"
 )
 
@@ -25,8 +26,9 @@ type Config struct {
 }
 
 type Adapter struct {
-	cfg Config
-	log *slog.Logger
+	cfg  Config
+	log  *slog.Logger
+	svcs *adapterpool.Pool[*tlsx.Service]
 }
 
 var silenceOnce sync.Once
@@ -47,17 +49,19 @@ func New(cfg Config, log *slog.Logger) (*Adapter, error) {
 	silenceOnce.Do(func() {
 		gologger.DefaultLogger.SetMaxLevel(levels.LevelError)
 	})
-	opts := &clients.Options{
+	// Validate the tlsx service builds at startup; pooled instances are
+	// created lazily per (mode, sni, timeout) so jobs stop rebuilding them
+	// on every call (architecture §12.3).
+	if _, err := tlsx.New(&clients.Options{
 		Timeout:     int(cfg.Timeout.Seconds()),
 		Retries:     cfg.Retries,
 		ScanMode:    "auto",
 		Ports:       goflags.StringSlice{"443"},
 		ProbeStatus: true,
-	}
-	if _, err := tlsx.New(opts); err != nil {
+	}); err != nil {
 		return nil, fmt.Errorf("create tlsx service: %w", err)
 	}
-	return &Adapter{cfg: cfg, log: log}, nil
+	return &Adapter{cfg: cfg, log: log, svcs: adapterpool.New[*tlsx.Service]()}, nil
 }
 
 func (a *Adapter) Inspect(ctx context.Context, q capability.TLSQuery, emit func(capability.TLSResult) error) error {
@@ -65,23 +69,29 @@ func (a *Adapter) Inspect(ctx context.Context, q capability.TLSQuery, emit func(
 	if mode == "" {
 		mode = "auto"
 	}
-	opts := &clients.Options{
-		Timeout:     int(a.cfg.Timeout.Seconds()),
-		Retries:     a.cfg.Retries,
-		ScanMode:    mode,
-		Ports:       goflags.StringSlice{"443"},
-		ProbeStatus: true,
-	}
-	if q.SNI != "" {
-		opts.ServerName = goflags.StringSlice{q.SNI}
-	}
+	timeout := a.cfg.Timeout
 	if q.Timeout > 0 {
-		opts.Timeout = int(q.Timeout.Seconds())
+		timeout = q.Timeout
 	}
-	svc, err := tlsx.New(opts)
+	poolKey := mode + "|" + q.SNI + "|" + timeout.String()
+	item, err := a.svcs.Acquire(poolKey, func() (*tlsx.Service, error) {
+		opts := &clients.Options{
+			Timeout:     int(timeout.Seconds()),
+			Retries:     a.cfg.Retries,
+			ScanMode:    mode,
+			Ports:       goflags.StringSlice{"443"},
+			ProbeStatus: true,
+		}
+		if q.SNI != "" {
+			opts.ServerName = goflags.StringSlice{q.SNI}
+		}
+		return tlsx.New(opts)
+	})
 	if err != nil {
 		return fmt.Errorf("create tlsx service: %w", err)
 	}
+	svc := item.Val
+	defer a.svcs.Release(item)
 
 	hosts := make([]hostPort, 0, len(q.Hosts))
 	for _, raw := range q.Hosts {

@@ -1,0 +1,159 @@
+package reduce
+
+import (
+	"fmt"
+	"strings"
+
+	"github.com/xyuxu/xlens/internal/capability"
+	"github.com/xyuxu/xlens/internal/core/asset"
+)
+
+func init() {
+	Register("crawl", func(a any) []asset.Finding { return Crawl(a.(capability.CrawlResult)) })
+	Register("vuln_scan", func(a any) []asset.Finding { return Vuln(a.(capability.VulnResult)) })
+	Register("asn_resolve", func(a any) []asset.Finding { return ASN(a.(capability.ASNRecord)) })
+	// generate emits candidates that are unverified until the resolve stage
+	// runs; they are stage outputs only, never findings.
+	Register("generate", func(any) []asset.Finding { return nil })
+}
+
+// Crawl reduces a crawl result to a URL finding (source-tagged). Endpoint
+// extraction is M6; the URL asset plus its attrs is the M4 surface.
+func Crawl(r capability.CrawlResult) []asset.Finding {
+	u := strings.TrimSpace(r.URL)
+	if u == "" {
+		return nil
+	}
+	attrs := map[string]any{}
+	if r.Method != "" {
+		attrs["method"] = r.Method
+	}
+	if r.Tag != "" {
+		attrs["tag"] = r.Tag
+	}
+	if r.Source != "" {
+		attrs["source"] = r.Source
+	}
+	if r.StatusCode > 0 {
+		attrs["status_code"] = r.StatusCode
+	}
+	f := asset.Finding{
+		Type:   asset.TypeURL,
+		Value:  u,
+		Attrs:  attrs,
+		Source: firstNonEmpty(r.Source, "crawl"),
+	}
+	if origin, err := asset.NormalizeOrigin(u); err == nil {
+		f.Relations = append(f.Relations, asset.FindingRelation{
+			Relation: asset.RelBelongsTo,
+			Target:   asset.Ref{Type: asset.TypeWebApp, Value: origin},
+		})
+	}
+	for _, tech := range r.Technologies {
+		t := strings.ToLower(strings.TrimSpace(tech))
+		if t == "" {
+			continue
+		}
+		f.Relations = append(f.Relations, asset.FindingRelation{
+			Relation: asset.RelUsesTech,
+			Target:   asset.Ref{Type: asset.TypeTechnology, Value: t},
+		})
+	}
+	return []asset.Finding{f}
+}
+
+// Vuln reduces a vulnerability result to a Vulnerability finding keyed
+// template@host with a reversed has_vuln edge on the affected subject.
+func Vuln(r capability.VulnResult) []asset.Finding {
+	if r.TemplateID == "" || r.Host == "" {
+		return nil
+	}
+	attrs := map[string]any{
+		"name":     r.Name,
+		"severity": strings.ToLower(r.Severity),
+	}
+	if len(r.Tags) > 0 {
+		attrs["tags"] = r.Tags
+	}
+	if r.CURLCommand != "" {
+		attrs["curl"] = r.CURLCommand
+	}
+	if len(r.Extracted) > 0 {
+		attrs["extracted"] = r.Extracted
+	}
+	f := asset.Finding{
+		Type:   asset.TypeVulnerability,
+		Value:  fmt.Sprintf("%s@%s", r.TemplateID, r.Host),
+		Attrs:  attrs,
+		Source: "vuln_scan",
+	}
+	subject := strings.TrimSpace(r.MatchedAt)
+	if subject == "" {
+		subject = r.Host
+	}
+	ref := asset.Ref{Value: subject}
+	if strings.Contains(subject, "://") {
+		ref.Type = asset.TypeURL
+	} else if ipLike(subject) {
+		ref.Type = asset.TypeIP
+	} else {
+		ref.Type = asset.TypeSubdomain
+	}
+	f.Relations = append(f.Relations, asset.FindingRelation{
+		Relation: asset.RelHasVuln,
+		Target:   ref,
+		Reversed: true, // edge: subject has_vuln vulnerability
+	})
+	return []asset.Finding{f}
+}
+
+// ASN reduces an ASN record to an ASN finding plus CIDR findings for each
+// announced prefix (cidr announced_by asn).
+func ASN(r capability.ASNRecord) []asset.Finding {
+	if r.ASN == 0 {
+		return nil
+	}
+	attrs := map[string]any{}
+	if r.Org != "" {
+		attrs["org"] = r.Org
+	}
+	if r.Country != "" {
+		attrs["country"] = r.Country
+	}
+	if r.Registry != "" {
+		attrs["registry"] = r.Registry
+	}
+	asn := asset.Finding{
+		Type:   asset.TypeASN,
+		Value:  fmt.Sprintf("AS%d", r.ASN),
+		Attrs:  attrs,
+		Source: "asn_resolve",
+	}
+	out := []asset.Finding{asn}
+	for _, p := range r.Prefixes {
+		if p == "" {
+			continue
+		}
+		c := asset.Finding{
+			Type:   asset.TypeCIDR,
+			Value:  p,
+			Source: "asn_resolve",
+			Relations: []asset.FindingRelation{{
+				Relation: asset.RelAnnouncedBy,
+				Target:   asset.Ref{Type: asset.TypeASN, Value: asn.Value},
+			}},
+		}
+		out = append(out, c)
+	}
+	return out
+}
+
+func ipLike(s string) bool {
+	for _, c := range s {
+		if (c >= '0' && c <= '9') || c == '.' || c == ':' || c == '/' {
+			continue
+		}
+		return false
+	}
+	return true
+}

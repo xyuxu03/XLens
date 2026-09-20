@@ -13,6 +13,7 @@ import (
 	dnsxlib "github.com/projectdiscovery/dnsx/libs/dnsx"
 	"github.com/projectdiscovery/retryabledns"
 
+	"github.com/xyuxu/xlens/internal/adapter/adapterpool"
 	"github.com/xyuxu/xlens/internal/capability"
 )
 
@@ -31,6 +32,7 @@ type Adapter struct {
 	cfg      Config
 	log      *slog.Logger
 	base     *dnsxlib.DNSX
+	clients  *adapterpool.Pool[*dnsxlib.DNSX]
 	wcMu     sync.Mutex
 	wildcard map[string]wildcardEntry
 }
@@ -68,7 +70,7 @@ func New(cfg Config, log *slog.Logger) (*Adapter, error) {
 	if err != nil {
 		return nil, fmt.Errorf("create dnsx client: %w", err)
 	}
-	return &Adapter{cfg: cfg, log: log, base: base, wildcard: map[string]wildcardEntry{}}, nil
+	return &Adapter{cfg: cfg, log: log, base: base, clients: adapterpool.New[*dnsxlib.DNSX](), wildcard: map[string]wildcardEntry{}}, nil
 }
 
 func (a *Adapter) Resolve(ctx context.Context, q capability.ResolveQuery, emit func(capability.ResolveResult) error) error {
@@ -95,17 +97,25 @@ func (a *Adapter) Resolve(ctx context.Context, q capability.ResolveQuery, emit f
 	if timeout <= 0 {
 		timeout = a.cfg.Timeout
 	}
-	client, err := dnsxlib.New(dnsxlib.Options{
-		BaseResolvers: resolvers,
-		MaxRetries:    a.cfg.MaxRetries,
-		QuestionTypes: questionTypes,
-		Timeout:       timeout,
-		Hostsfile:     true,
-		QueryAll:      true,
+	// Pool per (resolvers, types, timeout): a stage's jobs share options, so
+	// the client is reused across jobs instead of rebuilt every call
+	// (architecture §12.3). One client is checked out exclusively per job.
+	poolKey := strings.Join(resolvers, ",") + "|" + strings.Join(types, ",") + "|" + timeout.String()
+	item, err := a.clients.Acquire(poolKey, func() (*dnsxlib.DNSX, error) {
+		return dnsxlib.New(dnsxlib.Options{
+			BaseResolvers: resolvers,
+			MaxRetries:    a.cfg.MaxRetries,
+			QuestionTypes: questionTypes,
+			Timeout:       timeout,
+			Hostsfile:     true,
+			QueryAll:      true,
+		})
 	})
 	if err != nil {
 		return fmt.Errorf("create dnsx client: %w", err)
 	}
+	client := item.Val
+	defer a.clients.Release(item)
 
 	concurrency := q.Concurrency
 	if concurrency <= 0 {

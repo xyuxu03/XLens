@@ -76,6 +76,17 @@ type TLSHost struct {
 	Port int    `json:"port,omitempty"`
 }
 
+// TLSRecord is the output of a TLS inspection stage; its SANs feed the
+// certificate.SAN → resolve feedback loop (architecture §8.1).
+type TLSRecord struct {
+	Host        string   `json:"host,omitempty"`
+	IP          string   `json:"ip,omitempty"`
+	Port        string   `json:"port,omitempty"`
+	CN          string   `json:"cn,omitempty"`
+	SANs        []string `json:"sans,omitempty"`
+	Fingerprint string   `json:"fingerprint,omitempty"`
+}
+
 // CrawlRoot is a URL to crawl.
 type CrawlRoot struct {
 	URL string `json:"url"`

@@ -1,0 +1,349 @@
+package service
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net/netip"
+	"sort"
+	"strings"
+
+	"github.com/xyuxu/xlens/internal/core/asset"
+	"github.com/xyuxu/xlens/internal/scanner/model"
+	"github.com/xyuxu/xlens/internal/scanner/pipeline"
+	"github.com/xyuxu/xlens/internal/scanner/planner"
+	"github.com/xyuxu/xlens/internal/scanner/policy"
+	"github.com/xyuxu/xlens/internal/scanner/scheduler"
+	"github.com/xyuxu/xlens/internal/scanner/target"
+)
+
+// ScanService creates and drives scans through the planner + scheduler. All
+// entry points funnel through here — there is no bypass path around the
+// scanner core (architecture §11).
+type ScanService struct {
+	store    emitStore
+	projects asset.ProjectStore
+	queries  asset.QueryStore
+	planner  *planner.Planner
+	sch      *scheduler.Scheduler
+	log      *slog.Logger
+}
+
+// NewScanService builds a ScanService.
+func NewScanService(store emitStore, projects asset.ProjectStore, queries asset.QueryStore,
+	pl *planner.Planner, sch *scheduler.Scheduler, log *slog.Logger) *ScanService {
+	return &ScanService{store: store, projects: projects, queries: queries, planner: pl, sch: sch, log: log}
+}
+
+// CreateScanRequest is the payload for scan creation.
+type CreateScanRequest struct {
+	ProjectID string             `json:"project_id"`
+	Name      string             `json:"name"`
+	Targets   []string           `json:"targets"`
+	Preset    string             `json:"preset"`
+	Pipeline  string             `json:"pipeline"`
+	Override  *policy.ScanPolicy `json:"override,omitempty"`
+	Confirm   bool               `json:"confirm"`
+}
+
+// CreateScanResult is the outcome of scan creation: either a created scan or,
+// when the expansion estimate exceeds the budget, a confirmation requirement.
+type CreateScanResult struct {
+	Scan                 *model.Scan                `json:"scan,omitempty"`
+	Estimate             *planner.ExpansionEstimate `json:"estimate,omitempty"`
+	RequiresConfirmation bool                       `json:"requires_confirmation"`
+	Skipped              []target.Skipped           `json:"skipped,omitempty"`
+}
+
+// ErrConfirmationRequired is returned (wrapped in the result) when an
+// expansion estimate exceeds the budget and confirm was not set.
+var ErrConfirmationRequired = errors.New("expansion estimate exceeds budget: confirmation required")
+
+// ParsePreview is the target parse + normalization preview (no persistence).
+type ParsePreview struct {
+	Targets []*model.Target  `json:"targets"`
+	Skipped []target.Skipped `json:"skipped,omitempty"`
+	ByType  map[string]int   `json:"by_type"`
+	Count   int              `json:"count"`
+}
+
+// ParseTargets normalizes a raw target list for preview (UI estimate flow).
+func (s *ScanService) ParseTargets(raw []string) *ParsePreview {
+	targets, skipped := target.Parse(raw)
+	byType := map[string]int{}
+	for _, t := range targets {
+		byType[string(t.Type)]++
+	}
+	return &ParsePreview{Targets: targets, Skipped: skipped, ByType: byType, Count: len(targets)}
+}
+
+// Estimate previews a scan: parse + validate targets and compute the
+// expansion estimate without creating anything.
+func (s *ScanService) Estimate(ctx context.Context, req CreateScanRequest) (*CreateScanResult, error) {
+	plan, skipped, err := s.plan(ctx, req)
+	if err != nil {
+		return nil, err
+	}
+	_ = plan
+	return &CreateScanResult{Skipped: skipped, Estimate: plan.Estimate}, nil
+}
+
+// Create parses, validates, plans and persists a scan, then wakes the
+// scheduler. Entry-level scope enforcement: every target must be inside the
+// project scope (if any) before a scan is created.
+func (s *ScanService) Create(ctx context.Context, req CreateScanRequest) (*CreateScanResult, error) {
+	plan, skipped, err := s.plan(ctx, req)
+	if err != nil {
+		return nil, err
+	}
+	if plan.RequiresConfirmation && !req.Confirm {
+		return &CreateScanResult{
+			Estimate:             plan.Estimate,
+			RequiresConfirmation: true,
+			Skipped:              skipped,
+		}, ErrConfirmationRequired
+	}
+	if err := s.store.CreateTargetSet(ctx, plan.TargetSet, plan.Targets); err != nil {
+		return nil, err
+	}
+	if err := s.store.CreateScan(ctx, plan.Scan); err != nil {
+		return nil, err
+	}
+	for _, st := range plan.Stages {
+		if err := s.store.CreateStage(ctx, st); err != nil {
+			return nil, err
+		}
+	}
+	if err := s.sch.WakeScan(ctx, plan.Scan.ID); err != nil {
+		s.log.Warn("wake scan", "scan", plan.Scan.ID, "err", err)
+	}
+	return &CreateScanResult{Scan: plan.Scan, Estimate: plan.Estimate, Skipped: skipped}, nil
+}
+
+// plan runs the shared pre-scan pipeline: project lookup, target parsing and
+// entry-level scope enforcement, then planner.Plan.
+func (s *ScanService) plan(ctx context.Context, req CreateScanRequest) (*planner.Plan, []target.Skipped, error) {
+	if req.ProjectID == "" {
+		return nil, nil, errValidation("project_id is required")
+	}
+	proj, err := s.projects.GetProject(ctx, req.ProjectID)
+	if err != nil {
+		return nil, nil, err
+	}
+	if req.Pipeline == "" {
+		req.Pipeline = "dns"
+	}
+	if req.Preset == "" {
+		req.Preset = "normal"
+	}
+	if len(req.Targets) == 0 {
+		return nil, nil, errValidation("targets is empty")
+	}
+	targets, skipped := target.Parse(req.Targets)
+	if len(targets) == 0 {
+		return nil, nil, errValidation("no valid targets")
+	}
+	if err := enforceEntryScope(proj, targets); err != nil {
+		return nil, nil, err
+	}
+	plan, err := s.planner.Plan(planner.Request{
+		ProjectID: req.ProjectID,
+		Name:      req.Name,
+		Targets:   targets,
+		Preset:    req.Preset,
+		Pipeline:  req.Pipeline,
+		Override:  req.Override,
+		Confirm:   req.Confirm,
+		Origin:    "inline",
+	})
+	if err != nil {
+		return nil, nil, err
+	}
+	return plan, skipped, nil
+}
+
+// enforceEntryScope applies scope validation at the API boundary: with a
+// scoped project, every target must fall inside the scope (architecture §15.1).
+func enforceEntryScope(proj *asset.Project, targets []*model.Target) error {
+	if len(proj.ScopeDomains) == 0 && len(proj.ScopeCIDRs) == 0 {
+		return nil
+	}
+	var violations []string
+	for _, t := range targets {
+		if !targetInScope(proj, t) {
+			violations = append(violations, t.Value)
+		}
+	}
+	if len(violations) > 0 {
+		return errValidation(fmt.Sprintf("targets out of project scope: %s", strings.Join(violations, ", ")))
+	}
+	return nil
+}
+
+func targetInScope(proj *asset.Project, t *model.Target) bool {
+	host := t.Value
+	switch t.Type {
+	case model.TargetURL:
+		if i := strings.Index(host, "://"); i >= 0 {
+			host = host[i+3:]
+		}
+		if i := strings.IndexAny(host, "/?#"); i >= 0 {
+			host = host[:i]
+		}
+		if i := strings.LastIndex(host, ":"); i > 0 && !strings.Contains(host[i+1:], ":") {
+			host = host[:i]
+		}
+	case model.TargetCIDR, model.TargetIPRange, model.TargetASN:
+		// Expansive targets are bounded by the expansion budget + two-phase
+		// confirmation; scope is re-enforced at job materialization.
+		return true
+	}
+	if ip, err := netip.ParseAddr(host); err == nil {
+		for _, c := range proj.ScopeCIDRs {
+			if p, err := netip.ParsePrefix(c); err == nil && p.Contains(ip.Unmap()) {
+				return true
+			}
+		}
+		return len(proj.ScopeCIDRs) == 0
+	}
+	host = strings.ToLower(strings.TrimSuffix(host, "."))
+	for _, d := range proj.ScopeDomains {
+		d = strings.ToLower(strings.TrimSuffix(d, "."))
+		if host == d || strings.HasSuffix(host, "."+d) {
+			return true
+		}
+	}
+	return len(proj.ScopeDomains) == 0
+}
+
+// ScanDetail is a scan with its stages.
+type ScanDetail struct {
+	*model.Scan
+	Stages []*model.Stage `json:"stages"`
+}
+
+// Get returns a scan with stages.
+func (s *ScanService) Get(ctx context.Context, id string) (*ScanDetail, error) {
+	sc, err := s.store.GetScan(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	stages, err := s.store.ListStages(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	return &ScanDetail{Scan: sc, Stages: stages}, nil
+}
+
+// List returns scans matching the query.
+func (s *ScanService) List(ctx context.Context, q model.ScanQuery) ([]*model.Scan, error) {
+	return s.store.ListScans(ctx, q)
+}
+
+// Pause requests a pause (drain or graceful).
+func (s *ScanService) Pause(ctx context.Context, scanID, mode string) error {
+	return s.sch.Pause(ctx, scanID, mode)
+}
+
+// Resume continues a paused scan.
+func (s *ScanService) Resume(ctx context.Context, scanID string) error {
+	return s.sch.Resume(ctx, scanID)
+}
+
+// Cancel aborts a scan.
+func (s *ScanService) Cancel(ctx context.Context, scanID string) error {
+	return s.sch.Cancel(ctx, scanID)
+}
+
+// Retry re-queues a scan's failed jobs.
+func (s *ScanService) Retry(ctx context.Context, scanID string) error {
+	return s.sch.Retry(ctx, scanID)
+}
+
+// AppendStage appends a stage to a scan (mutable DAG).
+func (s *ScanService) AppendStage(ctx context.Context, scanID string, st *model.Stage) error {
+	return s.sch.AppendStage(ctx, scanID, st)
+}
+
+// ScanResults is the asset + observation output of a scan.
+type ScanResults struct {
+	ScanID       string               `json:"scan_id"`
+	Assets       []*asset.Asset       `json:"assets"`
+	Observations []*model.Observation `json:"observations"`
+}
+
+// Results returns the assets and observations produced by a scan.
+func (s *ScanService) Results(ctx context.Context, scanID string, limit int) (*ScanResults, error) {
+	if _, err := s.store.GetScan(ctx, scanID); err != nil {
+		return nil, err
+	}
+	if limit <= 0 || limit > 1000 {
+		limit = 500
+	}
+	assets, err := s.queries.ListAssets(ctx, asset.AssetQuery{ScanID: scanID, Limit: limit})
+	if err != nil {
+		return nil, err
+	}
+	obs, err := s.store.ListObservations(ctx, model.ObservationQuery{ScanID: scanID, Limit: limit})
+	if err != nil {
+		return nil, err
+	}
+	return &ScanResults{ScanID: scanID, Assets: assets, Observations: obs}, nil
+}
+
+// Events returns scan events after sinceSeq (SSE replay source).
+func (s *ScanService) Events(ctx context.Context, scanID string, sinceSeq int64, limit int) ([]*model.ScanEvent, error) {
+	if _, err := s.store.GetScan(ctx, scanID); err != nil {
+		return nil, err
+	}
+	if limit <= 0 || limit > 1000 {
+		limit = 200
+	}
+	return s.store.ListEvents(ctx, scanID, sinceSeq, limit)
+}
+
+// ListPipelines returns the built-in pipeline templates with their stages.
+func ListPipelines() []PipelineInfo {
+	names := pipeline.TemplateNames()
+	sort.Strings(names)
+	out := make([]PipelineInfo, 0, len(names))
+	for _, n := range names {
+		t, _ := pipeline.TemplateByName(n)
+		stages := make([]StageInfo, 0, len(t.Stages))
+		for _, st := range t.Stages {
+			stages = append(stages, StageInfo{
+				Name:       st.Name,
+				Capability: st.Capability,
+				Optional:   st.Optional,
+				Feedback:   st.Feedback != nil && st.Feedback.Enabled,
+			})
+		}
+		out = append(out, PipelineInfo{Name: n, Stages: stages})
+	}
+	return out
+}
+
+// PipelineInfo describes a pipeline template.
+type PipelineInfo struct {
+	Name   string      `json:"name"`
+	Stages []StageInfo `json:"stages"`
+}
+
+// StageInfo describes one stage of a pipeline template.
+type StageInfo struct {
+	Name       string `json:"name"`
+	Capability string `json:"capability"`
+	Optional   bool   `json:"optional,omitempty"`
+	Feedback   bool   `json:"feedback,omitempty"`
+}
+
+// ListPolicies returns the built-in policy presets.
+func ListPolicies() []string {
+	return policy.PresetNames()
+}
+
+// PolicyInfo describes the default policy preset platform default.
+type PolicyInfo struct {
+	DefaultPreset string `json:"default_preset"`
+}
