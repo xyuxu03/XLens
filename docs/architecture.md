@@ -24,7 +24,7 @@ XLens = **Scanner Platform + Asset Intelligence Platform + Agent Interface**。
 ## 2. 设计原则
 
 1. **控制面与执行面解耦**：Control Plane（REST/MCP/Service/Scheduler）与 Worker Plane（WorkerPool/Rate/Adapter）接口分离；MVP 同进程运行，未来可拆多 Worker。
-2. **状态必须可恢复**：PostgreSQL 兼作任务状态存储与持久化 Job Queue（lease + heartbeat + reaper），进程重启不丢在途任务。
+2. **状态必须可恢复**：SQLite 兼作任务状态存储与持久化 Job Queue（lease + heartbeat + reaper，ADR 0007），进程重启不丢在途任务。
 3. **强类型契约，拒绝隐式 DSL**：Stage 之间用显式 Input/Output 契约 + Converter 连接，不用 `Where/Filter/Tags` 拼查询（ADR 0004）。
 4. **展开必须预估**：ASN/CIDR/IP Range 等可展开目标在 planner 阶段先做 Expansion Estimate，超预算需显式确认（ADR 0004）。
 5. **PD 参数不外泄**：API/Policy 只表达 XLens 语义；Adapter 负责翻译成 PD 选项。core/capability 保持零 PD 依赖（depguard 强制）。
@@ -62,8 +62,8 @@ XLens = **Scanner Platform + Asset Intelligence Platform + Agent Interface**。
   └─────┬─────────────────────────────────────┘                  │
         │                                                         │
   ┌─────┴─────────────────────────────────────┐                  │
-  │ Job Queue（PostgreSQL）                    │◀─────────────────┘
-  │  FOR UPDATE SKIP LOCKED · lease · heartbeat│   lease 领取
+   │ Job Queue（SQLite）                        │◀─────────────────┘
+   │  BEGIN IMMEDIATE · lease · heartbeat       │   lease 领取
   └─────┬─────────────────────────────────────┘
         │
   ┌─────▼─────────────────────────────────────┐
@@ -93,14 +93,14 @@ internal/
     pipeline/    Pipeline 模板、Stage/契约注册、Converter 注册
     planner/     target_set + policy + pipeline → Stage DAG 物化 + 展开预估
     scheduler/   Scan/Stage 状态机、依赖调度、分片入队、反馈重评估、reaper
-    queue/       PG Job Queue（enqueue/lease/heartbeat/complete/fail/requeue）
+    queue/       SQLite Job Queue（enqueue/lease/heartbeat/complete/fail/requeue）
     worker/      WorkerPool、执行、ctx 取消传播、进度上报
     rate/        层级令牌桶（global/scan/group/host）、跨 scan 共享、TTL 淘汰
   capability/    能力接口 + DTO，零 PD 依赖
   adapter/       PD 适配器 + Executor + policy→options 映射
   core/asset/    资产模型/归一化/图/scope
   core/event/    事件总线
-  storage/       PG repos + migrations + mem 实现（测试用）
+  storage/       SQLite repos + migrations + mem 实现（测试用）
   service/       ScanService / QueryService / ProfileService
   api/           REST + SSE
   mcp/           工具集
@@ -485,7 +485,7 @@ OOB:    oob_new_session, oob_get_interactions
 | **shuffledns** | `subdomain_bruteforce`（字典爆破） | 原生优先 + 可选 massdns 加速 | **Phase 2** |
 | **proxify** | `traffic_capture`（流量捕获/上游代理） | Go 库嵌入（MITM 监听） | **Phase 2** |
 
-**外部依赖约束**（与"单二进制 + PostgreSQL"形态的张力，全部标为可选/门控）：
+**外部依赖约束**（与"单二进制 + SQLite"形态的张力，全部标为可选/门控）：
 - `shuffledns` 的 massdns 加速路径需要外部 `massdns` 二进制（`adapters.shuffledns.massdns_path` 存在且显式启用才加载）；默认走原生 `wordlist × target → dnsx 解析 + 泛解析过滤`，保持单二进制。
 - `proxify` 的 MITM 需要安装根证书，且流量须"流经"代理（无头浏览器 / 配上游的 katana / 手工浏览）；作为 Phase 2 独立能力，不进 MVP。
 - ~~vulnx~~（漏洞情报）经评审**不纳入**：与 nuclei 扫描定位重叠，且引入 PD cloud API key 依赖。
@@ -542,7 +542,7 @@ stage_output(seq, stage_id, scan_id, record jsonb, created_at) -- 上游强类�
 stage_cursor(stage_id, source, last_seq)                       -- 物化游标（target seq / output seq，1-based）
 ```
 
-队列语义：worker 以 `FOR UPDATE SKIP LOCKED` 领取并置 `leased` + `lease_expires_at`；运行中周期续租（`heartbeat_at`）；reaper 回收过期租约（`attempt++`，超限置 `dead`）。**领取只服务 `pending|running` 状态的 scan**（PG join scan / mem 同语义）——这是 pause_drain 的存储级根基。满足：重启可恢复、worker 崩溃恢复、partial result、pause/resume。
+队列语义：worker 在 `BEGIN IMMEDIATE` 事务内领取最旧 pending job 并置 `leased` + `lease_expires_at`（SQLite 单写者模型，无双租，语义等价 `FOR UPDATE SKIP LOCKED`，ADR 0007）；运行中周期续租（`heartbeat_at`）；reaper 回收过期租约（`attempt++`，超限置 `dead`）。**领取只服务 `pending|running` 状态的 scan**（SQLite 事务内选取 / mem 同语义）——这是 pause_drain 的存储级根基。满足：重启可恢复、worker 崩溃恢复、partial result、pause/resume。
 
 ## 15. 安全边界
 
@@ -550,7 +550,7 @@ stage_cursor(stage_id, source, last_seq)                       -- 物化游标�
 2. **Scope 留存策略**：`TargetPolicy.scope_enforcement = strict|detect`；strict 丢弃域外 finding，detect 打标留存（可见但不触发后续）。
 3. **Egress 策略（项目级）**：禁扫内网/云元数据（169.254.169.254 等）、代理出口配置；nuclei `RestrictLocalNetwork` 只是局部，平台层统一兜底。
 4. **展开预算确认**（§8.7）：安全/法律约束。
-5. **认证**：REST Bearer；`/mcp` 同走中间件；MCP stdio 本地免鉴权。
+5. **认证**：账号系统（首启注册 → system_admin，三角色 system_admin/admin/viewer；JWT access+refresh；viewer 只读、用户管理仅 system_admin，ADR 0007 §6）+ 可选静态 Bearer token（master/Agent 凭据）；`/mcp` 同走中间件；MCP stdio 本地免鉴权。
 6. depguard 分层规则保留。
 
 ## 16. MVP 范围
@@ -559,7 +559,7 @@ stage_cursor(stage_id, source, last_seq)                       -- 物化游标�
 - Target/TargetSet + 解析（domain/sub/ip/range/cidr/asn/url/batch/file）
 - ScanPolicy 四拆 + preset + 快照
 - 强类型 Contract + Converter + Reducer + Pipeline 模板
-- PG 持久队列（lease/heartbeat/reaper）、Scheduler、WorkerPool、层级 RateController
+- SQLite 持久队列（lease/heartbeat/reaper）、Scheduler、WorkerPool、层级 RateController
 - 展开预估 + 两阶段确认
 - 五类目标流程；Scan 生命周期（create/pause(drain|graceful)/resume/cancel/retry/append_stage）
 - Finding Merger + Observation + REST（projects/scans/targets/policies/assets/events）
@@ -589,5 +589,5 @@ P0：Job 强类型 Inputs；Stage 强类型契约 + Converter；展开预估 + �
     Observation；层级限速（host/group，跨 scan）；API 提取器注册表；
     Policy 四拆（API 契约）；Scope@Job 物化 + egress 策略
 P1：可变 Stage DAG（append_stage）；pause_drain/pause_graceful；
-    PG 队列粒度策略 + LISTEN/NOTIFY；Observation 幂等 + retention
+    队列领取粒度策略优化；Observation 幂等 + retention
 ```

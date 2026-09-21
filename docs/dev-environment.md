@@ -34,11 +34,12 @@ make migrate  # go run ./cmd/xlens migrate
 ## 运行
 
 ```bash
-cp xlens.example.yaml xlens.yaml   # 按需修改 DSN/token
+cp xlens.example.yaml xlens.yaml   # 按需修改 database.path/token
 ./xlens web                         # 启动（自动迁移 + 全运行时组装；serve 为别名）
 ./xlens migrate                     # 仅迁移
 ```
 
-- 本机 `xlens.yaml` 已指向本地 PG + 公共 DNS
+- 首启无账号时，浏览器打开控制台注册即成为 system_admin（P5；登录页自动进入初始化向导）
+- 本机 `xlens.yaml` 已配置公共 DNS
   （`adapters.dnsx.resolvers: 223.5.5.5/119.29.29.29`，UDP 53 实测可用、返回真实 IP）
 - REST 快验：`curl -H "Authorization: Bearer <token>" http://127.0.0.1:8080/api/v1/scans`

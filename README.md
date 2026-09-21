@@ -19,7 +19,7 @@ Domain → Subdomain → IP → Port → Service → URL → Technology/Certific
 
 ## 入口
 
-- **REST/SSE**：`GET /api/v1/...`（projects 含 scope/egress PATCH、targets/parse、policies、pipelines、capabilities、scans 全生命周期 + summary/targets/results?type= + SSE `scans/:id/stream`、assets/urls/endpoints/apis/profiles），Bearer 鉴权
+- **REST/SSE**：`GET /api/v1/...`（projects 含 scope/egress PATCH、targets/parse、policies、pipelines、capabilities、scans 全生命周期 + summary/targets/results?type= + SSE `scans/:id/stream`、assets/urls/endpoints/apis/profiles），Bearer 鉴权；auth（login/register/refreshToken/setup-status）+ users 管理（system_admin）
 - **MCP**：`/mcp` streamable-HTTP（同一端口、同一 Bearer）或 `xlens mcp`（stdio，本地免鉴权）——47 个工具（项目/扫描/便捷 scan_*/单能力/查询/画像/元信息/OOB）
 - 所有入口走同一 `planner→scheduler→queue→worker→exec→reduce→merger` 执行路径，无绕过
 
@@ -39,5 +39,5 @@ go mod tidy && go mod vendor   # 改依赖后必须重新 vendor
 ```
 
 - Go 工具链在 `~/tools/go`（不在默认 PATH，Makefile 已自带）
-- 集成测试需 Postgres：设置 `XLENS_TEST_DSN`，未设自动跳过
+- 集成测试用内嵌 SQLite 临时文件库，无外部依赖、无门控（ADR 0007）
 - 配置：`xlens.yaml`（从 `xlens.example.yaml` 复制）+ `XLENS_` 环境变量覆盖（`__` 映射嵌套）

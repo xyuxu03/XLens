@@ -1,8 +1,8 @@
 // Package webui embeds the Vue console build (web/dist) and serves it as a
 // same-origin SPA. The dist tree is produced by `make release-web` (pnpm
 // build with an empty VITE_SERVICE_BASE_URL) and copied here before the Go
-// build; a committed placeholder page keeps `make build` compiling without
-// the frontend (ADR 0007).
+// build; a committed `.placeholder` marker keeps `make build` compiling
+// without the frontend — `/` then serves a 501 notice (ADR 0007).
 package webui
 
 import (

@@ -286,7 +286,7 @@ PG 使用面已全量审计（58 条 SQL：76% 机械替换、21% 轻改写、3 
 | **P3** | `internal/webui` embed Vue dist + gin SPA 回退；tools/respack 模板打包器（gzip tar 内嵌，SHA 版本戳）+ 首启释放；`make release` 单管线下线 | **已完成（177MB 产物，13755 模板释放/SPA/API 验证）** |
 | **P4** | 入口定名 `xlens web`（保留 `serve` 别名）+ usage 更新；**取消 `cli` 桌面模式**（ADR 0007 修订，web-only） | **已完成** |
 | **P5** | 首启初始化：开放注册 + **首个注册事务内原子成为 system_admin**（并发安全）+ 三角色（system_admin/admin/viewer）+ 前端初始化向导 | **已完成（service/storage/e2e 测试通过，system_admin 硬保护落地）** |
-| **P6** | 文档全面收尾 + web 全量回归（domain/ip/cidr） | |
+| **P6** | 文档全面收尾 + web 全量回归（domain/ip/cidr） | **已完成（release 产物真网回归：冷启动/向导/三流水线/MCP/SSE 全通）** |
 
 原则：每阶段结束 `make all` 全绿、可独立交付；P0–P2 无依赖可连续推进，P3/P4 依赖 P1/P2。
 
