@@ -8,8 +8,9 @@ log:
   level: "info"
   format: "json"
 
+# 内嵌 SQLite（唯一存储引擎）；留空 = <data 目录>/xlens.db
 database:
-  dsn: "postgres://xlens:xlens@localhost:5432/xlens?sslmode=disable"
+  path: ""
 
 engine:
   default_concurrency: 4

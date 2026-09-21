@@ -39,9 +39,9 @@ log:
   level: "info"
   format: "json"   # json | text
 
-# 数据库（过渡：P2 将替换为内嵌 SQLite 并移除本节）
-database:
-  dsn: "postgres://xlens@localhost:5432/xlens?sslmode=disable"
+# 数据库：内嵌 SQLite（唯一存储引擎），默认位于 <data 目录>/xlens.db
+# database:
+#   path: "/var/lib/xlens/xlens.db"
 
 # DNS 解析直连（环境存在 fake-ip 如 Clash TUN 时必须配置）
 # adapters:

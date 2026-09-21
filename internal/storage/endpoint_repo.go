@@ -2,72 +2,70 @@ package storage
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
-	"errors"
-	"fmt"
 	"strings"
-
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/xyuxu/xlens/internal/scanner/model"
 )
 
 // EndpointRepo stores discovered web/API endpoints.
 type EndpointRepo struct {
-	db *pgxpool.Pool
+	db *sql.DB
 }
 
-func NewEndpointRepo(db *pgxpool.Pool) *EndpointRepo { return &EndpointRepo{db: db} }
+func NewEndpointRepo(db *sql.DB) *EndpointRepo { return &EndpointRepo{db: db} }
 
 func (r *EndpointRepo) UpsertEndpoint(ctx context.Context, e *model.Endpoint) error {
 	params := e.Params
 	if params == nil {
 		params = []model.Param{}
 	}
-	_, err := r.db.Exec(ctx, `
+	_, err := r.db.ExecContext(ctx, `
 INSERT INTO endpoint (id, project_id, method, url, params, content_type, status_code, source, confidence, first_seen, last_seen)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT (project_id, method, url) DO UPDATE SET
-    params = EXCLUDED.params,
-    content_type = CASE WHEN EXCLUDED.content_type = '' THEN endpoint.content_type ELSE EXCLUDED.content_type END,
-    status_code = CASE WHEN EXCLUDED.status_code = 0 THEN endpoint.status_code ELSE EXCLUDED.status_code END,
-    source = CASE WHEN EXCLUDED.source = '' THEN endpoint.source ELSE EXCLUDED.source END,
-    confidence = EXCLUDED.confidence,
-    last_seen = EXCLUDED.last_seen`,
+    params = excluded.params,
+    content_type = CASE WHEN excluded.content_type = '' THEN endpoint.content_type ELSE excluded.content_type END,
+    status_code = CASE WHEN excluded.status_code = 0 THEN endpoint.status_code ELSE excluded.status_code END,
+    source = CASE WHEN excluded.source = '' THEN endpoint.source ELSE excluded.source END,
+    confidence = excluded.confidence,
+    last_seen = excluded.last_seen`,
 		e.ID, e.ProjectID, e.Method, e.URL, mustJSON(params), e.ContentType, e.StatusCode,
-		e.Source, e.Confidence, e.FirstSeen, e.LastSeen)
+		e.Source, e.Confidence, formatTime(e.FirstSeen), formatTime(e.LastSeen))
 	return err
 }
 
 const endpointSelect = `SELECT id, project_id, method, url, params, content_type, status_code, source, confidence, first_seen, last_seen FROM endpoint`
 
-func scanEndpoint(row pgx.CollectableRow) (*model.Endpoint, error) {
+func scanEndpoint(row *sql.Rows) (*model.Endpoint, error) {
 	var e model.Endpoint
-	var paramsRaw []byte
+	var paramsRaw, firstRaw, lastRaw []byte
 	if err := row.Scan(&e.ID, &e.ProjectID, &e.Method, &e.URL, &paramsRaw, &e.ContentType,
-		&e.StatusCode, &e.Source, &e.Confidence, &e.FirstSeen, &e.LastSeen); err != nil {
+		&e.StatusCode, &e.Source, &e.Confidence, &firstRaw, &lastRaw); err != nil {
 		return nil, err
 	}
 	if err := json.Unmarshal(paramsRaw, &e.Params); err != nil {
 		e.Params = nil
 	}
+	e.FirstSeen = parseTime(firstRaw)
+	e.LastSeen = parseTime(lastRaw)
 	return &e, nil
 }
 
 func (r *EndpointRepo) GetEndpoint(ctx context.Context, id string) (*model.Endpoint, error) {
-	rows, err := r.db.Query(ctx, endpointSelect+" WHERE id = $1", id)
+	rows, err := r.db.QueryContext(ctx, endpointSelect+" WHERE id = ?", id)
 	if err != nil {
 		return nil, err
 	}
-	e, err := pgx.CollectOneRow(rows, scanEndpoint)
+	endpoints, err := collect(rows, scanEndpoint)
 	if err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return nil, model.ErrNotFound
-		}
 		return nil, err
 	}
-	return e, nil
+	if len(endpoints) == 0 {
+		return nil, model.ErrNotFound
+	}
+	return endpoints[0], nil
 }
 
 func (r *EndpointRepo) ListEndpoints(ctx context.Context, q model.EndpointQuery) ([]*model.Endpoint, error) {
@@ -75,19 +73,19 @@ func (r *EndpointRepo) ListEndpoints(ctx context.Context, q model.EndpointQuery)
 	var args []any
 	add := func(clause string, vals ...any) {
 		args = append(args, vals...)
-		where = append(where, fmt.Sprintf(clause, placeholders(len(args)-len(vals)+1, len(vals))...))
+		where = append(where, clause)
 	}
 	if q.ProjectID != "" {
-		add("project_id = %s", q.ProjectID)
+		add("project_id = ?", q.ProjectID)
 	}
 	if q.Method != "" {
-		add("method = %s", strings.ToUpper(q.Method))
+		add("method = ?", strings.ToUpper(q.Method))
 	}
 	if q.Source != "" {
-		add("source = %s", q.Source)
+		add("source = ?", q.Source)
 	}
 	if q.Search != "" {
-		add("url ILIKE %s", "%"+q.Search+"%")
+		add("url LIKE ?", "%"+q.Search+"%")
 	}
 	sqlStr := endpointSelect
 	if len(where) > 0 {
@@ -96,15 +94,15 @@ func (r *EndpointRepo) ListEndpoints(ctx context.Context, q model.EndpointQuery)
 	sqlStr += " ORDER BY url"
 	if q.Limit > 0 {
 		args = append(args, q.Limit)
-		sqlStr += fmt.Sprintf(" LIMIT $%d", len(args))
+		sqlStr += " LIMIT ?"
 	}
 	if q.Offset > 0 {
 		args = append(args, q.Offset)
-		sqlStr += fmt.Sprintf(" OFFSET $%d", len(args))
+		sqlStr += " OFFSET ?"
 	}
-	rows, err := r.db.Query(ctx, sqlStr, args...)
+	rows, err := r.db.QueryContext(ctx, sqlStr, args...)
 	if err != nil {
 		return nil, err
 	}
-	return pgx.CollectRows(rows, scanEndpoint)
+	return collect(rows, scanEndpoint)
 }

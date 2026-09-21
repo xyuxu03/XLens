@@ -28,28 +28,8 @@ make migrate  # go run ./cmd/xlens migrate
 
 ## 数据库 / 集成测试
 
-- 集成测试需要 Postgres，通过环境变量开启：
-
-```bash
-export XLENS_TEST_DSN='postgres://xlens@127.0.0.1:5433/xlens_test?sslmode=disable'
-make test
-```
-
-- 无该变量时集成测试自动 skip；M4 起新增的 Integration/E2E 测试（PG 持久队列真实路径）
-  同样走该 DSN，旧 mem 单测不受影响
-- 本地起库：安装 PostgreSQL 或使用下方便携方案（P2 落地内嵌 SQLite 后本节整体移除）
-
-### 便携 Postgres（无 root 方案，当前本机使用）
-
-系统包 `postgresql-18` 已装（`/usr/lib/postgresql/18/bin`），用户级数据目录即可：
-
-```bash
-export PATH="/usr/lib/postgresql/18/bin:$PATH"
-initdb -D ~/pgdata -U xlens --auth=trust -E UTF8
-pg_ctl -D ~/pgdata -l ~/pg.log -o "-p 5432 -k /tmp" start
-createdb -h localhost -U xlens xlens
-# 测试 DSN：postgres://xlens@localhost:5432/xlens?sslmode=disable
-```
+- 存储为内嵌 SQLite（ADR 0007），测试自动用临时文件库，**无任何外部依赖、无门控**
+- 旧行为（`XLENS_TEST_DSN` 门控的 PG 集成测试）已随 PG 实现移除
 
 ## 运行
 

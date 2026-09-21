@@ -3,7 +3,7 @@ package storage_test
 import (
 	"context"
 	"fmt"
-	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -14,28 +14,17 @@ import (
 	"github.com/xyuxu/xlens/internal/storage"
 )
 
-func testDSN(t *testing.T) string {
-	t.Helper()
-	dsn := os.Getenv("XLENS_TEST_DSN")
-	if dsn == "" {
-		t.Skip("XLENS_TEST_DSN not set; start postgres and set it to run integration tests")
-	}
-	return dsn
-}
-
+// Each test gets a fresh SQLite file: no shared state, no DSN gating — the
+// conformance suite always runs (embedded engine, ADR 0007).
 func newStore(t *testing.T) (*storage.Store, context.Context) {
 	t.Helper()
-	dsn := testDSN(t)
+	path := filepath.Join(t.TempDir(), "test.db")
 	ctx := context.Background()
-	require.NoError(t, storage.Migrate(ctx, dsn))
-	pool, err := storage.Connect(ctx, dsn)
+	require.NoError(t, storage.Migrate(ctx, path))
+	db, err := storage.Connect(ctx, path)
 	require.NoError(t, err)
-	t.Cleanup(pool.Close)
-	// Isolate every test: integration tests share one physical database.
-	_, err = pool.Exec(ctx, `TRUNCATE project, target_set, target, scan, scan_stage, job,
-		asset, edge, endpoint, observation, scan_event, stage_output, stage_cursor CASCADE`)
-	require.NoError(t, err)
-	return storage.NewStore(pool), ctx
+	t.Cleanup(func() { _ = db.Close() })
+	return storage.NewStore(db), ctx
 }
 
 const testScopeCIDR = "10.0.0.0/8"

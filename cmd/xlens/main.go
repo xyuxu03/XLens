@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"time"
@@ -160,6 +161,15 @@ func fileExists(path string) bool {
 	return err == nil && !st.IsDir()
 }
 
+// dbPath resolves the SQLite database location: config database.path or the
+// layout data directory (ADR 0007).
+func dbPath(c *config.Config, layout *dirs.Layout) string {
+	if c.Database.Path != "" {
+		return c.Database.Path
+	}
+	return filepath.Join(layout.Data, "xlens.db")
+}
+
 // setupLog builds the process logger: console (stderr — stdout may carry the
 // stdio MCP protocol) plus a rotating file at <logs>/xlens.log (ADR 0007).
 func setupLog(c *config.Config, layout *dirs.Layout) (*slog.Logger, func()) {
@@ -194,10 +204,10 @@ func setupLog(c *config.Config, layout *dirs.Layout) (*slog.Logger, func()) {
 
 func runMigrate(args []string) {
 	fs := flag.NewFlagSet("migrate", flag.ExitOnError)
-	c, _, log, closeLog := boot(fs)
+	c, layout, log, closeLog := boot(fs)
 	defer closeLog()
 	ctx := context.Background()
-	if err := storage.Migrate(ctx, c.Database.DSN); err != nil {
+	if err := storage.Migrate(ctx, dbPath(c, layout)); err != nil {
 		log.Error("migration failed", "err", err)
 		os.Exit(1)
 	}
@@ -220,20 +230,20 @@ func runUser(args []string) {
 	if err := fs.Parse(args[1:]); err != nil {
 		os.Exit(2)
 	}
-	c, _, log, closeLog := boot(fs)
+	c, layout, log, closeLog := boot(fs)
 	defer closeLog()
 	ctx := context.Background()
 
-	if err := storage.Migrate(ctx, c.Database.DSN); err != nil {
+	if err := storage.Migrate(ctx, dbPath(c, layout)); err != nil {
 		log.Error("migration failed", "err", err)
 		os.Exit(1)
 	}
-	db, err := storage.Connect(ctx, c.Database.DSN)
+	db, err := storage.Connect(ctx, dbPath(c, layout))
 	if err != nil {
 		log.Error("connect database", "err", err)
 		os.Exit(1)
 	}
-	defer db.Close()
+	defer func() { _ = db.Close() }()
 	authSvc := auth.NewService(storage.NewStore(db), nil, log)
 
 	switch sub {
@@ -321,12 +331,12 @@ type runtime struct {
 // adapters behind typed executors), emit factory, scheduler and worker pool,
 // then starts the background loops.
 func buildRuntime(ctx context.Context, c *config.Config, layout *dirs.Layout, log *slog.Logger) (*runtime, error) {
-	db, err := storage.Connect(ctx, c.Database.DSN)
+	db, err := storage.Connect(ctx, dbPath(c, layout))
 	if err != nil {
 		return nil, fmt.Errorf("connect database: %w", err)
 	}
-	if err := storage.Migrate(ctx, c.Database.DSN); err != nil {
-		db.Close()
+	if err := storage.Migrate(ctx, dbPath(c, layout)); err != nil {
+		_ = db.Close()
 		return nil, fmt.Errorf("migrate: %w", err)
 	}
 	store := storage.NewStore(db)
@@ -354,7 +364,7 @@ func buildRuntime(ctx context.Context, c *config.Config, layout *dirs.Layout, lo
 	execs, closers, err2 := buildExecutors(c, store, rateCtl, asnAd, log)
 	if err2 != nil {
 		rateCtl.Close()
-		db.Close()
+		_ = db.Close()
 		return nil, fmt.Errorf("build executors: %w", err2)
 	}
 	var asnResolver capability.ASNResolver
@@ -420,7 +430,7 @@ func buildRuntime(ctx context.Context, c *config.Config, layout *dirs.Layout, lo
 		rateCtl:  rateCtl,
 		oob:      oob,
 		workers:  workers,
-		closeFns: append([]func(){db.Close}, closers...),
+		closeFns: append([]func(){func() { _ = db.Close() }}, closers...),
 	}, nil
 }
 

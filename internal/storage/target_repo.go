@@ -2,93 +2,82 @@ package storage
 
 import (
 	"context"
-	"errors"
-
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
+	"database/sql"
+	"strings"
 
 	"github.com/xyuxu/xlens/internal/scanner/model"
 )
 
 // TargetRepo persists target sets and their targets.
 type TargetRepo struct {
-	db *pgxpool.Pool
+	db *sql.DB
 }
 
-func NewTargetRepo(db *pgxpool.Pool) *TargetRepo { return &TargetRepo{db: db} }
+func NewTargetRepo(db *sql.DB) *TargetRepo { return &TargetRepo{db: db} }
 
 func (r *TargetRepo) CreateTargetSet(ctx context.Context, ts *model.TargetSet, targets []*model.Target) error {
-	tx, err := r.db.Begin(ctx)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = tx.Rollback(ctx) }()
-	if _, err := tx.Exec(ctx, `
+	return immediateTx(ctx, r.db, func(conn *sql.Conn) error {
+		if _, err := conn.ExecContext(ctx, `
 INSERT INTO target_set (id, project_id, name, origin, count, by_type, created_at)
-VALUES ($1, $2, $3, $4, $5, $6, $7)`,
-		ts.ID, ts.ProjectID, ts.Name, ts.Origin, ts.Count, mustJSON(ts.ByType), ts.CreatedAt); err != nil {
-		return err
-	}
-	if err := copyTargets(ctx, tx, targets); err != nil {
-		return err
-	}
-	return tx.Commit(ctx)
+VALUES (?, ?, ?, ?, ?, ?, ?)`,
+			ts.ID, ts.ProjectID, ts.Name, ts.Origin, ts.Count, mustJSON(ts.ByType), formatTime(ts.CreatedAt)); err != nil {
+			return err
+		}
+		return insertTargets(ctx, conn, targets)
+	})
 }
 
-func copyTargets(ctx context.Context, tx pgx.Tx, targets []*model.Target) error {
-	if len(targets) == 0 {
-		return nil
+func insertTargets(ctx context.Context, conn *sql.Conn, targets []*model.Target) error {
+	for _, t := range targets {
+		if _, err := conn.ExecContext(ctx, `
+INSERT INTO target (id, target_set_id, seq, type, value, state, expanded_from)
+VALUES (?, ?, ?, ?, ?, ?, ?)`,
+			t.ID, t.TargetSetID, t.Seq, string(t.Type), t.Value, t.State, t.ExpandedFrom); err != nil {
+			return err
+		}
 	}
-	_, err := tx.CopyFrom(ctx, pgx.Identifier{"target"},
-		[]string{"id", "target_set_id", "seq", "type", "value", "state", "expanded_from"},
-		pgx.CopyFromSlice(len(targets), func(i int) ([]any, error) {
-			t := targets[i]
-			return []any{t.ID, t.TargetSetID, t.Seq, string(t.Type), t.Value, t.State, t.ExpandedFrom}, nil
-		}))
-	return err
+	return nil
 }
 
 func (r *TargetRepo) AppendTargets(ctx context.Context, targetSetID string, targets []*model.Target) error {
-	tx, err := r.db.Begin(ctx)
-	if err != nil {
+	return immediateTx(ctx, r.db, func(conn *sql.Conn) error {
+		if err := insertTargets(ctx, conn, targets); err != nil {
+			return err
+		}
+		_, err := conn.ExecContext(ctx, `
+UPDATE target_set SET count = (SELECT count(*) FROM target WHERE target_set_id = ?) WHERE id = ?`,
+			targetSetID, targetSetID)
 		return err
-	}
-	defer func() { _ = tx.Rollback(ctx) }()
-	if err := copyTargets(ctx, tx, targets); err != nil {
-		return err
-	}
-	if _, err := tx.Exec(ctx, `UPDATE target_set SET count = (SELECT count(*) FROM target WHERE target_set_id = $1) WHERE id = $1`, targetSetID); err != nil {
-		return err
-	}
-	return tx.Commit(ctx)
+	})
 }
 
 const targetSetSelect = `SELECT id, project_id, name, origin, count, by_type, created_at FROM target_set`
 
-func scanTargetSet(row pgx.CollectableRow) (*model.TargetSet, error) {
+func scanTargetSet(row *sql.Rows) (*model.TargetSet, error) {
 	var ts model.TargetSet
-	var byTypeRaw []byte
-	if err := row.Scan(&ts.ID, &ts.ProjectID, &ts.Name, &ts.Origin, &ts.Count, &byTypeRaw, &ts.CreatedAt); err != nil {
+	var byTypeRaw, createdRaw []byte
+	if err := row.Scan(&ts.ID, &ts.ProjectID, &ts.Name, &ts.Origin, &ts.Count, &byTypeRaw, &createdRaw); err != nil {
 		return nil, err
 	}
 	ts.ByType = map[string]int{}
 	_ = unmarshalInto(byTypeRaw, &ts.ByType)
+	ts.CreatedAt = parseTime(createdRaw)
 	return &ts, nil
 }
 
 func (r *TargetRepo) GetTargetSet(ctx context.Context, id string) (*model.TargetSet, error) {
-	rows, err := r.db.Query(ctx, targetSetSelect+" WHERE id = $1", id)
+	rows, err := r.db.QueryContext(ctx, targetSetSelect+" WHERE id = ?", id)
 	if err != nil {
 		return nil, err
 	}
-	ts, err := pgx.CollectOneRow(rows, scanTargetSet)
+	sets, err := collect(rows, scanTargetSet)
 	if err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return nil, model.ErrNotFound
-		}
 		return nil, err
 	}
-	return ts, nil
+	if len(sets) == 0 {
+		return nil, model.ErrNotFound
+	}
+	return sets[0], nil
 }
 
 func (r *TargetRepo) ListTargetSets(ctx context.Context, projectID string, limit int) ([]*model.TargetSet, error) {
@@ -96,23 +85,23 @@ func (r *TargetRepo) ListTargetSets(ctx context.Context, projectID string, limit
 	var args []any
 	if projectID != "" {
 		args = append(args, projectID)
-		sqlStr += " WHERE project_id = $1"
+		sqlStr += " WHERE project_id = ?"
 	}
 	sqlStr += " ORDER BY created_at DESC"
 	if limit > 0 {
 		args = append(args, limit)
-		sqlStr += " LIMIT $" + itoa(len(args))
+		sqlStr += " LIMIT ?"
 	}
-	rows, err := r.db.Query(ctx, sqlStr, args...)
+	rows, err := r.db.QueryContext(ctx, sqlStr, args...)
 	if err != nil {
 		return nil, err
 	}
-	return pgx.CollectRows(rows, scanTargetSet)
+	return collect(rows, scanTargetSet)
 }
 
 const targetSelect = `SELECT id, target_set_id, seq, type, value, state, expanded_from FROM target`
 
-func scanTarget(row pgx.CollectableRow) (*model.Target, error) {
+func scanTarget(row *sql.Rows) (*model.Target, error) {
 	var t model.Target
 	var typ string
 	if err := row.Scan(&t.ID, &t.TargetSetID, &t.Seq, &typ, &t.Value, &t.State, &t.ExpandedFrom); err != nil {
@@ -123,25 +112,25 @@ func scanTarget(row pgx.CollectableRow) (*model.Target, error) {
 }
 
 func (r *TargetRepo) ListTargets(ctx context.Context, targetSetID string, fromSeq int64, limit int) ([]*model.Target, error) {
-	sqlStr := targetSelect + " WHERE target_set_id = $1 AND seq > $2 ORDER BY seq"
+	sqlStr := targetSelect + " WHERE target_set_id = ? AND seq > ? ORDER BY seq"
 	args := []any{targetSetID, fromSeq}
 	if limit > 0 {
 		args = append(args, limit)
-		sqlStr += " LIMIT $3"
+		sqlStr += " LIMIT ?"
 	}
-	rows, err := r.db.Query(ctx, sqlStr, args...)
+	rows, err := r.db.QueryContext(ctx, sqlStr, args...)
 	if err != nil {
 		return nil, err
 	}
-	return pgx.CollectRows(rows, scanTarget)
+	return collect(rows, scanTarget)
 }
 
 func (r *TargetRepo) CountTargetsByType(ctx context.Context, targetSetID string) (map[model.TargetType]int, error) {
-	rows, err := r.db.Query(ctx, `SELECT type, count(*) FROM target WHERE target_set_id = $1 GROUP BY type`, targetSetID)
+	rows, err := r.db.QueryContext(ctx, `SELECT type, count(*) FROM target WHERE target_set_id = ? GROUP BY type`, targetSetID)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	out := map[model.TargetType]int{}
 	for rows.Next() {
 		var typ string
@@ -155,12 +144,14 @@ func (r *TargetRepo) CountTargetsByType(ctx context.Context, targetSetID string)
 }
 
 func (r *TargetRepo) UpdateTargetState(ctx context.Context, id, state string) error {
-	tag, err := r.db.Exec(ctx, `UPDATE target SET state = $2 WHERE id = $1`, id, state)
+	res, err := r.db.ExecContext(ctx, `UPDATE target SET state = ? WHERE id = ?`, state, id)
 	if err != nil {
 		return err
 	}
-	if tag.RowsAffected() == 0 {
+	if n, _ := res.RowsAffected(); n == 0 {
 		return model.ErrNotFound
 	}
 	return nil
 }
+
+var _ = strings.TrimSpace

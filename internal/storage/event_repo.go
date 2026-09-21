@@ -2,47 +2,48 @@ package storage
 
 import (
 	"context"
-
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
+	"database/sql"
 
 	"github.com/xyuxu/xlens/internal/scanner/model"
 )
 
 // EventRepo persists scan events for progress replay and audit.
 type EventRepo struct {
-	db *pgxpool.Pool
+	db *sql.DB
 }
 
-func NewEventRepo(db *pgxpool.Pool) *EventRepo { return &EventRepo{db: db} }
+func NewEventRepo(db *sql.DB) *EventRepo { return &EventRepo{db: db} }
 
 func (r *EventRepo) AppendEvent(ctx context.Context, ev *model.ScanEvent) (int64, error) {
-	var seq int64
-	err := r.db.QueryRow(ctx, `
+	res, err := r.db.ExecContext(ctx, `
 INSERT INTO scan_event (scan_id, type, payload, created_at)
-VALUES ($1, $2, $3, $4) RETURNING seq`,
-		ev.ScanID, ev.Type, mustJSON(ev.Payload), ev.CreatedAt).Scan(&seq)
-	return seq, err
+VALUES (?, ?, ?, ?)`,
+		ev.ScanID, ev.Type, mustJSON(ev.Payload), formatTime(ev.CreatedAt))
+	if err != nil {
+		return 0, err
+	}
+	return res.LastInsertId()
 }
 
 func (r *EventRepo) ListEvents(ctx context.Context, scanID string, sinceSeq int64, limit int) ([]*model.ScanEvent, error) {
-	sqlStr := `SELECT seq, scan_id, type, payload, created_at FROM scan_event WHERE scan_id = $1 AND seq > $2 ORDER BY seq`
+	sqlStr := `SELECT seq, scan_id, type, payload, created_at FROM scan_event WHERE scan_id = ? AND seq > ? ORDER BY seq`
 	args := []any{scanID, sinceSeq}
 	if limit > 0 {
 		args = append(args, limit)
-		sqlStr += " LIMIT $3"
+		sqlStr += " LIMIT ?"
 	}
-	rows, err := r.db.Query(ctx, sqlStr, args...)
+	rows, err := r.db.QueryContext(ctx, sqlStr, args...)
 	if err != nil {
 		return nil, err
 	}
-	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (*model.ScanEvent, error) {
+	return collect(rows, func(row *sql.Rows) (*model.ScanEvent, error) {
 		var ev model.ScanEvent
-		var payloadRaw []byte
-		if err := row.Scan(&ev.Seq, &ev.ScanID, &ev.Type, &payloadRaw, &ev.CreatedAt); err != nil {
+		var payloadRaw, createdRaw []byte
+		if err := row.Scan(&ev.Seq, &ev.ScanID, &ev.Type, &payloadRaw, &createdRaw); err != nil {
 			return nil, err
 		}
 		ev.Payload = attrs(payloadRaw)
+		ev.CreatedAt = parseTime(createdRaw)
 		return &ev, nil
 	})
 }

@@ -94,7 +94,9 @@ type LogConfig struct {
 }
 
 type DatabaseConfig struct {
-	DSN string `koanf:"dsn"`
+	// Path is the SQLite database file. Empty resolves to <data dir>/xlens.db
+	// at boot (ADR 0007: embedded SQLite is the single storage engine).
+	Path string `koanf:"path"`
 }
 
 type EngineConfig struct {
@@ -134,7 +136,7 @@ func defaults() map[string]any {
 		"data_dir":                    "", // empty = platform standard dirs (ADR 0007)
 		"log.level":                   "info",
 		"log.format":                  "text",
-		"database.dsn":                "postgres://localhost:5432/xlens?sslmode=disable",
+		"database.path":               "",
 		"engine.default_concurrency":  4,
 		"engine.default_timeout":      15 * time.Minute,
 		"engine.default_max_attempts": 3,
@@ -182,9 +184,7 @@ func (c *Config) validate() error {
 	if c.Listen == "" {
 		return fmt.Errorf("listen is empty")
 	}
-	if c.Database.DSN == "" {
-		return fmt.Errorf("database.dsn is empty")
-	}
+	// database.path may be empty: boot resolves it to <data>/xlens.db.
 	if c.Engine.DefaultConcurrency < 1 {
 		return fmt.Errorf("engine.default_concurrency must be >= 1")
 	}

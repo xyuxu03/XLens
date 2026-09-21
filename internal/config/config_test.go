@@ -53,11 +53,11 @@ engine:
 }
 
 func TestEnvOverride(t *testing.T) {
-	t.Setenv("XLENS_DATABASE__DSN", "postgres://env:pw@db:5432/x")
+	t.Setenv("XLENS_DATABASE__PATH", "/tmp/env-xlens.db")
 	t.Setenv("XLENS_ENGINE__DEFAULT_CONCURRENCY", "12")
 	c, err := Load("")
 	require.NoError(t, err)
-	require.Equal(t, "postgres://env:pw@db:5432/x", c.Database.DSN)
+	require.Equal(t, "/tmp/env-xlens.db", c.Database.Path)
 	require.Equal(t, 12, c.Engine.DefaultConcurrency)
 }
 

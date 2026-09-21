@@ -102,6 +102,12 @@ func (r *Router) Mount(e *gin.Engine) {
 // or a user JWT access token, and enforces viewer read-only.
 func (r *Router) auth() gin.HandlerFunc {
 	return func(c *gin.Context) {
+		// No credentials configured at all (token empty, accounts off):
+		// permissive mode for local/dev runs.
+		if r.token == "" && r.authSvc == nil {
+			c.Next()
+			return
+		}
 		h := c.GetHeader("Authorization")
 		var principal *auth.Principal
 		switch {
