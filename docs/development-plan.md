@@ -255,28 +255,46 @@ QueryService 全断言）。
 
 **M7 收尾交付（本次）**：
 
-- **令牌登录**：真实后端无用户库，登录页改为静态 token 模式（mock 模式保留演示账号）——
-  `authStore.loginByXlensToken` 以 `GET /policies` 校验令牌后落本地 operator 身份；
-  `initUserInfo` 真实模式不再调 `/auth/*`（此前 prod 构建下登录/会话恢复必然 404）
-- **部署**：`web/Dockerfile`（node 构建，`VITE_SERVICE_BASE_URL` 默认空=同源）+
-  `deploy/nginx.conf`（SPA 回退/`/assets` 缓存/`/api/v1`+`/mcp` 反代，SSE 关缓冲）+
-  `docker-compose.web.yml` 覆盖文件；主 compose 补 xlens 健康检查
+- **登录**：登录页双模式（账号密码 + 访问令牌切换；随后账号系统落地，真实模式默认账号密码，
+  令牌登录保留为 master/Agent 入口）
+- **部署**（后被单二进制化取代，见 P0）：曾交付 web Dockerfile + nginx 反代 + compose
+  覆盖文件，随 ADR 0007 决策全部移除
 - **CI**：golangci-lint 固定 v2.13.2（配置为 v2 格式，@latest 有漂移风险）；新增 web job
-  （pnpm install/typecheck/build）；deploy/README 补 Web 控制台章节并修正 SYN systemd 注释
-- **验收**：`pnpm typecheck/lint/build` 全绿（0 error）；容器等价构建链在干净目录验证
-  （含空 baseURL 产物无 localhost 硬编码）；真实 E2E（PG 18 + `xlens serve` + 真网络
-  scanme.sh）：domain（web_discovery 三阶段、webapp/url/cert/service 落地、画像/summary/
-  events 可查）、ip（service_scan 端口链，80/443 开放 22 关闭）、cidr（/32 port_scan）、
+  （pnpm install/typecheck/build）
+- **验收**：`pnpm typecheck/lint/build` 全绿（0 error）；真实 E2E（PG 18 + `xlens serve`
+  + 真网络 scanme.sh）：domain（web_discovery 三阶段、webapp/url/cert/service 落地、
+  画像/summary/events 可查）、ip（service_scan 端口链）、cidr（/32 port_scan）、
   两阶段确认（预算收紧 → exceeds → 无 confirm 创建返回 202 且不建 scan）
 
 **出口**：E2E 绿；部署文档与现实一致。
 
 ---
 
+## 单二进制化（P0–P6，2026-09 起）
+
+M7 完成后，部署形态按 [ADR 0007](adr/0007-single-binary.md) 从 docker-compose 转向
+**Go 单二进制**（`web` 浏览器模式 + `cli` Wails 桌面模式，Vue 统一前端，零外部运行时）。
+PG 使用面已全量审计（58 条 SQL：76% 机械替换、21% 轻改写、3 条语义重写），审计结论：
+**SQLite 唯一引擎、无架构性障碍**。
+
+| 阶段 | 内容 | 状态 |
+|---|---|---|
+| **P0** | 移除 Docker 全部部署资产（9 文件）+ deploy 文档重写（二进制/systemd/SYN setcap）+ ADR 0007 | **已完成** |
+| **P1** | `internal/dirs`（三平台标准目录矩阵 + 便携模式）+ config 首启自动生成 + 日志双 writer（console+轮转文件）+ `--data-dir` flag | |
+| **P2** | SQLite 唯一存储引擎：**原地替换** `internal/storage`（pgx → database/sql + modernc.org/sqlite，不做 driver 抽象）；迁移集改 SQLite 方言（0001–0004 重写）；三条语义重写（租约 BEGIN IMMEDIATE / 资产+边 Go 侧合并）；存储一致性套件（mem/SQLite 常跑，PG 门控删除）；`xlens web` 零外部依赖 | |
+| **P3** | `internal/webui` embed Vue dist + gin SPA 回退；tmpl-sync → 模板打包器（gzip tar 内嵌）+ 首启释放（版本戳） | |
+| **P4** | 入口重构 `web`/`cli`（Wails v2.14，窗口直连回环 gin）/`mcp`/`user`/`version`；双构建剖面（web=CGO off 静态；desktop=wails cgo） | |
+| **P5** | 首启初始化：开放注册 + **首个注册事务内原子成为 system_admin**（并发安全）+ 三角色（system_admin/admin/viewer）+ 前端初始化向导 | |
+| **P6** | 文档全面收尾 + 双模式全量回归（domain/ip/cidr × web/cli） | |
+
+原则：每阶段结束 `make all` 全绿、可独立交付；P0–P2 无依赖可连续推进，P3/P4 依赖 P1/P2。
+
+---
+
 ## 测试策略（贯穿）
 
 - 单元测试：mem + fake capability，无外部依赖（`make test`）
-- PG 集成：`XLENS_TEST_DSN` 门控（未设自动跳过）；CI 可加 postgres service
+- 存储一致性套件：mem + SQLite 常跑（P2 起，临时文件库，无门控）
 - 网络冒烟：`XL_IT_NETWORK=1`（M2 起恢复，小目标真实链路）
 - 契约测试：REST/MCP 输出 schema 与文档一致（M4 起）
 - 每个里程碑结束 `make lint test build` 全绿后才进入下一个
