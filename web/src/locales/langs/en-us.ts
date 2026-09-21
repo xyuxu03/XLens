@@ -279,7 +279,10 @@ const local: App.I18n.Schema = {
         otherLoginMode: 'Other Login Mode',
         superAdmin: 'Super Admin',
         admin: 'Admin',
-        user: 'User'
+        user: 'User',
+        tokenTitle: 'Access Token',
+        tokenPlaceholder: 'token from xlens.yaml',
+        tokenInvalid: 'Invalid token, please check and retry'
       },
       codeLogin: {
         title: 'Verification Code Login',
@@ -336,6 +339,10 @@ const local: App.I18n.Schema = {
     userName: {
       required: 'Please enter user name',
       invalid: 'User name format is incorrect'
+    },
+    token: {
+      required: 'Please enter the access token',
+      invalid: 'Invalid access token'
     },
     phone: {
       required: 'Please enter phone number',

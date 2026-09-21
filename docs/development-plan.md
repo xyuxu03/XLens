@@ -19,7 +19,7 @@
 | **M4 Service + REST** | ScanService/QueryService/ProfileService + REST/SSE/scope 强制/estimate + serve 全量组装 | §10.4 §11 §15 — **已完成（真实网络验收通过）** |
 | **M5 MCP** | 官方 go-sdk；47 工具全量集；stdio + /mcp 同端口同鉴权 | §11 — **已完成（client 全闭环 PG + 真实冒烟）** |
 | **M6 Endpoint 提取** | 6 提取器注册表 + 合并去重 + endpoint 表 + REST/MCP 查询 | §9 — **已完成（fixture 金样本 + E2E）** |
-| **M7 Web UI + 验收** | Vue3 控制台 + E2E + 部署加固 | §13 |
+| **M7 Web UI + 验收** | Vue3 控制台 + E2E + 部署加固 | §13 — **已完成** |
 
 对应架构文档 MVP 范围：Phase A = M1–M3，Phase B = M4–M5，Phase C = M6–M7。
 Phase 2 能力包（`subdomain_bruteforce` 原生+可选 shuffledns、`traffic_capture` proxify）见 `architecture.md` §17 与 ADR 0006。
@@ -230,7 +230,7 @@ JSON 响应字段）+ 合并去重/置信度优先/参数并集单测 + **api_di
 （mem + 本地 fixture 服务器 + 真 apiextract 适配器：endpoint 表/资产/边/
 QueryService 全断言）。
 
-## M7 Web UI + 验收
+## M7 Web UI + 验收 — 已完成
 
 **后端为 M7 前端补齐的契约**（前端 AI 对接定稿后落地）：
 
@@ -252,6 +252,22 @@ QueryService 全断言）。
   WebApps/Endpoints/APIs/Certificates/Technologies/Findings）/ Scan History（diff）
 - E2E 验收：domain / ip / cidr 三条全流程；部署加固（compose / SYN 特权 profile / systemd）
   与部署文档核对
+
+**M7 收尾交付（本次）**：
+
+- **令牌登录**：真实后端无用户库，登录页改为静态 token 模式（mock 模式保留演示账号）——
+  `authStore.loginByXlensToken` 以 `GET /policies` 校验令牌后落本地 operator 身份；
+  `initUserInfo` 真实模式不再调 `/auth/*`（此前 prod 构建下登录/会话恢复必然 404）
+- **部署**：`web/Dockerfile`（node 构建，`VITE_SERVICE_BASE_URL` 默认空=同源）+
+  `deploy/nginx.conf`（SPA 回退/`/assets` 缓存/`/api/v1`+`/mcp` 反代，SSE 关缓冲）+
+  `docker-compose.web.yml` 覆盖文件；主 compose 补 xlens 健康检查
+- **CI**：golangci-lint 固定 v2.13.2（配置为 v2 格式，@latest 有漂移风险）；新增 web job
+  （pnpm install/typecheck/build）；deploy/README 补 Web 控制台章节并修正 SYN systemd 注释
+- **验收**：`pnpm typecheck/lint/build` 全绿（0 error）；容器等价构建链在干净目录验证
+  （含空 baseURL 产物无 localhost 硬编码）；真实 E2E（PG 18 + `xlens serve` + 真网络
+  scanme.sh）：domain（web_discovery 三阶段、webapp/url/cert/service 落地、画像/summary/
+  events 可查）、ip（service_scan 端口链，80/443 开放 22 关闭）、cidr（/32 port_scan）、
+  两阶段确认（预算收紧 → exceeds → 无 confirm 创建返回 202 且不建 scan）
 
 **出口**：E2E 绿；部署文档与现实一致。
 

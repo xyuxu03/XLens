@@ -275,7 +275,10 @@ const local: App.I18n.Schema = {
         otherLoginMode: '其他登录方式',
         superAdmin: '超级管理员',
         admin: '管理员',
-        user: '普通用户'
+        user: '普通用户',
+        tokenTitle: '访问令牌',
+        tokenPlaceholder: 'xlens.yaml 中的 token',
+        tokenInvalid: '令牌无效，请检查后重试'
       },
       codeLogin: {
         title: '验证码登录',
@@ -332,6 +335,10 @@ const local: App.I18n.Schema = {
     userName: {
       required: '请输入用户名',
       invalid: '用户名格式不正确'
+    },
+    token: {
+      required: '请输入访问令牌',
+      invalid: '访问令牌无效'
     },
     phone: {
       required: '请输入手机号',

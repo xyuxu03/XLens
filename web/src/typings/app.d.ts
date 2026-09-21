@@ -506,6 +506,9 @@ declare namespace App {
             superAdmin: string;
             admin: string;
             user: string;
+            tokenTitle: string;
+            tokenPlaceholder: string;
+            tokenInvalid: string;
           };
           codeLogin: {
             title: string;
@@ -559,6 +562,7 @@ declare namespace App {
       form: {
         required: string;
         userName: FormMsg;
+        token: FormMsg;
         phone: FormMsg;
         pwd: FormMsg;
         confirmPwd: FormMsg;

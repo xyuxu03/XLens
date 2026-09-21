@@ -8,7 +8,7 @@ Domain → Subdomain → IP → Port → Service → URL → Technology/Certific
                  └── TLS SAN 反哺 ←──┘
 ```
 
-> **状态**：M0–M6 已完成——Scanner Core、执行面、Scheduler（含 SAN 反馈回路）、Service + REST + `serve` 全量组装（真实网络验收通过）、**MCP 47 工具（官方 go-sdk，/mcp 同端口同鉴权 + stdio 子命令）**、**M6 Endpoint 提取器注册表（6 提取器 + 合并去重 + endpoint 表）**；按 [开发规划](docs/development-plan.md) 仅剩 M7 Web UI。
+> **状态**：M0–M7 全部完成。单二进制 `xlens serve` = Scanner Core + REST + MCP + Web 控制台（`web/`，`docker-compose.web.yml` 同源反代部署）；`make all` 全绿，CI 覆盖前后端；E2E（domain/ip/cidr + 两阶段确认）通过。
 
 ## 文档
 

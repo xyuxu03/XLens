@@ -20,6 +20,21 @@ XLENS_TOKEN=<strong-token> docker compose up -d --build
 | `XLENS_ADAPTERS__DNSX__RESOLVERS` | `["223.5.5.5","119.29.29.29"]`（避 DNS 污染） |
 | `XLENS_ADAPTERS__SUBFINDER__PROVIDER_CONFIG` | `/var/lib/xlens/provider-config.yaml` |
 
+## Web 控制台（compose 覆盖文件，可选）
+
+前端（`web/`，Vue3 控制台）以 nginx 容器部署，**同源反代** `/api/v1` 与 `/mcp`
+到 xlens 服务（SSE/MCP 流已关闭缓冲）：
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.web.yml up -d --build
+# 浏览器访问 http://<host>/ ，登录令牌 = XLENS_TOKEN
+```
+
+- `web/Dockerfile`：node 构建（默认 `VITE_SERVICE_BASE_URL=""` → 前端请求同源；
+  需要指向别处时传 build-arg `--build-arg VITE_SERVICE_BASE_URL=https://api.example.com`）
+- `deploy/nginx.conf`：SPA history 回退 + `/assets` 长缓存 + `/api/v1`、`/mcp` 反代
+- 仅 API 部署（无前端）时不用该覆盖文件，`web/` 目录不影响后端镜像
+
 ## 二进制部署
 
 ```bash
@@ -38,7 +53,9 @@ After=network.target postgresql.service
 User=xlens
 ExecStart=/usr/local/bin/xlens serve --config /etc/xlens/xlens.yaml
 Restart=on-failure
-# 如需 SYN 扫描（后续版本）：AmbientCapabilities=CAP_NET_RAW
+# SYN 扫描模式（adapters.naabu.scan_mode: "s"）：需授予原始套接字能力
+# AmbientCapabilities=CAP_NET_RAW
+# CapabilityBoundingSet=CAP_NET_RAW
 
 [Install]
 WantedBy=multi-user.target
