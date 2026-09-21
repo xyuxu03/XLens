@@ -1,16 +1,34 @@
 GO ?= go
 BIN := xlens
 PKG := ./...
-IT_ENV ?=
+PNPM := corepack pnpm@10.17.1
+
+# nuclei templates source directory (reference checkout) for `make release`.
+TMPL_SRC ?= $(HOME)/workspace/参考/优秀项目/scan/nuclei-templates-main
 
 export PATH := $(HOME)/tools/go/bin:$(HOME)/go/bin:$(PATH)
 
-.PHONY: all build lint vet test run clean tidy templates build-syn
+.PHONY: all build release release-web release-templates lint vet test run clean tidy build-syn
 
 all: lint test build
 
+## build: backend-only binary (embedded webui serves a placeholder page).
 build:
-	$(GO) build -o $(BIN) ./cmd/xlens
+	CGO_ENABLED=0 $(GO) build -trimpath -ldflags="-s -w" -o $(BIN) ./cmd/xlens
+
+## release: the real single binary — Vue console + nuclei templates embedded,
+## pure-Go static build (ADR 0007).
+release: release-web release-templates
+	CGO_ENABLED=0 $(GO) build -trimpath -ldflags="-s -w" -o $(BIN) ./cmd/xlens
+	@ls -lh $(BIN) | awk '{printf "%s  %.0f MB\n", $$9, $$5/1024/1024}'
+
+release-web:
+	cd web && VITE_SERVICE_BASE_URL= $(PNPM) build
+	rm -rf internal/webui/dist
+	cp -r web/dist internal/webui/dist
+
+release-templates:
+	$(GO) run ./tools/respack --src "$(TMPL_SRC)"
 
 vet:
 	$(GO) vet $(PKG)
@@ -36,10 +54,6 @@ tidy:
 
 clean:
 	rm -f $(BIN)
-
-templates:
-	$(GO) build -mod=vendor -o tmpl-sync ./tools/tmpl-sync
-	./tmpl-sync --source "$(TMPL_SOURCE)" --target "$(TMPL_TARGET)" $(if $(TMPL_VERSION),--version $(TMPL_VERSION))
 
 build-syn:
 	CGO_ENABLED=1 $(GO) build -mod=vendor -trimpath -o $(BIN)-syn ./cmd/xlens

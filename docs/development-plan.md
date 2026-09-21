@@ -38,7 +38,7 @@ Phase 2 能力包（`subdomain_bruteforce` 原生+可选 shuffledns、`traffic_c
   nuclei/mapcidr/interactsh），PD 参数不出 adapter 边界
 - `internal/capability`：能力接口 + DTO（零 PD，depguard 强制）
 - `internal/core/asset`：14 类资产模型/归一化/图/scope/反向边
-- `internal/config`、`internal/core/event`、`tools/tmpl-sync`
+- `internal/config`、`internal/core/event`（旧 tmpl-sync 已由 tools/respack 取代）
 
 当前出口状态：`make lint test build` 绿；`xlens serve` 仅提供 health（Scanner Core 落地前占位）。
 
@@ -282,7 +282,7 @@ PG 使用面已全量审计（58 条 SQL：76% 机械替换、21% 轻改写、3 
 | **P0** | 移除 Docker 全部部署资产（9 文件）+ deploy 文档重写（二进制/systemd/SYN setcap）+ ADR 0007 | **已完成** |
 | **P1** | `internal/dirs`（三平台标准目录矩阵 + 便携模式）+ config 首启自动生成 + 日志双 writer（console+轮转文件）+ `--data-dir` flag | **已完成** |
 | **P2** | SQLite 唯一存储引擎：**原地替换** `internal/storage`（pgx → database/sql + modernc.org/sqlite，不做 driver 抽象）；迁移集改 SQLite 方言（0001–0004 合并为单文件）；三条语义重写（租约 BEGIN IMMEDIATE / 资产+边+观测 Go 侧合并）；存储一致性套件常跑无门控；`xlens serve` 零外部依赖冷启动 | **已完成（真网络 E2E 通过）** |
-| **P3** | `internal/webui` embed Vue dist + gin SPA 回退；tmpl-sync → 模板打包器（gzip tar 内嵌）+ 首启释放（版本戳） | |
+| **P3** | `internal/webui` embed Vue dist + gin SPA 回退；tools/respack 模板打包器（gzip tar 内嵌，SHA 版本戳）+ 首启释放；`make release` 单管线下线 | |
 | **P4** | 入口重构 `web`/`cli`（Wails v2.14，窗口直连回环 gin）/`mcp`/`user`/`version`；双构建剖面（web=CGO off 静态；desktop=wails cgo） | |
 | **P5** | 首启初始化：开放注册 + **首个注册事务内原子成为 system_admin**（并发安全）+ 三角色（system_admin/admin/viewer）+ 前端初始化向导 | |
 | **P6** | 文档全面收尾 + 双模式全量回归（domain/ip/cidr × web/cli） | |

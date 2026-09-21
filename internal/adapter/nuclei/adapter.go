@@ -148,7 +148,7 @@ func (a *Adapter) Scan(ctx context.Context, q capability.VulnScanQuery, emit fun
 		dirs = a.cfg.TemplateDirs
 	}
 	if len(dirs) == 0 {
-		return fmt.Errorf("no template directories configured (adapters.nuclei.template_dirs / tools/tmpl-sync)")
+		return fmt.Errorf("no template directories configured (adapters.nuclei.template_dirs / make release)")
 	}
 	severities := q.Severities
 	if len(severities) == 0 && a.cfg.Severities != "" {

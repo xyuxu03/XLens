@@ -15,3 +15,12 @@ data/
 /config
 /logs
 /cache
+
+# embedded web console dist (release pipeline overwrites the placeholder)
+!internal/webui/dist/
+internal/webui/dist/*
+!internal/webui/dist/index.html
+!internal/webui/dist/.placeholder
+
+# embedded nuclei template bundle (respack overwrites at release)
+internal/resources/assets/templates.tar.gz

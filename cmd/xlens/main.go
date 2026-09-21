@@ -38,6 +38,7 @@ import (
 	"github.com/xyuxu/xlens/internal/dirs"
 	"github.com/xyuxu/xlens/internal/logging"
 	xlmcp "github.com/xyuxu/xlens/internal/mcp"
+	"github.com/xyuxu/xlens/internal/resources"
 	"github.com/xyuxu/xlens/internal/scanner/cancel"
 	"github.com/xyuxu/xlens/internal/scanner/count"
 	"github.com/xyuxu/xlens/internal/scanner/exec"
@@ -50,6 +51,7 @@ import (
 	"github.com/xyuxu/xlens/internal/scanner/worker"
 	"github.com/xyuxu/xlens/internal/service"
 	"github.com/xyuxu/xlens/internal/storage"
+	"github.com/xyuxu/xlens/internal/webui"
 )
 
 var version = "dev"
@@ -361,7 +363,7 @@ func buildRuntime(ctx context.Context, c *config.Config, layout *dirs.Layout, lo
 	if err != nil {
 		log.Warn("asn resolver disabled", "err", err)
 	}
-	execs, closers, err2 := buildExecutors(c, store, rateCtl, asnAd, log)
+	execs, closers, err2 := buildExecutors(c, layout, store, rateCtl, asnAd, log)
 	if err2 != nil {
 		rateCtl.Close()
 		_ = db.Close()
@@ -464,6 +466,11 @@ func runServe(args []string) {
 	router := gin.New()
 	router.Use(gin.Recovery())
 	api.New(rt.svc, rt.authSvc, c.Token).Mount(router)
+	// Embedded Vue console (same-origin; `make release` bakes the real build).
+	if webui.Placeholder() {
+		log.Info("web console not embedded in this build", "hint", "make release")
+	}
+	webui.Mount(router)
 	health := func(gc *gin.Context) {
 		gc.JSON(http.StatusOK, gin.H{"status": "ok", "version": version})
 	}
@@ -540,7 +547,7 @@ func runMCP(args []string) {
 // queries derived from the platform config. PD parameters never cross this
 // boundary (architecture §12). asnAd is shared with the service layer (AS
 // pre-resolution for scan_asn).
-func buildExecutors(c *config.Config, outputs exec.OutputStore, rateCtl *rate.Controller, asnAd *asn.Adapter, log *slog.Logger) (map[string]model.Executor, []func(), error) {
+func buildExecutors(c *config.Config, layout *dirs.Layout, outputs exec.OutputStore, rateCtl *rate.Controller, asnAd *asn.Adapter, log *slog.Logger) (map[string]model.Executor, []func(), error) {
 	var closers []func()
 
 	subAd := subfinder.New(subfinder.Config{
@@ -572,8 +579,20 @@ func buildExecutors(c *config.Config, outputs exec.OutputStore, rateCtl *rate.Co
 		RateLimit:    c.Adapters.Katana.RateLimit,
 		Timeout:      c.Adapters.Katana.Timeout,
 	}, log)
+	templateDirs := c.Adapters.Nuclei.TemplateDirs
+	if len(templateDirs) == 0 {
+		if released, err := resources.Ensure(layout.Data); err != nil {
+			log.Warn("template release failed", "err", err)
+		} else if released != "" {
+			templateDirs = []string{released}
+			b := resources.Inspect()
+			log.Info("embedded nuclei templates released", "dir", released, "version", b.Version, "size_mb", b.Size/1024/1024)
+		} else {
+			log.Warn("no nuclei templates: set adapters.nuclei.template_dirs or build with make release")
+		}
+	}
 	vulnAd := nuclei.New(nuclei.Config{
-		TemplateDirs:         c.Adapters.Nuclei.TemplateDirs,
+		TemplateDirs:         templateDirs,
 		Severities:           c.Adapters.Nuclei.Severities,
 		Tags:                 c.Adapters.Nuclei.Tags,
 		TemplateThreads:      c.Adapters.Nuclei.TemplateThreads,
@@ -630,7 +649,7 @@ func buildExecutors(c *config.Config, outputs exec.OutputStore, rateCtl *rate.Co
 		}, policy.VulnOptions{
 			Tags:         c.Adapters.Nuclei.Tags,
 			Severities:   strings.Split(c.Adapters.Nuclei.Severities, ","),
-			TemplateDirs: c.Adapters.Nuclei.TemplateDirs,
+			TemplateDirs: templateDirs,
 		})).WithOutputs(outputs).WithRate(rateCtl, rate.ClassQPS),
 		"asn_resolve": exec.ASN(asnAd).WithOutputs(outputs).WithRate(rateCtl, rate.ClassQPS),
 		"api_extract": exec.APIExtract(extractAd, exec.ExtractQuery(defaultExec, policy.DefaultExtract())).

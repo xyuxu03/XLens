@@ -478,7 +478,7 @@ OOB:    oob_new_session, oob_get_interactions
 | tlsx | `tls_inspect` | Go 库 | M3 |
 | naabu | `port_scan` | Go 库 | M2–M3 |
 | katana | `crawl` | Go 库 | M3 |
-| nuclei + nuclei-templates | `vuln_scan` | Go 库 + `tools/tmpl-sync` | M3 |
+| nuclei + nuclei-templates | `vuln_scan` |  Go 库 + `tools/respack` | M3 |
 | interactsh | `oob` | Go 库 | M3 |
 | mapcidr / ASN(Cymru 自实现) | `cidr` / `asn` | Go 库 | M1 |
 | **ratelimit** | `rate.Controller` 实现底座（非扫描能力） | Go 库 | **M2** |
