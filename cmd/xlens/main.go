@@ -62,7 +62,7 @@ func main() {
 		os.Exit(2)
 	}
 	switch os.Args[1] {
-	case "serve":
+	case "web", "serve": // serve is the legacy alias
 		runServe(os.Args[2:])
 	case "mcp":
 		runMCP(os.Args[2:])
@@ -79,8 +79,9 @@ func main() {
 }
 
 func usage() {
-	fmt.Fprintln(os.Stderr, "usage: xlens <serve|mcp|migrate|user|version> [flags]")
-	fmt.Fprintln(os.Stderr, "  xlens user <add|list|passwd|role|disable> [flags]")
+	fmt.Fprintln(os.Stderr, "usage: xlens <web|mcp|migrate|user|version> [flags]")
+	fmt.Fprintln(os.Stderr, "  web      browser mode: REST + SSE + MCP + embedded console (alias: serve)")
+	fmt.Fprintln(os.Stderr, "  user     account management: add|list|passwd|role|disable")
 }
 
 // boot assembles the runtime environment per ADR 0007: resolve the directory
@@ -450,7 +451,7 @@ func (rt *runtime) close(log *slog.Logger) {
 // runServe assembles the runtime and serves REST/SSE + streamable-HTTP MCP
 // on one port with one Bearer token (M4 + M5).
 func runServe(args []string) {
-	fs := flag.NewFlagSet("serve", flag.ExitOnError)
+	fs := flag.NewFlagSet("web", flag.ExitOnError)
 	c, layout, log, closeLog := boot(fs)
 	defer closeLog()
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)

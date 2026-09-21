@@ -8,13 +8,13 @@ Domain → Subdomain → IP → Port → Service → URL → Technology/Certific
                  └── TLS SAN 反哺 ←──┘
 ```
 
-> **状态**：M0–M7 完成 + 单二进制化进行中（P0 Docker 移除已落地）。`xlens serve` = Scanner Core + REST + MCP + Web 控制台（Vue 将内嵌，见 [ADR 0007](docs/adr/0007-single-binary.md)）；`make all` 全绿，CI 覆盖前后端；E2E（domain/ip/cidr + 两阶段确认 + 账号系统）通过。
+> **状态**：M0–M7 完成 + 单二进制化进行中（P0–P4 已落地，web-only）。`xlens web` = Scanner Core + REST + MCP + Web 控制台（Vue 已内嵌，见 [ADR 0007](docs/adr/0007-single-binary.md)）；`make all` 全绿，CI 覆盖前后端；E2E（domain/ip/cidr + 两阶段确认 + 账号系统）通过。
 
 ## 文档
 
 - [架构设计](docs/architecture.md)
 - [开发规划](docs/development-plan.md)（里程碑 M1–M7）
-- ADR：[0001 分层与依赖规则](docs/adr/0001-monorepo-and-layers.md) · [0002 CIDRTool 与反向边](docs/adr/0002-cidrtool-and-reversed-relations.md) · [0003 持久化队列](docs/adr/0003-scanner-core-persistent-queue.md) · [0004 强类型契约与展开预算](docs/adr/0004-typed-contracts-expansion-budget.md) · [0005 Observation/Policy/限速](docs/adr/0005-observation-policy-rate.md) · [0006 单能力/retry-rescan/WebApp/Phase2](docs/adr/0006-single-capability-retry-webapp.md) · [0007 单二进制/SQLite/双模式](docs/adr/0007-single-binary.md)
+- ADR：[0001 分层与依赖规则](docs/adr/0001-monorepo-and-layers.md) · [0002 CIDRTool 与反向边](docs/adr/0002-cidrtool-and-reversed-relations.md) · [0003 持久化队列](docs/adr/0003-scanner-core-persistent-queue.md) · [0004 强类型契约与展开预算](docs/adr/0004-typed-contracts-expansion-budget.md) · [0005 Observation/Policy/限速](docs/adr/0005-observation-policy-rate.md) · [0006 单能力/retry-rescan/WebApp/Phase2](docs/adr/0006-single-capability-retry-webapp.md) · [0007 单二进制/SQLite/web 单模式](docs/adr/0007-single-binary.md)
 - [开发环境](docs/dev-environment.md) · [部署](deploy/README.md)
 
 ## 入口

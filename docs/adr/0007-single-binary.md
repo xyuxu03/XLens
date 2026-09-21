@@ -1,4 +1,4 @@
-# ADR 0007: 单二进制部署形态——移除 Docker、SQLite 唯一引擎、web/cli 双模式
+# ADR 0007: 单二进制部署形态——移除 Docker、SQLite 唯一引擎、web 单模式
 
 日期: 2026-09-21
 状态: 已接受
@@ -8,9 +8,9 @@
 M0–M7 完成后，XLens 的部署形态是 docker-compose（xlens + PostgreSQL + nginx 反代 Vue）。
 目标产品形态与之冲突：
 
-- 最终用户只拿到一个二进制 `xlens`，`xlens web`（浏览器）或 `xlens cli`（Wails 桌面）即可运行；
+- 最终用户只拿到一个二进制 `xlens`，`xlens web`（浏览器）即可运行；
 - 不要求安装 Docker、Node.js、Nginx、PostgreSQL、任何 PD CLI；
-- 单机单用户定位（桌面安全工具），非多租户服务。
+- 自托管定位（部署在用户自己的服务器），非多租户服务。
 
 对 PostgreSQL 使用面做过全量审计（15 表 / 4 迁移 / 58 条 SQL / 2 事务点 / 单进程并发写），
 结论：**SQLite 全量可承载，仅 3 条语句需语义重写，无架构性障碍**。
@@ -35,23 +35,27 @@ M0–M7 完成后，XLens 的部署形态是 docker-compose（xlens + PostgreSQL
    覆盖顺序 `--data-dir` > `XLEN_DATA_DIR` > 便携模式（二进制旁有 `config/` 或
    `xlens.yaml` 即收拢至二进制目录）> 平台默认；二进制目录默认零写入。
 4. **嵌入资源**（P3）：Vue dist 经 `internal/webui` `//go:embed` + gin SPA 回退；
-   nuclei 模板由 tmpl-sync 打包为 gzip tar 内嵌（83MB→约 15–25MB），首启按版本戳释放至
+    nuclei 模板由 tools/respack 打包为 gzip tar 内嵌（实测约 9.5MB，13755 个模板），
+    首启按版本戳释放至
    `<data>/resources/nuclei-templates/`。
-5. **双模式入口**（P4）：`xlens web`（gin 对外监听）与 `xlens cli`（Wails v2.14 窗口
-   **直连本机回环 gin**，前端/鉴权/SSE 与 web 模式逐字节一致，零 JS-GO bridge）。
-   构建剖面：web = `CGO_ENABLED=0` 静态可交叉编译；desktop = wails cgo（Linux 需
-   webkit2gtk——全平台唯一系统库例外）。SYN 扫描需 libpcap/CGO，仅 `make build-syn`
+5. **单模式入口**（P4）：`xlens web`（gin 对外监听；`serve` 保留为别名）。构建剖面：
+   `CGO_ENABLED=0` 静态可交叉编译。SYN 扫描需 libpcap/CGO，仅 `make build-syn`
    剖面支持，默认 connect。
 6. **首启初始化**（P5）：开放注册端点；**首个成功注册的账号在单事务内原子获得
    system_admin**（SQLite 单写者天然串行），后续注册为 viewer；system_admin 不可被
-   禁用/降级/删除（后端硬保护）；静态 master token 保留（Agent/桌面免交互）。
+    禁用/降级/删除（后端硬保护）；静态 master token 保留（Agent 免交互）。
    角色：system_admin / admin / viewer。
 
 ## 后果
 
-- 用户获得单二进制（预估 140–170MB，含模板内嵌），`xlens web` 冷启动零外部依赖；
-- 放弃（暂不做）：多进程 Worker、多租户、PG 集中存储、compose 运维——单机定位明确；
+- 用户获得单二进制（实测约 177MB，含模板内嵌），`xlens web` 冷启动零外部依赖；
+- 放弃（暂不做）：多进程 Worker、多租户、PG 集中存储、compose 运维——自托管定位明确；
 - pgx/pgxpool 从直接依赖移除；nuclei 间接引入的 mattn/go-sqlite3（CGO）在静态剖面
   编译为无害 stub；
-- 桌面 Linux 依赖 webkit2gtk，须在文档显著标注；Windows/macOS 无额外要求；
 - scan_event 无清理的遗留问题在 P2 迁移中顺带补 retention。
+
+## 修订记录
+
+- 2026-09-21：取消原计划的 `xlens cli`（Wails 桌面）双模式，仅保留 `xlens web`。
+  原因：产品定位为服务器自托管 web 部署，桌面 webview/cgo 工具链（webkit2gtk 等）
+  的维护成本大于收益。

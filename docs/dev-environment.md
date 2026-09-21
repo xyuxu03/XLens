@@ -35,7 +35,7 @@ make migrate  # go run ./cmd/xlens migrate
 
 ```bash
 cp xlens.example.yaml xlens.yaml   # 按需修改 DSN/token
-./xlens serve                       # 启动（自动迁移 + 全运行时组装）
+./xlens web                         # 启动（自动迁移 + 全运行时组装；serve 为别名）
 ./xlens migrate                     # 仅迁移
 ```
 

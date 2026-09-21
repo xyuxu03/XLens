@@ -273,7 +273,8 @@ QueryService 全断言）。
 ## 单二进制化（P0–P6，2026-09 起）
 
 M7 完成后，部署形态按 [ADR 0007](adr/0007-single-binary.md) 从 docker-compose 转向
-**Go 单二进制**（`web` 浏览器模式 + `cli` Wails 桌面模式，Vue 统一前端，零外部运行时）。
+**Go 单二进制**（`xlens web` 单模式，服务器自托管部署；原计划的 `cli` Wails 桌面模式
+已取消，见 ADR 0007 修订记录）。
 PG 使用面已全量审计（58 条 SQL：76% 机械替换、21% 轻改写、3 条语义重写），审计结论：
 **SQLite 唯一引擎、无架构性障碍**。
 
@@ -282,10 +283,10 @@ PG 使用面已全量审计（58 条 SQL：76% 机械替换、21% 轻改写、3 
 | **P0** | 移除 Docker 全部部署资产（9 文件）+ deploy 文档重写（二进制/systemd/SYN setcap）+ ADR 0007 | **已完成** |
 | **P1** | `internal/dirs`（三平台标准目录矩阵 + 便携模式）+ config 首启自动生成 + 日志双 writer（console+轮转文件）+ `--data-dir` flag | **已完成** |
 | **P2** | SQLite 唯一存储引擎：**原地替换** `internal/storage`（pgx → database/sql + modernc.org/sqlite，不做 driver 抽象）；迁移集改 SQLite 方言（0001–0004 合并为单文件）；三条语义重写（租约 BEGIN IMMEDIATE / 资产+边+观测 Go 侧合并）；存储一致性套件常跑无门控；`xlens serve` 零外部依赖冷启动 | **已完成（真网络 E2E 通过）** |
-| **P3** | `internal/webui` embed Vue dist + gin SPA 回退；tools/respack 模板打包器（gzip tar 内嵌，SHA 版本戳）+ 首启释放；`make release` 单管线下线 | |
-| **P4** | 入口重构 `web`/`cli`（Wails v2.14，窗口直连回环 gin）/`mcp`/`user`/`version`；双构建剖面（web=CGO off 静态；desktop=wails cgo） | |
+| **P3** | `internal/webui` embed Vue dist + gin SPA 回退；tools/respack 模板打包器（gzip tar 内嵌，SHA 版本戳）+ 首启释放；`make release` 单管线下线 | **已完成（177MB 产物，13755 模板释放/SPA/API 验证）** |
+| **P4** | 入口定名 `xlens web`（保留 `serve` 别名）+ usage 更新；**取消 `cli` 桌面模式**（ADR 0007 修订，web-only） | **已完成** |
 | **P5** | 首启初始化：开放注册 + **首个注册事务内原子成为 system_admin**（并发安全）+ 三角色（system_admin/admin/viewer）+ 前端初始化向导 | |
-| **P6** | 文档全面收尾 + 双模式全量回归（domain/ip/cidr × web/cli） | |
+| **P6** | 文档全面收尾 + web 全量回归（domain/ip/cidr） | |
 
 原则：每阶段结束 `make all` 全绿、可独立交付；P0–P2 无依赖可连续推进，P3/P4 依赖 P1/P2。
 

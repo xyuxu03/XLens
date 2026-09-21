@@ -8,7 +8,7 @@
 
 ```bash
 ./xlens migrate --config /etc/xlens/xlens.yaml   # 或 serve 启动时自动迁移
-./xlens serve --config /etc/xlens/xlens.yaml
+./xlens web --config /etc/xlens/xlens.yaml
 ```
 
 - 监听：`listen`（默认 `127.0.0.1:8080`；对外服务改 `0.0.0.0:8080` + 反代/防火墙）
@@ -35,7 +35,7 @@ After=network.target postgresql.service
 
 [Service]
 User=xlens
-ExecStart=/usr/local/bin/xlens serve --config /etc/xlens/xlens.yaml
+ExecStart=/usr/local/bin/xlens web --config /etc/xlens/xlens.yaml
 Restart=on-failure
 # SYN 扫描模式（adapters.naabu.scan_mode: "s"）需原始套接字能力：
 # AmbientCapabilities=CAP_NET_RAW
@@ -56,7 +56,7 @@ sudo setcap cap_net_raw+ep ./xlens
 # 配置 adapters.naabu.scan_mode: "s" 后运行
 ```
 
-特权缺失时 naabu 自动降级 connect，不失败。Windows 桌面形态不支持 SYN。
+特权缺失时 naabu 自动降级 connect，不失败。
 
 ## 运维要点
 
