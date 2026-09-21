@@ -521,6 +521,7 @@ declare namespace App {
           };
           register: {
             title: string;
+            firstUserHint: string;
             agreement: string;
             protocol: string;
             policy: string;

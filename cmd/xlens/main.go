@@ -229,7 +229,7 @@ func runUser(args []string) {
 	fs := flag.NewFlagSet("user "+sub, flag.ExitOnError)
 	username := fs.String("u", "", "username")
 	password := fs.String("p", "", "password")
-	role := fs.String("r", "", "role (admin|viewer)")
+	role := fs.String("r", "", "role (system_admin|admin|viewer)")
 	if err := fs.Parse(args[1:]); err != nil {
 		os.Exit(2)
 	}

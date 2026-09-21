@@ -1,6 +1,6 @@
 // Package user defines the XLens account model: users, roles and the
-// persistence contract consumed by the auth service (REST login) and the CLI
-// user manager. The storage layer provides PostgreSQL and in-memory
+// persistence contract consumed by the auth service (REST login/registration)
+// and the CLI user manager. The storage layer provides SQLite and in-memory
 // implementations.
 package user
 
@@ -10,17 +10,21 @@ import (
 	"time"
 )
 
-// Role is the account role. admin has full control; viewer is read-only
+// Role is the account role. system_admin owns user management and cannot be
+// disabled or demoted; admin has full scan control; viewer is read-only
 // (enforced at the REST middleware level).
 type Role string
 
 const (
-	RoleAdmin  Role = "admin"
-	RoleViewer Role = "viewer"
+	RoleSystemAdmin Role = "system_admin"
+	RoleAdmin       Role = "admin"
+	RoleViewer      Role = "viewer"
 )
 
 // Valid reports whether r is a known role.
-func (r Role) Valid() bool { return r == RoleAdmin || r == RoleViewer }
+func (r Role) Valid() bool {
+	return r == RoleSystemAdmin || r == RoleAdmin || r == RoleViewer
+}
 
 // User is a console account. PasswordHash is an argon2id PHC string; the
 // plaintext never leaves the auth service.
@@ -53,4 +57,12 @@ type Store interface {
 	SetUserDisabled(ctx context.Context, id string, disabled bool) error
 	TouchLogin(ctx context.Context, id string, at time.Time) error
 	CountUsers(ctx context.Context) (int, error)
+	// RegisterUser inserts a self-registered account and assigns its role
+	// atomically in one transaction: system_admin when none exists yet,
+	// viewer otherwise (ADR 0007 §6). The caller-provided Role is ignored
+	// and overwritten with the assigned value.
+	RegisterUser(ctx context.Context, u *User) error
+	// HasSystemAdmin reports whether a system_admin account exists (used for
+	// first-boot setup detection).
+	HasSystemAdmin(ctx context.Context) (bool, error)
 }

@@ -1,28 +1,40 @@
 <script setup lang="ts">
-import { computed, reactive } from 'vue';
+import { computed, onMounted, reactive, ref } from 'vue';
+import { useAuthStore } from '@/store/modules/auth';
 import { useRouterPush } from '@/hooks/common/router';
 import { useFormRules, useNaiveForm } from '@/hooks/common/form';
-import { useCaptcha } from '@/hooks/business/captcha';
+import { fetchSetupStatus } from '@/service/api';
 import { $t } from '@/locales';
 
 defineOptions({
   name: 'Register'
 });
 
+const authStore = useAuthStore();
 const { toggleLoginModule } = useRouterPush();
 const { formRef, validate } = useNaiveForm();
-const { label, isCounting, loading, getCaptcha } = useCaptcha();
+
+/**
+ * First-boot wizard detection: when no system_admin exists yet, the next
+ * registration becomes it (ADR 0007) — show the hint banner.
+ */
+const firstUser = ref(false);
+
+onMounted(async () => {
+  const { data } = await fetchSetupStatus();
+  if (data) {
+    firstUser.value = !data.initialized;
+  }
+});
 
 interface FormModel {
-  phone: string;
-  code: string;
+  userName: string;
   password: string;
   confirmPassword: string;
 }
 
 const model: FormModel = reactive({
-  phone: '',
-  code: '',
+  userName: '',
   password: '',
   confirmPassword: ''
 });
@@ -31,32 +43,27 @@ const rules = computed<Record<keyof FormModel, App.Global.FormRule[]>>(() => {
   const { formRules, createConfirmPwdRule } = useFormRules();
 
   return {
-    phone: formRules.phone,
-    code: formRules.code,
+    userName: formRules.userName,
     password: formRules.pwd,
     confirmPassword: createConfirmPwdRule(model.password)
   };
 });
 
+const registering = computed(() => authStore.loginLoading);
+
 async function handleSubmit() {
   await validate();
-  // request to register
-  window.$message?.success($t('page.login.common.validateSuccess'));
+  await authStore.register(model.userName, model.password);
 }
 </script>
 
 <template>
   <NForm ref="formRef" :model="model" :rules="rules" size="large" :show-label="false" @keyup.enter="handleSubmit">
-    <NFormItem path="phone">
-      <NInput v-model:value="model.phone" :placeholder="$t('page.login.common.phonePlaceholder')" />
-    </NFormItem>
-    <NFormItem path="code">
-      <div class="w-full flex-y-center gap-16px">
-        <NInput v-model:value="model.code" :placeholder="$t('page.login.common.codePlaceholder')" />
-        <NButton size="large" :disabled="isCounting" :loading="loading" @click="getCaptcha(model.phone)">
-          {{ label }}
-        </NButton>
-      </div>
+    <NAlert v-if="firstUser" type="info" :show-icon="false" class="mb-18px">
+      {{ $t('page.login.register.firstUserHint') }}
+    </NAlert>
+    <NFormItem path="userName">
+      <NInput v-model:value="model.userName" :placeholder="$t('page.login.common.userNamePlaceholder')" />
     </NFormItem>
     <NFormItem path="password">
       <NInput
@@ -75,7 +82,7 @@ async function handleSubmit() {
       />
     </NFormItem>
     <NSpace vertical :size="18" class="w-full">
-      <NButton type="primary" size="large" round block @click="handleSubmit">
+      <NButton type="primary" size="large" round block :loading="registering" @click="handleSubmit">
         {{ $t('common.confirm') }}
       </NButton>
       <NButton size="large" round block @click="toggleLoginModule('pwd-login')">

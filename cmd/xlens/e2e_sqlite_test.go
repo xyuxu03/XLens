@@ -16,6 +16,7 @@ import (
 
 	"github.com/xyuxu/xlens/internal/adapter/mapcidr"
 	"github.com/xyuxu/xlens/internal/api"
+	"github.com/xyuxu/xlens/internal/auth"
 	"github.com/xyuxu/xlens/internal/capability"
 	"github.com/xyuxu/xlens/internal/core/asset"
 	xlmcp "github.com/xyuxu/xlens/internal/mcp"
@@ -319,5 +320,138 @@ func TestAPIAuthSQLite(t *testing.T) {
 	code, _ := rt.do(t, "GET", "/api/v1/scans", "", nil)
 	require.Equal(t, http.StatusUnauthorized, code)
 	code, _ = rt.do(t, "GET", "/api/v1/scans", "", map[string]string{"Authorization": "Bearer secret-token"})
+	require.Equal(t, http.StatusOK, code)
+}
+
+// TestAuthRegisterBootstrap drives the P5 first-boot flow (ADR 0007 §6):
+// setup-status → register (first account atomically becomes system_admin,
+// later ones viewer) → login → user management gated to system_admin with
+// hard protections against demotion/disable.
+func TestAuthRegisterBootstrap(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), "auth.db")
+	ctx := context.Background()
+	require.NoError(t, storage.Migrate(ctx, dbPath))
+	db, err := storage.Connect(ctx, dbPath)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = db.Close() })
+	store := storage.NewStore(db)
+
+	tm, err := auth.NewTokenManager([]byte("e2e-secret-0123456789abcdef0123456789"), time.Hour, 24*time.Hour)
+	require.NoError(t, err)
+	authSvc := auth.NewService(store, tm, nil)
+	svc := service.New(store, store, store, planner.New(mapcidr.New()), nil, nil, nil, nil)
+
+	gin.SetMode(gin.TestMode)
+	router := gin.New()
+	router.Use(gin.Recovery())
+	api.New(svc, authSvc, "master-token").Mount(router)
+	srv := httptest.NewServer(router)
+	t.Cleanup(srv.Close)
+
+	do := func(method, path, body, token string) (int, string) {
+		t.Helper()
+		var rd io.Reader
+		if body != "" {
+			rd = stringReader(body)
+		}
+		req, err := http.NewRequest(method, srv.URL+path, rd)
+		require.NoError(t, err)
+		req.Header.Set("Content-Type", "application/json")
+		if token != "" {
+			req.Header.Set("Authorization", "Bearer "+token)
+		}
+		resp, err := srv.Client().Do(req)
+		require.NoError(t, err)
+		defer resp.Body.Close()
+		b, err := io.ReadAll(resp.Body)
+		require.NoError(t, err)
+		return resp.StatusCode, string(b)
+	}
+
+	// Fresh install: uninitialized; login rejected before any account exists.
+	code, body := do("GET", "/api/v1/auth/setup-status", "", "")
+	require.Equal(t, http.StatusOK, code, body)
+	require.Contains(t, body, `"initialized":false`)
+	code, _ = do("POST", "/api/v1/auth/login", `{"userName":"root","password":"password123"}`, "")
+	require.Equal(t, http.StatusServiceUnavailable, code)
+
+	// First registration: system_admin + session.
+	code, body = do("POST", "/api/v1/auth/register", `{"userName":"root","password":"password123"}`, "")
+	require.Equal(t, http.StatusOK, code, body)
+	var rootSess struct {
+		Token string `json:"token"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(body), &rootSess))
+	require.NotEmpty(t, rootSess.Token)
+
+	code, body = do("GET", "/api/v1/auth/getUserInfo", "", rootSess.Token)
+	require.Equal(t, http.StatusOK, code, body)
+	var rootInfo struct {
+		UserID string   `json:"userId"`
+		Roles  []string `json:"roles"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(body), &rootInfo))
+	require.NotEmpty(t, rootInfo.UserID)
+	require.Contains(t, rootInfo.Roles, "R_SUPER")
+
+	_, body = do("GET", "/api/v1/auth/setup-status", "", "")
+	require.Contains(t, body, `"initialized":true`)
+
+	// Second registration: viewer.
+	code, body = do("POST", "/api/v1/auth/register", `{"userName":"alice","password":"password123"}`, "")
+	require.Equal(t, http.StatusOK, code, body)
+	var aliceSess struct {
+		Token string `json:"token"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(body), &aliceSess))
+	_, body = do("GET", "/api/v1/auth/getUserInfo", "", aliceSess.Token)
+	require.Contains(t, body, "R_USER")
+
+	// Validation: duplicate username 409, weak password 422.
+	code, _ = do("POST", "/api/v1/auth/register", `{"userName":"root","password":"password1234"}`, "")
+	require.Equal(t, http.StatusConflict, code)
+	code, _ = do("POST", "/api/v1/auth/register", `{"userName":"bob","password":"short"}`, "")
+	require.Equal(t, http.StatusUnprocessableEntity, code)
+
+	// User management is system_admin-only: viewer and the master token
+	// (agent credential) are both rejected.
+	code, _ = do("GET", "/api/v1/users", "", aliceSess.Token)
+	require.Equal(t, http.StatusForbidden, code)
+	code, _ = do("GET", "/api/v1/users", "", "master-token")
+	require.Equal(t, http.StatusForbidden, code)
+
+	// system_admin creates an admin; the admin can log in but not manage
+	// users.
+	code, body = do("POST", "/api/v1/users", `{"username":"bob","password":"password123","role":"admin"}`, rootSess.Token)
+	require.Equal(t, http.StatusCreated, code, body)
+	var bob struct {
+		ID string `json:"id"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(body), &bob))
+	require.NotEmpty(t, bob.ID)
+
+	code, body = do("POST", "/api/v1/auth/login", `{"userName":"bob","password":"password123"}`, "")
+	require.Equal(t, http.StatusOK, code, body)
+	var bobSess struct {
+		Token string `json:"token"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(body), &bobSess))
+	code, _ = do("GET", "/api/v1/users", "", bobSess.Token)
+	require.Equal(t, http.StatusForbidden, code)
+
+	// system_admin lists and manages accounts.
+	code, body = do("GET", "/api/v1/users", "", rootSess.Token)
+	require.Equal(t, http.StatusOK, code, body)
+	require.Contains(t, body, "bob")
+
+	// Hard protections: the system_admin account cannot be demoted or
+	// disabled, even by itself.
+	code, _ = do("PATCH", "/api/v1/users/"+rootInfo.UserID, `{"role":"admin"}`, rootSess.Token)
+	require.Equal(t, http.StatusForbidden, code)
+	code, _ = do("PATCH", "/api/v1/users/"+rootInfo.UserID, `{"disabled":true}`, rootSess.Token)
+	require.Equal(t, http.StatusForbidden, code)
+
+	// Regular accounts are freely demotable.
+	code, _ = do("PATCH", "/api/v1/users/"+bob.ID, `{"role":"viewer"}`, rootSess.Token)
 	require.Equal(t, http.StatusOK, code)
 }

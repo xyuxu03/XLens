@@ -27,6 +27,47 @@ VALUES (?, ?, ?, ?, ?, ?, ?)`,
 	return err
 }
 
+// RegisterUser inserts a self-registered account in one BEGIN IMMEDIATE
+// transaction and assigns the role atomically: system_admin when none exists
+// yet, viewer otherwise (ADR 0007 §6). The single-writer transaction makes
+// concurrent first registrations safe — exactly one commits as system_admin.
+func (r *UserRepo) RegisterUser(ctx context.Context, u *user.User) error {
+	return immediateTx(ctx, r.db, func(conn *sql.Conn) error {
+		var sysAdmins int
+		if err := conn.QueryRowContext(ctx,
+			`SELECT count(*) FROM xlens_user WHERE role = 'system_admin'`).Scan(&sysAdmins); err != nil {
+			return err
+		}
+		u.Role = user.RoleViewer
+		if sysAdmins == 0 {
+			u.Role = user.RoleSystemAdmin
+		}
+		_, err := conn.ExecContext(ctx, `
+INSERT INTO xlens_user (id, username, password_hash, role, disabled, created_at, last_login_at)
+VALUES (?, ?, ?, ?, ?, ?, ?)`,
+			u.ID, u.Username, u.PasswordHash, string(u.Role), u.Disabled, formatTime(u.CreatedAt), nullableTime(u.LastLoginAt))
+		if isUniqueViolation(err) {
+			return user.ErrConflict
+		}
+		return err
+	})
+}
+
+// HasSystemAdmin reports whether a system_admin account exists (first-boot
+// setup detection).
+func (r *UserRepo) HasSystemAdmin(ctx context.Context) (bool, error) {
+	var one int
+	err := r.db.QueryRowContext(ctx,
+		`SELECT 1 FROM xlens_user WHERE role = 'system_admin' LIMIT 1`).Scan(&one)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
 const userSelect = `SELECT id, username, password_hash, role, disabled, created_at, last_login_at FROM xlens_user`
 
 func scanUser(row *sql.Rows) (*user.User, error) {

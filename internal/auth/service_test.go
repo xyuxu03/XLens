@@ -119,6 +119,66 @@ func TestUserManagementValidation(t *testing.T) {
 func TestPrincipalRoles(t *testing.T) {
 	agent := Principal{Kind: user.RoleAdmin, IsAgent: true}
 	require.True(t, agent.Admin())
+	require.False(t, agent.CanManageUsers(), "master token cannot manage users")
+	sys := Principal{Kind: user.RoleSystemAdmin}
+	require.True(t, sys.Admin())
+	require.True(t, sys.CanManageUsers())
 	viewer := Principal{Kind: user.RoleViewer}
 	require.False(t, viewer.Admin())
+}
+
+func TestRegisterBootstrap(t *testing.T) {
+	s := newService(t)
+	ctx := context.Background()
+
+	// Fresh install: not initialized.
+	init, err := s.Initialized(ctx)
+	require.NoError(t, err)
+	require.False(t, init)
+
+	// First registration atomically becomes system_admin (ADR 0007 §6).
+	sess, err := s.Register(ctx, "Root", "password123")
+	require.NoError(t, err)
+	p, err := s.VerifyAccess(sess.Token)
+	require.NoError(t, err)
+	require.Equal(t, user.RoleSystemAdmin, p.Kind)
+	require.True(t, p.CanManageUsers())
+	require.True(t, p.Admin())
+
+	init, err = s.Initialized(ctx)
+	require.NoError(t, err)
+	require.True(t, init)
+
+	// Second registration is a viewer.
+	sess2, err := s.Register(ctx, "alice", "password123")
+	require.NoError(t, err)
+	p2, err := s.VerifyAccess(sess2.Token)
+	require.NoError(t, err)
+	require.Equal(t, user.RoleViewer, p2.Kind)
+
+	// Conflict and validation errors.
+	_, err = s.Register(ctx, "root", "password1234")
+	require.ErrorIs(t, err, user.ErrConflict)
+	_, err = s.Register(ctx, "bob", "short")
+	require.True(t, IsBadRequest(err))
+}
+
+func TestSystemAdminProtected(t *testing.T) {
+	s := newService(t)
+	ctx := context.Background()
+	root, err := s.CreateUser(ctx, "root", "password123", user.RoleSystemAdmin)
+	require.NoError(t, err)
+	u, err := s.CreateUser(ctx, "alice", "password123", user.RoleAdmin)
+	require.NoError(t, err)
+
+	// system_admin cannot be demoted or disabled (hard protection).
+	require.ErrorIs(t, s.SetRole(ctx, root.ID, user.RoleAdmin), ErrProtected)
+	require.ErrorIs(t, s.SetDisabled(ctx, root.ID, true), ErrProtected)
+
+	// Regular accounts are freely manageable.
+	require.NoError(t, s.SetRole(ctx, u.ID, user.RoleViewer))
+	require.NoError(t, s.SetDisabled(ctx, u.ID, true))
+
+	// Promoting another account to system_admin is allowed.
+	require.NoError(t, s.SetRole(ctx, u.ID, user.RoleSystemAdmin))
 }

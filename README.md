@@ -8,7 +8,7 @@ Domain → Subdomain → IP → Port → Service → URL → Technology/Certific
                  └── TLS SAN 反哺 ←──┘
 ```
 
-> **状态**：M0–M7 完成 + 单二进制化进行中（P0–P4 已落地，web-only）。`xlens web` = Scanner Core + REST + MCP + Web 控制台（Vue 已内嵌，见 [ADR 0007](docs/adr/0007-single-binary.md)）；`make all` 全绿，CI 覆盖前后端；E2E（domain/ip/cidr + 两阶段确认 + 账号系统）通过。
+> **状态**：M0–M7 完成 + 单二进制化进行中（P0–P5 已落地，web-only）。`xlens web` = Scanner Core + REST + MCP + Web 控制台（Vue 已内嵌，首启注册即 system_admin，见 [ADR 0007](docs/adr/0007-single-binary.md)）；`make all` 全绿，CI 覆盖前后端；E2E（domain/ip/cidr + 两阶段确认 + 账号系统）通过。
 
 ## 文档
 

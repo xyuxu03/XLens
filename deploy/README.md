@@ -1,28 +1,32 @@
 # 部署说明
 
-> **部署形态**：XLens 是标准 Go 单二进制应用，不依赖 Docker / Node.js / Nginx / 外部运行时。
-> 单二进制化路线（嵌入式 SQLite、Vue 静态资源与 nuclei 模板内嵌、`web`/`cli` 双模式入口）
+> **部署形态**：XLens 是标准 Go 单二进制应用，不依赖 Docker / Node.js / Nginx / PostgreSQL 或其他外部运行时。
+> 单二进制路线（内嵌 SQLite、Vue 静态资源与 nuclei 模板内嵌、`web` 单模式入口）
 > 见 [ADR 0007](../docs/adr/0007-single-binary.md) 与 [开发规划](../docs/development-plan.md) 的 P0–P6。
 
 ## 二进制部署（当前形态）
 
 ```bash
-./xlens migrate --config /etc/xlens/xlens.yaml   # 或 serve 启动时自动迁移
+./xlens migrate --config /etc/xlens/xlens.yaml   # 或 web 启动时自动迁移
 ./xlens web --config /etc/xlens/xlens.yaml
 ```
 
 - 监听：`listen`（默认 `127.0.0.1:8080`；对外服务改 `0.0.0.0:8080` + 反代/防火墙）
-- 鉴权：配置 `token`（静态 master/Agent 凭据）+ 账号系统（`xlens user add` 建号，见下）
-- 数据库（过渡期）：仍需本地 PostgreSQL；P2 落地内嵌 SQLite（默认 `<数据目录>/xlens.db`）后消除该依赖
+- 数据：内嵌 SQLite，默认 `<数据目录>/xlens.db`（零外部依赖）
+- 鉴权：账号系统（见下）+ 可选静态 `token`（master/Agent 凭据）
 
 ### 首次设置（账号）
 
+启动后浏览器打开控制台，登录页会自动进入**初始化注册**：首个注册账号原子成为
+**system_admin**（并发安全），后续注册为 viewer。也可以直接用 CLI 建号：
+
 ```bash
-xlens user add -u admin -p '<strong-password>' -r admin   # 管理员
+xlens user add -u admin -p '<strong-password>' -r admin   # 也可 -r system_admin
 xlens user add -u viewer -p '<strong-password>'           # 只读用户
 ```
 
-登录方式：Web 登录页账号密码；Agent/MCP 用静态 `Authorization: Bearer <token>`。
+角色：`system_admin`（用户管理，不可被禁用/降级）> `admin`（全部扫描/资产操作）> `viewer`（只读）。
+登录方式：Web 登录页账号密码（登录页亦有"注册账号"入口）；Agent/MCP 用静态 `Authorization: Bearer <token>`。
 
 ### systemd
 
@@ -31,7 +35,7 @@ xlens user add -u viewer -p '<strong-password>'           # 只读用户
 ```ini
 [Unit]
 Description=XLens
-After=network.target postgresql.service
+After=network.target
 
 [Service]
 User=xlens

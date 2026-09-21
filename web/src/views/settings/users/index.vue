@@ -9,10 +9,24 @@ const message = useMessage();
 const loading = ref(false);
 const users = ref<Api.User.User[]>([]);
 
+const roleOptions = [
+  { label: '系统管理员', value: 'system_admin' },
+  { label: '管理员（读写）', value: 'admin' },
+  { label: '只读', value: 'viewer' }
+];
+
+function roleLabel(role: Api.User.Role) {
+  return roleOptions.find(o => o.value === role)?.label ?? role;
+}
+
 async function load() {
   loading.value = true;
   const { data, error } = await fetchListUsers();
   if (!error && data) users.value = data;
+  else {
+    const status = (error as { response?: { status?: number } } | null)?.response?.status;
+    if (status === 403) message.error('仅系统管理员（system_admin）可管理账号');
+  }
   loading.value = false;
 }
 
@@ -53,10 +67,12 @@ async function changePassword(row: Api.User.User) {
   load();
 }
 
-async function changeRole(row: Api.User.User) {
-  const role = row.role === 'admin' ? 'viewer' : 'admin';
+// system_admin accounts are protected server-side (no demote/disable);
+// the UI mirrors that.
+async function changeRole(row: Api.User.User, role: Api.User.Role) {
+  if (role === row.role) return;
   const { error } = await fetchPatchUser(row.id, { role });
-  if (!error) message.success(`角色已切换为 ${role}`);
+  if (!error) message.success(`角色已切换为 ${roleLabel(role)}`);
   load();
 }
 
@@ -67,13 +83,21 @@ async function toggleDisabled(row: Api.User.User) {
 }
 
 const columns = [
-  { title: '用户名', key: 'username', width: 200, render: (row: Api.User.User) => h('span', { class: 'font-medium' }, row.username) },
+  { title: '用户名', key: 'username', width: 180, render: (row: Api.User.User) => h('span', { class: 'font-medium' }, row.username) },
   {
     title: '角色',
     key: 'role',
-    width: 100,
+    width: 150,
     render: (row: Api.User.User) =>
-      h(NTag, { size: 'small', bordered: false, type: row.role === 'admin' ? 'success' : 'default' }, { default: () => (row.role === 'admin' ? '管理员' : '只读') })
+      h(
+        NTag,
+        {
+          size: 'small',
+          bordered: false,
+          type: row.role === 'system_admin' ? 'error' : row.role === 'admin' ? 'success' : 'default'
+        },
+        { default: () => roleLabel(row.role) }
+      )
   },
   {
     title: '状态',
@@ -87,21 +111,29 @@ const columns = [
   {
     title: '操作',
     key: 'actions',
-    width: 240,
-    render: (row: Api.User.User) =>
-      h('div', { class: 'flex gap-2' }, [
-        h(NButton, { size: 'tiny', quaternary: true, onClick: () => changePassword(row) }, { default: () => '改密码' }),
-        h(
-          NButton,
-          { size: 'tiny', quaternary: true, type: 'primary', onClick: () => changeRole(row) },
-          { default: () => (row.role === 'admin' ? '设为只读' : '设为管理员') }
-        ),
-        h(
-          NButton,
-          { size: 'tiny', quaternary: true, type: row.disabled ? 'success' : 'error', onClick: () => toggleDisabled(row) },
-          { default: () => (row.disabled ? '启用' : '禁用') }
-        )
-      ])
+    width: 300,
+    render: (row: Api.User.User) => {
+      const actions = [
+        h(NButton, { size: 'tiny', quaternary: true, onClick: () => changePassword(row) }, { default: () => '改密码' })
+      ];
+      if (row.role !== 'system_admin') {
+        actions.push(
+          h(NSelect, {
+            size: 'tiny',
+            value: row.role,
+            options: roleOptions,
+            class: 'w-120px',
+            onUpdateValue: (v: Api.User.Role) => changeRole(row, v)
+          }),
+          h(
+            NButton,
+            { size: 'tiny', quaternary: true, type: row.disabled ? 'success' : 'error', onClick: () => toggleDisabled(row) },
+            { default: () => (row.disabled ? '启用' : '禁用') }
+          )
+        );
+      }
+      return h('div', { class: 'flex items-center gap-2' }, actions);
+    }
   }
 ];
 </script>
@@ -125,13 +157,7 @@ const columns = [
           <NInput v-model:value="createForm.password" type="password" show-password-on="click" placeholder="至少 8 位" />
         </NFormItem>
         <NFormItem label="角色" path="role">
-          <NSelect
-            v-model:value="createForm.role"
-            :options="[
-              { label: '管理员（读写）', value: 'admin' },
-              { label: '只读', value: 'viewer' }
-            ]"
-          />
+          <NSelect v-model:value="createForm.role" :options="roleOptions" />
         </NFormItem>
         <div class="flex justify-end gap-2">
           <NButton size="small" @click="showCreate = false">取消</NButton>

@@ -292,6 +292,7 @@ const local: App.I18n.Schema = {
       },
       register: {
         title: '注册账号',
+        firstUserHint: '首个注册账号将成为系统管理员（system_admin），请妥善保管密码。',
         agreement: '我已经仔细阅读并接受',
         protocol: '《用户协议》',
         policy: '《隐私权政策》'

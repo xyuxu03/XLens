@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/xyuxu/xlens/internal/core/asset"
+	"github.com/xyuxu/xlens/internal/core/user"
 	"github.com/xyuxu/xlens/internal/scanner/model"
 	"github.com/xyuxu/xlens/internal/storage"
 )
@@ -332,4 +333,26 @@ func TestObservationEndpointEvent(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, events, 1)
 	require.Equal(t, "stage.started", events[0].Type)
+}
+
+func TestUserRegisterAtomicRole(t *testing.T) {
+	st, ctx := newStore(t)
+	now := time.Now().UTC()
+
+	// First registration becomes system_admin, later ones viewer (ADR 0007 §6).
+	first := &user.User{ID: "usr-1", Username: "root", PasswordHash: "x", CreatedAt: now}
+	require.NoError(t, st.RegisterUser(ctx, first))
+	require.Equal(t, user.RoleSystemAdmin, first.Role)
+
+	second := &user.User{ID: "usr-2", Username: "alice", PasswordHash: "x", CreatedAt: now}
+	require.NoError(t, st.RegisterUser(ctx, second))
+	require.Equal(t, user.RoleViewer, second.Role)
+
+	ok, err := st.HasSystemAdmin(ctx)
+	require.NoError(t, err)
+	require.True(t, ok)
+
+	// Duplicate username rejected.
+	dup := &user.User{ID: "usr-3", Username: "root", PasswordHash: "x", CreatedAt: now}
+	require.ErrorIs(t, st.RegisterUser(ctx, dup), user.ErrConflict)
 }

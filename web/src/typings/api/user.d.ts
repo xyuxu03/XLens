@@ -5,7 +5,7 @@ declare namespace Api {
    * backend api module: "users" (account management, admin only)
    */
   namespace User {
-    type Role = 'admin' | 'viewer';
+    type Role = 'system_admin' | 'admin' | 'viewer';
 
     interface User {
       id: string;

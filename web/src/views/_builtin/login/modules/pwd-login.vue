@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, reactive, ref } from 'vue';
 import { useAuthStore } from '@/store/modules/auth';
+import { useRouterPush } from '@/hooks/common/router';
 import { useFormRules, useNaiveForm } from '@/hooks/common/form';
 import { $t } from '@/locales';
 
@@ -9,6 +10,7 @@ defineOptions({
 });
 
 const authStore = useAuthStore();
+const { toggleLoginModule } = useRouterPush();
 const { formRef, validate } = useNaiveForm();
 
 /** Mock (dev) keeps the soybean demo accounts; the real backend has accounts. */
@@ -129,6 +131,9 @@ const accounts = computed<Account[]>(() => [
       </NButton>
       <NButton v-if="!isMockEnabled" quaternary size="small" @click="switchMode">
         {{ loginMode === 'pwd' ? $t('page.login.pwdLogin.tokenSwitch') : $t('page.login.pwdLogin.pwdSwitch') }}
+      </NButton>
+      <NButton v-if="!isMockEnabled && loginMode === 'pwd'" quaternary size="small" @click="toggleLoginModule('register')">
+        {{ $t('page.login.pwdLogin.register') }}
       </NButton>
     </NSpace>
   </NForm>

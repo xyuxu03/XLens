@@ -1201,6 +1201,45 @@ func (s *Store) CreateUser(_ context.Context, u *user.User) error {
 	return nil
 }
 
+// RegisterUser mirrors the SQLite semantics: the registration role is
+// assigned atomically under the store lock — system_admin when none exists
+// yet, viewer otherwise (ADR 0007 §6).
+func (s *Store) RegisterUser(_ context.Context, u *user.User) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, ok := s.userByName[u.Username]; ok {
+		return user.ErrConflict
+	}
+	if _, ok := s.users[u.ID]; ok {
+		return user.ErrConflict
+	}
+	hasSystemAdmin := false
+	for _, existing := range s.users {
+		if existing.Role == user.RoleSystemAdmin {
+			hasSystemAdmin = true
+			break
+		}
+	}
+	u.Role = user.RoleViewer
+	if !hasSystemAdmin {
+		u.Role = user.RoleSystemAdmin
+	}
+	s.users[u.ID] = cloneUser(u)
+	s.userByName[u.Username] = u.ID
+	return nil
+}
+
+func (s *Store) HasSystemAdmin(_ context.Context) (bool, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	for _, u := range s.users {
+		if u.Role == user.RoleSystemAdmin {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
 func (s *Store) getUserLocked(idOrName string) (*user.User, bool) {
 	if u, ok := s.users[idOrName]; ok {
 		return u, true

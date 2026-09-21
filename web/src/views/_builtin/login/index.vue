@@ -1,10 +1,13 @@
 <script setup lang="ts">
-import { computed } from 'vue';
+import { computed, onMounted } from 'vue';
 import type { Component } from 'vue';
 import { getPaletteColorByNumber, mixColor } from '@sa/color';
 import { loginModuleRecord } from '@/constants/app';
 import { useAppStore } from '@/store/modules/app';
 import { useThemeStore } from '@/store/modules/theme';
+import { useRouterPush } from '@/hooks/common/router';
+import { fetchSetupStatus } from '@/service/api';
+import { getToken } from '@/store/modules/auth/shared';
 import { $t } from '@/locales';
 import PwdLogin from './modules/pwd-login.vue';
 import CodeLogin from './modules/code-login.vue';
@@ -21,6 +24,7 @@ const props = defineProps<Props>();
 
 const appStore = useAppStore();
 const themeStore = useThemeStore();
+const { toggleLoginModule } = useRouterPush(false);
 
 interface LoginModule {
   label: App.I18n.I18nKey;
@@ -36,6 +40,17 @@ const moduleMap: Record<UnionKey.LoginModule, LoginModule> = {
 };
 
 const activeModule = computed(() => moduleMap[props.module || 'pwd-login']);
+
+// First-boot wizard: a fresh install (no system_admin yet) starts directly
+// on the registration module so the operator creates the bootstrap account
+// (ADR 0007 §6).
+onMounted(async () => {
+  if (props.module || getToken()) return;
+  const { data } = await fetchSetupStatus();
+  if (data && !data.initialized) {
+    await toggleLoginModule('register');
+  }
+});
 
 const bgThemeColor = computed(() =>
   themeStore.darkMode ? getPaletteColorByNumber(themeStore.themeColor, 600) : themeStore.themeColor

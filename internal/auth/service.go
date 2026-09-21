@@ -24,7 +24,10 @@ var (
 	// ErrUserDisabled is returned when the account is disabled.
 	ErrUserDisabled = errors.New("account is disabled")
 	// ErrNoUsers is returned when the account table is empty.
-	ErrNoUsers = errors.New("no accounts configured: create one with 'xlens user add'")
+	ErrNoUsers = errors.New("no accounts configured: open the web console to register the first account (it becomes system_admin)")
+	// ErrProtected is returned when trying to disable or demote a
+	// system_admin account (hard protection, ADR 0007 §6).
+	ErrProtected = errors.New("system_admin account cannot be disabled or demoted")
 )
 
 // Service is the account system: login, session refresh and user management.
@@ -47,6 +50,50 @@ func NewService(users user.Store, tm *TokenManager, log *slog.Logger) *Service {
 type Session struct {
 	Token        string `json:"token"`
 	RefreshToken string `json:"refreshToken"`
+}
+
+// Register creates a self-registered account and mints a session. The role
+// is assigned atomically by the store in one transaction: system_admin when
+// none exists yet, viewer otherwise (ADR 0007 §6) — concurrent first
+// registrations are safe, exactly one wins system_admin.
+func (s *Service) Register(ctx context.Context, username, password string) (*Session, error) {
+	if s.tokens == nil {
+		return nil, errors.New("auth tokens not configured")
+	}
+	username = strings.TrimSpace(strings.ToLower(username))
+	if username == "" {
+		return nil, errBad("username is required")
+	}
+	if err := validatePassword(password); err != nil {
+		return nil, err
+	}
+	hash, err := HashPassword(password)
+	if err != nil {
+		return nil, err
+	}
+	u := &user.User{
+		ID:           "usr_" + uuid.NewString(),
+		Username:     username,
+		PasswordHash: hash,
+		CreatedAt:    s.now(),
+	}
+	if err := s.users.RegisterUser(ctx, u); err != nil {
+		return nil, err
+	}
+	access, refresh, err := s.tokens.Mint(u)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.users.TouchLogin(ctx, u.ID, s.now()); err != nil {
+		s.log.Warn("touch login failed", "user", u.Username, "err", err)
+	}
+	return &Session{Token: access, RefreshToken: refresh}, nil
+}
+
+// Initialized reports whether a system_admin account exists (first-boot
+// setup wizard detection).
+func (s *Service) Initialized(ctx context.Context) (bool, error) {
+	return s.users.HasSystemAdmin(ctx)
 }
 
 // Login verifies credentials and mints a session. It also touches the
@@ -115,14 +162,18 @@ func (s *Service) Refresh(ctx context.Context, refreshToken string) (*Session, e
 
 // Principal is the authenticated identity attached to requests.
 type Principal struct {
-	Kind     user.Role // admin / viewer for users; "agent" for the static token is mapped to admin
+	Kind     user.Role // system_admin / admin / viewer; "agent" for the static token is mapped to admin
 	IsAgent  bool      // static config token (master credential)
 	UserID   string
 	Username string
 }
 
-// Admin reports whether the principal may write.
-func (p Principal) Admin() bool { return p.Kind == user.RoleAdmin }
+// Admin reports whether the principal may write (admin or system_admin).
+func (p Principal) Admin() bool { return p.Kind == user.RoleAdmin || p.Kind == user.RoleSystemAdmin }
+
+// CanManageUsers reports whether the principal owns user management
+// (system_admin only; ADR 0007 §6).
+func (p Principal) CanManageUsers() bool { return p.Kind == user.RoleSystemAdmin }
 
 // VerifyAccess validates an access token into a principal.
 func (s *Service) VerifyAccess(token string) (*Principal, error) {
@@ -169,7 +220,7 @@ func (s *Service) CreateUser(ctx context.Context, username, password string, rol
 		return nil, errBad("username is required")
 	}
 	if !role.Valid() {
-		return nil, errBad("role must be admin or viewer")
+		return nil, errBad("role must be system_admin, admin or viewer")
 	}
 	if err := validatePassword(password); err != nil {
 		return nil, err
@@ -203,16 +254,34 @@ func (s *Service) SetPassword(ctx context.Context, id, password string) error {
 	return s.users.UpdateUserPassword(ctx, id, hash)
 }
 
-// SetRole changes the role.
+// SetRole changes the role. system_admin accounts cannot be demoted (hard
+// protection, ADR 0007 §6); promoting to system_admin is allowed.
 func (s *Service) SetRole(ctx context.Context, id string, role user.Role) error {
 	if !role.Valid() {
-		return errBad("role must be admin or viewer")
+		return errBad("role must be system_admin, admin or viewer")
+	}
+	target, err := s.users.GetUser(ctx, id)
+	if err != nil {
+		return err
+	}
+	if target.Role == user.RoleSystemAdmin && role != user.RoleSystemAdmin {
+		return ErrProtected
 	}
 	return s.users.UpdateUserRole(ctx, id, role)
 }
 
-// SetDisabled enables/disables an account.
+// SetDisabled enables/disables an account. system_admin accounts cannot be
+// disabled (hard protection, ADR 0007 §6).
 func (s *Service) SetDisabled(ctx context.Context, id string, disabled bool) error {
+	if disabled {
+		target, err := s.users.GetUser(ctx, id)
+		if err != nil {
+			return err
+		}
+		if target.Role == user.RoleSystemAdmin {
+			return ErrProtected
+		}
+	}
 	return s.users.SetUserDisabled(ctx, id, disabled)
 }
 

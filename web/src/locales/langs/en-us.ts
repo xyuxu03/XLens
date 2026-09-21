@@ -296,6 +296,7 @@ const local: App.I18n.Schema = {
       },
       register: {
         title: 'Register',
+        firstUserHint: 'The first registered account becomes the system administrator (system_admin). Keep the password safe.',
         agreement: 'I have read and agree to',
         protocol: '《User Agreement》',
         policy: '《Privacy Policy》'

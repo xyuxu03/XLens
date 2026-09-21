@@ -16,5 +16,10 @@ declare namespace Api {
       roles: string[];
       buttons: string[];
     }
+
+    /** First-boot setup status: does a system_admin account exist? */
+    interface SetupStatus {
+      initialized: boolean;
+    }
   }
 }

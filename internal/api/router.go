@@ -40,10 +40,13 @@ const principalKey = "xlens.principal"
 
 // Mount registers all routes on the engine.
 func (r *Router) Mount(e *gin.Engine) {
-	// Open group: login and token refresh carry their own credentials.
+	// Open group: login, registration and token refresh carry their own
+	// credentials.
 	open := e.Group("/api/v1")
 	open.POST("/auth/login", r.authLogin)
+	open.POST("/auth/register", r.authRegister)
 	open.POST("/auth/refreshToken", r.authRefresh)
+	open.GET("/auth/setup-status", r.authSetupStatus)
 
 	api := e.Group("/api/v1")
 	api.Use(r.auth())
@@ -92,10 +95,14 @@ func (r *Router) Mount(e *gin.Engine) {
 	api.GET("/profiles/service", r.serviceProfile)
 	// Session.
 	api.GET("/auth/getUserInfo", r.authUserInfo)
-	// User management (admin only).
-	api.GET("/users", r.listUsers)
-	api.POST("/users", r.createUser)
-	api.PATCH("/users/:id", r.patchUser)
+
+	// User management: system_admin only (ADR 0007 §6); the master token
+	// (agent credential) deliberately cannot manage accounts.
+	userAdmin := e.Group("/api/v1")
+	userAdmin.Use(r.auth(), requireSystemAdmin())
+	userAdmin.GET("/users", r.listUsers)
+	userAdmin.POST("/users", r.createUser)
+	userAdmin.PATCH("/users/:id", r.patchUser)
 }
 
 // auth accepts either the static master token (agent credential, full admin)
@@ -141,6 +148,18 @@ func principalOf(c *gin.Context) *auth.Principal {
 	p, _ := c.Get(principalKey)
 	pr, _ := p.(*auth.Principal)
 	return pr
+}
+
+// requireSystemAdmin gates a route group to system_admin principals.
+func requireSystemAdmin() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		p := principalOf(c)
+		if p == nil || !p.CanManageUsers() {
+			c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": "system_admin role required"})
+			return
+		}
+		c.Next()
+	}
 }
 
 // ---------------------------------------------------------------------------
@@ -193,6 +212,51 @@ func (r *Router) authRefresh(c *gin.Context) {
 	c.JSON(http.StatusOK, session)
 }
 
+// authRegister is the open registration endpoint (ADR 0007 §6): the first
+// account atomically becomes system_admin, later ones viewer.
+func (r *Router) authRegister(c *gin.Context) {
+	if r.authSvc == nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "account system not configured"})
+		return
+	}
+	var req struct {
+		UserName string `json:"userName"`
+		Password string `json:"password"`
+	}
+	if !bind(c, &req) {
+		return
+	}
+	session, err := r.authSvc.Register(c.Request.Context(), req.UserName, req.Password)
+	if err != nil {
+		switch {
+		case errors.Is(err, user.ErrConflict):
+			c.JSON(http.StatusConflict, gin.H{"error": "username already exists"})
+		case auth.IsBadRequest(err):
+			c.JSON(http.StatusUnprocessableEntity, gin.H{"error": err.Error()})
+		default:
+			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		}
+		return
+	}
+	c.JSON(http.StatusOK, session)
+}
+
+// authSetupStatus reports whether the first-boot setup (system_admin
+// bootstrap) is already done; drives the frontend initialization wizard.
+func (r *Router) authSetupStatus(c *gin.Context) {
+	if r.authSvc == nil {
+		// Account system not enabled: nothing to set up.
+		c.JSON(http.StatusOK, gin.H{"initialized": true})
+		return
+	}
+	ok, err := r.authSvc.Initialized(c.Request.Context())
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"initialized": ok})
+}
+
 func (r *Router) authUserInfo(c *gin.Context) {
 	p := principalOf(c)
 	if p == nil {
@@ -203,11 +267,19 @@ func (r *Router) authUserInfo(c *gin.Context) {
 }
 
 func (r *Router) listUsers(c *gin.Context) {
+	if r.authSvc == nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "account system not configured"})
+		return
+	}
 	users, err := r.authSvc.List(c.Request.Context())
 	response(c, users, err, http.StatusOK)
 }
 
 func (r *Router) createUser(c *gin.Context) {
+	if r.authSvc == nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "account system not configured"})
+		return
+	}
 	var req struct {
 		Username string `json:"username"`
 		Password string `json:"password"`
@@ -224,6 +296,10 @@ func (r *Router) createUser(c *gin.Context) {
 }
 
 func (r *Router) patchUser(c *gin.Context) {
+	if r.authSvc == nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "account system not configured"})
+		return
+	}
 	var req struct {
 		Password *string `json:"password,omitempty"`
 		Role     *string `json:"role,omitempty"`
@@ -593,9 +669,13 @@ func mapError(c *gin.Context, err error) {
 	switch {
 	case errors.Is(err, model.ErrNotFound):
 		c.JSON(http.StatusNotFound, gin.H{"error": "not found"})
-	case errors.Is(err, model.ErrConflict):
+	case errors.Is(err, user.ErrNotFound):
+		c.JSON(http.StatusNotFound, gin.H{"error": "user not found"})
+	case errors.Is(err, model.ErrConflict), errors.Is(err, user.ErrConflict):
 		c.JSON(http.StatusConflict, gin.H{"error": "conflict"})
-	case service.IsValidation(err):
+	case errors.Is(err, auth.ErrProtected):
+		c.JSON(http.StatusForbidden, gin.H{"error": err.Error()})
+	case service.IsValidation(err), auth.IsBadRequest(err):
 		c.JSON(http.StatusUnprocessableEntity, gin.H{"error": err.Error()})
 	default:
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
