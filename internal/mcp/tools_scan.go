@@ -2,12 +2,12 @@ package mcp
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 
 	mcp "github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/xyuxu/xlens/internal/scanner/model"
-	"github.com/xyuxu/xlens/internal/scanner/policy"
 	"github.com/xyuxu/xlens/internal/service"
 )
 
@@ -52,13 +52,13 @@ func registerScanTools(s *mcp.Server, svc *service.Services) {
 	// ----- Scan creation ----------------------------------------------------
 
 	type createScanIn struct {
-		ProjectID string             `json:"project_id"`
-		Targets   []string           `json:"targets" jsonschema:"raw targets (domains, subdomains, IPs, CIDRs, ranges, ASN, URLs)"`
-		Pipeline  string             `json:"pipeline,omitempty" jsonschema:"pipeline template name"`
-		Preset    string             `json:"preset,omitempty" jsonschema:"stealth|normal|aggressive|custom"`
-		Name      string             `json:"name,omitempty"`
-		Confirm   bool               `json:"confirm,omitempty" jsonschema:"set true to confirm an over-budget expansion estimate"`
-		Override  *policy.ScanPolicy `json:"override,omitempty"`
+		ProjectID string          `json:"project_id"`
+		Targets   []string        `json:"targets" jsonschema:"raw targets (domains, subdomains, IPs, CIDRs, ranges, ASN, URLs)"`
+		Pipeline  string          `json:"pipeline,omitempty" jsonschema:"pipeline template name"`
+		Preset    string          `json:"preset,omitempty" jsonschema:"stealth|normal|aggressive|custom"`
+		Name      string          `json:"name,omitempty"`
+		Confirm   bool            `json:"confirm,omitempty" jsonschema:"set true to confirm an over-budget expansion estimate"`
+		Override  json.RawMessage `json:"override,omitempty" jsonschema:"strict policy override; unknown fields are rejected"`
 	}
 	mcp.AddTool(s, &mcp.Tool{Name: "create_scan", Description: "Create a scan from raw targets and a pipeline template. Returns the scan handle, or (when the expansion estimate exceeds the budget) an estimate that requires confirm=true."},
 		func(ctx context.Context, req *mcp.CallToolRequest, in createScanIn) (*mcp.CallToolResult, any, error) {
@@ -69,11 +69,11 @@ func registerScanTools(s *mcp.Server, svc *service.Services) {
 		})
 
 	type estimateScanIn struct {
-		ProjectID string             `json:"project_id"`
-		Targets   []string           `json:"targets"`
-		Pipeline  string             `json:"pipeline,omitempty"`
-		Preset    string             `json:"preset,omitempty"`
-		Override  *policy.ScanPolicy `json:"override,omitempty"`
+		ProjectID string          `json:"project_id"`
+		Targets   []string        `json:"targets"`
+		Pipeline  string          `json:"pipeline,omitempty"`
+		Preset    string          `json:"preset,omitempty"`
+		Override  json.RawMessage `json:"override,omitempty" jsonschema:"strict policy override; unknown fields are rejected"`
 	}
 	mcp.AddTool(s, &mcp.Tool{Name: "estimate_scan", Description: "Preview a scan: parse + validate targets and compute the expansion estimate without creating anything."},
 		func(ctx context.Context, req *mcp.CallToolRequest, in estimateScanIn) (*mcp.CallToolResult, any, error) {

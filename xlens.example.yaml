@@ -12,6 +12,17 @@ log:
 database:
   path: ""
 
+# scan_event 保留天数（ADR 0007 retention：启动清理 + 每 6 小时）；0 = 永久保留
+events:
+  retention_days: 30
+
+# 平台统一出站代理（ADR 0008）：http:// | https:// | socks5://；留空 = 直连。
+# 项目级开关在 egress_policy.use_proxy（新建项目/项目详情中设置）。
+# 引擎矩阵：httpx/katana/nuclei 支持 http+socks5；naabu 仅 socks5；
+# subfinder 仅 http（被动源 API）；DNS 解析(dnsx)与 TLS 握手(tlsx)不走代理。
+proxy:
+  url: ""
+
 engine:
   default_concurrency: 4
   default_timeout: "15m"

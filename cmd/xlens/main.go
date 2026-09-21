@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"crypto/subtle"
 	"errors"
 	"flag"
 	"fmt"
@@ -51,10 +50,9 @@ import (
 	"github.com/xyuxu/xlens/internal/scanner/worker"
 	"github.com/xyuxu/xlens/internal/service"
 	"github.com/xyuxu/xlens/internal/storage"
+	"github.com/xyuxu/xlens/internal/version"
 	"github.com/xyuxu/xlens/internal/webui"
 )
-
-var version = "dev"
 
 func main() {
 	if len(os.Args) < 2 {
@@ -71,7 +69,7 @@ func main() {
 	case "user":
 		runUser(os.Args[2:])
 	case "version":
-		fmt.Println("xlens", version)
+		fmt.Println("xlens", version.Version)
 	default:
 		usage()
 		os.Exit(2)
@@ -346,6 +344,7 @@ func buildRuntime(ctx context.Context, c *config.Config, layout *dirs.Layout, lo
 
 	rateCtl := rate.New(rateConfig(c))
 	go sweepRateBuckets(ctx, rateCtl, log)
+	go pruneEvents(ctx, store, c, log)
 
 	pl := planner.New(mapcidr.New())
 	q := queue.New(store,
@@ -410,7 +409,7 @@ func buildRuntime(ctx context.Context, c *config.Config, layout *dirs.Layout, lo
 		LeaseTTL: 60 * time.Second,
 	}, log).WithCancels(reg)
 
-	svc := service.New(store, store, store, pl, sch, asnResolver, oob, log)
+	svc := service.New(store, store, store, pl, sch, asnResolver, oob, c.Proxy.URL, log)
 
 	go func() {
 		if err := sch.Run(ctx); err != nil && !errors.Is(err, context.Canceled) {
@@ -473,22 +472,21 @@ func runServe(args []string) {
 	}
 	webui.Mount(router)
 	health := func(gc *gin.Context) {
-		gc.JSON(http.StatusOK, gin.H{"status": "ok", "version": version})
+		gc.JSON(http.StatusOK, gin.H{"status": "ok", "version": version.Version})
 	}
 	router.GET("/health", health)
 	router.GET("/api/v1/health", health)
 
 	// MCP streamable HTTP on the same port and the same Bearer authentication
 	// (architecture §11; stdio is the only auth-exempt transport, §15.5).
-	mcpHandler := xlmcp.HTTPHandler(rt.svc, version)
+	// "同一 Bearer" accepts either the static master token (agents) or a
+	// console JWT (audit P1-3).
+	mcpHandler := xlmcp.HTTPHandler(rt.svc, version.Version)
 	router.Any("/mcp", func(gc *gin.Context) {
-		if c.Token != "" {
-			h := gc.GetHeader("Authorization")
-			if subtle.ConstantTimeCompare([]byte(h), []byte("Bearer "+c.Token)) != 1 {
-				gc.Header("WWW-Authenticate", "Bearer")
-				gc.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
-				return
-			}
+		if !auth.MCPAuthorized(gc.GetHeader("Authorization"), c.Token, rt.authSvc) {
+			gc.Header("WWW-Authenticate", "Bearer")
+			gc.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+			return
 		}
 		mcpHandler.ServeHTTP(gc.Writer, gc.Request)
 	})
@@ -499,7 +497,7 @@ func runServe(args []string) {
 		ReadHeaderTimeout: 30 * time.Second,
 	}
 	go func() {
-		log.Info("xlens listening", "addr", c.Listen, "version", version,
+		log.Info("xlens listening", "addr", c.Listen, "version", version.Version,
 			"capabilities", len(rt.execs), "workers", rt.wpool.Capabilities())
 		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			log.Error("http server error", "err", err)
@@ -537,7 +535,7 @@ func runMCP(args []string) {
 	defer rt.close(log)
 
 	log.Info("xlens mcp (stdio) ready", "capabilities", len(rt.execs))
-	if err := xlmcp.ServeStdio(ctx, rt.svc, version); err != nil && !errors.Is(err, context.Canceled) {
+	if err := xlmcp.ServeStdio(ctx, rt.svc, version.Version); err != nil && !errors.Is(err, context.Canceled) {
 		log.Error("mcp stdio", "err", err)
 		os.Exit(1)
 	}
@@ -701,6 +699,37 @@ func sweepRateBuckets(ctx context.Context, ctl *rate.Controller, log *slog.Logge
 			if n := ctl.Sweep(rate.DefaultIdleTTL); n > 0 && log != nil {
 				log.Debug("rate buckets swept", "count", n)
 			}
+		}
+	}
+}
+
+// pruneEvents enforces scan_event retention (ADR 0007): once at boot, then
+// every 6 hours. retention_days <= 0 keeps events forever.
+func pruneEvents(ctx context.Context, store *storage.Store, c *config.Config, log *slog.Logger) {
+	days := c.Events.RetentionDays
+	if days <= 0 {
+		return
+	}
+	run := func() {
+		before := time.Now().AddDate(0, 0, -days)
+		n, err := store.PruneEvents(ctx, before)
+		if err != nil {
+			log.Warn("event retention failed", "err", err)
+			return
+		}
+		if n > 0 {
+			log.Info("scan events pruned", "older_than", before.UTC().Format(time.RFC3339), "count", n)
+		}
+	}
+	run()
+	t := time.NewTicker(6 * time.Hour)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			run()
 		}
 	}
 }

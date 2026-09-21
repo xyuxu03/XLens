@@ -214,7 +214,15 @@ func (s *Scheduler) settleScan(ctx context.Context, sc *model.Scan) error {
 	if err := s.store.UpdateScanStatus(ctx, sc.ID, status, errMsg); err != nil {
 		return err
 	}
-	_ = s.event(ctx, sc.ID, EvScanCompleted, map[string]any{"status": string(status)})
+	// The completion event carries the outcome stats so zero-finding or
+	// partial-failure scans are visible from the timeline (audit P1-1/P1-2).
+	_ = s.event(ctx, sc.ID, EvScanCompleted, map[string]any{
+		"status":   string(status),
+		"findings": sc.Progress.Findings,
+		"done":     sc.Progress.Done,
+		"failed":   sc.Progress.Failed,
+		"total":    sc.Progress.TotalJobs,
+	})
 	if status == model.ScanFailed {
 		_ = s.event(ctx, sc.ID, EvScanFailed, map[string]any{"error": errMsg})
 	}

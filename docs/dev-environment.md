@@ -3,7 +3,9 @@
 ## 工具链
 
 - Go 1.27.1 安装于 `~/tools/go`，`~/.bashrc` 已追加 PATH
-- GOPROXY 已设为 `https://goproxy.cn,direct`；本机可直连外网（GitHub 等），无需代理
+- GOPROXY 已设为 `https://goproxy.cn,direct`；npm registry 走 npmmirror 镜像，均可直连
+- GitHub：API/网页可直连；但 `git fetch/push` 到 github.com 直连会挂起，需走 Clash 代理：
+  `git -c http.proxy=http://172.19.96.1:7897 -c https.proxy=http://172.19.96.1:7897 <push|fetch> origin`
 
 ## 依赖 vendor 策略（重要）
 

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"net/url"
 	"sync"
 	"time"
 
@@ -12,8 +13,10 @@ import (
 	"github.com/projectdiscovery/gologger/levels"
 	nresult "github.com/projectdiscovery/naabu/v2/pkg/result"
 	nrunner "github.com/projectdiscovery/naabu/v2/pkg/runner"
+	nscan "github.com/projectdiscovery/naabu/v2/pkg/scan"
 
 	"github.com/xyuxu/xlens/internal/capability"
+	"github.com/xyuxu/xlens/internal/netx"
 )
 
 type Config struct {
@@ -71,6 +74,29 @@ func (a *Adapter) Scan(ctx context.Context, q capability.PortScanQuery, emit fun
 		Timeout:       a.cfg.Timeout,
 		DisableStdout: true,
 		Interface:     "",
+	}
+	// Outbound proxy (ADR 0008): naabu's connect mode supports socks5 only;
+	// http proxies and SYN mode cannot traverse a proxy and run directly.
+	if q.Proxy != "" {
+		switch {
+		case netx.Scheme(q.Proxy) != "socks5":
+			a.log.Warn("naabu proxy requires socks5; port scan runs directly", "scheme", netx.Scheme(q.Proxy))
+		case scanType == nscan.TypeSyn:
+			a.log.Warn("SYN scan cannot traverse a proxy; port scan runs directly")
+		default:
+			if u, perr := url.Parse(q.Proxy); perr == nil && u.Host != "" {
+				opts.Proxy = u.Host
+				if u.User != nil {
+					auth := u.User.Username()
+					if pw, set := u.User.Password(); set {
+						auth += ":" + pw
+					}
+					if auth != "" {
+						opts.ProxyAuth = auth
+					}
+				}
+			}
+		}
 	}
 	if q.Rate > 0 {
 		opts.Rate = q.Rate

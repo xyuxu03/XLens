@@ -83,6 +83,8 @@ type JobSpec struct {
 	InputKind   string
 	Records     []any
 	MaxAttempts int
+	// Policy is the stage policy snapshot (execution + proxy, ADR 0008).
+	Policy json.RawMessage
 }
 
 // Enqueue builds a job from the spec with a deterministic dedup key
@@ -110,6 +112,7 @@ func (q *Queue) Enqueue(ctx context.Context, spec JobSpec) (bool, error) {
 		InputKind:   spec.InputKind,
 		Inputs:      inputs,
 		DedupKey:    dedupKey(spec.StageID, key),
+		Policy:      spec.Policy,
 		Status:      model.JobQueued,
 		MaxAttempts: maxAttempts,
 		CreatedAt:   q.now(),

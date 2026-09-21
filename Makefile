@@ -3,6 +3,11 @@ BIN := xlens
 PKG := ./...
 PNPM := corepack pnpm@10.17.1
 
+# Version baked into internal/version.Version: git tag when available, else
+# the short SHA. The plain `go build` default stays "dev" (no git context).
+VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
+LDFLAGS := -s -w -X github.com/xyuxu/xlens/internal/version.Version=$(VERSION)
+
 # nuclei templates source directory (reference checkout) for `make release`.
 TMPL_SRC ?= $(HOME)/workspace/参考/优秀项目/scan/nuclei-templates-main
 
@@ -14,18 +19,19 @@ all: lint test build
 
 ## build: backend-only binary (embedded webui serves a placeholder page).
 build:
-	CGO_ENABLED=0 $(GO) build -trimpath -ldflags="-s -w" -o $(BIN) ./cmd/xlens
+	CGO_ENABLED=0 $(GO) build -trimpath -ldflags="$(LDFLAGS)" -o $(BIN) ./cmd/xlens
 
 ## release: the real single binary — Vue console + nuclei templates embedded,
 ## pure-Go static build (ADR 0007).
 release: release-web release-templates
-	CGO_ENABLED=0 $(GO) build -trimpath -ldflags="-s -w" -o $(BIN) ./cmd/xlens
-	@ls -lh $(BIN) | awk '{printf "%s  %.0f MB\n", $$9, $$5/1024/1024}'
+	CGO_ENABLED=0 $(GO) build -trimpath -ldflags="$(LDFLAGS)" -o $(BIN) ./cmd/xlens
+	@ls -l $(BIN) | awk '{printf "%s  %.0f MB\n", $$9, $$5/1024/1024}'
 
 release-web:
 	cd web && VITE_SERVICE_BASE_URL= $(PNPM) build
 	rm -rf internal/webui/dist
 	cp -r web/dist internal/webui/dist
+	@printf 'not-built\n' > internal/webui/dist/.placeholder
 
 release-templates:
 	$(GO) run ./tools/respack --src "$(TMPL_SRC)"
@@ -56,4 +62,4 @@ clean:
 	rm -f $(BIN)
 
 build-syn:
-	CGO_ENABLED=1 $(GO) build -mod=vendor -trimpath -o $(BIN)-syn ./cmd/xlens
+	CGO_ENABLED=1 $(GO) build -mod=vendor -trimpath -ldflags="$(LDFLAGS)" -o $(BIN)-syn ./cmd/xlens

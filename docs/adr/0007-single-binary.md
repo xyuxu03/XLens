@@ -59,3 +59,6 @@ M0–M7 完成后，XLens 的部署形态是 docker-compose（xlens + PostgreSQL
 - 2026-09-21：取消原计划的 `xlens cli`（Wails 桌面）双模式，仅保留 `xlens web`。
   原因：产品定位为服务器自托管 web 部署，桌面 webview/cgo 工具链（webkit2gtk 等）
   的维护成本大于收益。
+- 2026-09-21：收尾补齐——scan_event retention 实际落地（`events.retention_days`，
+  默认 30 天、0 = 永久保留；启动 + 每 6 小时后台清理，迁移 0002 补 created_at 索引）；
+  release 版本号注入（`git describe` → `main.version`，Makefile 统一 LDFLAGS）。

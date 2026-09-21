@@ -118,6 +118,9 @@ func cloneStage(st *model.Stage) *model.Stage {
 func cloneJob(j *model.Job) *model.Job {
 	cp := *j
 	cp.Inputs = append([]byte(nil), j.Inputs...)
+	if len(j.Policy) > 0 {
+		cp.Policy = append([]byte(nil), j.Policy...)
+	}
 	return &cp
 }
 
@@ -1179,6 +1182,30 @@ func (s *Store) ListEvents(_ context.Context, scanID string, sinceSeq int64, lim
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Seq < out[j].Seq })
 	return paginate(out, 0, limit), nil
+}
+
+// PruneEvents deletes events older than the cutoff, matching the SQLite
+// implementation (scan_event retention, ADR 0007).
+func (s *Store) PruneEvents(_ context.Context, before time.Time) (int64, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var n int64
+	for scanID, evs := range s.events {
+		kept := evs[:0]
+		for _, ev := range evs {
+			if ev.CreatedAt.Before(before) {
+				n++
+				continue
+			}
+			kept = append(kept, ev)
+		}
+		if len(kept) == 0 {
+			delete(s.events, scanID)
+			continue
+		}
+		s.events[scanID] = kept
+	}
+	return n, nil
 }
 
 // ---------------------------------------------------------------------------

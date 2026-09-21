@@ -79,6 +79,10 @@ func (a *Adapter) Probe(ctx context.Context, q capability.ProbeQuery, emit func(
 		Verbose:         false,
 		OnResult:        func(result runner.Result) {},
 	}
+	// Outbound proxy (ADR 0008): httpx honors http:// and socks5:// URLs.
+	if q.Proxy != "" {
+		opts.Proxy = q.Proxy
+	}
 	if q.TechDetect {
 		opts.CPEDetect = true
 	}

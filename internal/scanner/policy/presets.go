@@ -19,8 +19,12 @@ var presets = map[string]ScanPolicy{
 			"crawl":       {Concurrency: 5, QPS: 20, Timeout: 5 * time.Minute, Retry: 1, BatchSize: 1, Delay: 500 * time.Millisecond},
 			"vuln_scan":   {Concurrency: 5, QPS: 20, Timeout: 10 * time.Minute, Retry: 1, BatchSize: 10},
 		},
-		Target:   TargetPolicy{ScopeEnforcement: ScopeStrict, MaxTargets: 1000, ExpansionBudget: ExpansionBudget{MaxTargets: 1000, MaxAddresses: 65536, MaxPrefixes: 64}},
-		Pipeline: PipelineOptions{FeedbackMaxRounds: 1, FeedbackBudget: 500, PauseMode: PauseGraceful},
+		// Technology detection is passive response analysis (no extra
+		// requests): on by default so the technology view fills without an
+		// explicit override (audit P0-1).
+		Capability: CapabilityOptions{HTTP: HTTPOptions{TechDetect: true}},
+		Target:     TargetPolicy{ScopeEnforcement: ScopeStrict, MaxTargets: 1000, ExpansionBudget: ExpansionBudget{MaxTargets: 1000, MaxAddresses: 65536, MaxPrefixes: 64}},
+		Pipeline:   PipelineOptions{FeedbackMaxRounds: 1, FeedbackBudget: 500, PauseMode: PauseGraceful},
 	},
 	PresetNormal: {
 		Name: PresetNormal,
@@ -33,8 +37,9 @@ var presets = map[string]ScanPolicy{
 			"crawl":       {Concurrency: 10, QPS: 150, Timeout: 10 * time.Minute, Retry: 2, BatchSize: 1},
 			"vuln_scan":   {Concurrency: 25, QPS: 100, Timeout: 15 * time.Minute, Retry: 2, BatchSize: 25},
 		},
-		Target:   TargetPolicy{ScopeEnforcement: ScopeStrict, MaxTargets: 100000, ExpansionBudget: ExpansionBudget{MaxTargets: 100000, MaxAddresses: 1 << 20, MaxPrefixes: 1024}},
-		Pipeline: PipelineOptions{FeedbackMaxRounds: 2, FeedbackBudget: 5000, PauseMode: PauseGraceful},
+		Capability: CapabilityOptions{HTTP: HTTPOptions{TechDetect: true}},
+		Target:     TargetPolicy{ScopeEnforcement: ScopeStrict, MaxTargets: 100000, ExpansionBudget: ExpansionBudget{MaxTargets: 100000, MaxAddresses: 1 << 20, MaxPrefixes: 1024}},
+		Pipeline:   PipelineOptions{FeedbackMaxRounds: 2, FeedbackBudget: 5000, PauseMode: PauseGraceful},
 	},
 	PresetAggressive: {
 		Name: PresetAggressive,
@@ -47,8 +52,9 @@ var presets = map[string]ScanPolicy{
 			"crawl":       {Concurrency: 25, QPS: 500, Timeout: 15 * time.Minute, Retry: 3, BatchSize: 1},
 			"vuln_scan":   {Concurrency: 100, QPS: 500, Timeout: 20 * time.Minute, Retry: 3, BatchSize: 50},
 		},
-		Target:   TargetPolicy{ScopeEnforcement: ScopeDetect, MaxTargets: 0, ExpansionBudget: ExpansionBudget{MaxTargets: 0, MaxAddresses: 0, MaxPrefixes: 0}},
-		Pipeline: PipelineOptions{FeedbackMaxRounds: 3, FeedbackBudget: 20000, PauseMode: PauseGraceful},
+		Capability: CapabilityOptions{HTTP: HTTPOptions{TechDetect: true}},
+		Target:     TargetPolicy{ScopeEnforcement: ScopeDetect, MaxTargets: 0, ExpansionBudget: ExpansionBudget{MaxTargets: 0, MaxAddresses: 0, MaxPrefixes: 0}},
+		Pipeline:   PipelineOptions{FeedbackMaxRounds: 3, FeedbackBudget: 20000, PauseMode: PauseGraceful},
 	},
 	PresetCustom: {
 		Name:     PresetCustom,

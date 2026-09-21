@@ -229,13 +229,16 @@ type StageOutput struct {
 // Job is the durable unit of work. Inputs is a JSON array of strongly typed
 // records whose shape is determined by InputKind (see the capability Contract).
 type Job struct {
-	ID          string          `json:"id"`
-	ScanID      string          `json:"scan_id"`
-	StageID     string          `json:"stage_id"`
-	Capability  string          `json:"capability"`
-	InputKind   string          `json:"input_kind"`
-	Inputs      json.RawMessage `json:"inputs"`
-	DedupKey    string          `json:"-"`
+	ID         string          `json:"id"`
+	ScanID     string          `json:"scan_id"`
+	StageID    string          `json:"stage_id"`
+	Capability string          `json:"capability"`
+	InputKind  string          `json:"input_kind"`
+	Inputs     json.RawMessage `json:"inputs"`
+	DedupKey   string          `json:"-"`
+	// Policy is the stage's policy snapshot (execution + proxy, ADR 0008),
+	// stamped at materialization so the worker plane needs no store access.
+	Policy      json.RawMessage `json:"policy_snapshot,omitempty"`
 	Status      JobStatus       `json:"status"`
 	Attempt     int             `json:"attempt"`
 	MaxAttempts int             `json:"max_attempts"`

@@ -30,6 +30,14 @@ type Request struct {
 	Confirm     bool
 	TargetSetID string
 	Origin      string
+	// ProxyURL is the effective outbound proxy for the scan (empty = direct
+	// egress). The service layer derives it from the project's
+	// egress_policy.use_proxy and the platform proxy config (ADR 0008).
+	ProxyURL string
+	// Enforcement is the resolved scope + egress payload of the project
+	// (audit P0-2): carried on the policy so every stage/job snapshot embeds
+	// it and executors re-check targets before dispatching to engines.
+	Enforcement *policy.Enforcement
 }
 
 // Plan is the materialized scan plan. When RequiresConfirmation is true only
@@ -81,6 +89,8 @@ func (p *Planner) Plan(req Request) (*Plan, error) {
 	if err != nil {
 		return nil, err
 	}
+	pol.ProxyURL = req.ProxyURL
+	pol.Enforcement = req.Enforcement
 	if err := validateExecutionCapabilities(pol); err != nil {
 		return nil, err
 	}
@@ -265,14 +275,31 @@ func batchFor(pol *policy.ScanPolicy, capability string) int {
 	return DefaultBatchSize
 }
 
+// stageSnapshot is the per-stage policy snapshot carried by stages and jobs:
+// the execution fields (velocity + proxy) inline, plus the capability options
+// and the scan-side enforcement payload (ADR 0008, audit P0-1/P0-2).
+type stageSnapshot struct {
+	policy.ExecutionPolicy
+	Capability  json.RawMessage     `json:"capability,omitempty"`
+	Enforcement *policy.Enforcement `json:"enforcement,omitempty"`
+}
+
 func stagePolicySnapshot(pol *policy.ScanPolicy, capability string) json.RawMessage {
+	snap := stageSnapshot{Enforcement: pol.Enforcement}
 	if e, ok := pol.Execution[capability]; ok {
-		b, err := json.Marshal(e)
-		if err == nil {
-			return b
-		}
+		snap.ExecutionPolicy = e
 	}
-	return nil
+	// The proxy is scan-level; every job snapshot carries it so executors can
+	// wire the engine per-job (ADR 0008).
+	snap.ProxyURL = pol.ProxyURL
+	if cs, err := pol.CapabilitySnapshot(capability); err == nil && len(cs) > 2 {
+		snap.Capability = cs
+	}
+	b, err := json.Marshal(snap)
+	if err != nil {
+		return nil
+	}
+	return b
 }
 
 func validateExecutionCapabilities(pol *policy.ScanPolicy) error {

@@ -10,6 +10,7 @@ import (
 	"github.com/xyuxu/xlens/internal/capability"
 	"github.com/xyuxu/xlens/internal/core/asset"
 	"github.com/xyuxu/xlens/internal/scanner/model"
+	"github.com/xyuxu/xlens/internal/scanner/policy"
 	"github.com/xyuxu/xlens/internal/scanner/rate"
 	"github.com/xyuxu/xlens/internal/scanner/reduce"
 )
@@ -88,6 +89,37 @@ func decode[T any](records []json.RawMessage) ([]T, error) {
 	return out, nil
 }
 
+// jobPolicy is the flat per-stage policy snapshot: execution fields (velocity
+// + proxy) inline, the capability options object under "capability" and the
+// scan-side enforcement payload under "enforcement" (ADR 0008, audit P0-1/2).
+type jobPolicy struct {
+	policy.ExecutionPolicy
+	Capability  json.RawMessage     `json:"capability,omitempty"`
+	Enforcement *policy.Enforcement `json:"enforcement,omitempty"`
+}
+
+// policyOf decodes the snapshot; absent/undecodable snapshots yield the zero
+// value (the startup base query stands).
+func policyOf(job *model.Job) jobPolicy {
+	var jp jobPolicy
+	if len(job.Policy) > 0 {
+		_ = json.Unmarshal(job.Policy, &jp)
+	}
+	return jp
+}
+
+// capOpts decodes the per-scan capability options from the snapshot.
+func capOpts[T any](jp jobPolicy) (T, error) {
+	var v T
+	if len(jp.Capability) == 0 {
+		return v, nil
+	}
+	if err := json.Unmarshal(jp.Capability, &v); err != nil {
+		return v, fmt.Errorf("decode capability options: %w", err)
+	}
+	return v, nil
+}
+
 // Resolve builds an Executor for the resolve capability.
 func Resolve(r capability.DomainResolver, base capability.ResolveQuery) *Executor {
 	e := &Executor{capability: "resolve"}
@@ -101,6 +133,17 @@ func Resolve(r capability.DomainResolver, base capability.ResolveQuery) *Executo
 			if n.Name != "" {
 				hosts = append(hosts, n.Name)
 			}
+		}
+		jp := policyOf(job)
+		if o, oerr := capOpts[policy.DNSOptions](jp); oerr != nil {
+			return oerr
+		} else {
+			base = overlayDNSOptions(base, o)
+		}
+		g := guardOf(jp.Enforcement)
+		hosts = g.filterHosts(hosts)
+		if len(hosts) == 0 {
+			return nil
 		}
 		if err := e.throttle(ctx, job, hosts); err != nil {
 			return err
@@ -131,6 +174,17 @@ func Subdomain(en capability.SubdomainEnumerator, base capability.SubdomainQuery
 				hosts = append(hosts, t.Value)
 			}
 		}
+		jp := policyOf(job)
+		if o, oerr := capOpts[policy.SubdomainOptions](jp); oerr != nil {
+			return oerr
+		} else {
+			base = overlaySubdomainOptions(base, o)
+		}
+		g := guardOf(jp.Enforcement)
+		hosts = g.filterHosts(hosts)
+		if len(hosts) == 0 {
+			return nil
+		}
 		if err := e.throttle(ctx, job, hosts); err != nil {
 			return err
 		}
@@ -141,6 +195,7 @@ func Subdomain(en capability.SubdomainEnumerator, base capability.SubdomainQuery
 		for _, h := range hosts {
 			q := base
 			q.Domain = h
+			q.Proxy = jp.ProxyURL
 			if err := en.Enumerate(ctx, q, func(s capability.Subdomain) error { return em(s) }); err != nil {
 				return err
 			}
@@ -164,6 +219,17 @@ func Port(s capability.PortScanner, base capability.PortScanQuery) *Executor {
 				hosts = append(hosts, t.Host)
 			}
 		}
+		jp := policyOf(job)
+		if o, oerr := capOpts[policy.PortOptions](jp); oerr != nil {
+			return oerr
+		} else {
+			base = overlayPortOptions(base, o)
+		}
+		g := guardOf(jp.Enforcement)
+		hosts = g.filterHosts(hosts)
+		if len(hosts) == 0 {
+			return nil
+		}
 		if err := e.throttle(ctx, job, hosts); err != nil {
 			return err
 		}
@@ -172,6 +238,7 @@ func Port(s capability.PortScanner, base capability.PortScanQuery) *Executor {
 			return err
 		}
 		q := base
+		q.Proxy = jp.ProxyURL
 		q.Targets = q.Targets[:0]
 		q.Targets = append(q.Targets, hosts...)
 		return s.Scan(ctx, q, func(res capability.PortResult) error { return em(res) })
@@ -190,12 +257,29 @@ func HTTP(p capability.HTTPProber, base capability.ProbeQuery) *Executor {
 		hosts := make([]string, 0, len(targets))
 		for _, t := range targets {
 			if t.URL != "" {
-				if h := urlHost(t.URL); h != "" {
-					hosts = append(hosts, h)
-				}
+				hosts = append(hosts, t.URL)
 			}
 		}
-		if err := e.throttle(ctx, job, hosts); err != nil {
+		jp := policyOf(job)
+		if o, oerr := capOpts[policy.HTTPOptions](jp); oerr != nil {
+			return oerr
+		} else {
+			base = overlayHTTPOptions(base, o)
+		}
+		g := guardOf(jp.Enforcement)
+		allowed := make([]model.ProbeTarget, 0, len(targets))
+		thosts := hosts[:0]
+		for _, t := range targets {
+			if t.URL == "" || !g.hostAllowed(t.URL) {
+				continue
+			}
+			allowed = append(allowed, t)
+			thosts = append(thosts, t.URL)
+		}
+		if len(allowed) == 0 {
+			return nil
+		}
+		if err := e.throttle(ctx, job, thosts); err != nil {
 			return err
 		}
 		em, err := e.sink(ctx, job, "http_probe", emit)
@@ -203,11 +287,10 @@ func HTTP(p capability.HTTPProber, base capability.ProbeQuery) *Executor {
 			return err
 		}
 		q := base
+		q.Proxy = jp.ProxyURL
 		q.Targets = q.Targets[:0]
-		for _, t := range targets {
-			if t.URL != "" {
-				q.Targets = append(q.Targets, t.URL)
-			}
+		for _, t := range allowed {
+			q.Targets = append(q.Targets, t.URL)
 		}
 		return p.Probe(ctx, q, func(res capability.ProbeResult) error { return em(res) })
 	}
@@ -222,6 +305,13 @@ func TLS(ti capability.TLSInspector, base capability.TLSQuery) *Executor {
 		if err != nil {
 			return err
 		}
+		jp := policyOf(job)
+		if o, oerr := capOpts[policy.TLSOptions](jp); oerr != nil {
+			return oerr
+		} else {
+			base = overlayTLSOptions(base, o)
+		}
+		g := guardOf(jp.Enforcement)
 		q := base
 		q.Hosts = q.Hosts[:0]
 		hostList := make([]string, 0, len(hostsIn))
@@ -229,12 +319,20 @@ func TLS(ti capability.TLSInspector, base capability.TLSQuery) *Executor {
 			if h.Host == "" {
 				continue
 			}
+			var target string
 			if h.Port > 0 {
-				q.Hosts = append(q.Hosts, fmt.Sprintf("%s:%d", h.Host, h.Port))
+				target = fmt.Sprintf("%s:%d", h.Host, h.Port)
 			} else {
-				q.Hosts = append(q.Hosts, h.Host)
+				target = h.Host
 			}
+			if !g.hostAllowed(target) {
+				continue
+			}
+			q.Hosts = append(q.Hosts, target)
 			hostList = append(hostList, h.Host)
+		}
+		if len(hostList) == 0 {
+			return nil
 		}
 		if err := e.throttle(ctx, job, hostList); err != nil {
 			return err
@@ -256,13 +354,26 @@ func Crawl(c capability.WebCrawler, base capability.CrawlQuery) *Executor {
 		if err != nil {
 			return err
 		}
+		jp := policyOf(job)
+		if o, oerr := capOpts[policy.CrawlOptions](jp); oerr != nil {
+			return oerr
+		} else {
+			base = overlayCrawlOptions(base, o)
+		}
+		g := guardOf(jp.Enforcement)
 		hosts := make([]string, 0, len(roots))
+		allowed := make([]model.CrawlRoot, 0, len(roots))
 		for _, r := range roots {
-			if r.URL != "" {
-				if h := urlHost(r.URL); h != "" {
-					hosts = append(hosts, h)
-				}
+			if r.URL == "" || !g.hostAllowed(r.URL) {
+				continue
 			}
+			allowed = append(allowed, r)
+			if h := urlHost(r.URL); h != "" {
+				hosts = append(hosts, h)
+			}
+		}
+		if len(allowed) == 0 {
+			return nil
 		}
 		if err := e.throttle(ctx, job, hosts); err != nil {
 			return err
@@ -271,12 +382,10 @@ func Crawl(c capability.WebCrawler, base capability.CrawlQuery) *Executor {
 		if err != nil {
 			return err
 		}
-		for _, root := range roots {
-			if root.URL == "" {
-				continue
-			}
+		for _, root := range allowed {
 			q := base
 			q.Root = root.URL
+			q.Proxy = jp.ProxyURL
 			if err := c.Crawl(ctx, q, func(res capability.CrawlResult) error { return em(res) }); err != nil {
 				return err
 			}
@@ -294,11 +403,18 @@ func VulnScan(s capability.VulnerabilityScanner, base capability.VulnScanQuery) 
 		if err != nil {
 			return err
 		}
+		jp := policyOf(job)
+		if o, oerr := capOpts[policy.VulnOptions](jp); oerr != nil {
+			return oerr
+		} else {
+			base = overlayVulnOptions(base, o)
+		}
+		g := guardOf(jp.Enforcement)
 		hosts := make([]string, 0, len(targets))
 		q := base
 		q.Targets = q.Targets[:0]
 		for _, t := range targets {
-			if t.Target == "" {
+			if t.Target == "" || !g.hostAllowed(t.Target) {
 				continue
 			}
 			q.Targets = append(q.Targets, t.Target)
@@ -308,6 +424,9 @@ func VulnScan(s capability.VulnerabilityScanner, base capability.VulnScanQuery) 
 				hosts = append(hosts, t.Target)
 			}
 		}
+		if len(q.Targets) == 0 {
+			return nil
+		}
 		if err := e.throttle(ctx, job, hosts); err != nil {
 			return err
 		}
@@ -315,6 +434,7 @@ func VulnScan(s capability.VulnerabilityScanner, base capability.VulnScanQuery) 
 		if err != nil {
 			return err
 		}
+		q.Proxy = jp.ProxyURL
 		return s.Scan(ctx, q, func(res capability.VulnResult) error { return em(res) })
 	}
 	return e
@@ -403,8 +523,16 @@ func APIExtract(x capability.APIExtractor, base capability.ExtractQuery) *Execut
 		if err != nil {
 			return err
 		}
+		jp := policyOf(job)
+		if o, oerr := capOpts[policy.ExtractOptions](jp); oerr != nil {
+			return oerr
+		} else {
+			base = overlayExtractOptions(base, o)
+		}
+		g := guardOf(jp.Enforcement)
 		q := base
 		q.Records = q.Records[:0]
+		q.Origins = q.Origins[:0]
 		seenOrigin := map[string]bool{}
 		var hosts []string
 		for _, r := range crawled {
@@ -414,13 +542,16 @@ func APIExtract(x capability.APIExtractor, base capability.ExtractQuery) *Execut
 			q.Records = append(q.Records, capability.ExtractRecord{
 				URL: r.URL, Method: r.Method, StatusCode: r.StatusCode,
 			})
-			if origin, err := asset.NormalizeOrigin(r.URL); err == nil && !seenOrigin[origin] {
+			if origin, err := asset.NormalizeOrigin(r.URL); err == nil && !seenOrigin[origin] && g.hostAllowed(origin) {
 				seenOrigin[origin] = true
 				q.Origins = append(q.Origins, origin)
 			}
 			if h := urlHost(r.URL); h != "" {
 				hosts = append(hosts, h)
 			}
+		}
+		if len(q.Records) == 0 {
+			return nil
 		}
 		if err := e.throttle(ctx, job, hosts); err != nil {
 			return err

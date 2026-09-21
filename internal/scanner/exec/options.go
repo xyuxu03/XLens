@@ -122,3 +122,119 @@ func splitComma(s string) []string {
 	}
 	return out
 }
+
+// ---------------------------------------------------------------------------
+// Per-scan capability option overlays (audit P0-1)
+// ---------------------------------------------------------------------------
+
+// The executors are built once at startup with config-derived base queries.
+// Per-scan capability options (policy.override.capability.*) ride the job
+// policy snapshot and are overlaid here: non-zero fields win over the base;
+// booleans can only be turned on (the base is empty unless config sets it).
+
+func overlaySubdomainOptions(q capability.SubdomainQuery, o policy.SubdomainOptions) capability.SubdomainQuery {
+	if len(o.Sources) > 0 {
+		q.Sources = o.Sources
+	}
+	return q
+}
+
+func overlayDNSOptions(q capability.ResolveQuery, o policy.DNSOptions) capability.ResolveQuery {
+	if len(o.Resolvers) > 0 {
+		q.Resolvers = o.Resolvers
+	}
+	if len(o.Types) > 0 {
+		q.Types = o.Types
+	}
+	if o.DropWildcard {
+		q.DropWildcard = true
+	}
+	if o.CDNCheck {
+		q.CDNCheck = true
+	}
+	return q
+}
+
+func overlayPortOptions(q capability.PortScanQuery, o policy.PortOptions) capability.PortScanQuery {
+	if o.Ports != "" {
+		q.Ports = o.Ports
+	}
+	if o.TopPorts != "" {
+		q.TopPorts = o.TopPorts
+	}
+	if o.Mode != "" {
+		q.Mode = o.Mode
+	}
+	return q
+}
+
+func overlayHTTPOptions(q capability.ProbeQuery, o policy.HTTPOptions) capability.ProbeQuery {
+	if o.TechDetect {
+		q.TechDetect = true
+	}
+	if o.FollowRedirects {
+		q.FollowRedirects = true
+	}
+	if o.CDNDetect {
+		q.CDNDetect = true
+	}
+	if o.Proxy != "" {
+		q.Proxy = o.Proxy
+	}
+	return q
+}
+
+func overlayTLSOptions(q capability.TLSQuery, o policy.TLSOptions) capability.TLSQuery {
+	if o.Mode != "" {
+		q.Mode = o.Mode
+	}
+	if o.SNI != "" {
+		q.SNI = o.SNI
+	}
+	return q
+}
+
+func overlayCrawlOptions(q capability.CrawlQuery, o policy.CrawlOptions) capability.CrawlQuery {
+	if o.Depth > 0 {
+		q.Depth = o.Depth
+	}
+	if o.RateLimit > 0 {
+		q.RateLimit = o.RateLimit
+	}
+	if len(o.OutOfScope) > 0 {
+		q.OutOfScope = o.OutOfScope
+	}
+	return q
+}
+
+func overlayVulnOptions(q capability.VulnScanQuery, o policy.VulnOptions) capability.VulnScanQuery {
+	if len(o.Tags) > 0 {
+		q.Tags = o.Tags
+	}
+	if len(o.Severities) > 0 {
+		q.Severities = o.Severities
+	}
+	if len(o.TemplateDirs) > 0 {
+		q.TemplateDirs = o.TemplateDirs
+	}
+	return q
+}
+
+func overlayExtractOptions(q capability.ExtractQuery, o policy.ExtractOptions) capability.ExtractQuery {
+	if o.OpenAPI {
+		q.OpenAPI = true
+	}
+	if o.GraphQL {
+		q.GraphQL = true
+	}
+	if o.JS {
+		q.JS = true
+	}
+	if o.Forms {
+		q.Forms = true
+	}
+	if o.Response {
+		q.Response = true
+	}
+	return q
+}

@@ -81,22 +81,33 @@ func (s *ProfileService) collect(ctx context.Context, projectID, subject string,
 
 // DomainProfile returns the asset picture around a root domain.
 func (s *ProfileService) DomainProfile(ctx context.Context, projectID, root string, limit int) (*Profile, error) {
-	root = strings.ToLower(strings.TrimSuffix(root, "."))
+	if root = strings.ToLower(strings.TrimSuffix(strings.TrimSpace(root), ".")); root == "" {
+		return nil, errValidation("root is required")
+	}
 	return s.collect(ctx, projectID, root, limit)
 }
 
 // IPProfile returns the asset picture around an IP.
 func (s *ProfileService) IPProfile(ctx context.Context, projectID, ip string, limit int) (*Profile, error) {
+	if strings.TrimSpace(ip) == "" {
+		return nil, errValidation("ip is required")
+	}
 	return s.collect(ctx, projectID, ip, limit)
 }
 
 // CIDRProfile returns the asset picture around a CIDR prefix.
 func (s *ProfileService) CIDRProfile(ctx context.Context, projectID, cidr string, limit int) (*Profile, error) {
+	if strings.TrimSpace(cidr) == "" {
+		return nil, errValidation("cidr is required")
+	}
 	return s.collect(ctx, projectID, cidr, limit)
 }
 
 // WebAppProfile returns the asset picture around a web app origin.
 func (s *ProfileService) WebAppProfile(ctx context.Context, projectID, origin string, limit int) (*Profile, error) {
+	if strings.TrimSpace(origin) == "" {
+		return nil, errValidation("origin is required")
+	}
 	return s.collect(ctx, projectID, origin, limit)
 }
 
@@ -105,6 +116,9 @@ func (s *ProfileService) ServiceProfile(ctx context.Context, projectID, svc stri
 	host, _, _ := strings.Cut(svc, "/")
 	if host == "" {
 		host = svc
+	}
+	if strings.TrimSpace(host) == "" {
+		return nil, errValidation("service is required")
 	}
 	return s.collect(ctx, projectID, host, limit)
 }

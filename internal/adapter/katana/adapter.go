@@ -75,6 +75,10 @@ func (a *Adapter) Crawl(ctx context.Context, q capability.CrawlQuery, emit func(
 		Context:      ctx,
 		OnResult:     func(result output.Result) {},
 	}
+	// Outbound proxy (ADR 0008): katana honors http:// and socks5:// URLs.
+	if q.Proxy != "" {
+		opts.Proxy = q.Proxy
+	}
 	if q.Timeout > 0 {
 		opts.CrawlDuration = q.Timeout
 	}

@@ -673,6 +673,8 @@ func mapError(c *gin.Context, err error) {
 		c.JSON(http.StatusNotFound, gin.H{"error": "user not found"})
 	case errors.Is(err, model.ErrConflict), errors.Is(err, user.ErrConflict):
 		c.JSON(http.StatusConflict, gin.H{"error": "conflict"})
+	case errors.Is(err, model.ErrInvalidState):
+		c.JSON(http.StatusConflict, gin.H{"error": err.Error()})
 	case errors.Is(err, auth.ErrProtected):
 		c.JSON(http.StatusForbidden, gin.H{"error": err.Error()})
 	case service.IsValidation(err), auth.IsBadRequest(err):

@@ -31,6 +31,9 @@ func persistPlan(t *testing.T, store *mem.Store, pipeline string, targets []stri
 	require.Empty(t, skipped)
 	plan, err := planner.New(mapcidr.New()).Plan(planner.Request{
 		ProjectID: "p1", Name: "test", Pipeline: pipeline, Preset: "normal", Targets: ts,
+		// Scheduler tests drive local fixtures and TEST-NET addresses: egress
+		// enforcement is explicitly permissive (scan-side guard, audit P0-2).
+		Enforcement: &policy.Enforcement{Egress: &policy.EgressRules{}},
 	})
 	require.NoError(t, err)
 	require.False(t, plan.RequiresConfirmation)

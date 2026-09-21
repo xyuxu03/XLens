@@ -20,8 +20,8 @@ func NewJobRepo(db *sql.DB) *JobRepo { return &JobRepo{db: db} }
 
 const jobInsert = `
 INSERT INTO job (id, scan_id, stage_id, capability, input_kind, inputs, dedup_key, status,
-    attempt, max_attempts, error, created_at)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    attempt, max_attempts, error, policy, created_at)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT (stage_id, dedup_key) DO NOTHING`
 
 func (r *JobRepo) EnqueueJob(ctx context.Context, j *model.Job) (bool, error) {
@@ -31,7 +31,7 @@ func (r *JobRepo) EnqueueJob(ctx context.Context, j *model.Job) (bool, error) {
 	}
 	res, err := r.db.ExecContext(ctx, jobInsert,
 		j.ID, j.ScanID, j.StageID, j.Capability, j.InputKind, rawJSON(j.Inputs), j.DedupKey,
-		string(status), j.Attempt, j.MaxAttempts, j.Error, formatTime(j.CreatedAt))
+		string(status), j.Attempt, j.MaxAttempts, j.Error, rawJSON(j.Policy), formatTime(j.CreatedAt))
 	if err != nil {
 		return false, err
 	}
@@ -49,7 +49,7 @@ func (r *JobRepo) EnqueueJobs(ctx context.Context, jobs []*model.Job) (int, erro
 			}
 			res, err := conn.ExecContext(ctx, jobInsert,
 				j.ID, j.ScanID, j.StageID, j.Capability, j.InputKind, rawJSON(j.Inputs), j.DedupKey,
-				string(status), j.Attempt, j.MaxAttempts, j.Error, formatTime(j.CreatedAt))
+				string(status), j.Attempt, j.MaxAttempts, j.Error, rawJSON(j.Policy), formatTime(j.CreatedAt))
 			if err != nil {
 				return err
 			}
@@ -63,21 +63,25 @@ func (r *JobRepo) EnqueueJobs(ctx context.Context, jobs []*model.Job) (int, erro
 }
 
 const jobSelect = `SELECT id, scan_id, stage_id, capability, input_kind, inputs, dedup_key, status,
-    attempt, max_attempts, error, lease_owner, lease_expires_at, heartbeat_at,
+    attempt, max_attempts, error, policy, lease_owner, lease_expires_at, heartbeat_at,
     created_at, started_at, finished_at FROM job`
 
 func scanJob(row *sql.Rows) (*model.Job, error) {
 	var j model.Job
 	var status string
 	var inputsRaw, createdRaw []byte
+	var policyRaw []byte
 	var leaseExpires, heartbeat, started, finished sql.NullString
 	if err := row.Scan(&j.ID, &j.ScanID, &j.StageID, &j.Capability, &j.InputKind, &inputsRaw, &j.DedupKey,
-		&status, &j.Attempt, &j.MaxAttempts, &j.Error, &j.LeaseOwner, &leaseExpires, &heartbeat,
+		&status, &j.Attempt, &j.MaxAttempts, &j.Error, &policyRaw, &j.LeaseOwner, &leaseExpires, &heartbeat,
 		&createdRaw, &started, &finished); err != nil {
 		return nil, err
 	}
 	j.Status = model.JobStatus(status)
 	j.Inputs = json.RawMessage(inputsRaw)
+	if len(policyRaw) > 0 {
+		j.Policy = json.RawMessage(policyRaw)
+	}
 	j.CreatedAt = parseTime(createdRaw)
 	j.LeaseExpiresAt = scanTimePtr(leaseExpires)
 	j.HeartbeatAt = scanTimePtr(heartbeat)
@@ -199,17 +203,20 @@ WHERE id = ?`,
 		// Read the leased job back on the same connection.
 		var j model.Job
 		var status string
-		var inputsRaw, createdRaw []byte
+		var inputsRaw, policyRaw, createdRaw []byte
 		var leaseExpires, heartbeat, started, finished sql.NullString
 		err = conn.QueryRowContext(ctx, jobSelect+" WHERE id = ?", jobID).
 			Scan(&j.ID, &j.ScanID, &j.StageID, &j.Capability, &j.InputKind, &inputsRaw, &j.DedupKey,
-				&status, &j.Attempt, &j.MaxAttempts, &j.Error, &j.LeaseOwner, &leaseExpires, &heartbeat,
+				&status, &j.Attempt, &j.MaxAttempts, &j.Error, &policyRaw, &j.LeaseOwner, &leaseExpires, &heartbeat,
 				&createdRaw, &started, &finished)
 		if err != nil {
 			return err
 		}
 		j.Status = model.JobStatus(status)
 		j.Inputs = json.RawMessage(inputsRaw)
+		if len(policyRaw) > 0 {
+			j.Policy = json.RawMessage(policyRaw)
+		}
 		j.CreatedAt = parseTime(createdRaw)
 		j.LeaseExpiresAt = scanTimePtr(leaseExpires)
 		j.HeartbeatAt = scanTimePtr(heartbeat)

@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -32,24 +33,31 @@ type ScanService struct {
 	// planning, so the expansion estimate/confirmation flow covers them
 	// (architecture §8.6).
 	asn capability.ASNResolver
-	log *slog.Logger
+	// proxyURL is the platform-wide outbound proxy (ADR 0008); applied to a
+	// scan only when the project opts in via egress_policy.use_proxy.
+	proxyURL string
+	log      *slog.Logger
 }
 
-// NewScanService builds a ScanService.
+// NewScanService builds a ScanService. proxyURL is the platform outbound
+// proxy from config (may be empty).
 func NewScanService(store emitStore, projects asset.ProjectStore, queries asset.QueryStore,
-	pl *planner.Planner, sch *scheduler.Scheduler, asn capability.ASNResolver, log *slog.Logger) *ScanService {
-	return &ScanService{store: store, projects: projects, queries: queries, planner: pl, sch: sch, asn: asn, log: log}
+	pl *planner.Planner, sch *scheduler.Scheduler, asn capability.ASNResolver, proxyURL string, log *slog.Logger) *ScanService {
+	return &ScanService{store: store, projects: projects, queries: queries, planner: pl, sch: sch, asn: asn, proxyURL: proxyURL, log: log}
 }
 
 // CreateScanRequest is the payload for scan creation.
 type CreateScanRequest struct {
-	ProjectID string             `json:"project_id"`
-	Name      string             `json:"name"`
-	Targets   []string           `json:"targets"`
-	Preset    string             `json:"preset"`
-	Pipeline  string             `json:"pipeline"`
-	Override  *policy.ScanPolicy `json:"override,omitempty"`
-	Confirm   bool               `json:"confirm"`
+	ProjectID string   `json:"project_id"`
+	Name      string   `json:"name"`
+	Targets   []string `json:"targets"`
+	Preset    string   `json:"preset"`
+	Pipeline  string   `json:"pipeline"`
+	// Override is the raw policy override JSON; decoded strictly (unknown
+	// fields are rejected) so a typo cannot silently run the wrong options
+	// (audit P1-4).
+	Override json.RawMessage `json:"override,omitempty"`
+	Confirm  bool            `json:"confirm"`
 }
 
 // CreateScanResult is the outcome of scan creation: either a created scan or,
@@ -161,20 +169,66 @@ func (s *ScanService) plan(ctx context.Context, req CreateScanRequest) (*planner
 	if err := enforceEntryScope(proj, targets); err != nil {
 		return nil, nil, err
 	}
+	// Strict override decode: unknown/misspelled keys fail the request
+	// instead of being silently swallowed (audit P1-4).
+	var override *policy.ScanPolicy
+	if len(req.Override) > 0 {
+		o, err := policy.UnmarshalStrict(req.Override)
+		if err != nil {
+			return nil, nil, errValidation(err.Error())
+		}
+		override = o
+	}
 	plan, err := s.planner.Plan(planner.Request{
-		ProjectID: req.ProjectID,
-		Name:      req.Name,
-		Targets:   targets,
-		Preset:    req.Preset,
-		Pipeline:  req.Pipeline,
-		Override:  req.Override,
-		Confirm:   req.Confirm,
-		Origin:    "inline",
+		ProjectID:   req.ProjectID,
+		Name:        req.Name,
+		Targets:     targets,
+		Preset:      req.Preset,
+		Pipeline:    req.Pipeline,
+		Override:    override,
+		Confirm:     req.Confirm,
+		Origin:      "inline",
+		ProxyURL:    s.proxyFor(proj),
+		Enforcement: enforcementFor(proj),
 	})
 	if err != nil {
 		return nil, nil, err
 	}
 	return plan, skipped, nil
+}
+
+// enforcementFor resolves the project's scope + egress into the serializable
+// enforcement payload that rides every stage/job snapshot (audit P0-2):
+// executors re-check targets against it before any packet leaves the
+// platform. Egress applies the safe default when the project sets nothing.
+func enforcementFor(proj *asset.Project) *policy.Enforcement {
+	en := &policy.Enforcement{
+		ScopeDomains: proj.ScopeDomains,
+		ScopeCIDRs:   proj.ScopeCIDRs,
+	}
+	e := egressFromProject(proj.EgressPolicy)
+	rules := &policy.EgressRules{DenyPrivate: e.DenyPrivate, DenyMetadata: e.DenyMetadata}
+	for _, p := range e.AllowCIDRs {
+		rules.AllowCIDRs = append(rules.AllowCIDRs, p.String())
+	}
+	for _, p := range e.DenyCIDRs {
+		rules.DenyCIDRs = append(rules.DenyCIDRs, p.String())
+	}
+	en.Egress = rules
+	return en
+}
+
+// proxyFor resolves the effective outbound proxy for a scan: the platform
+// proxy applies only when the project opted in (egress_policy.use_proxy) and
+// a platform proxy is configured (ADR 0008).
+func (s *ScanService) proxyFor(proj *asset.Project) string {
+	if s.proxyURL == "" {
+		return ""
+	}
+	if v, ok := proj.EgressPolicy["use_proxy"].(bool); ok && v {
+		return s.proxyURL
+	}
+	return ""
 }
 
 // expandASNs resolves AS-number targets (e.g. "AS15133") into their announced

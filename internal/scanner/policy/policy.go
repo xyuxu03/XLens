@@ -7,6 +7,7 @@
 package policy
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"time"
@@ -35,11 +36,13 @@ const (
 // ScanPolicy is the four-way policy. Execution and Capability are keyed by
 // capability name / typed per capability respectively.
 type ScanPolicy struct {
-	Name       string                     `json:"name"`
-	Execution  map[string]ExecutionPolicy `json:"execution,omitempty"`
-	Capability CapabilityOptions          `json:"capability"`
-	Target     TargetPolicy               `json:"target"`
-	Pipeline   PipelineOptions            `json:"pipeline"`
+	Name        string                     `json:"name"`
+	ProxyURL    string                     `json:"proxy_url,omitempty"`   // scan-level outbound proxy (ADR 0008)
+	Enforcement *Enforcement               `json:"enforcement,omitempty"` // platform-stamped scope+egress (not user-settable)
+	Execution   map[string]ExecutionPolicy `json:"execution,omitempty"`
+	Capability  CapabilityOptions          `json:"capability"`
+	Target      TargetPolicy               `json:"target"`
+	Pipeline    PipelineOptions            `json:"pipeline"`
 }
 
 // ExecutionPolicy carries scheduling/velocity semantics only, per capability.
@@ -51,6 +54,9 @@ type ExecutionPolicy struct {
 	Retry       int           `json:"retry,omitempty"`
 	BatchSize   int           `json:"batch_size,omitempty"`
 	Delay       time.Duration `json:"delay,omitempty"`
+	// ProxyURL is the effective outbound proxy for the job (copied from the
+	// scan-level policy by the planner; engines honor it per ADR 0008).
+	ProxyURL string `json:"proxy_url,omitempty"`
 }
 
 // CapabilityOptions is the strongly typed per-capability option schema owned by
@@ -157,6 +163,19 @@ type PipelineOptions struct {
 	PauseMode         string `json:"pause_mode,omitempty"`
 }
 
+// UnmarshalStrict decodes a ScanPolicy override with unknown-field rejection:
+// a silently-swallowed typo (e.g. "http" instead of "capability.http") runs a
+// scan with the wrong options without any signal (audit P1-4).
+func UnmarshalStrict(raw []byte) (*ScanPolicy, error) {
+	var p ScanPolicy
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&p); err != nil {
+		return nil, fmt.Errorf("override: %w", err)
+	}
+	return &p, nil
+}
+
 // Snapshot serializes the policy for storage in scan.policy_snapshot.
 func (p *ScanPolicy) Snapshot() (json.RawMessage, error) {
 	b, err := json.Marshal(p)
@@ -164,6 +183,64 @@ func (p *ScanPolicy) Snapshot() (json.RawMessage, error) {
 		return nil, fmt.Errorf("marshal policy: %w", err)
 	}
 	return b, nil
+}
+
+// CapabilitySnapshot marshals the capability-specific options for one stage
+// (e.g. HTTP tech_detect, port top-ports, vuln tags). The planner embeds it
+// in the per-stage snapshot so executors overlay per-scan options onto their
+// startup base query (audit P0-1).
+func (p *ScanPolicy) CapabilitySnapshot(capability string) (json.RawMessage, error) {
+	var v any
+	switch capability {
+	case "subdomain":
+		v = p.Capability.Subdomain
+	case "resolve":
+		v = p.Capability.DNS
+	case "port_scan":
+		v = p.Capability.Port
+	case "http_probe":
+		v = p.Capability.HTTP
+	case "tls_inspect":
+		v = p.Capability.TLS
+	case "crawl":
+		v = p.Capability.Crawl
+	case "vuln_scan":
+		v = p.Capability.Vuln
+	case "generate":
+		v = p.Capability.Bruteforce
+	case "api_extract":
+		v = p.Capability.Extract
+	default:
+		return nil, nil
+	}
+	b, err := json.Marshal(v)
+	if err != nil {
+		return nil, fmt.Errorf("marshal capability options for %s: %w", capability, err)
+	}
+	return b, nil
+}
+
+// ---------------------------------------------------------------------------
+// Scan-side enforcement (ADR 0008)
+// ---------------------------------------------------------------------------
+
+// Enforcement is the resolved, serializable scope + egress payload the
+// planner stamps onto every stage snapshot: executors re-check targets
+// before any packet leaves the platform (audit P0-2). Derived from the
+// project by the service layer; never taken from user overrides.
+type Enforcement struct {
+	ScopeDomains []string     `json:"scope_domains,omitempty"`
+	ScopeCIDRs   []string     `json:"scope_cidrs,omitempty"`
+	Egress       *EgressRules `json:"egress,omitempty"`
+}
+
+// EgressRules is the resolved egress policy (project map + safe default
+// applied), mirrored in a serializable form.
+type EgressRules struct {
+	DenyPrivate  bool     `json:"deny_private,omitempty"`
+	DenyMetadata bool     `json:"deny_metadata,omitempty"`
+	AllowCIDRs   []string `json:"allow_cidrs,omitempty"`
+	DenyCIDRs    []string `json:"deny_cidrs,omitempty"`
 }
 
 // Validate checks structural invariants. Capability-name validation against the

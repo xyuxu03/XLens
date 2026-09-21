@@ -287,6 +287,8 @@ PG 使用面已全量审计（58 条 SQL：76% 机械替换、21% 轻改写、3 
 | **P4** | 入口定名 `xlens web`（保留 `serve` 别名）+ usage 更新；**取消 `cli` 桌面模式**（ADR 0007 修订，web-only） | **已完成** |
 | **P5** | 首启初始化：开放注册 + **首个注册事务内原子成为 system_admin**（并发安全）+ 三角色（system_admin/admin/viewer）+ 前端初始化向导 | **已完成（service/storage/e2e 测试通过，system_admin 硬保护落地）** |
 | **P6** | 文档全面收尾 + web 全量回归（domain/ip/cidr） | **已完成（release 产物真网回归：冷启动/向导/三流水线/MCP/SSE 全通）** |
+| **P7 收尾** | scan_event retention 实际落地（`events.retention_days`，默认 30 天、0=永久；启动 + 每 6h 后台清理，迁移 0002 索引）+ release 版本号注入（`git describe` → `main.version`） | **已完成** |
+| **P8 审计修复 + 出站代理**（ADR 0008） | 真网审计 P0/P1：①capability 选项随 job 快照下发（tech_detect 等 9 类选项活路径，迁移 0003 job.policy 列）②egress/scope 扫侧强制（exec.guard，显式 deny 优先）③通配符 SAN 剥 `*.` ④统一出站代理 netx + 5 引擎矩阵 + 项目开关 use_proxy ⑤/mcp 同 Bearer 支持 JWT ⑥生命周期错误 409、override 严格解析 422、scan_completed 事件带统计、profile 缺参 422、预设默认 tech_detect | **已完成（单测 + e2e 全绿）** |
 
 原则：每阶段结束 `make all` 全绿、可独立交付；P0–P2 无依赖可连续推进，P3/P4 依赖 P1/P2。
 

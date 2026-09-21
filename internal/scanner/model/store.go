@@ -20,6 +20,9 @@ var (
 	// ErrLeaseLost is returned when a job operation is attempted by a worker
 	// that no longer holds the job lease.
 	ErrLeaseLost = errors.New("lease lost")
+	// ErrInvalidState marks scan lifecycle requests that do not fit the
+	// current scan state (e.g. pausing a completed scan); mapped to HTTP 409.
+	ErrInvalidState = errors.New("invalid scan state")
 )
 
 // IsNotFound reports whether err wraps ErrNotFound.
@@ -181,6 +184,9 @@ type EndpointStore interface {
 type EventStore interface {
 	AppendEvent(ctx context.Context, ev *ScanEvent) (int64, error)
 	ListEvents(ctx context.Context, scanID string, sinceSeq int64, limit int) ([]*ScanEvent, error)
+	// PruneEvents deletes events older than the cutoff (retention, ADR 0007)
+	// and returns the number of removed rows.
+	PruneEvents(ctx context.Context, before time.Time) (int64, error)
 }
 
 // OutputStore persists strongly typed stage output records (consumed by

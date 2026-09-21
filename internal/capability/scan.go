@@ -12,6 +12,9 @@ type PortScanQuery struct {
 	Rate     int
 	Timeout  time.Duration
 	TopPorts string
+	// Proxy routes connect-mode TCP through a socks5 outbound proxy (ADR 0008;
+	// SYN mode and http proxies are not supported by the engine).
+	Proxy string
 }
 
 type PortResult struct {
@@ -34,6 +37,8 @@ type ProbeQuery struct {
 	CDNDetect       bool
 	Timeout         time.Duration
 	Threads         int
+	// Proxy routes HTTP probing through an outbound proxy (ADR 0008).
+	Proxy string
 }
 
 type ProbeResult struct {
@@ -114,6 +119,8 @@ type CrawlQuery struct {
 	RateLimit  int
 	Timeout    time.Duration
 	OutOfScope []string
+	// Proxy routes HTTP traffic through an outbound proxy (ADR 0008).
+	Proxy string
 }
 
 type CrawlResult struct {
@@ -135,6 +142,8 @@ type VulnScanQuery struct {
 	Severities   []string
 	TemplateDirs []string
 	Timeout      time.Duration
+	// Proxy routes template HTTP traffic through an outbound proxy (ADR 0008).
+	Proxy string
 }
 
 type VulnResult struct {

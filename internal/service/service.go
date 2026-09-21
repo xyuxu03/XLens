@@ -36,9 +36,10 @@ type Services struct {
 
 // New wires all services. asn (optional) pre-resolves AS-prefixed targets
 // into CIDR targets before planning (architecture §8.6); oob (optional)
-// manages interactsh sessions.
+// manages interactsh sessions; proxyURL is the platform outbound proxy
+// (ADR 0008, may be empty).
 func New(store emitStore, projects asset.ProjectStore, queries asset.QueryStore,
-	pl *planner.Planner, sch *scheduler.Scheduler, asn capability.ASNResolver, oob *OOBService, log *slog.Logger) *Services {
+	pl *planner.Planner, sch *scheduler.Scheduler, asn capability.ASNResolver, oob *OOBService, proxyURL string, log *slog.Logger) *Services {
 	if log == nil {
 		log = slog.Default()
 	}
@@ -47,7 +48,7 @@ func New(store emitStore, projects asset.ProjectStore, queries asset.QueryStore,
 	}
 	return &Services{
 		Projects: NewProjectService(projects),
-		Scans:    NewScanService(store, projects, queries, pl, sch, asn, log),
+		Scans:    NewScanService(store, projects, queries, pl, sch, asn, proxyURL, log),
 		Queries:  NewQueryService(queries, store),
 		Profiles: NewProfileService(queries),
 		OOB:      oob,
@@ -81,6 +82,9 @@ func (s *ProjectService) Create(ctx context.Context, req CreateProjectRequest) (
 	}
 	if _, err := merger.NewScope(req.ScopeDomains, req.ScopeCIDRs); err != nil {
 		return nil, errValidation(err.Error())
+	}
+	if err := validateEgress(req.EgressPolicy); err != nil {
+		return nil, err
 	}
 	p := &asset.Project{
 		ID:           "proj_" + uuid.NewString(),
@@ -118,7 +122,7 @@ func (s *ProjectService) UpdateScope(ctx context.Context, id string, domains, ci
 }
 
 // UpdateEgress replaces a project's egress policy (deny_private /
-// deny_metadata / allow_cidrs / deny_cidrs).
+// deny_metadata / use_proxy / allow_cidrs / deny_cidrs).
 func (s *ProjectService) UpdateEgress(ctx context.Context, id string, egress map[string]any) (*asset.Project, error) {
 	if err := validateEgress(egress); err != nil {
 		return nil, err
@@ -136,7 +140,7 @@ func validateEgress(egress map[string]any) error {
 	}
 	for k := range egress {
 		switch k {
-		case "deny_private", "deny_metadata":
+		case "deny_private", "deny_metadata", "use_proxy":
 			if _, ok := egress[k].(bool); !ok {
 				return errValidation("egress." + k + " must be a boolean")
 			}

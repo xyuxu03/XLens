@@ -348,6 +348,10 @@ func tlsRecordsToResolveNames(items []json.RawMessage) ([]json.RawMessage, error
 	var out []model.ResolveName
 	add := func(name string) {
 		name = strings.ToLower(strings.TrimSpace(strings.TrimSuffix(name, ".")))
+		// Wildcard SANs (*.example.com) would poison resolve jobs with
+		// idna-invalid names; the meaningful resolvable name is the parent
+		// domain (audit P0-3).
+		name = strings.TrimPrefix(name, "*.")
 		if name == "" || seen[name] {
 			return
 		}

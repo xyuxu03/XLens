@@ -17,10 +17,10 @@ import (
 	"github.com/xyuxu/xlens/internal/scanner/policy"
 )
 
-// TestMCPClientFullLoopPG runs an in-process MCP client against the
-// streamable-HTTP transport served by the full PG runtime (M5 acceptance:
+// TestMCPClientFullLoop runs an in-process MCP client against the
+// streamable-HTTP transport served by the full in-process runtime (embedded SQLite) (M5 acceptance:
 // 建项目 → estimate → 确认 → 扫描 → 查询 → 画像, development-plan M5).
-func TestMCPClientFullLoopPG(t *testing.T) {
+func TestMCPClientFullLoop(t *testing.T) {
 	rt := newRuntime(t, "", mcpScanExecs())
 
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
@@ -69,7 +69,7 @@ func TestMCPClientFullLoopPG(t *testing.T) {
 	require.True(t, toBool(denied["requires_confirmation"]))
 	require.Nil(t, denied["scan"])
 
-	// 5. A small scan runs to completion through the real PG queue.
+	// 5. A small scan runs to completion through the real persistent queue.
 	scan := obj(call("scan_domain", map[string]any{
 		"project_id": projectID, "target": "mcp.example.com", "preset": "normal",
 	}))
@@ -179,9 +179,9 @@ func contentText(res *mcp.CallToolResult) string {
 	return ""
 }
 
-// TestMCPHTTPAuthPG verifies the /mcp route enforces the same Bearer token
+// TestMCPHTTPAuth verifies the /mcp route enforces the same Bearer token
 // as REST when one is configured (M5: 同端口、同鉴权).
-func TestMCPHTTPAuthPG(t *testing.T) {
+func TestMCPHTTPAuth(t *testing.T) {
 	rt := newRuntime(t, "secret-token", mcpScanExecs())
 
 	req, err := http.NewRequest(http.MethodPost, rt.srv.URL+"/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}`))

@@ -15,6 +15,7 @@ import (
 
 	"github.com/xyuxu/xlens/internal/adapter/adapterpool"
 	"github.com/xyuxu/xlens/internal/capability"
+	"github.com/xyuxu/xlens/internal/netx"
 )
 
 type Config struct {
@@ -70,7 +71,17 @@ func (a *Adapter) Enumerate(ctx context.Context, q capability.SubdomainQuery, em
 	if len(sources) == 0 {
 		sources = a.cfg.Sources
 	}
-	poolKey := strings.Join(sources, ",") + "|" + q.Timeout.String()
+	// Outbound proxy (ADR 0008): subfinder's passive-source HTTP APIs accept
+	// an http proxy only; socks5 URLs are skipped with a warning.
+	proxy := q.Proxy
+	switch {
+	case proxy == "":
+	case netx.Scheme(proxy) == "http", netx.Scheme(proxy) == "https":
+	default:
+		a.log.Warn("subfinder proxy requires http scheme; running passive sources directly", "proxy_scheme", netx.Scheme(proxy))
+		proxy = ""
+	}
+	poolKey := strings.Join(sources, ",") + "|" + q.Timeout.String() + "|" + proxy
 	item, err := a.runners.Acquire(poolKey, func() (*subRunner, error) {
 		opts := &subrunner.Options{
 			Threads:            a.cfg.Threads,
@@ -86,6 +97,9 @@ func (a *Adapter) Enumerate(ctx context.Context, q capability.SubdomainQuery, em
 		}
 		if q.Timeout > 0 {
 			opts.Timeout = int(q.Timeout.Seconds())
+		}
+		if proxy != "" {
+			opts.Proxy = proxy
 		}
 		r, err := subrunner.NewRunner(opts)
 		if err != nil {

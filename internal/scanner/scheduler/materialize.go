@@ -133,6 +133,9 @@ func (s *Scheduler) enqueueBatches(ctx context.Context, sc *model.Scan, st *mode
 			Capability: st.Capability,
 			InputKind:  inputKind,
 			Records:    chunk,
+			// The stage policy (execution + proxy, ADR 0008) rides on the job
+			// so executors can wire engine options without a store lookup.
+			Policy: st.Policy,
 		})
 		if err != nil {
 			return created, err

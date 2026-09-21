@@ -77,8 +77,11 @@ func (a *Adapter) Close() {
 	}
 }
 
-func (a *Adapter) engineFor(dirs []string) (*nucleilib.ThreadSafeNucleiEngine, error) {
-	key := dirsKey(dirs)
+// engineFor returns a pooled ThreadSafeNucleiEngine for the template set and
+// proxy pair (both are engine-scoped, ADR 0008: WithProxy must be applied at
+// engine creation).
+func (a *Adapter) engineFor(dirs []string, proxyURL string) (*nucleilib.ThreadSafeNucleiEngine, error) {
+	key := dirsKey(dirs) + "|proxy:" + proxyURL
 	a.mu.Lock()
 	if e, ok := a.engs[key]; ok {
 		a.mu.Unlock()
@@ -99,6 +102,11 @@ func (a *Adapter) engineFor(dirs []string) (*nucleilib.ThreadSafeNucleiEngine, e
 			TemplatePayloadConcurrency:    10,
 			ProbeConcurrency:              5,
 		}),
+	}
+	// Outbound proxy (ADR 0008): nuclei honors http(s) and socks5 proxy URLs;
+	// internal requests (e.g. interactsh polling) are routed through it too.
+	if proxyURL != "" {
+		opts = append(opts, nucleilib.WithProxy([]string{proxyURL}, true))
 	}
 	if a.cfg.OOBEnabled && a.cfg.OOBServerURL != "" {
 		opts = append(opts, nucleilib.WithInteractshOptions(nucleilib.InteractshOpts{
@@ -166,7 +174,7 @@ func (a *Adapter) Scan(ctx context.Context, q capability.VulnScanQuery, emit fun
 		filters.Tags = tags
 	}
 
-	engine, err := a.engineFor(dirs)
+	engine, err := a.engineFor(dirs, q.Proxy)
 	if err != nil {
 		return err
 	}

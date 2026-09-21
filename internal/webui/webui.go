@@ -18,11 +18,12 @@ import (
 //go:embed all:dist
 var distFS embed.FS
 
-// Placeholder reports whether the embedded tree is the build placeholder
-// (i.e. the release pipeline did not copy a real frontend build).
+// Placeholder reports whether the embedded tree lacks a real frontend build
+// (fresh clone carries only the committed `.placeholder` marker; the release
+// pipeline copies web/dist here and restores the marker for git hygiene).
 func Placeholder() bool {
-	b, err := distFS.ReadFile("dist/.placeholder")
-	return err == nil && strings.Contains(string(b), "not-built")
+	index, err := distFS.ReadFile("dist/index.html")
+	return err != nil || strings.Contains(string(index), "not-built")
 }
 
 // Mount serves the SPA on the engine root: exact files from the embedded

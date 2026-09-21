@@ -43,6 +43,11 @@ log:
 # database:
 #   path: "/var/lib/xlens/xlens.db"
 
+# 平台统一出站代理（ADR 0008）：http:// | https:// | socks5://；留空 = 直连。
+# 项目在 egress_policy.use_proxy 开启后，扫描流量经代理出站（隐藏真实 IP）。
+# proxy:
+#   url: "socks5://127.0.0.1:1080"
+
 # DNS 解析直连（环境存在 fake-ip 如 Clash TUN 时必须配置）
 # adapters:
 #   dnsx:

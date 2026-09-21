@@ -39,7 +39,7 @@ import (
 // real PD adapters (fakes keep the test network-free). Always on — no DSN
 // gating (ADR 0007).
 
-// runtime is the fully wired in-process platform on PG.
+// runtime is the fully wired in-process platform on embedded SQLite.
 type runtime struct {
 	store *storage.Store
 	srv   *httptest.Server
@@ -71,7 +71,7 @@ func newRuntime(t *testing.T, token string, execs map[string]model.Executor) *ru
 	go func() { _ = sch.Run(runCtx) }()
 	go func() { _ = wpool.Run(runCtx) }()
 
-	svc := service.New(store, store, store, planner.New(mapcidr.New()), sch, nil, nil, nil)
+	svc := service.New(store, store, store, planner.New(mapcidr.New()), sch, nil, nil, "", nil)
 
 	gin.SetMode(gin.TestMode)
 	router := gin.New()
@@ -148,7 +148,7 @@ func fakeResolveExecs() map[string]model.Executor {
 	}
 }
 
-// TestScanRestFlowPG drives the whole M4 stack against PostgreSQL: project →
+// TestScanRestFlowSQLite drives the whole M4 stack against embedded SQLite: project →
 // scan (REST) → scheduler → persistent queue → worker → merger → assets, then
 // results/events over REST, with stage findings backfilled.
 func TestScanRestFlowSQLite(t *testing.T) {
@@ -173,7 +173,7 @@ func TestScanRestFlowSQLite(t *testing.T) {
 	require.NoError(t, json.Unmarshal(body, &created))
 	require.NotEmpty(t, created.Scan.ID)
 
-	// Wait for completion through the real PG queue + worker.
+	// Wait for completion through the real persistent queue + worker.
 	var scan model.Scan
 	require.Eventually(t, func() bool {
 		c, b := rt.do(t, "GET", "/api/v1/scans/"+created.Scan.ID, "", auth)
@@ -281,7 +281,7 @@ func TestScanRestFlowSQLite(t *testing.T) {
 	require.Contains(t, string(body), "it.example.com")
 }
 
-// TestScanEstimateAndScopePG covers the two-phase expansion confirmation and
+// TestScanEstimateAndScopeSQLite covers the two-phase expansion confirmation and
 // entry-level scope enforcement over REST.
 func TestScanEstimateAndScopeSQLite(t *testing.T) {
 	rt := newRuntime(t, "", fakeResolveExecs())
@@ -314,7 +314,7 @@ func TestScanEstimateAndScopeSQLite(t *testing.T) {
 	require.Contains(t, string(body), "out of project scope")
 }
 
-// TestAPIAuthPG verifies Bearer enforcement when a token is configured.
+// TestAPIAuthSQLite verifies Bearer enforcement when a token is configured.
 func TestAPIAuthSQLite(t *testing.T) {
 	rt := newRuntime(t, "secret-token", fakeResolveExecs())
 	code, _ := rt.do(t, "GET", "/api/v1/scans", "", nil)
@@ -339,7 +339,7 @@ func TestAuthRegisterBootstrap(t *testing.T) {
 	tm, err := auth.NewTokenManager([]byte("e2e-secret-0123456789abcdef0123456789"), time.Hour, 24*time.Hour)
 	require.NoError(t, err)
 	authSvc := auth.NewService(store, tm, nil)
-	svc := service.New(store, store, store, planner.New(mapcidr.New()), nil, nil, nil, nil)
+	svc := service.New(store, store, store, planner.New(mapcidr.New()), nil, nil, nil, "", nil)
 
 	gin.SetMode(gin.TestMode)
 	router := gin.New()

@@ -335,6 +335,38 @@ func TestObservationEndpointEvent(t *testing.T) {
 	require.Equal(t, "stage.started", events[0].Type)
 }
 
+func TestEventRetention(t *testing.T) {
+	st, ctx := newStore(t)
+	suffix := time.Now().UnixNano()
+	pid := fmt.Sprintf("p-%d", suffix)
+	now := time.Now().UTC()
+	require.NoError(t, st.CreateProject(ctx, &asset.Project{ID: pid, Name: fmt.Sprintf("it-%d", suffix), CreatedAt: now}))
+	tsID := fmt.Sprintf("ts-%d", suffix)
+	require.NoError(t, st.CreateTargetSet(ctx, &model.TargetSet{ID: tsID, ProjectID: pid, Name: "x", Origin: "inline", CreatedAt: now}, nil))
+	scanID := fmt.Sprintf("sc-%d", suffix)
+	require.NoError(t, st.CreateScan(ctx, &model.Scan{ID: scanID, ProjectID: pid, TargetSetID: tsID, Pipeline: "dns", Status: model.ScanRunning, CreatedAt: now}))
+
+	old := now.Add(-72 * time.Hour)
+	_, err := st.AppendEvent(ctx, &model.ScanEvent{ScanID: scanID, Type: "scan.started", CreatedAt: old})
+	require.NoError(t, err)
+	_, err = st.AppendEvent(ctx, &model.ScanEvent{ScanID: scanID, Type: "stage.started", CreatedAt: now})
+	require.NoError(t, err)
+
+	n, err := st.PruneEvents(ctx, now.Add(-24*time.Hour))
+	require.NoError(t, err)
+	require.EqualValues(t, 1, n)
+
+	events, err := st.ListEvents(ctx, scanID, 0, 10)
+	require.NoError(t, err)
+	require.Len(t, events, 1)
+	require.Equal(t, "stage.started", events[0].Type)
+
+	// Idempotent: nothing older remains.
+	n, err = st.PruneEvents(ctx, now.Add(-24*time.Hour))
+	require.NoError(t, err)
+	require.EqualValues(t, 0, n)
+}
+
 func TestUserRegisterAtomicRole(t *testing.T) {
 	st, ctx := newStore(t)
 	now := time.Now().UTC()

@@ -3,6 +3,7 @@ package storage
 import (
 	"context"
 	"database/sql"
+	"time"
 
 	"github.com/xyuxu/xlens/internal/scanner/model"
 )
@@ -46,4 +47,18 @@ func (r *EventRepo) ListEvents(ctx context.Context, scanID string, sinceSeq int6
 		ev.CreatedAt = parseTime(createdRaw)
 		return &ev, nil
 	})
+}
+
+// PruneEvents deletes events older than the cutoff (scan_event retention,
+// ADR 0007) and returns the number of removed rows.
+func (r *EventRepo) PruneEvents(ctx context.Context, before time.Time) (int64, error) {
+	res, err := r.db.ExecContext(ctx, `DELETE FROM scan_event WHERE created_at < ?`, formatTime(before))
+	if err != nil {
+		return 0, err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return 0, err
+	}
+	return n, nil
 }

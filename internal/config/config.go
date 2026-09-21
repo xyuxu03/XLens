@@ -10,6 +10,8 @@ import (
 	"github.com/knadh/koanf/providers/env"
 	"github.com/knadh/koanf/providers/file"
 	koanf "github.com/knadh/koanf/v2"
+
+	"github.com/xyuxu/xlens/internal/netx"
 )
 
 type Config struct {
@@ -18,11 +20,30 @@ type Config struct {
 	DataDir  string         `koanf:"data_dir"`
 	Log      LogConfig      `koanf:"log"`
 	Database DatabaseConfig `koanf:"database"`
+	Events   EventsConfig   `koanf:"events"`
+	Proxy    ProxyConfig    `koanf:"proxy"`
 	Engine   EngineConfig   `koanf:"engine"`
 	Policy   PolicyConfig   `koanf:"policy"`
 	Auth     AuthConfig     `koanf:"auth"`
 	Adapters AdaptersConfig `koanf:"adapters"`
 	OOB      OOBConfig      `koanf:"oob"`
+}
+
+// ProxyConfig holds the platform-wide outbound proxy (ADR 0008). Projects
+// opt in per-scan via egress_policy.use_proxy; the engines that can honor a
+// proxy carry it in their per-job query (see ADR for the capability matrix).
+type ProxyConfig struct {
+	// URL is the proxy address: http://, https:// or socks5:// (empty =
+	// direct egress).
+	URL string `koanf:"url"`
+}
+
+// EventsConfig holds scan_event retention. Events are diagnostic/replay
+// data; retention bounds table growth in the embedded SQLite file (ADR 0007).
+type EventsConfig struct {
+	// RetentionDays deletes scan events older than N days (boot + every 6h);
+	// 0 keeps events forever.
+	RetentionDays int `koanf:"retention_days"`
 }
 
 // AuthConfig holds the account-system settings. The static token always
@@ -137,6 +158,8 @@ func defaults() map[string]any {
 		"log.level":                   "info",
 		"log.format":                  "text",
 		"database.path":               "",
+		"events.retention_days":       30,
+		"proxy.url":                   "",
 		"engine.default_concurrency":  4,
 		"engine.default_timeout":      15 * time.Minute,
 		"engine.default_max_attempts": 3,
@@ -185,6 +208,12 @@ func (c *Config) validate() error {
 		return fmt.Errorf("listen is empty")
 	}
 	// database.path may be empty: boot resolves it to <data>/xlens.db.
+	if c.Events.RetentionDays < 0 {
+		return fmt.Errorf("events.retention_days must be >= 0")
+	}
+	if err := netx.Validate(c.Proxy.URL); err != nil {
+		return fmt.Errorf("proxy.url: %w", err)
+	}
 	if c.Engine.DefaultConcurrency < 1 {
 		return fmt.Errorf("engine.default_concurrency must be >= 1")
 	}

@@ -22,7 +22,7 @@ func (s *Scheduler) Pause(ctx context.Context, scanID, mode string) error {
 		return err
 	}
 	if sc.Status != model.ScanRunning && sc.Status != model.ScanPending {
-		return fmt.Errorf("scan %s not pausable in status %s", scanID, sc.Status)
+		return fmt.Errorf("%w: scan %s not pausable in status %s", model.ErrInvalidState, scanID, sc.Status)
 	}
 	if err := s.store.UpdateScanStatus(ctx, scanID, model.ScanPausing, ""); err != nil {
 		return err
@@ -40,7 +40,7 @@ func (s *Scheduler) Resume(ctx context.Context, scanID string) error {
 		return err
 	}
 	if sc.Status != model.ScanPaused {
-		return fmt.Errorf("scan %s not resumable in status %s", scanID, sc.Status)
+		return fmt.Errorf("%w: scan %s not resumable in status %s", model.ErrInvalidState, scanID, sc.Status)
 	}
 	if err := s.store.UpdateScanStatus(ctx, scanID, model.ScanRunning, ""); err != nil {
 		return err
