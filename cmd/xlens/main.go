@@ -6,6 +6,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"os"
@@ -33,6 +34,8 @@ import (
 	"github.com/xyuxu/xlens/internal/capability"
 	"github.com/xyuxu/xlens/internal/config"
 	"github.com/xyuxu/xlens/internal/core/user"
+	"github.com/xyuxu/xlens/internal/dirs"
+	"github.com/xyuxu/xlens/internal/logging"
 	xlmcp "github.com/xyuxu/xlens/internal/mcp"
 	"github.com/xyuxu/xlens/internal/scanner/cancel"
 	"github.com/xyuxu/xlens/internal/scanner/count"
@@ -77,19 +80,89 @@ func usage() {
 	fmt.Fprintln(os.Stderr, "  xlens user <add|list|passwd|role|disable> [flags]")
 }
 
-func loadConfig(fs *flag.FlagSet) *config.Config {
-	cfgPath := fs.String("config", "xlens.yaml", "path to config file")
+// boot assembles the runtime environment per ADR 0007: resolve the directory
+// layout (explicit root > portable > platform standard), locate or generate
+// the config, and start dual-writer (stderr + rotating file) logging.
+func boot(fs *flag.FlagSet) (*config.Config, *dirs.Layout, *slog.Logger, func()) {
+	cfgFlag := fs.String("config", "", "config file (default: <config dir>/xlens.yaml, then ./xlens.yaml)")
+	dataDirFlag := fs.String("data-dir", "", "root for config/data/logs/cache (overrides portable/platform layout)")
 	_ = fs.Parse(os.Args[2:])
-	c, err := config.Load(*cfgPath)
+
+	explicit := *dataDirFlag
+	if explicit == "" {
+		explicit = os.Getenv("XLEN_DATA_DIR")
+	}
+	layout, err := dirs.Resolve(explicit)
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "config error:", err)
+		fmt.Fprintln(os.Stderr, "dirs error:", err)
 		os.Exit(1)
 	}
-	return c
+
+	// Locate the config: --config > layout config dir > ./xlens.yaml (cwd).
+	cfgPath := ""
+	switch {
+	case *cfgFlag != "":
+		cfgPath = *cfgFlag
+	case fileExists(layout.ConfigPath()):
+		cfgPath = layout.ConfigPath()
+	case fileExists("xlens.yaml"):
+		cfgPath = "xlens.yaml"
+	}
+
+	var c *config.Config
+	if cfgPath != "" {
+		loaded, err := config.Load(cfgPath)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "config error:", err)
+			os.Exit(1)
+		}
+		c = loaded
+	} else {
+		// First run: generate a config with a fresh master token. Console
+		// output only — the token must not land in the log file.
+		if token, err := config.WriteDefault(layout.ConfigPath()); err == nil {
+			fmt.Printf("xlens: 首次启动，已生成配置 %s\nxlens: master token: %s\n", layout.ConfigPath(), token)
+			loaded, lerr := config.Load(layout.ConfigPath())
+			if lerr != nil {
+				fmt.Fprintln(os.Stderr, "config error:", lerr)
+				os.Exit(1)
+			}
+			c = loaded
+		} else {
+			fmt.Fprintf(os.Stderr, "xlens: 配置生成失败（%v），使用内置默认值\n", err)
+			loaded, lerr := config.Load("")
+			if lerr != nil {
+				fmt.Fprintln(os.Stderr, "config error:", lerr)
+				os.Exit(1)
+			}
+			c = loaded
+		}
+	}
+
+	// config data_dir acts as the explicit root when no stronger override
+	// and no portable marker applied.
+	if explicit == "" && !layout.Portable && c.DataDir != "" {
+		if re, err := dirs.Resolve(c.DataDir); err == nil {
+			layout = re
+		}
+	}
+	if err := layout.Ensure(); err != nil {
+		fmt.Fprintln(os.Stderr, "dirs error:", err)
+		os.Exit(1)
+	}
+
+	log, closeLog := setupLog(c, layout)
+	return c, layout, log, closeLog
 }
 
-func setupLog(c *config.Config) *slog.Logger {
-	var handler slog.Handler
+func fileExists(path string) bool {
+	st, err := os.Stat(path) //nolint:gosec // config lookup, not user-supplied content
+	return err == nil && !st.IsDir()
+}
+
+// setupLog builds the process logger: console (stderr — stdout may carry the
+// stdio MCP protocol) plus a rotating file at <logs>/xlens.log (ADR 0007).
+func setupLog(c *config.Config, layout *dirs.Layout) (*slog.Logger, func()) {
 	opts := &slog.HandlerOptions{Level: slog.LevelInfo}
 	switch c.Log.Level {
 	case "debug":
@@ -97,20 +170,32 @@ func setupLog(c *config.Config) *slog.Logger {
 	case "warn":
 		opts.Level = slog.LevelWarn
 	}
+
+	writers := []io.Writer{os.Stderr}
+	closeFn := func() {}
+	if layout != nil && layout.Logs != "" {
+		if rot, err := logging.NewRotator(layout.Logs, "xlens.log"); err == nil {
+			writers = append(writers, rot)
+			closeFn = func() { _ = rot.Close() }
+		} else {
+			fmt.Fprintf(os.Stderr, "xlens: 日志文件不可用（%v），仅输出到控制台\n", err)
+		}
+	}
+	var handler slog.Handler
 	if c.Log.Format == "json" {
-		handler = slog.NewJSONHandler(os.Stdout, opts)
+		handler = slog.NewJSONHandler(io.MultiWriter(writers...), opts)
 	} else {
-		handler = slog.NewTextHandler(os.Stdout, opts)
+		handler = slog.NewTextHandler(io.MultiWriter(writers...), opts)
 	}
 	logger := slog.New(handler)
 	slog.SetDefault(logger)
-	return logger
+	return logger, closeFn
 }
 
 func runMigrate(args []string) {
 	fs := flag.NewFlagSet("migrate", flag.ExitOnError)
-	c := loadConfig(fs)
-	log := setupLog(c)
+	c, _, log, closeLog := boot(fs)
+	defer closeLog()
 	ctx := context.Background()
 	if err := storage.Migrate(ctx, c.Database.DSN); err != nil {
 		log.Error("migration failed", "err", err)
@@ -135,8 +220,8 @@ func runUser(args []string) {
 	if err := fs.Parse(args[1:]); err != nil {
 		os.Exit(2)
 	}
-	c := loadConfig(fs)
-	log := setupLog(c)
+	c, _, log, closeLog := boot(fs)
+	defer closeLog()
 	ctx := context.Background()
 
 	if err := storage.Migrate(ctx, c.Database.DSN); err != nil {
@@ -235,7 +320,7 @@ type runtime struct {
 // buildRuntime wires storage, rate, planner, queue, executors (real PD
 // adapters behind typed executors), emit factory, scheduler and worker pool,
 // then starts the background loops.
-func buildRuntime(ctx context.Context, c *config.Config, log *slog.Logger) (*runtime, error) {
+func buildRuntime(ctx context.Context, c *config.Config, layout *dirs.Layout, log *slog.Logger) (*runtime, error) {
 	db, err := storage.Connect(ctx, c.Database.DSN)
 	if err != nil {
 		return nil, fmt.Errorf("connect database: %w", err)
@@ -295,7 +380,7 @@ func buildRuntime(ctx context.Context, c *config.Config, log *slog.Logger) (*run
 	// credential; JWT sessions serve the web UI. Failure degrades gracefully
 	// (accounts disabled, static token still works).
 	var authSvc *auth.Service
-	if secret, err := auth.LoadSecret(c.Auth.JWTSecret, c.DataDir); err != nil {
+	if secret, err := auth.LoadSecret(c.Auth.JWTSecret, layout.Data); err != nil {
 		log.Warn("account system disabled (secret unavailable)", "err", err)
 	} else if tm, err := auth.NewTokenManager(secret, c.Auth.AccessTTL, c.Auth.RefreshTTL); err != nil {
 		log.Warn("account system disabled (token manager)", "err", err)
@@ -354,12 +439,12 @@ func (rt *runtime) close(log *slog.Logger) {
 // on one port with one Bearer token (M4 + M5).
 func runServe(args []string) {
 	fs := flag.NewFlagSet("serve", flag.ExitOnError)
-	c := loadConfig(fs)
-	log := setupLog(c)
+	c, layout, log, closeLog := boot(fs)
+	defer closeLog()
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
-	rt, err := buildRuntime(ctx, c, log)
+	rt, err := buildRuntime(ctx, c, layout, log)
 	if err != nil {
 		log.Error("startup", "err", err)
 		os.Exit(1)
@@ -421,12 +506,12 @@ func runServe(args []string) {
 // authentication per architecture §15.5).
 func runMCP(args []string) {
 	fs := flag.NewFlagSet("mcp", flag.ExitOnError)
-	c := loadConfig(fs)
-	log := setupLog(c)
+	c, layout, log, closeLog := boot(fs)
+	defer closeLog()
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
-	rt, err := buildRuntime(ctx, c, log)
+	rt, err := buildRuntime(ctx, c, layout, log)
 	if err != nil {
 		log.Error("startup", "err", err)
 		os.Exit(1)

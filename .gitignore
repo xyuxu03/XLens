@@ -12,3 +12,6 @@ data/
 
 # the frontend dev env (ignored above by the Go `*.test` pattern)
 !web/.env.test
+/config
+/logs
+/cache

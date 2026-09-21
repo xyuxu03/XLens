@@ -131,7 +131,7 @@ func defaults() map[string]any {
 	return map[string]any{
 		"listen":                      "127.0.0.1:8080",
 		"token":                       "",
-		"data_dir":                    "./data",
+		"data_dir":                    "", // empty = platform standard dirs (ADR 0007)
 		"log.level":                   "info",
 		"log.format":                  "text",
 		"database.dsn":                "postgres://localhost:5432/xlens?sslmode=disable",
