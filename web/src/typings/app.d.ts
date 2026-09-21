@@ -509,6 +509,8 @@ declare namespace App {
             tokenTitle: string;
             tokenPlaceholder: string;
             tokenInvalid: string;
+            tokenSwitch: string;
+            pwdSwitch: string;
           };
           codeLogin: {
             title: string;

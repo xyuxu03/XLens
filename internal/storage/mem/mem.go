@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/xyuxu/xlens/internal/core/asset"
+	"github.com/xyuxu/xlens/internal/core/user"
 	"github.com/xyuxu/xlens/internal/scanner/model"
 )
 
@@ -31,6 +32,9 @@ type Store struct {
 	observations map[string]*model.Observation
 	endpoints    map[string]*model.Endpoint
 
+	users      map[string]*user.User
+	userByName map[string]string
+
 	outputs   map[string][]*model.StageOutput
 	outputSeq int64
 	cursors   map[string]int64
@@ -52,6 +56,8 @@ func New() *Store {
 		targets:      map[string][]*model.Target{},
 		observations: map[string]*model.Observation{},
 		endpoints:    map[string]*model.Endpoint{},
+		users:        map[string]*user.User{},
+		userByName:   map[string]string{},
 		outputs:      map[string][]*model.StageOutput{},
 		cursors:      map[string]int64{},
 		events:       map[string][]*model.ScanEvent{},
@@ -1175,6 +1181,120 @@ func (s *Store) ListEvents(_ context.Context, scanID string, sinceSeq int64, lim
 	return paginate(out, 0, limit), nil
 }
 
+// ---------------------------------------------------------------------------
+// Users
+// ---------------------------------------------------------------------------
+
+func cloneUser(u *user.User) *user.User { cp := *u; return &cp }
+
+func (s *Store) CreateUser(_ context.Context, u *user.User) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, ok := s.userByName[u.Username]; ok {
+		return user.ErrConflict
+	}
+	if _, ok := s.users[u.ID]; ok {
+		return user.ErrConflict
+	}
+	s.users[u.ID] = cloneUser(u)
+	s.userByName[u.Username] = u.ID
+	return nil
+}
+
+func (s *Store) getUserLocked(idOrName string) (*user.User, bool) {
+	if u, ok := s.users[idOrName]; ok {
+		return u, true
+	}
+	if id, ok := s.userByName[idOrName]; ok {
+		if u, ok := s.users[id]; ok {
+			return u, true
+		}
+	}
+	return nil, false
+}
+
+func (s *Store) GetUser(_ context.Context, id string) (*user.User, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	u, ok := s.getUserLocked(id)
+	if !ok {
+		return nil, user.ErrNotFound
+	}
+	return cloneUser(u), nil
+}
+
+func (s *Store) GetUserByName(_ context.Context, username string) (*user.User, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	u, ok := s.getUserLocked(username)
+	if !ok {
+		return nil, user.ErrNotFound
+	}
+	return cloneUser(u), nil
+}
+
+func (s *Store) ListUsers(_ context.Context) ([]*user.User, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	out := make([]*user.User, 0, len(s.users))
+	for _, u := range s.users {
+		out = append(out, cloneUser(u))
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].CreatedAt.Before(out[j].CreatedAt) })
+	return out, nil
+}
+
+func (s *Store) UpdateUserPassword(_ context.Context, id, hash string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	u, ok := s.users[id]
+	if !ok {
+		return user.ErrNotFound
+	}
+	u.PasswordHash = hash
+	return nil
+}
+
+func (s *Store) UpdateUserRole(_ context.Context, id string, role user.Role) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	u, ok := s.users[id]
+	if !ok {
+		return user.ErrNotFound
+	}
+	u.Role = role
+	return nil
+}
+
+func (s *Store) SetUserDisabled(_ context.Context, id string, disabled bool) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	u, ok := s.users[id]
+	if !ok {
+		return user.ErrNotFound
+	}
+	u.Disabled = disabled
+	return nil
+}
+
+func (s *Store) TouchLogin(_ context.Context, id string, at time.Time) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	u, ok := s.users[id]
+	if !ok {
+		return user.ErrNotFound
+	}
+	cp := at
+	u.LastLoginAt = &cp
+	return nil
+}
+
+func (s *Store) CountUsers(_ context.Context) (int, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return len(s.users), nil
+}
+
 // Compile-time interface conformance checks.
 var (
 	_ asset.Store        = (*Store)(nil)
@@ -1183,4 +1303,5 @@ var (
 	_ model.Store        = (*Store)(nil)
 	_ model.OutputStore  = (*Store)(nil)
 	_ model.CursorStore  = (*Store)(nil)
+	_ user.Store         = (*Store)(nil)
 )

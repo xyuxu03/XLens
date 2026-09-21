@@ -2,7 +2,8 @@ import type { AxiosResponse } from 'axios';
 import { BACKEND_ERROR_CODE, createFlatRequest } from '@sa/axios';
 import { useAuthStore } from '@/store/modules/auth';
 import { $t } from '@/locales';
-import { getAuthorization, showErrorMsg } from './shared';
+import { localStg } from '@/utils/storage';
+import { getAuthorization, handleExpiredRequest, showErrorMsg } from './shared';
 import type { RequestInstanceState } from './type';
 
 /**
@@ -66,8 +67,20 @@ export const request = createFlatRequest<any, any, RequestInstanceState>(
     async onBackendFail(response, instance) {
       const authStore = useAuthStore();
 
-      // 401: token invalid/expired → logout and redirect to login
+      // 401: JWT sessions attempt one silent refresh + retry (concurrent
+      // failures share the refresh promise); static-token sessions carry no
+      // refresh token and log out directly.
       if (response.status === 401) {
+        const skipRetry = (response.config as { skipAuthRetry?: boolean } | undefined)?.skipAuthRetry;
+        const hasRefreshToken = Boolean(localStg.get('refreshToken'));
+        if (!skipRetry && hasRefreshToken) {
+          const refreshed = await handleExpiredRequest(request.state);
+          if (refreshed) {
+            // Re-dispatch the original request; onRequest re-reads the
+            // (new) token from localStorage.
+            return instance.request(response.config) as unknown as AxiosResponse;
+          }
+        }
         authStore.resetStore();
         return null;
       }
@@ -77,10 +90,6 @@ export const request = createFlatRequest<any, any, RequestInstanceState>(
       // XLens error body shape: { "error": "..." } or { "message": "..." } or plain string
       const body = response.data as any;
       const message = body?.error || body?.message || (typeof body === 'string' ? body : $t('common.error'));
-
-      // refresh-token retry path: kept for future user-DB backend; XLens single-token returns 401 (handled above).
-      // If a future backend signals token expiry via a specific header/code, hook it here.
-      void instance;
 
       showErrorMsg(request.state, message);
 

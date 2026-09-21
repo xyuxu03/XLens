@@ -20,8 +20,21 @@ type Config struct {
 	Database DatabaseConfig `koanf:"database"`
 	Engine   EngineConfig   `koanf:"engine"`
 	Policy   PolicyConfig   `koanf:"policy"`
+	Auth     AuthConfig     `koanf:"auth"`
 	Adapters AdaptersConfig `koanf:"adapters"`
 	OOB      OOBConfig      `koanf:"oob"`
+}
+
+// AuthConfig holds the account-system settings. The static token always
+// stays valid as the master/agent credential.
+type AuthConfig struct {
+	// JWTSecret signs session tokens. When empty, a random secret is
+	// generated once and persisted to <data_dir>/auth-secret.
+	JWTSecret string `koanf:"jwt_secret"`
+	// AccessTTL is the access token lifetime (default 2h).
+	AccessTTL time.Duration `koanf:"access_ttl"`
+	// RefreshTTL is the refresh token lifetime (default 168h = 7d).
+	RefreshTTL time.Duration `koanf:"refresh_ttl"`
 }
 
 type OOBConfig struct {
@@ -132,6 +145,9 @@ func defaults() map[string]any {
 		"engine.rate.per_host_qps":    0,
 		"engine.rate.per_host_pps":    0,
 		"policy.default_preset":       "normal",
+		"auth.jwt_secret":             "",
+		"auth.access_ttl":             2 * time.Hour,
+		"auth.refresh_ttl":            7 * 24 * time.Hour,
 	}
 }
 

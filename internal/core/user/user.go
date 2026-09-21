@@ -1,0 +1,56 @@
+// Package user defines the XLens account model: users, roles and the
+// persistence contract consumed by the auth service (REST login) and the CLI
+// user manager. The storage layer provides PostgreSQL and in-memory
+// implementations.
+package user
+
+import (
+	"context"
+	"errors"
+	"time"
+)
+
+// Role is the account role. admin has full control; viewer is read-only
+// (enforced at the REST middleware level).
+type Role string
+
+const (
+	RoleAdmin  Role = "admin"
+	RoleViewer Role = "viewer"
+)
+
+// Valid reports whether r is a known role.
+func (r Role) Valid() bool { return r == RoleAdmin || r == RoleViewer }
+
+// User is a console account. PasswordHash is an argon2id PHC string; the
+// plaintext never leaves the auth service.
+type User struct {
+	ID           string     `json:"id"`
+	Username     string     `json:"username"`
+	PasswordHash string     `json:"-"`
+	Role         Role       `json:"role"`
+	Disabled     bool       `json:"disabled"`
+	CreatedAt    time.Time  `json:"created_at"`
+	LastLoginAt  *time.Time `json:"last_login_at,omitempty"`
+}
+
+// Errors.
+var (
+	// ErrNotFound is returned when the requested user does not exist.
+	ErrNotFound = errors.New("user not found")
+	// ErrConflict is returned when the username is already taken.
+	ErrConflict = errors.New("username already exists")
+)
+
+// Store is the persistence surface for accounts.
+type Store interface {
+	CreateUser(ctx context.Context, u *User) error
+	GetUser(ctx context.Context, id string) (*User, error)
+	GetUserByName(ctx context.Context, username string) (*User, error)
+	ListUsers(ctx context.Context) ([]*User, error)
+	UpdateUserPassword(ctx context.Context, id, passwordHash string) error
+	UpdateUserRole(ctx context.Context, id string, role Role) error
+	SetUserDisabled(ctx context.Context, id string, disabled bool) error
+	TouchLogin(ctx context.Context, id string, at time.Time) error
+	CountUsers(ctx context.Context) (int, error)
+}

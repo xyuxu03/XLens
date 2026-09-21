@@ -1,0 +1,145 @@
+<script setup lang="ts">
+import { h, onMounted, ref } from 'vue';
+import { NButton, NModal, NForm, NFormItem, NInput, NSelect, NTag, useMessage } from 'naive-ui';
+import type { FormInst } from 'naive-ui';
+import { fetchListUsers, fetchCreateUser, fetchPatchUser } from '@/service/api';
+import { formatFromNow } from '@/utils/format';
+
+const message = useMessage();
+const loading = ref(false);
+const users = ref<Api.User.User[]>([]);
+
+async function load() {
+  loading.value = true;
+  const { data, error } = await fetchListUsers();
+  if (!error && data) users.value = data;
+  loading.value = false;
+}
+
+onMounted(load);
+
+// ---------------------------------------------------------------------------
+// create
+// ---------------------------------------------------------------------------
+
+const showCreate = ref(false);
+const createRef = ref<FormInst | null>(null);
+const createForm = ref({ username: '', password: '', role: 'viewer' as Api.User.Role });
+
+async function submitCreate() {
+  await createRef.value?.validate();
+  const { error } = await fetchCreateUser({
+    username: createForm.value.username,
+    password: createForm.value.password,
+    role: createForm.value.role
+  });
+  if (!error) {
+    message.success('账号已创建');
+    showCreate.value = false;
+    createForm.value = { username: '', password: '', role: 'viewer' };
+    load();
+  }
+}
+
+// ---------------------------------------------------------------------------
+// row actions: password / role / disable
+// ---------------------------------------------------------------------------
+
+async function changePassword(row: Api.User.User) {
+  const pw = window.prompt(`为 ${row.username} 设置新密码（至少 8 位）`);
+  if (!pw) return;
+  const { error } = await fetchPatchUser(row.id, { password: pw });
+  if (!error) message.success('密码已更新');
+  load();
+}
+
+async function changeRole(row: Api.User.User) {
+  const role = row.role === 'admin' ? 'viewer' : 'admin';
+  const { error } = await fetchPatchUser(row.id, { role });
+  if (!error) message.success(`角色已切换为 ${role}`);
+  load();
+}
+
+async function toggleDisabled(row: Api.User.User) {
+  const { error } = await fetchPatchUser(row.id, { disabled: !row.disabled });
+  if (!error) message.success(row.disabled ? '账号已启用' : '账号已禁用');
+  load();
+}
+
+const columns = [
+  { title: '用户名', key: 'username', width: 200, render: (row: Api.User.User) => h('span', { class: 'font-medium' }, row.username) },
+  {
+    title: '角色',
+    key: 'role',
+    width: 100,
+    render: (row: Api.User.User) =>
+      h(NTag, { size: 'small', bordered: false, type: row.role === 'admin' ? 'success' : 'default' }, { default: () => (row.role === 'admin' ? '管理员' : '只读') })
+  },
+  {
+    title: '状态',
+    key: 'disabled',
+    width: 90,
+    render: (row: Api.User.User) =>
+      h(NTag, { size: 'small', bordered: false, type: row.disabled ? 'error' : 'info' }, { default: () => (row.disabled ? '已禁用' : '正常') })
+  },
+  { title: '最近登录', key: 'last_login_at', width: 150, render: (row: Api.User.User) => (row.last_login_at ? formatFromNow(row.last_login_at) : '—') },
+  { title: '创建', key: 'created_at', width: 150, render: (row: Api.User.User) => formatFromNow(row.created_at) },
+  {
+    title: '操作',
+    key: 'actions',
+    width: 240,
+    render: (row: Api.User.User) =>
+      h('div', { class: 'flex gap-2' }, [
+        h(NButton, { size: 'tiny', quaternary: true, onClick: () => changePassword(row) }, { default: () => '改密码' }),
+        h(
+          NButton,
+          { size: 'tiny', quaternary: true, type: 'primary', onClick: () => changeRole(row) },
+          { default: () => (row.role === 'admin' ? '设为只读' : '设为管理员') }
+        ),
+        h(
+          NButton,
+          { size: 'tiny', quaternary: true, type: row.disabled ? 'success' : 'error', onClick: () => toggleDisabled(row) },
+          { default: () => (row.disabled ? '启用' : '禁用') }
+        )
+      ])
+  }
+];
+</script>
+
+<template>
+  <div class="h-full p-4">
+    <NCard :bordered="false" class="card-wrapper">
+      <template #header>账号管理</template>
+      <template #header-extra>
+        <NButton type="primary" size="small" @click="showCreate = true">新建账号</NButton>
+      </template>
+      <NDataTable :columns="columns" :data="users" :loading="loading" :row-key="(row: Api.User.User) => row.id" />
+    </NCard>
+
+    <NModal v-model:show="showCreate" preset="card" title="新建账号" class="w-420px">
+      <NForm ref="createRef" :model="createForm" label-placement="left" label-width="72">
+        <NFormItem label="用户名" path="username" :rule="{ required: true, message: '请输入用户名' }">
+          <NInput v-model:value="createForm.username" placeholder="用户名" />
+        </NFormItem>
+        <NFormItem label="密码" path="password" :rule="{ required: true, message: '请输入密码（至少 8 位）' }">
+          <NInput v-model:value="createForm.password" type="password" show-password-on="click" placeholder="至少 8 位" />
+        </NFormItem>
+        <NFormItem label="角色" path="role">
+          <NSelect
+            v-model:value="createForm.role"
+            :options="[
+              { label: '管理员（读写）', value: 'admin' },
+              { label: '只读', value: 'viewer' }
+            ]"
+          />
+        </NFormItem>
+        <div class="flex justify-end gap-2">
+          <NButton size="small" @click="showCreate = false">取消</NButton>
+          <NButton size="small" type="primary" @click="submitCreate">创建</NButton>
+        </div>
+      </NForm>
+    </NModal>
+  </div>
+</template>
+
+<style scoped></style>

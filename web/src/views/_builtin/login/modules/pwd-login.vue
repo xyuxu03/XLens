@@ -1,7 +1,6 @@
 <script setup lang="ts">
-import { computed, reactive } from 'vue';
+import { computed, reactive, ref } from 'vue';
 import { useAuthStore } from '@/store/modules/auth';
-import { useRouterPush } from '@/hooks/common/router';
 import { useFormRules, useNaiveForm } from '@/hooks/common/form';
 import { $t } from '@/locales';
 
@@ -10,11 +9,13 @@ defineOptions({
 });
 
 const authStore = useAuthStore();
-const { toggleLoginModule } = useRouterPush();
 const { formRef, validate } = useNaiveForm();
 
-/** Mock (dev) keeps the soybean demo accounts; the real backend uses token login. */
+/** Mock (dev) keeps the soybean demo accounts; the real backend has accounts. */
 const isMockEnabled = computed(() => authStore.isMockEnabled);
+
+/** Login module: account login (default) or static access token. */
+const loginMode = ref<'pwd' | 'token'>('pwd');
 
 interface FormModel {
   userName: string;
@@ -22,11 +23,11 @@ interface FormModel {
 }
 
 const model: FormModel = reactive({
-  userName: 'Soybean',
-  password: '123456'
+  userName: isMockEnabled.value ? 'Soybean' : '',
+  password: isMockEnabled.value ? '123456' : ''
 });
 
-/** XLens static access token (xlens.yaml → token). */
+/** XLens static access token (xlens.yaml → token, master/agent credential). */
 const tokenModel = reactive({
   accessToken: ''
 });
@@ -45,12 +46,16 @@ const tokenRules = computed<Record<string, App.Global.FormRule[]>>(() => ({
   accessToken: [{ required: true, message: $t('form.token.required') }]
 }));
 
+function switchMode() {
+  loginMode.value = loginMode.value === 'pwd' ? 'token' : 'pwd';
+}
+
 async function handleSubmit() {
   await validate();
-  if (isMockEnabled.value) {
-    await authStore.login(model.userName, model.password);
-  } else {
+  if (loginMode.value === 'token') {
     await authStore.loginByXlensToken(tokenModel.accessToken);
+  } else {
+    await authStore.login(model.userName, model.password);
   }
 }
 
@@ -86,8 +91,13 @@ const accounts = computed<Account[]>(() => [
 </script>
 
 <template>
-  <NForm ref="formRef" size="large" :model="isMockEnabled ? model : tokenModel" :rules="isMockEnabled ? rules : tokenRules">
-    <template v-if="isMockEnabled">
+  <NForm
+    ref="formRef"
+    size="large"
+    :model="loginMode === 'pwd' ? model : tokenModel"
+    :rules="loginMode === 'pwd' ? rules : tokenRules"
+  >
+    <template v-if="loginMode === 'pwd'">
       <NFormItem name="userName">
         <NInput v-model:value="model.userName" :placeholder="$t('page.login.common.userNamePlaceholder')" />
       </NFormItem>
@@ -97,6 +107,7 @@ const accounts = computed<Account[]>(() => [
           type="password"
           show-password-on="click"
           :placeholder="$t('page.login.common.passwordPlaceholder')"
+          @keyup.enter="handleSubmit"
         />
       </NFormItem>
     </template>
@@ -111,12 +122,13 @@ const accounts = computed<Account[]>(() => [
         />
       </NFormItem>
     </template>
+
     <NSpace vertical :size="18" class="w-full">
       <NButton type="primary" size="large" round block :loading="authStore.loginLoading" @click="handleSubmit">
         {{ $t('common.confirm') }}
       </NButton>
-      <NButton v-if="isMockEnabled" quaternary size="small" @click="toggleLoginModule('reset-pwd')">
-        {{ $t('page.login.pwdLogin.forgetPassword') }}
+      <NButton v-if="!isMockEnabled" quaternary size="small" @click="switchMode">
+        {{ loginMode === 'pwd' ? $t('page.login.pwdLogin.tokenSwitch') : $t('page.login.pwdLogin.pwdSwitch') }}
       </NButton>
     </NSpace>
   </NForm>
@@ -139,3 +151,5 @@ const accounts = computed<Account[]>(() => [
     </NButton>
   </div>
 </template>
+
+<style scoped></style>

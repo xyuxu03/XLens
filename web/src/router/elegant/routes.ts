@@ -265,6 +265,17 @@ export const generatedRoutes: GeneratedRoute[] = [
           icon: 'mdi:tune-vertical',
           order: 1
         }
+      },
+      {
+        name: 'settings_users',
+        path: '/settings/users',
+        component: 'view.settings_users',
+        meta: {
+          title: 'settings_users',
+          i18nKey: 'route.settings_users',
+          icon: 'mdi:account-key-outline',
+          order: 0
+        }
       }
     ]
   },

@@ -87,7 +87,7 @@ func newRuntime(t *testing.T, token string, execs map[string]model.Executor) *ru
 	gin.SetMode(gin.TestMode)
 	router := gin.New()
 	router.Use(gin.Recovery())
-	api.New(svc, token).Mount(router)
+	api.New(svc, nil, token).Mount(router)
 	// MCP streamable HTTP on the same server + same auth (M5 parity with serve).
 	mcpHandler := xlmcp.HTTPHandler(svc, "test")
 	router.Any("/mcp", func(gc *gin.Context) {

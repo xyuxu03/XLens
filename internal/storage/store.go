@@ -19,6 +19,7 @@ type Store struct {
 	*EndpointRepo
 	*EventRepo
 	*OutputRepo
+	*UserRepo
 }
 
 // NewStore builds the composed store over a shared connection pool.
@@ -33,6 +34,7 @@ func NewStore(db *pgxpool.Pool) *Store {
 		EndpointRepo:    NewEndpointRepo(db),
 		EventRepo:       NewEventRepo(db),
 		OutputRepo:      NewOutputRepo(db),
+		UserRepo:        NewUserRepo(db),
 	}
 }
 

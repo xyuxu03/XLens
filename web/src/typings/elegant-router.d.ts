@@ -41,6 +41,7 @@ declare module "@elegant-router/types" {
     "settings_about": "/settings/about";
     "settings_mcp": "/settings/mcp";
     "settings_scan": "/settings/scan";
+    "settings_users": "/settings/users";
     "tasks": "/tasks";
     "tasks_detail": "/tasks/detail/:id";
     "tasks_history": "/tasks/history";
@@ -127,6 +128,7 @@ declare module "@elegant-router/types" {
     | "settings_about"
     | "settings_mcp"
     | "settings_scan"
+    | "settings_users"
     | "tasks_detail"
     | "tasks_history"
     | "tasks_new"

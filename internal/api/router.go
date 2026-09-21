@@ -11,33 +11,42 @@ import (
 	"fmt"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
 
+	"github.com/xyuxu/xlens/internal/auth"
 	"github.com/xyuxu/xlens/internal/core/asset"
+	"github.com/xyuxu/xlens/internal/core/user"
 	"github.com/xyuxu/xlens/internal/scanner/model"
 	"github.com/xyuxu/xlens/internal/service"
 )
 
 // Router mounts the REST API on a gin engine.
 type Router struct {
-	svc   *service.Services
-	token string
+	svc     *service.Services
+	authSvc *auth.Service
+	token   string
 }
 
-// New builds the Router. A non-empty token requires Bearer authentication on
-// every /api/v1 route.
-func New(svc *service.Services, token string) *Router {
-	return &Router{svc: svc, token: token}
+// New builds the Router. A non-empty token is the static master/agent
+// credential; user JWT sessions are accepted alongside it when auth is set.
+func New(svc *service.Services, authSvc *auth.Service, token string) *Router {
+	return &Router{svc: svc, authSvc: authSvc, token: token}
 }
+
+const principalKey = "xlens.principal"
 
 // Mount registers all routes on the engine.
 func (r *Router) Mount(e *gin.Engine) {
+	// Open group: login and token refresh carry their own credentials.
+	open := e.Group("/api/v1")
+	open.POST("/auth/login", r.authLogin)
+	open.POST("/auth/refreshToken", r.authRefresh)
+
 	api := e.Group("/api/v1")
-	if r.token != "" {
-		api.Use(r.auth())
-	}
+	api.Use(r.auth())
 	// Projects.
 	api.POST("/projects", r.createProject)
 	api.GET("/projects", r.listProjects)
@@ -81,17 +90,156 @@ func (r *Router) Mount(e *gin.Engine) {
 	api.GET("/profiles/cidr", r.cidrProfile)
 	api.GET("/profiles/webapp", r.webappProfile)
 	api.GET("/profiles/service", r.serviceProfile)
+	// Session.
+	api.GET("/auth/getUserInfo", r.authUserInfo)
+	// User management (admin only).
+	api.GET("/users", r.listUsers)
+	api.POST("/users", r.createUser)
+	api.PATCH("/users/:id", r.patchUser)
 }
 
+// auth accepts either the static master token (agent credential, full admin)
+// or a user JWT access token, and enforces viewer read-only.
 func (r *Router) auth() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		h := c.GetHeader("Authorization")
-		want := "Bearer " + r.token
-		if h == "" || subtle.ConstantTimeCompare([]byte(h), []byte(want)) != 1 {
+		var principal *auth.Principal
+		switch {
+		case r.token != "" && subtle.ConstantTimeCompare([]byte(h), []byte("Bearer "+r.token)) == 1:
+			principal = &auth.Principal{Kind: user.RoleAdmin, IsAgent: true, Username: "agent"}
+		case r.authSvc != nil && strings.HasPrefix(h, "Bearer "):
+			p, err := r.authSvc.VerifyAccess(strings.TrimPrefix(h, "Bearer "))
+			if err != nil {
+				c.Header("WWW-Authenticate", "Bearer")
+				c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+				return
+			}
+			principal = p
+		default:
 			c.Header("WWW-Authenticate", "Bearer")
 			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
 			return
 		}
+		// Viewer role: read-only.
+		if principal.Kind == user.RoleViewer && c.Request.Method != http.MethodGet &&
+			c.Request.Method != http.MethodHead && c.Request.Method != http.MethodOptions {
+			c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": "viewer role is read-only"})
+			return
+		}
+		c.Set(principalKey, principal)
+		c.Next()
+	}
+}
+
+func principalOf(c *gin.Context) *auth.Principal {
+	p, _ := c.Get(principalKey)
+	pr, _ := p.(*auth.Principal)
+	return pr
+}
+
+// ---------------------------------------------------------------------------
+// Auth / users
+// ---------------------------------------------------------------------------
+
+func (r *Router) authLogin(c *gin.Context) {
+	if r.authSvc == nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "account system not configured"})
+		return
+	}
+	var req struct {
+		UserName string `json:"userName"`
+		Password string `json:"password"`
+	}
+	if !bind(c, &req) {
+		return
+	}
+	session, err := r.authSvc.Login(c.Request.Context(), req.UserName, req.Password)
+	if err != nil {
+		switch {
+		case errors.Is(err, auth.ErrNoUsers):
+			c.JSON(http.StatusServiceUnavailable, gin.H{"error": err.Error()})
+		case errors.Is(err, auth.ErrUserDisabled):
+			c.JSON(http.StatusForbidden, gin.H{"error": err.Error()})
+		default:
+			c.JSON(http.StatusUnauthorized, gin.H{"error": "invalid username or password"})
+		}
+		return
+	}
+	c.JSON(http.StatusOK, session)
+}
+
+func (r *Router) authRefresh(c *gin.Context) {
+	if r.authSvc == nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "account system not configured"})
+		return
+	}
+	var req struct {
+		RefreshToken string `json:"refreshToken"`
+	}
+	if !bind(c, &req) {
+		return
+	}
+	session, err := r.authSvc.Refresh(c.Request.Context(), req.RefreshToken)
+	if err != nil {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "invalid refresh token"})
+		return
+	}
+	c.JSON(http.StatusOK, session)
+}
+
+func (r *Router) authUserInfo(c *gin.Context) {
+	p := principalOf(c)
+	if p == nil {
+		c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		return
+	}
+	c.JSON(http.StatusOK, r.authSvc.UserInfoFor(p))
+}
+
+func (r *Router) listUsers(c *gin.Context) {
+	users, err := r.authSvc.List(c.Request.Context())
+	response(c, users, err, http.StatusOK)
+}
+
+func (r *Router) createUser(c *gin.Context) {
+	var req struct {
+		Username string `json:"username"`
+		Password string `json:"password"`
+		Role     string `json:"role"`
+	}
+	if !bind(c, &req) {
+		return
+	}
+	if req.Role == "" {
+		req.Role = string(user.RoleViewer)
+	}
+	u, err := r.authSvc.CreateUser(c.Request.Context(), req.Username, req.Password, user.Role(req.Role))
+	response(c, u, err, http.StatusCreated)
+}
+
+func (r *Router) patchUser(c *gin.Context) {
+	var req struct {
+		Password *string `json:"password,omitempty"`
+		Role     *string `json:"role,omitempty"`
+		Disabled *bool   `json:"disabled,omitempty"`
+	}
+	if !bind(c, &req) {
+		return
+	}
+	ctx := c.Request.Context()
+	id := c.Param("id")
+	switch {
+	case req.Password != nil:
+		err := r.authSvc.SetPassword(ctx, id, *req.Password)
+		response(c, nil, err, http.StatusOK)
+	case req.Role != nil:
+		err := r.authSvc.SetRole(ctx, id, user.Role(*req.Role))
+		response(c, nil, err, http.StatusOK)
+	case req.Disabled != nil:
+		err := r.authSvc.SetDisabled(ctx, id, *req.Disabled)
+		response(c, nil, err, http.StatusOK)
+	default:
+		c.JSON(http.StatusBadRequest, gin.H{"error": "nothing to update"})
 	}
 }
 

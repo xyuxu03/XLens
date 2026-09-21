@@ -187,6 +187,7 @@ const routeMap: RouteMap = {
   "settings_about": "/settings/about",
   "settings_mcp": "/settings/mcp",
   "settings_scan": "/settings/scan",
+  "settings_users": "/settings/users",
   "tasks": "/tasks",
   "tasks_detail": "/tasks/detail/:id",
   "tasks_history": "/tasks/history",

@@ -7,3 +7,4 @@ export * from './asset';
 export * from './endpoint';
 export * from './meta';
 export * from './event';
+export * from './user';

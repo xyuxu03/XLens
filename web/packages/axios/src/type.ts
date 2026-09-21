@@ -83,6 +83,11 @@ export type MappedType<R extends ResponseType, JsonType = any> = R extends keyof
 
 export type CustomAxiosRequestConfig<R extends ResponseType = 'json'> = Omit<AxiosRequestConfig, 'responseType'> & {
   responseType?: R;
+  /**
+   * Skip the automatic 401 refresh-and-retry (used by the refresh request
+   * itself to avoid recursion).
+   */
+  skipAuthRetry?: boolean;
 };
 
 export interface RequestInstanceCommon<State extends Record<string, unknown>> {

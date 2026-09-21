@@ -247,6 +247,7 @@ const local: App.I18n.Schema = {
     profile: '资产画像',
     settings: '设置',
     settings_scan: '扫描设置',
+    settings_users: '账号管理',
     settings_mcp: 'MCP 设置',
     settings_about: '系统信息'
   },
@@ -278,7 +279,9 @@ const local: App.I18n.Schema = {
         user: '普通用户',
         tokenTitle: '访问令牌',
         tokenPlaceholder: 'xlens.yaml 中的 token',
-        tokenInvalid: '令牌无效，请检查后重试'
+        tokenInvalid: '令牌无效，请检查后重试',
+        tokenSwitch: '使用访问令牌登录',
+        pwdSwitch: '使用账号密码登录'
       },
       codeLogin: {
         title: '验证码登录',

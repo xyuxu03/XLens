@@ -251,6 +251,7 @@ const local: App.I18n.Schema = {
     profile: 'Asset Profile',
     settings: 'Settings',
     settings_scan: 'Scan Settings',
+    settings_users: 'Users',
     settings_mcp: 'MCP Settings',
     settings_about: 'System Info'
   },
@@ -282,7 +283,9 @@ const local: App.I18n.Schema = {
         user: 'User',
         tokenTitle: 'Access Token',
         tokenPlaceholder: 'token from xlens.yaml',
-        tokenInvalid: 'Invalid token, please check and retry'
+        tokenInvalid: 'Invalid token, please check and retry',
+        tokenSwitch: 'Use access token',
+        pwdSwitch: 'Use account login'
       },
       codeLogin: {
         title: 'Verification Code Login',

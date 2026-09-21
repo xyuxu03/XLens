@@ -29,8 +29,10 @@ import (
 	"github.com/xyuxu/xlens/internal/adapter/subfinder"
 	"github.com/xyuxu/xlens/internal/adapter/tlsx"
 	"github.com/xyuxu/xlens/internal/api"
+	"github.com/xyuxu/xlens/internal/auth"
 	"github.com/xyuxu/xlens/internal/capability"
 	"github.com/xyuxu/xlens/internal/config"
+	"github.com/xyuxu/xlens/internal/core/user"
 	xlmcp "github.com/xyuxu/xlens/internal/mcp"
 	"github.com/xyuxu/xlens/internal/scanner/cancel"
 	"github.com/xyuxu/xlens/internal/scanner/count"
@@ -60,6 +62,8 @@ func main() {
 		runMCP(os.Args[2:])
 	case "migrate":
 		runMigrate(os.Args[2:])
+	case "user":
+		runUser(os.Args[2:])
 	case "version":
 		fmt.Println("xlens", version)
 	default:
@@ -69,7 +73,8 @@ func main() {
 }
 
 func usage() {
-	fmt.Fprintln(os.Stderr, "usage: xlens <serve|mcp|migrate|version> [flags]")
+	fmt.Fprintln(os.Stderr, "usage: xlens <serve|mcp|migrate|user|version> [flags]")
+	fmt.Fprintln(os.Stderr, "  xlens user <add|list|passwd|role|disable> [flags]")
 }
 
 func loadConfig(fs *flag.FlagSet) *config.Config {
@@ -114,12 +119,110 @@ func runMigrate(args []string) {
 	log.Info("migrations applied")
 }
 
+// runUser manages console accounts (xlens user add|list|passwd|role|disable).
+// Agents keep authenticating with the static config token; accounts serve the
+// web console login.
+func runUser(args []string) {
+	if len(args) == 0 {
+		fmt.Fprintln(os.Stderr, "usage: xlens user <add|list|passwd|role|disable> [flags]")
+		os.Exit(2)
+	}
+	sub := args[0]
+	fs := flag.NewFlagSet("user "+sub, flag.ExitOnError)
+	username := fs.String("u", "", "username")
+	password := fs.String("p", "", "password")
+	role := fs.String("r", "", "role (admin|viewer)")
+	if err := fs.Parse(args[1:]); err != nil {
+		os.Exit(2)
+	}
+	c := loadConfig(fs)
+	log := setupLog(c)
+	ctx := context.Background()
+
+	if err := storage.Migrate(ctx, c.Database.DSN); err != nil {
+		log.Error("migration failed", "err", err)
+		os.Exit(1)
+	}
+	db, err := storage.Connect(ctx, c.Database.DSN)
+	if err != nil {
+		log.Error("connect database", "err", err)
+		os.Exit(1)
+	}
+	defer db.Close()
+	authSvc := auth.NewService(storage.NewStore(db), nil, log)
+
+	switch sub {
+	case "add":
+		if *role == "" {
+			*role = "viewer"
+		}
+		u, err := authSvc.CreateUser(ctx, *username, *password, user.Role(*role))
+		if err != nil {
+			log.Error("user add failed", "err", err)
+			os.Exit(1)
+		}
+		fmt.Printf("created user %s (role=%s id=%s)\n", u.Username, u.Role, u.ID)
+	case "list":
+		users, err := authSvc.List(ctx)
+		if err != nil {
+			log.Error("user list failed", "err", err)
+			os.Exit(1)
+		}
+		if len(users) == 0 {
+			fmt.Println("no accounts configured")
+			return
+		}
+		fmt.Printf("%-24s %-8s %-8s %-11s %s\n", "USERNAME", "ROLE", "DISABLED", "LAST_LOGIN", "ID")
+		for _, u := range users {
+			last := "-"
+			if u.LastLoginAt != nil {
+				last = u.LastLoginAt.Local().Format(time.RFC3339)
+			}
+			fmt.Printf("%-24s %-8s %-8t %-11s %s\n", u.Username, u.Role, u.Disabled, last, u.ID)
+		}
+	case "passwd":
+		u, err := authSvc.GetByName(ctx, *username)
+		if err == nil {
+			err = authSvc.SetPassword(ctx, u.ID, *password)
+		}
+		if err != nil {
+			log.Error("user passwd failed", "err", err)
+			os.Exit(1)
+		}
+		fmt.Println("password updated")
+	case "role":
+		u, err := authSvc.GetByName(ctx, *username)
+		if err == nil {
+			err = authSvc.SetRole(ctx, u.ID, user.Role(*role))
+		}
+		if err != nil {
+			log.Error("user role failed", "err", err)
+			os.Exit(1)
+		}
+		fmt.Println("role updated")
+	case "disable":
+		u, err := authSvc.GetByName(ctx, *username)
+		if err == nil {
+			err = authSvc.SetDisabled(ctx, u.ID, true)
+		}
+		if err != nil {
+			log.Error("user disable failed", "err", err)
+			os.Exit(1)
+		}
+		fmt.Println("user disabled")
+	default:
+		fmt.Fprintln(os.Stderr, "usage: xlens user <add|list|passwd|role|disable> [flags]")
+		os.Exit(2)
+	}
+}
+
 // runtime is the fully assembled in-process Scanner Platform (MVP: control
 // plane + worker plane in one binary, architecture §2). Shared by serve
 // (REST/SSE + streamable-HTTP MCP) and the stdio MCP subcommand.
 type runtime struct {
 	store    *storage.Store
 	svc      *service.Services
+	authSvc  *auth.Service
 	sch      *scheduler.Scheduler
 	wpool    *worker.Pool
 	execs    map[string]model.Executor
@@ -187,6 +290,22 @@ func buildRuntime(ctx context.Context, c *config.Config, log *slog.Logger) (*run
 	}
 
 	emit := service.NewEmitFactory(store, store, findings, log)
+
+	// Account system (console login): static token stays the master/agent
+	// credential; JWT sessions serve the web UI. Failure degrades gracefully
+	// (accounts disabled, static token still works).
+	var authSvc *auth.Service
+	if secret, err := auth.LoadSecret(c.Auth.JWTSecret, c.DataDir); err != nil {
+		log.Warn("account system disabled (secret unavailable)", "err", err)
+	} else if tm, err := auth.NewTokenManager(secret, c.Auth.AccessTTL, c.Auth.RefreshTTL); err != nil {
+		log.Warn("account system disabled (token manager)", "err", err)
+	} else {
+		authSvc = auth.NewService(store, tm, log)
+		if n, err := authSvc.Count(ctx); err == nil && n == 0 {
+			log.Warn("no accounts configured", "hint", "xlens user add -u <name> -p <password> -r admin")
+		}
+	}
+
 	wpool := worker.New(q, execs, emit, worker.Config{
 		Owner:    "xlens",
 		Slots:    workerSlots(c, execs),
@@ -209,6 +328,7 @@ func buildRuntime(ctx context.Context, c *config.Config, log *slog.Logger) (*run
 	return &runtime{
 		store:    store,
 		svc:      svc,
+		authSvc:  authSvc,
 		sch:      sch,
 		wpool:    wpool,
 		execs:    execs,
@@ -248,7 +368,7 @@ func runServe(args []string) {
 
 	router := gin.New()
 	router.Use(gin.Recovery())
-	api.New(rt.svc, c.Token).Mount(router)
+	api.New(rt.svc, rt.authSvc, c.Token).Mount(router)
 	health := func(gc *gin.Context) {
 		gc.JSON(http.StatusOK, gin.H{"status": "ok", "version": version})
 	}

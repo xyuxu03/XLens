@@ -31,6 +31,7 @@ export function fetchRefreshToken(refreshToken: string) {
   return request<Api.Auth.LoginToken>({
     url: '/auth/refreshToken',
     method: 'post',
+    skipAuthRetry: true,
     data: {
       refreshToken
     }

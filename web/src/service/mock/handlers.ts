@@ -277,6 +277,53 @@ function endpointHandlers(): HttpHandler[] {
   ];
 }
 
+/** Users (account management, admin). */
+function userHandlers(): HttpHandler[] {
+  const users: Api.User.User[] = [
+    {
+      id: 'usr_mock_1',
+      username: 'admin',
+      role: 'admin',
+      disabled: false,
+      created_at: '2026-09-21T10:00:00Z',
+      last_login_at: '2026-09-21T11:00:00Z'
+    },
+    {
+      id: 'usr_mock_2',
+      username: 'viewer',
+      role: 'viewer',
+      disabled: false,
+      created_at: '2026-09-21T10:00:00Z',
+      last_login_at: null
+    }
+  ];
+  return [
+    http.get(`${API}/users`, () => ok(users)),
+    http.post(`${API}/users`, async ({ request }) => {
+      const body = (await request.json()) as Api.User.CreateUserRequest;
+      const u: Api.User.User = {
+        id: `usr_mock_${users.length + 1}`,
+        username: body.username,
+        role: body.role,
+        disabled: false,
+        created_at: new Date().toISOString(),
+        last_login_at: null
+      };
+      users.push(u);
+      return created(u);
+    }),
+    http.patch(`${API}/users/:id`, async ({ params, request }) => {
+      const id = params.id as string;
+      const u = users.find(x => x.id === id);
+      if (!u) return notFound();
+      const body = (await request.json()) as Api.User.PatchUserRequest;
+      if (body.role) u.role = body.role;
+      if (typeof body.disabled === 'boolean') u.disabled = body.disabled;
+      return ok(u);
+    })
+  ];
+}
+
 function metaHandlers(): HttpHandler[] {
   return [
     http.get(`${API}/policies`, () => ok({ presets: fx.presets })),
@@ -317,6 +364,7 @@ function profileHandlers(): HttpHandler[] {
 export function setupMockHandlers(): HttpHandler[] {
   return [
     ...authHandlers(),
+    ...userHandlers(),
     ...projectHandlers(),
     ...targetHandlers(),
     ...scanHandlers(),
