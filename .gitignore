@@ -22,4 +22,5 @@ internal/webui/dist/*
 !internal/webui/dist/.placeholder
 
 # embedded nuclei template bundle (respack overwrites at release)
-internal/resources/assets/templates.tar.gz
+internal/resources/assets/*
+!internal/resources/assets/.placeholder

@@ -2,6 +2,8 @@
 // produced by tools/respack during `make release`) and releases it to the
 // data directory on first boot. The version stamp is the tarball's SHA-256,
 // so re-extraction happens only when the embedded bundle changes (ADR 0007).
+// A committed `.placeholder` marker keeps `go:embed` (and `make build`)
+// working without the packed bundle.
 package resources
 
 import (
@@ -18,7 +20,7 @@ import (
 	"strings"
 )
 
-//go:embed assets
+//go:embed all:assets
 var assetsFS embed.FS
 
 const (
@@ -40,10 +42,8 @@ type Bundle struct {
 func Inspect() Bundle {
 	data, err := assetsFS.ReadFile(bundleName)
 	if err != nil || len(data) == 0 {
-		// respack commits a placeholder; treat empty/missing as unpacked.
-		if strings.Contains(string(data), "placeholder") || len(data) < 1024 {
-			return Bundle{}
-		}
+		// Only the committed .placeholder marker is embedded (no packed
+		// bundle): treat as unpacked.
 		return Bundle{}
 	}
 	if strings.Contains(string(data), "placeholder") {
