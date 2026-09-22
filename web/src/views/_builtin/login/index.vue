@@ -8,7 +8,6 @@ import { useThemeStore } from '@/store/modules/theme';
 import { useRouterPush } from '@/hooks/common/router';
 import { fetchSetupStatus } from '@/service/api';
 import { getToken } from '@/store/modules/auth/shared';
-import { $t } from '@/locales';
 import PwdLogin from './modules/pwd-login.vue';
 import CodeLogin from './modules/code-login.vue';
 import Register from './modules/register.vue';
@@ -75,8 +74,10 @@ const bgColor = computed(() => {
     >
       <div class="w-400px lt-sm:w-300px">
         <header class="flex-y-center justify-between">
-          <SystemLogo class="size-64px lt-sm:size-48px" />
-          <h3 class="text-28px text-primary font-500 lt-sm:text-22px">{{ $t('system.title') }}</h3>
+          <div class="flex-y-center gap-8px">
+            <SystemLogo class="size-64px lt-sm:size-48px" />
+            <h2 class="text-16px text-primary font-bold lt-sm:text-14px">XLens</h2>
+          </div>
           <div class="i-flex-col">
             <ThemeSchemaSwitch
               :theme-schema="themeStore.themeScheme"
