@@ -149,18 +149,14 @@ func TestRegisterBootstrap(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, init)
 
-	// Second registration is a viewer.
-	sess2, err := s.Register(ctx, "alice", "password123")
-	require.NoError(t, err)
-	p2, err := s.VerifyAccess(sess2.Token)
-	require.NoError(t, err)
-	require.Equal(t, user.RoleViewer, p2.Kind)
-
-	// Conflict and validation errors.
+	// Registration closes once the system_admin exists: further accounts are
+	// created by the system_admin (product polish 2026-09).
+	_, err = s.Register(ctx, "alice", "password123")
+	require.ErrorIs(t, err, ErrRegistrationClosed)
 	_, err = s.Register(ctx, "root", "password1234")
-	require.ErrorIs(t, err, user.ErrConflict)
+	require.ErrorIs(t, err, ErrRegistrationClosed)
 	_, err = s.Register(ctx, "bob", "short")
-	require.True(t, IsBadRequest(err))
+	require.ErrorIs(t, err, ErrRegistrationClosed)
 }
 
 func TestSystemAdminProtected(t *testing.T) {

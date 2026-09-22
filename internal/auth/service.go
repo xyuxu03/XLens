@@ -28,6 +28,10 @@ var (
 	// ErrProtected is returned when trying to disable or demote a
 	// system_admin account (hard protection, ADR 0007 §6).
 	ErrProtected = errors.New("system_admin account cannot be disabled or demoted")
+	// ErrRegistrationClosed is returned when self-registration is disabled:
+	// open registration exists only for the first-boot system_admin
+	// bootstrap — afterwards accounts are created by the system_admin.
+	ErrRegistrationClosed = errors.New("registration is closed: accounts are created by the system_admin")
 )
 
 // Service is the account system: login, session refresh and user management.
@@ -52,13 +56,18 @@ type Session struct {
 	RefreshToken string `json:"refreshToken"`
 }
 
-// Register creates a self-registered account and mints a session. The role
-// is assigned atomically by the store in one transaction: system_admin when
-// none exists yet, viewer otherwise (ADR 0007 §6) — concurrent first
-// registrations are safe, exactly one wins system_admin.
+// Register creates a self-registered account and mints a session. Open
+// registration is the first-boot bootstrap ONLY: the first account atomically
+// becomes system_admin; once one exists, registration is closed and further
+// accounts are created by the system_admin (ADR 0007 §6 + product polish).
 func (s *Service) Register(ctx context.Context, username, password string) (*Session, error) {
 	if s.tokens == nil {
 		return nil, errors.New("auth tokens not configured")
+	}
+	if ok, err := s.users.HasSystemAdmin(ctx); err != nil {
+		return nil, err
+	} else if ok {
+		return nil, ErrRegistrationClosed
 	}
 	username = strings.TrimSpace(strings.ToLower(username))
 	if username == "" {

@@ -235,6 +235,8 @@ func (r *Router) authRegister(c *gin.Context) {
 	session, err := r.authSvc.Register(c.Request.Context(), req.UserName, req.Password)
 	if err != nil {
 		switch {
+		case errors.Is(err, auth.ErrRegistrationClosed):
+			c.JSON(http.StatusForbidden, gin.H{"error": err.Error()})
 		case errors.Is(err, user.ErrConflict):
 			c.JSON(http.StatusConflict, gin.H{"error": "username already exists"})
 		case auth.IsBadRequest(err):

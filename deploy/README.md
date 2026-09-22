@@ -26,7 +26,8 @@ xlens user add -u viewer -p '<strong-password>'           # 只读用户
 ```
 
 角色：`system_admin`（用户管理，不可被禁用/降级）> `admin`（全部扫描/资产操作）> `viewer`（只读）。
-登录方式：Web 登录页账号密码（登录页亦有"注册账号"入口）；Agent/MCP 用静态 `Authorization: Bearer <token>`。
+注册仅用于首启引导（第一个注册即 system_admin），此后注册关闭——账号由 system_admin 在控制台创建
+（或 CLI `xlens user add`）；Agent/MCP 用静态 `Authorization: Bearer <token>`。
 
 ### systemd
 

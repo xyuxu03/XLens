@@ -68,7 +68,11 @@ const bgColor = computed(() => {
 <template>
   <div class="relative size-full flex-center overflow-hidden" :style="{ backgroundColor: bgColor }">
     <WaveBg :theme-color="bgThemeColor" />
-    <NCard :bordered="false" class="relative z-4 w-auto rd-12px">
+    <NCard
+      :bordered="false"
+      class="relative z-4 w-auto rd-12px login-card"
+      content-style="background: #ffffff; border-radius: 12px; padding: 36px 40px;"
+    >
       <div class="w-400px lt-sm:w-300px">
         <header class="flex-y-center justify-between">
           <SystemLogo class="size-64px lt-sm:size-48px" />
@@ -90,16 +94,19 @@ const bgColor = computed(() => {
           </div>
         </header>
         <main class="pt-24px">
-          <h3 class="text-18px text-primary font-medium">{{ $t(activeModule.label) }}</h3>
-          <div class="pt-24px">
-            <Transition :name="themeStore.page.animateMode" mode="out-in" appear>
-              <component :is="activeModule.component" />
-            </Transition>
-          </div>
+          <Transition :name="themeStore.page.animateMode" mode="out-in" appear>
+            <component :is="activeModule.component" />
+          </Transition>
         </main>
       </div>
     </NCard>
   </div>
 </template>
 
-<style scoped></style>
+<style scoped>
+.login-card :deep(h3),
+.login-card :deep(h2),
+.login-card :deep(.n-form-item-label) {
+  color: #1f2937;
+}
+</style>

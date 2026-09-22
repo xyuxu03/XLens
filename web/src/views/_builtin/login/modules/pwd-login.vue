@@ -1,7 +1,6 @@
 <script setup lang="ts">
-import { computed, reactive, ref } from 'vue';
+import { computed, reactive } from 'vue';
 import { useAuthStore } from '@/store/modules/auth';
-import { useRouterPush } from '@/hooks/common/router';
 import { useFormRules, useNaiveForm } from '@/hooks/common/form';
 import { $t } from '@/locales';
 
@@ -10,14 +9,10 @@ defineOptions({
 });
 
 const authStore = useAuthStore();
-const { toggleLoginModule } = useRouterPush();
 const { formRef, validate } = useNaiveForm();
 
 /** Mock (dev) keeps the soybean demo accounts; the real backend has accounts. */
 const isMockEnabled = computed(() => authStore.isMockEnabled);
-
-/** Login module: account login (default) or static access token. */
-const loginMode = ref<'pwd' | 'token'>('pwd');
 
 interface FormModel {
   userName: string;
@@ -27,11 +22,6 @@ interface FormModel {
 const model: FormModel = reactive({
   userName: isMockEnabled.value ? 'Soybean' : '',
   password: isMockEnabled.value ? '123456' : ''
-});
-
-/** XLens static access token (xlens.yaml → token, master/agent credential). */
-const tokenModel = reactive({
-  accessToken: ''
 });
 
 const rules = computed<Record<keyof FormModel, App.Global.FormRule[]>>(() => {
@@ -44,21 +34,9 @@ const rules = computed<Record<keyof FormModel, App.Global.FormRule[]>>(() => {
   };
 });
 
-const tokenRules = computed<Record<string, App.Global.FormRule[]>>(() => ({
-  accessToken: [{ required: true, message: $t('form.token.required') }]
-}));
-
-function switchMode() {
-  loginMode.value = loginMode.value === 'pwd' ? 'token' : 'pwd';
-}
-
 async function handleSubmit() {
   await validate();
-  if (loginMode.value === 'token') {
-    await authStore.loginByXlensToken(tokenModel.accessToken);
-  } else {
-    await authStore.login(model.userName, model.password);
-  }
+  await authStore.login(model.userName, model.password);
 }
 
 type AccountKey = 'super' | 'admin' | 'user';
@@ -93,49 +71,21 @@ const accounts = computed<Account[]>(() => [
 </script>
 
 <template>
-  <NForm
-    ref="formRef"
-    size="large"
-    :model="loginMode === 'pwd' ? model : tokenModel"
-    :rules="loginMode === 'pwd' ? rules : tokenRules"
-  >
-    <template v-if="loginMode === 'pwd'">
-      <NFormItem name="userName">
-        <NInput v-model:value="model.userName" :placeholder="$t('page.login.common.userNamePlaceholder')" />
-      </NFormItem>
-      <NFormItem name="password">
-        <NInput
-          v-model:value="model.password"
-          type="password"
-          show-password-on="click"
-          :placeholder="$t('page.login.common.passwordPlaceholder')"
-          @keyup.enter="handleSubmit"
-        />
-      </NFormItem>
-    </template>
-    <template v-else>
-      <NFormItem name="accessToken">
-        <NInput
-          v-model:value="tokenModel.accessToken"
-          type="password"
-          show-password-on="click"
-          :placeholder="$t('page.login.pwdLogin.tokenPlaceholder')"
-          @keyup.enter="handleSubmit"
-        />
-      </NFormItem>
-    </template>
-
-    <NSpace vertical :size="18" class="w-full">
-      <NButton type="primary" size="large" round block :loading="authStore.loginLoading" @click="handleSubmit">
-        {{ $t('common.confirm') }}
-      </NButton>
-      <NButton v-if="!isMockEnabled" quaternary size="small" @click="switchMode">
-        {{ loginMode === 'pwd' ? $t('page.login.pwdLogin.tokenSwitch') : $t('page.login.pwdLogin.pwdSwitch') }}
-      </NButton>
-      <NButton v-if="!isMockEnabled && loginMode === 'pwd'" quaternary size="small" @click="toggleLoginModule('register')">
-        {{ $t('page.login.pwdLogin.register') }}
-      </NButton>
-    </NSpace>
+  <NForm ref="formRef" size="large" :model="model" :rules="rules" @keyup.enter="handleSubmit">
+    <NFormItem name="userName">
+      <NInput v-model:value="model.userName" :placeholder="$t('page.login.common.userNamePlaceholder')" />
+    </NFormItem>
+    <NFormItem name="password">
+      <NInput
+        v-model:value="model.password"
+        type="password"
+        show-password-on="click"
+        :placeholder="$t('page.login.common.passwordPlaceholder')"
+      />
+    </NFormItem>
+    <NButton type="primary" size="large" round block :loading="authStore.loginLoading" @click="handleSubmit">
+      {{ $t('common.confirm') }}
+    </NButton>
   </NForm>
 
   <!-- demo accounts are only meaningful in mock mode -->

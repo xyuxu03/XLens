@@ -30,3 +30,6 @@ internal/resources/assets/*
 
 # playwright local artifacts
 .playwright-mcp/
+
+# claude local config/skills
+.claude/

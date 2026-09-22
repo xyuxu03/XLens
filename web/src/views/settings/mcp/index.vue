@@ -78,8 +78,8 @@ const totalTools = computed(() => toolGroups.reduce((n, g) => n + g.tools.length
 
       <!-- 工具清单 -->
       <NCard v-else title="可用工具" :bordered="false" class="card-wrapper">
-        <div class="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
-          <div v-for="g in toolGroups" :key="g.label" class="rounded-lg border border-gray-100 p-3">
+        <div class="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-5">
+          <div v-for="g in toolGroups" :key="g.label" class="rounded-lg border border-gray-100 p-2.5">
             <div class="mb-2 flex items-center justify-between">
               <span class="text-xs font-medium text-gray-500">{{ g.label }}</span>
               <span class="font-mono text-xs text-gray-400 tabular-nums">{{ g.tools.length }}</span>

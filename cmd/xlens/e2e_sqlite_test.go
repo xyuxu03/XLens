@@ -406,8 +406,16 @@ func TestAuthRegisterBootstrap(t *testing.T) {
 	_, body = do("GET", "/api/v1/auth/setup-status", "", "")
 	require.Contains(t, body, `"initialized":true`)
 
-	// Second registration: viewer.
+	// Registration closes after bootstrap: further accounts are created by
+	// the system_admin (product polish 2026-09).
 	code, body = do("POST", "/api/v1/auth/register", `{"userName":"alice","password":"password123"}`, "")
+	require.Equal(t, http.StatusForbidden, code, body)
+	require.Contains(t, body, "registration is closed")
+
+	// system_admin creates a viewer account; the viewer logs in normally.
+	code, body = do("POST", "/api/v1/users", `{"username":"alice","password":"password123","role":"viewer"}`, rootSess.Token)
+	require.Equal(t, http.StatusCreated, code, body)
+	code, body = do("POST", "/api/v1/auth/login", `{"userName":"alice","password":"password123"}`, "")
 	require.Equal(t, http.StatusOK, code, body)
 	var aliceSess struct {
 		Token string `json:"token"`
@@ -415,12 +423,6 @@ func TestAuthRegisterBootstrap(t *testing.T) {
 	require.NoError(t, json.Unmarshal([]byte(body), &aliceSess))
 	_, body = do("GET", "/api/v1/auth/getUserInfo", "", aliceSess.Token)
 	require.Contains(t, body, "R_USER")
-
-	// Validation: duplicate username 409, weak password 422.
-	code, _ = do("POST", "/api/v1/auth/register", `{"userName":"root","password":"password1234"}`, "")
-	require.Equal(t, http.StatusConflict, code)
-	code, _ = do("POST", "/api/v1/auth/register", `{"userName":"bob","password":"short"}`, "")
-	require.Equal(t, http.StatusUnprocessableEntity, code)
 
 	// User management is system_admin-only: viewer and the master token
 	// (agent credential) are both rejected.
