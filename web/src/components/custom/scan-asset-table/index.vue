@@ -20,7 +20,14 @@ const columns = [
 </script>
 
 <template>
-  <NDataTable :columns="columns" :data="assets" :bordered="false" size="small" :single-line="false">
+  <NDataTable
+    :columns="columns"
+    :data="assets"
+    :bordered="false"
+    size="small"
+    :single-line="false"
+    :pagination="assets.length > 20 ? { pageSize: 20 } : false"
+  >
     <template #empty><NEmpty description="暂无该类型资产" /></template>
   </NDataTable>
 </template>

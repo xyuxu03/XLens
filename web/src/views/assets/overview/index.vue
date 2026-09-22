@@ -1,14 +1,17 @@
 <script setup lang="ts">
-import { computed, h, onMounted, ref } from 'vue';
+import { computed, h, onMounted, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
 import SvgIcon from '@/components/custom/svg-icon.vue';
-import { fetchListAssets, fetchListProjects } from '@/service/api';
+import { fetchAssetTypeCounts, fetchListAssetsPaged, fetchListProjects } from '@/service/api';
 import { formatFromNow, profileKindForAssetType } from '@/utils/format';
 
 const router = useRouter();
 const loading = ref(false);
 const assets = ref<Api.Asset.Asset[]>([]);
 const projectNames = ref<Record<string, string>>({});
+const page = ref(1);
+const total = ref(0);
+const PAGE = 100;
 const typeFilter = ref<Api.Asset.AssetType | ''>('');
 const search = ref('');
 
@@ -35,28 +38,34 @@ const typeOptions = computed(() => [
   ...Object.keys(typeIcon).map(t => ({ label: t, value: t }))
 ]);
 
-/** derive counts from a full fetch (M4 has no counts endpoint) */
+/** per-type counts from the backend counts endpoint (server-side GROUP BY) */
 const counts = ref<{ type: Api.Asset.AssetType; count: number }[]>([]);
 
 async function loadCounts() {
-  const { data, error } = await fetchListAssets({ limit: 1000 });
+  const { data, error } = await fetchAssetTypeCounts();
   if (!error && data) {
-    const map = new Map<Api.Asset.AssetType, number>();
-    for (const a of data) map.set(a.type, (map.get(a.type) || 0) + 1);
-    counts.value = [...map.entries()].map(([type, count]) => ({ type, count })).sort((a, b) => b.count - a.count);
+    counts.value = Object.entries(data)
+      .map(([type, count]) => ({ type: type as Api.Asset.AssetType, count }))
+      .sort((a, b) => b.count - a.count);
   }
 }
 
 async function load() {
   loading.value = true;
-  const { data, error } = await fetchListAssets({
-    limit: 200,
+  const { data, error } = await fetchListAssetsPaged({
+    limit: PAGE,
+    offset: (page.value - 1) * PAGE,
     type: typeFilter.value || undefined,
     search: search.value || undefined
   });
-  if (!error && data) assets.value = data;
+  if (!error && data) {
+    assets.value = data.items ?? [];
+    total.value = data.total ?? 0;
+  }
   loading.value = false;
 }
+
+watch(page, load);
 
 onMounted(() => {
   loadCounts();
@@ -71,6 +80,7 @@ onMounted(() => {
 });
 
 function onFilter() {
+  page.value = 1;
   load();
 }
 
@@ -140,6 +150,9 @@ const columns = [
         <NDataTable :columns="columns" :data="assets" :loading="loading" :bordered="false" size="small" :single-line="false">
           <template #empty><NEmpty description="暂无资产" /></template>
         </NDataTable>
+        <div v-if="total > PAGE" class="mt-3 flex justify-end">
+          <NPagination v-model:page="page" :item-count="total" :page-size="PAGE" size="small" />
+        </div>
       </NCard>
     </NSpace>
   </div>

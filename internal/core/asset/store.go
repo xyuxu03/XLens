@@ -32,6 +32,8 @@ type QueryStore interface {
 	// CountAssets returns the total for the same query (pagination
 	// envelope, M5.1 agent surface).
 	CountAssets(ctx context.Context, q AssetQuery) (int, error)
+	// CountAssetsByType returns per-type totals (the asset overview cards).
+	CountAssetsByType(ctx context.Context, projectID string) (map[Type]int, error)
 	ListAssetEdges(ctx context.Context, assetID string) ([]*Edge, []*Asset, error)
 }
 

@@ -185,6 +185,31 @@ func (r *AssetRepo) CountAssets(ctx context.Context, q asset.AssetQuery) (int, e
 	return n, nil
 }
 
+// CountAssetsByType returns per-type totals for the asset overview cards.
+func (r *AssetRepo) CountAssetsByType(ctx context.Context, projectID string) (map[asset.Type]int, error) {
+	sqlStr := "SELECT type, count(*) FROM asset GROUP BY type"
+	args := []any{}
+	if projectID != "" {
+		sqlStr += " WHERE project_id = ?"
+		args = append(args, projectID)
+	}
+	rows, err := r.db.QueryContext(ctx, sqlStr, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	out := map[asset.Type]int{}
+	for rows.Next() {
+		var t string
+		var n int
+		if err := rows.Scan(&t, &n); err != nil {
+			return nil, err
+		}
+		out[asset.Type(t)] = n
+	}
+	return out, rows.Err()
+}
+
 func (r *AssetRepo) ListAssets(ctx context.Context, q asset.AssetQuery) ([]*asset.Asset, error) {
 	var where []string
 	var args []any

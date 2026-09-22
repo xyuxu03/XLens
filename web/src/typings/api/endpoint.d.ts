@@ -34,5 +34,12 @@ declare namespace Api {
       search?: string;
       source?: EndpointSource;
     }
+    /** paged envelope (with_total=1) */
+    interface EndpointsPage {
+      items: Endpoint[];
+      total: number;
+      offset: number;
+      limit: number;
+    }
   }
 }

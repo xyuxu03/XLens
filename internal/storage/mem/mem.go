@@ -319,6 +319,19 @@ func (s *Store) CountAssets(_ context.Context, q asset.AssetQuery) (int, error) 
 	return n, nil
 }
 
+func (s *Store) CountAssetsByType(_ context.Context, projectID string) (map[asset.Type]int, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	out := map[asset.Type]int{}
+	for _, a := range s.assets {
+		if projectID != "" && a.ProjectID != projectID {
+			continue
+		}
+		out[a.Type]++
+	}
+	return out, nil
+}
+
 func (s *Store) assetMatches(q asset.AssetQuery, a *asset.Asset) bool {
 	if q.ProjectID != "" && a.ProjectID != q.ProjectID {
 		return false

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { h, onMounted, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
-import { fetchListAssets } from '@/service/api';
+import { fetchListAssetsPaged } from '@/service/api';
 import { formatFromNow, profileKindForAssetType } from '@/utils/format';
 
 const props = defineProps<{
@@ -20,30 +20,33 @@ const assets = ref<Api.Asset.Asset[]>([]);
 const searchInput = ref('');
 const search = ref('');
 const page = ref(1);
-const hasMore = ref(false);
+const total = ref(0);
 
-/** server-side paging with a hasMore probe (limit+1) */
+/** server-side paging with the total envelope (with_total=1) */
 async function load() {
   loading.value = true;
-  const { data, error } = await fetchListAssets({
-    limit: PAGE + 1,
+  const { data, error } = await fetchListAssetsPaged({
+    limit: PAGE,
     offset: (page.value - 1) * PAGE,
     type: props.types.join(','),
     project_id: props.projectId,
     search: search.value || undefined
   });
   if (!error && data) {
-    hasMore.value = data.length > PAGE;
-    assets.value = data.slice(0, PAGE);
+    assets.value = data.items ?? [];
+    total.value = data.total ?? 0;
   } else if (error) {
     assets.value = [];
-    hasMore.value = false;
+    total.value = 0;
   }
   loading.value = false;
 }
 
 onMounted(load);
-watch(() => [props.types, props.projectId], load);
+watch(() => [props.types, props.projectId], () => {
+  page.value = 1;
+  load();
+});
 watch(page, load);
 
 let debounce: ReturnType<typeof setTimeout> | null = null;
@@ -115,14 +118,9 @@ const columns = [
         </template>
       </NDataTable>
 
-      <!-- server-side pager -->
-      <div class="mt-3 flex items-center justify-end gap-3 text-sm">
-        <span class="text-xs text-gray-400">每页 {{ PAGE }} 条</span>
-        <NSpace :size="6">
-          <NButton size="small" quaternary :disabled="page <= 1" @click="page--">上一页</NButton>
-          <span class="inline-flex h-26px items-center px-2 font-mono text-xs text-gray-500">第 {{ page }} 页</span>
-          <NButton size="small" quaternary :disabled="!hasMore" @click="page++">下一页</NButton>
-        </NSpace>
+      <!-- server-side pager with the real total (hidden on empty/single page) -->
+      <div v-if="total > PAGE" class="mt-3 flex items-center justify-end">
+        <NPagination v-model:page="page" :item-count="total" :page-size="PAGE" size="small" />
       </div>
     </div>
   </NCard>

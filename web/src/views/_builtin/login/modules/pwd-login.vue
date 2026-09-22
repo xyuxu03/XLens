@@ -71,22 +71,24 @@ const accounts = computed<Account[]>(() => [
 </script>
 
 <template>
-  <NForm ref="formRef" size="large" :model="model" :rules="rules" @keyup.enter="handleSubmit">
-    <NFormItem name="userName">
-      <NInput v-model:value="model.userName" :placeholder="$t('page.login.common.userNamePlaceholder')" />
-    </NFormItem>
-    <NFormItem name="password">
-      <NInput
-        v-model:value="model.password"
-        type="password"
-        show-password-on="click"
-        :placeholder="$t('page.login.common.passwordPlaceholder')"
-      />
-    </NFormItem>
+  <div>
+    <NForm ref="formRef" size="large" :model="model" :rules="rules" @keyup.enter="handleSubmit">
+      <NFormItem name="userName">
+        <NInput v-model:value="model.userName" :placeholder="$t('page.login.common.userNamePlaceholder')" />
+      </NFormItem>
+      <NFormItem name="password">
+        <NInput
+          v-model:value="model.password"
+          type="password"
+          show-password-on="click"
+          :placeholder="$t('page.login.common.passwordPlaceholder')"
+        />
+      </NFormItem>
+    </NForm>
     <NButton type="primary" size="large" round block :loading="authStore.loginLoading" @click="handleSubmit">
       {{ $t('common.confirm') }}
     </NButton>
-  </NForm>
+  </div>
 
   <!-- demo accounts are only meaningful in mock mode -->
   <NDivider v-if="isMockEnabled" class="!mb-0 !text-14px !text-#666 !bg-#ddd">

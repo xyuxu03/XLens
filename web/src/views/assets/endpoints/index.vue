@@ -1,16 +1,25 @@
 <script setup lang="ts">
 import { h, onMounted, ref } from 'vue';
 import { NTag } from 'naive-ui';
-import { fetchListEndpoints } from '@/service/api';
+import { fetchListEndpointsPaged } from '@/service/api';
 import { formatFromNow } from '@/utils/format';
 
 const loading = ref(false);
 const endpoints = ref<Api.Endpoint.Endpoint[]>([]);
+const page = ref(1);
+const total = ref(0);
+const PAGE = 100;
 
 async function load() {
   loading.value = true;
-  const { data, error } = await fetchListEndpoints({ limit: 200 });
-  if (!error && data) endpoints.value = data;
+  const { data, error } = await fetchListEndpointsPaged({
+    limit: PAGE,
+    offset: (page.value - 1) * PAGE
+  });
+  if (!error && data) {
+    endpoints.value = data.items ?? [];
+    total.value = data.total ?? 0;
+  }
   loading.value = false;
 }
 
@@ -76,9 +85,12 @@ const columns = [
           刷新
         </NButton>
       </template>
-      <NDataTable :columns="columns" :data="endpoints" :loading="loading" :bordered="false" size="small" :single-line="false" flex-height class="h-full">
+      <NDataTable :columns="columns" :data="endpoints" :loading="loading" :bordered="false" size="small" :single-line="false">
         <template #empty><NEmpty description="暂无端点" /></template>
       </NDataTable>
+      <div v-if="total > PAGE" class="mt-3 flex justify-end">
+        <NPagination v-model:page="page" :item-count="total" :page-size="PAGE" size="small" @update:page="load" />
+      </div>
     </NCard>
   </div>
 </template>

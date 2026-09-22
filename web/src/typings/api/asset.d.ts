@@ -84,5 +84,12 @@ declare namespace Api {
       type: AssetType;
       count: number;
     }
+  /** paged envelope (with_total=1) */
+  interface AssetsPage {
+    items: Asset[];
+    total: number;
+    offset: number;
+    limit: number;
+  }
   }
 }

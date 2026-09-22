@@ -85,6 +85,7 @@ func (r *Router) Mount(e *gin.Engine) {
 	api.GET("/scans/:id/events", r.scanEvents)
 	api.GET("/scans/:id/stream", r.scanStream)
 	// Assets / endpoints.
+	api.GET("/assets/counts", r.assetTypeCounts)
 	api.GET("/assets", r.listAssets)
 	api.GET("/assets/:id", r.getAsset)
 	api.GET("/assets/:id/graph", r.getAssetGraph)
@@ -612,8 +613,32 @@ func (r *Router) listAssets(c *gin.Context) {
 			}
 		}
 	}
+	// with_total=1: paginated envelope {items, total} for server-driven UI
+	// paging; the default stays a bare array (existing consumers).
+	if c.Query("with_total") == "1" {
+		total, err := r.svc.Queries.CountAssets(c.Request.Context(), q)
+		if err != nil {
+			response(c, nil, err, http.StatusOK)
+			return
+		}
+		assets, err := r.svc.Queries.ListAssets(c.Request.Context(), q)
+		if err != nil {
+			response(c, nil, err, http.StatusOK)
+			return
+		}
+		if assets == nil {
+			assets = []*asset.Asset{}
+		}
+		c.JSON(http.StatusOK, gin.H{"items": assets, "total": total, "offset": q.Offset, "limit": q.Limit})
+		return
+	}
 	assets, err := r.svc.Queries.ListAssets(c.Request.Context(), q)
 	response(c, assets, err, http.StatusOK)
+}
+
+func (r *Router) assetTypeCounts(c *gin.Context) {
+	counts, err := r.svc.Queries.CountAssetsByType(c.Request.Context(), c.Query("project_id"))
+	response(c, counts, err, http.StatusOK)
 }
 
 func (r *Router) getAsset(c *gin.Context) {
@@ -634,6 +659,23 @@ func (r *Router) listEndpoints(c *gin.Context) {
 		Source:    c.Query("source"),
 		Limit:     intQuery(c, "limit", 200),
 		Offset:    intQuery(c, "offset", 0),
+	}
+	if c.Query("with_total") == "1" {
+		total, err := r.svc.Queries.CountEndpoints(c.Request.Context(), q)
+		if err != nil {
+			response(c, nil, err, http.StatusOK)
+			return
+		}
+		endpoints, err := r.svc.Queries.ListEndpoints(c.Request.Context(), q)
+		if err != nil {
+			response(c, nil, err, http.StatusOK)
+			return
+		}
+		if endpoints == nil {
+			endpoints = []*model.Endpoint{}
+		}
+		c.JSON(http.StatusOK, gin.H{"items": endpoints, "total": total, "offset": q.Offset, "limit": q.Limit})
+		return
 	}
 	endpoints, err := r.svc.Queries.ListEndpoints(c.Request.Context(), q)
 	response(c, endpoints, err, http.StatusOK)

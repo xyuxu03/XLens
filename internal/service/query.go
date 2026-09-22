@@ -55,12 +55,31 @@ func (s *QueryService) ListAssetsPage(ctx context.Context, q asset.AssetQuery) (
 	if err != nil {
 		return nil, err
 	}
+	if items == nil {
+		items = []*asset.Asset{} // JSON null would crash the data-table on the client (empty pages)
+	}
 	return &Page[*asset.Asset]{Items: items, Total: total, Offset: q.Offset, Limit: q.Limit, HasMore: q.Offset+len(items) < total}, nil
 }
 
 // GetAsset returns one asset.
 func (s *QueryService) GetAsset(ctx context.Context, id string) (*asset.Asset, error) {
 	return s.assets.GetAsset(ctx, id)
+}
+
+// CountAssets returns the total number of assets matching the query (REST
+// with_total envelope, M5.1/UI paging).
+func (s *QueryService) CountAssets(ctx context.Context, q asset.AssetQuery) (int, error) {
+	return s.assets.CountAssets(ctx, q)
+}
+
+// CountEndpoints returns the total number of endpoints matching the query.
+func (s *QueryService) CountEndpoints(ctx context.Context, q model.EndpointQuery) (int, error) {
+	return s.endpoints.CountEndpoints(ctx, q)
+}
+
+// CountAssetsByType returns per-type totals (asset overview cards).
+func (s *QueryService) CountAssetsByType(ctx context.Context, projectID string) (map[asset.Type]int, error) {
+	return s.assets.CountAssetsByType(ctx, projectID)
 }
 
 // AssetGraph is an asset with its direct neighbors.
@@ -106,6 +125,9 @@ func (s *QueryService) ListEndpointsPage(ctx context.Context, q model.EndpointQu
 	total, err := s.endpoints.CountEndpoints(ctx, q)
 	if err != nil {
 		return nil, err
+	}
+	if items == nil {
+		items = []*model.Endpoint{}
 	}
 	return &Page[*model.Endpoint]{Items: items, Total: total, Offset: q.Offset, Limit: q.Limit, HasMore: q.Offset+len(items) < total}, nil
 }
