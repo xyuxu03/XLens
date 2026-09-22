@@ -68,13 +68,14 @@ export const useAppStore = defineStore(SetupStoreId.App, () => {
     localStg.set('lang', lang);
   }
 
-  /** Update document title by locale */
+  /** Update document title by locale（与 router/guard/title.ts 同格式：应用名前置） */
   function updateDocumentTitleByLocale() {
     const { i18nKey, title } = router.currentRoute.value.meta;
 
-    const documentTitle = i18nKey ? $t(i18nKey) : title;
+    const pageTitle = (i18nKey ? $t(i18nKey) : title) as string;
+    const appTitle = import.meta.env.VITE_APP_TITLE as string;
 
-    useTitle(documentTitle);
+    useTitle(pageTitle ? `${appTitle} - ${pageTitle}` : appTitle);
   }
 
   function init() {
