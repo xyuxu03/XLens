@@ -112,6 +112,10 @@ declare namespace Api {
       targets: string[];
       preset?: Policy.PolicyPreset;
       pipeline?: string;
+      /** discovery strategy (ADR 0009); takes precedence over pipeline */
+      strategy?: string;
+      /** strategy advanced params */
+      params?: Meta.DiscoveryParams;
       override?: Policy.ScanPolicy;
       confirm?: boolean;
     }

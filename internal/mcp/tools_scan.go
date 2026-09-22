@@ -57,13 +57,13 @@ func registerScanTools(s *mcp.Server, svc *service.Services) {
 	type discoverAssetsIn struct {
 		ProjectID string                   `json:"project_id"`
 		Targets   []string                 `json:"targets" jsonschema:"raw targets (domains, subdomains, IPs, CIDRs, ranges, URLs)"`
-		Strategy  string                   `json:"strategy" jsonschema:"subdomain|web|network|full|tls"`
+		Strategy  string                   `json:"strategy" jsonschema:"subdomain|web|network|full|tls|vuln"`
 		Name      string                   `json:"name,omitempty"`
 		Confirm   bool                     `json:"confirm,omitempty" jsonschema:"set true to confirm an over-budget expansion estimate"`
 		Preset    string                   `json:"preset,omitempty" jsonschema:"stealth|normal|aggressive|custom"`
-		Params    *service.DiscoveryParams `json:"params,omitempty" jsonschema:"advanced: max_rounds (feedback depth), max_jobs_per_stage"`
+		Params    *service.DiscoveryParams `json:"params,omitempty" jsonschema:"advanced: max_rounds (feedback depth), max_jobs_per_stage, tags (vuln only: nuclei tags, default = curated unauth/exposure presets)"`
 	}
-	mcp.AddTool(s, &mcp.Tool{Name: "discover_assets", Description: "Start an autonomous discovery run: give targets + a discovery strategy (subdomain|web|network|full|tls); XLens expands the asset graph itself (event-driven, scope-guarded, budget-bounded) — no pipeline knowledge needed. Returns the run handle, or an estimate requiring confirm=true."},
+	mcp.AddTool(s, &mcp.Tool{Name: "discover_assets", Description: "Start an autonomous discovery run: give targets + a discovery strategy (subdomain|web|network|full|tls|vuln); XLens expands the asset graph itself (event-driven, scope-guarded, budget-bounded) — no pipeline knowledge needed. The vuln strategy runs curated nuclei tags (unauth/exposure/misconfig/default-login) on live web assets; params.tags overrides. Returns the run handle, or an estimate requiring confirm=true."},
 		func(ctx context.Context, req *mcp.CallToolRequest, in discoverAssetsIn) (*mcp.CallToolResult, any, error) {
 			r := service.CreateScanRequest{
 				ProjectID: in.ProjectID, Name: in.Name, Targets: in.Targets,

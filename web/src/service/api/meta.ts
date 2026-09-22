@@ -10,6 +10,11 @@ export function fetchListPipelines() {
   return request<Api.Meta.PipelinesResponse>({ url: '/pipelines' });
 }
 
+/** list discovery strategies (GET /strategies → {strategies: StrategyInfo[]}) */
+export function fetchListStrategies() {
+  return request<Api.Meta.StrategiesResponse>({ url: '/strategies' });
+}
+
 /** capability registry + platform flags (GET /capabilities) */
 export function fetchGetCapabilities() {
   return request<Api.Meta.CapabilitiesResponse>({ url: '/capabilities' });

@@ -25,7 +25,16 @@ type Params struct {
 	// MaxJobsPerStage caps the jobs a stage may enqueue across feedback
 	// rounds (resource ceiling; 0 = strategy default).
 	MaxJobsPerStage int `json:"max_jobs_per_stage,omitempty"`
+	// Tags selects the nuclei template tags (vuln strategy only; empty = the
+	// curated unauthorized/exposure presets below).
+	Tags []string `json:"tags,omitempty"`
 }
+
+// DefaultVulnTags are the curated nuclei tag presets for the vuln strategy:
+// unauthorized access + exposure/misconfig surface + default credentials
+// (corpus-sized 2026-09: unauth≈355, exposure≈153, misconfig≈16,
+// default-login≈13 templates of 14132).
+var DefaultVulnTags = []string{"unauth", "exposure", "misconfig", "default-login"}
 
 // Strategy describes one discovery strategy.
 type Strategy struct {
@@ -201,6 +210,39 @@ var strategies = map[string]Strategy{
 					}},
 					{Name: "tls", Capability: pipeline.CapTLSInspect, Feedback: pol(p, d), Inputs: []pipeline.InputEdge{
 						fb("resolve", "resolve_records_to_tls_hosts"),
+					}},
+				},
+			}
+		},
+	},
+	// Vulnerability discovery (D3): live web assets → nuclei with curated
+	// tags (unauthorized access / exposure / default credentials); the tag
+	// selection rides the job's capability-options snapshot (ADR 0008) and
+	// is injected by the service layer from Params.Tags / DefaultVulnTags.
+	"vuln": {
+		Name:        "vuln",
+		Title:       "漏洞发现",
+		Description: "子域名 → DNS → HTTP 直探 → 存活 Web 资产上运行 nuclei 精选模板（未授权/暴露面/默认口令，高级面板可自选 tag）；证书 SAN 反哺扩展",
+		Defaults:    Params{MaxRounds: 2, MaxJobsPerStage: 200},
+		build: func(p Params) pipeline.Template {
+			d := Params{MaxRounds: 2, MaxJobsPerStage: 200}
+			return pipeline.Template{
+				Name: "vuln",
+				Stages: []pipeline.StageTemplate{
+					{Name: "subdomain", Capability: pipeline.CapSubdomain, Inputs: []pipeline.InputEdge{{From: pipeline.TargetSetSource}}},
+					{Name: "resolve", Capability: pipeline.CapResolve, Feedback: pol(p, d), Inputs: []pipeline.InputEdge{
+						{From: "subdomain", Convert: "subdomain_records_to_resolve_names"},
+						fb("tls", "tls_records_to_resolve_names"),
+					}},
+					{Name: "http", Capability: pipeline.CapHTTPProbe, Feedback: pol(p, d), Inputs: []pipeline.InputEdge{
+						{From: pipeline.TargetSetSource, Convert: "targets_to_probe_targets"},
+						fb("resolve", "resolve_records_to_probe_targets"),
+					}},
+					{Name: "tls", Capability: pipeline.CapTLSInspect, Feedback: pol(p, d), Inputs: []pipeline.InputEdge{
+						fb("http", "probe_records_to_tls_hosts"),
+					}},
+					{Name: "vuln", Capability: pipeline.CapVulnScan, Feedback: pol(p, d), Inputs: []pipeline.InputEdge{
+						fb("http", "probe_records_to_vuln_targets"),
 					}},
 				},
 			}

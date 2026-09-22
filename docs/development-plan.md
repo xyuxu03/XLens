@@ -298,8 +298,8 @@ PG 使用面已全量审计（58 条 SQL：76% 机械替换、21% 轻改写、3 
 |---|---|---|
 | **D1 事件与日志** | merger 路径发射 `asset_discovered` 领域事件（复用 scan_event：SSE/retention 免费继承）+ e2e 验证 | **已完成（e2e 闭环）** |
 | **D2 策略引擎** | `internal/discovery` 注册表（subdomain/web/network/full/tls，数据驱动 + pipeline 合约校验）；触发 = feedback 机制泛化（游标增量 + MaxRounds/Budget 防环）；planner 显式模板注入；新 converter resolve→probe 直探（web 策略免端口扫描）+ resolve→tls；REST /strategies /discoveries + MCP discover_assets/list_strategies/list_discoveries | **已完成（含 SAN 回流闭环 e2e）** |
-| **D3 vuln 策略** | nuclei 精选 tag（unauth/暴露面/默认口令）在 web 资产上运行；高级面板开放自选 tag | |
-| **D4 前端** | 新建扫描页改"策略选择器 + 高级折叠面板"（旧 pipeline 入口隐藏）；发现时间线页（asset_discovered + stage_feedback 可视化）；run 详情展示反馈轮次 | |
+| **D3 vuln 策略** | nuclei 精选 tag（unauth≈355/exposure≈153/misconfig≈16/default-login≈13，按 14132 模板库实测）在存活 web 资产上运行，tag 经 job 能力选项快照直达 nuclei（ADR 0008 通道）；高级自选 tags（Params.Tags，默认精选预设可覆盖） | **已完成（e2e：tags 直达 + 漏洞资产落库）** |
+| **D4 前端** | 新建发现页：6 策略卡片 + 高级折叠（深度/预算/vuln tags）；详情页"发现时间线"tab（asset_discovered/反馈轮次 NTimeline）+ 策略标题映射；设置页 Pipeline tab 移除（旧入口隐藏，API/MCP 保留兼容） | **已完成（typecheck/lint/build 全绿，真网演示通过）** |
 
 原则：每阶段结束 `make all` 全绿、可独立交付；P0–P2 无依赖可连续推进，P3/P4 依赖 P1/P2。
 

@@ -195,7 +195,7 @@ func (s *ScanService) plan(ctx context.Context, req CreateScanRequest) (*planner
 			dec := json.NewDecoder(bytes.NewReader(req.Params))
 			dec.DisallowUnknownFields()
 			if err := dec.Decode(&dp); err != nil {
-				return nil, nil, errValidation("params: " + err.Error() + " (allowed: max_rounds, max_jobs_per_stage)")
+				return nil, nil, errValidation("params: " + err.Error() + " (allowed: max_rounds, max_jobs_per_stage, tags)")
 			}
 		}
 		tmpl, err := discovery.Template(req.Strategy, dp)
@@ -203,6 +203,25 @@ func (s *ScanService) plan(ctx context.Context, req CreateScanRequest) (*planner
 			return nil, nil, errValidation(err.Error())
 		}
 		tmplPtr = &tmpl
+		// The vuln strategy carries its nuclei tag selection in the scan's
+		// capability options (ADR 0008 job snapshot): user Tags override the
+		// curated presets; merged into any explicit policy override.
+		if req.Strategy == "vuln" {
+			tags := dp.Tags
+			if len(tags) == 0 {
+				tags = discovery.DefaultVulnTags
+			}
+			var ov policy.ScanPolicy
+			if len(req.Override) > 0 && !bytes.Equal(bytes.TrimSpace(req.Override), []byte("null")) {
+				if err := json.Unmarshal(req.Override, &ov); err != nil {
+					return nil, nil, errValidation("override: " + err.Error())
+				}
+			}
+			ov.Capability.Vuln.Tags = tags
+			if b, err := json.Marshal(ov); err == nil {
+				req.Override = b
+			}
+		}
 	}
 	// Strict override decode: unknown/misspelled keys fail the request
 	// instead of being silently swallowed (audit P1-4).

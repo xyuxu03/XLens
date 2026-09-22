@@ -24,6 +24,27 @@ declare namespace Api {
       pipelines: PipelineInfo[];
     }
 
+    /** service.StrategyInfo (discovery strategy, ADR 0009) */
+    interface StrategyInfo {
+      name: string;
+      title: string;
+      description: string;
+      defaults: DiscoveryParams;
+    }
+
+    /** strategy advanced params (max_rounds / max_jobs_per_stage / tags) */
+    interface DiscoveryParams {
+      max_rounds?: number;
+      max_jobs_per_stage?: number;
+      /** vuln strategy only: nuclei tags (empty = curated presets) */
+      tags?: string[];
+    }
+
+    /** GET /strategies response */
+    interface StrategiesResponse {
+      strategies: StrategyInfo[];
+    }
+
     /** GET /policies response */
     interface PoliciesResponse {
       presets: string[];

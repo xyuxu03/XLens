@@ -1,13 +1,13 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue';
+import { computed, onMounted, reactive, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import {
   fetchListProjects,
-  fetchListPipelines,
   fetchListPolicies,
+  fetchListStrategies,
   fetchParseTargets,
   fetchEstimateScan,
-  fetchCreateScan
+  fetchCreateDiscovery
 } from '@/service/api';
 import { formatCount, formatNsDuration } from '@/utils/format';
 
@@ -15,15 +15,22 @@ const route = useRoute();
 const router = useRouter();
 
 const projects = ref<Api.Project.Project[]>([]);
-const pipelines = ref<Api.Meta.PipelineInfo[]>([]);
+const strategies = ref<Api.Meta.StrategyInfo[]>([]);
 const presets = ref<string[]>([]);
 
-const form = ref({
+const form = reactive({
   project_id: '',
   name: '',
   targetsText: '',
-  pipeline: 'full_recon',
+  strategy: 'web',
   preset: 'normal' as string
+});
+
+/** advanced panel (ADR 0009): zero values = strategy defaults */
+const advanced = reactive({
+  max_rounds: null as number | null,
+  max_jobs_per_stage: null as number | null,
+  tags: '' as string
 });
 
 const parsePreview = ref<Api.Target.ParsePreview | null>(null);
@@ -34,10 +41,24 @@ const creating = ref(false);
 const confirmVisible = ref(false);
 
 const projectOptions = computed(() => projects.value.map(p => ({ label: p.name, value: p.id })));
-const pipelineOptions = computed(() => pipelines.value.map(p => ({ label: p.name, value: p.name })));
 const presetOptions = computed(() => presets.value.map(p => ({ label: p, value: p })));
 
-const targets = computed(() => form.value.targetsText.split('\n').map(s => s.trim()).filter(Boolean));
+const currentStrategy = computed(() => strategies.value.find(s => s.name === form.strategy));
+
+const strategyMeta: Record<string, { icon: string; color: string }> = {
+  subdomain: { icon: 'mdi:domain', color: '#3b82f6' },
+  web: { icon: 'mdi:web', color: '#6366f1' },
+  network: { icon: 'mdi:ip-network', color: '#16a34a' },
+  full: { icon: 'mdi:radar', color: '#d97706' },
+  tls: { icon: 'mdi:shield-key', color: '#0ea5e9' },
+  vuln: { icon: 'mdi:shield-alert', color: '#dc2626' }
+};
+
+function smeta(name: string) {
+  return strategyMeta[name] || { icon: 'mdi:radar', color: '#64748b' };
+}
+
+const targets = computed(() => form.targetsText.split('\n').map(s => s.trim()).filter(Boolean));
 
 const typeColor: Record<string, string> = {
   domain: 'text-blue-500',
@@ -49,24 +70,48 @@ const typeColor: Record<string, string> = {
   url: 'text-orange-500'
 };
 
-/** apply project_id from query (project detail → new scan) */
+/** apply project_id from query (project detail → new discovery) */
 function applyQueryProject() {
   const q = route.query.project_id as string | undefined;
-  if (q) form.value.project_id = q;
+  if (q) form.project_id = q;
 }
 
 onMounted(async () => {
-  const [projRes, pipeRes, polRes] = await Promise.all([fetchListProjects(), fetchListPipelines(), fetchListPolicies()]);
+  const [projRes, stratRes, polRes] = await Promise.all([
+    fetchListProjects(),
+    fetchListStrategies(),
+    fetchListPolicies()
+  ]);
   if (!projRes.error && projRes.data) {
     projects.value = projRes.data;
     applyQueryProject();
-    if (!form.value.project_id && projRes.data.length) form.value.project_id = projRes.data[0].id;
+    if (!form.project_id && projRes.data.length) form.project_id = projRes.data[0].id;
   }
-  if (!pipeRes.error && pipeRes.data) pipelines.value = pipeRes.data.pipelines;
+  if (!stratRes.error && stratRes.data) {
+    strategies.value = stratRes.data.strategies;
+    if (!strategies.value.some(s => s.name === form.strategy) && strategies.value.length) {
+      form.strategy = strategies.value[0].name;
+    }
+  }
   if (!polRes.error && polRes.data) presets.value = polRes.data.presets;
 });
 
 watch(() => route.query.project_id, applyQueryProject);
+
+/** discovery params: only the fields the user actually set (zero = defaults) */
+function buildParams(): Api.Meta.DiscoveryParams {
+  const params: Api.Meta.DiscoveryParams = {};
+  if (advanced.max_rounds && advanced.max_rounds > 0) params.max_rounds = advanced.max_rounds;
+  if (advanced.max_jobs_per_stage && advanced.max_jobs_per_stage > 0)
+    params.max_jobs_per_stage = advanced.max_jobs_per_stage;
+  if (form.strategy === 'vuln' && advanced.tags.trim()) {
+    params.tags = advanced.tags
+      .split(/[,，\s]+/)
+      .map(t => t.trim())
+      .filter(Boolean);
+  }
+  return params;
+}
 
 async function preview() {
   if (!targets.value.length) return;
@@ -77,15 +122,16 @@ async function preview() {
   }
 }
 
-async function estimateScan() {
-  if (!targets.value.length || !form.value.project_id) return;
+async function estimateDiscovery() {
+  if (!targets.value.length || !form.project_id) return;
   estimating.value = true;
   const { data, error } = await fetchEstimateScan({
-    project_id: form.value.project_id,
-    name: form.value.name,
+    project_id: form.project_id,
+    name: form.name,
     targets: targets.value,
-    preset: form.value.preset as Api.Policy.PolicyPreset,
-    pipeline: form.value.pipeline
+    preset: form.preset as Api.Policy.PolicyPreset,
+    strategy: form.strategy,
+    params: buildParams()
   });
   estimating.value = false;
   if (!error && data) {
@@ -94,14 +140,15 @@ async function estimateScan() {
   }
 }
 
-async function createScan(confirm: boolean) {
+async function createDiscovery(confirm: boolean) {
   creating.value = true;
-  const { data, error } = await fetchCreateScan({
-    project_id: form.value.project_id,
-    name: form.value.name,
+  const { data, error } = await fetchCreateDiscovery({
+    project_id: form.project_id,
+    name: form.name,
     targets: targets.value,
-    preset: form.value.preset as Api.Policy.PolicyPreset,
-    pipeline: form.value.pipeline,
+    preset: form.preset as Api.Policy.PolicyPreset,
+    strategy: form.strategy,
+    params: buildParams(),
     confirm
   });
   creating.value = false;
@@ -113,14 +160,14 @@ async function createScan(confirm: boolean) {
     return;
   }
   if (data?.scan?.id) {
-    window.$message?.success('扫描已创建');
+    window.$message?.success('发现任务已启动');
     router.push(`/tasks/detail/${data.scan.id}`);
   }
 }
 
 function confirmAndCreate() {
   confirmVisible.value = false;
-  createScan(true);
+  createDiscovery(true);
 }
 </script>
 
@@ -128,39 +175,94 @@ function confirmAndCreate() {
   <div class="h-full p-4">
     <NGrid :x-gap="16" :y-gap="16" responsive="screen" item-responsive cols="1 l:2">
       <NGi>
-        <NCard title="新建扫描" :bordered="false" class="card-wrapper">
+        <NCard title="新建发现" :bordered="false" class="card-wrapper">
           <NSpace vertical :size="16">
             <NFormItem label="项目">
               <NSelect v-model:value="form.project_id" :options="projectOptions" placeholder="选择项目" />
             </NFormItem>
             <NFormItem label="名称（可选）">
-              <NInput v-model:value="form.name" placeholder="扫描名称" />
+              <NInput v-model:value="form.name" placeholder="发现任务名称" />
             </NFormItem>
             <NFormItem label="目标（每行一个）">
               <NInput
                 v-model:value="form.targetsText"
                 type="textarea"
-                :rows="10"
+                :rows="8"
                 class="font-mono"
-                placeholder="demo.corp&#10;192.168.0.0/24&#10;AS64500&#10;https://demo.corp&#10;203.0.113.10"
+                placeholder="example.com&#10;api.example.com&#10;1.2.3.0/24"
               />
             </NFormItem>
-            <NGrid :x-gap="16" cols="2">
-              <NGi>
-                <NFormItem label="Pipeline">
-                  <NSelect v-model:value="form.pipeline" :options="pipelineOptions" />
+
+            <!-- discovery strategy picker (ADR 0009): the only product concept -->
+            <NFormItem label="发现策略">
+              <div class="grid w-full grid-cols-2 gap-2 md:grid-cols-3">
+                <div
+                  v-for="s in strategies"
+                  :key="s.name"
+                  class="cursor-pointer rounded-lg border p-3 transition-colors"
+                  :class="form.strategy === s.name ? 'border-primary bg-primary/5' : 'border-gray-200 hover:border-gray-300'"
+                  @click="form.strategy = s.name"
+                >
+                  <div class="flex items-center gap-2">
+                    <SvgIcon :icon="smeta(s.name).icon" class="text-lg" :style="{ color: smeta(s.name).color }" />
+                    <span class="text-sm font-medium">{{ s.title }}</span>
+                  </div>
+                  <div class="mt-1 font-mono text-[10px] text-gray-400">{{ s.name }}</div>
+                </div>
+              </div>
+            </NFormItem>
+            <div v-if="currentStrategy" class="rounded-lg bg-gray-50 px-3 py-2 text-xs text-gray-500">
+              {{ currentStrategy.description }}
+            </div>
+
+            <NFormItem label="速度档位">
+              <NSelect v-model:value="form.preset" :options="presetOptions" class="w-40" />
+            </NFormItem>
+
+            <!-- advanced (collapsed by default): depth / budget / vuln tags -->
+            <NCollapse>
+              <NCollapseItem title="高级设置" name="advanced">
+                <NGrid :x-gap="12" cols="2">
+                  <NGi>
+                    <NFormItem label="扩展深度（反馈轮次上限）">
+                      <NInputNumber
+                        v-model:value="advanced.max_rounds"
+                        :min="1"
+                        :max="10"
+                        :placeholder="`默认 ${currentStrategy?.defaults.max_rounds ?? '—'}`"
+                        class="w-full"
+                        clearable
+                      />
+                    </NFormItem>
+                  </NGi>
+                  <NGi>
+                    <NFormItem label="作业预算（每阶段上限）">
+                      <NInputNumber
+                        v-model:value="advanced.max_jobs_per_stage"
+                        :min="1"
+                        :max="10000"
+                        :placeholder="`默认 ${currentStrategy?.defaults.max_jobs_per_stage ?? '—'}`"
+                        class="w-full"
+                        clearable
+                      />
+                    </NFormItem>
+                  </NGi>
+                </NGrid>
+                <NFormItem v-if="form.strategy === 'vuln'" label="nuclei 模板 tags（自选）">
+                  <NInput
+                    v-model:value="advanced.tags"
+                    placeholder="默认精选：unauth, exposure, misconfig, default-login"
+                  />
                 </NFormItem>
-              </NGi>
-              <NGi>
-                <NFormItem label="策略 Preset">
-                  <NSelect v-model:value="form.preset" :options="presetOptions" />
-                </NFormItem>
-              </NGi>
-            </NGrid>
+              </NCollapseItem>
+            </NCollapse>
+
             <NSpace :size="12">
               <NButton size="small" :disabled="!targets.length" @click="preview">解析预览</NButton>
-              <NButton size="small" :loading="estimating" :disabled="!targets.length || !form.project_id" @click="estimateScan">预估</NButton>
-              <NButton type="primary" :loading="creating" :disabled="!targets.length || !form.project_id" @click="createScan(false)">创建扫描</NButton>
+              <NButton size="small" :loading="estimating" :disabled="!targets.length || !form.project_id" @click="estimateDiscovery">预估</NButton>
+              <NButton type="primary" :loading="creating" :disabled="!targets.length || !form.project_id" @click="createDiscovery(false)">
+                开始发现
+              </NButton>
             </NSpace>
           </NSpace>
         </NCard>
@@ -210,16 +312,16 @@ function confirmAndCreate() {
     <NModal v-model:show="confirmVisible" preset="dialog" type="warning" title="超出展开预算，确认继续？">
       <div v-if="estimate" class="text-sm text-gray-600">
         <p>
-          该扫描将展开为 <b class="tabular-nums">{{ formatCount(estimate.addresses) }}</b> 个地址 /
+          该发现任务将展开为 <b class="tabular-nums">{{ formatCount(estimate.addresses) }}</b> 个地址 /
           <b class="tabular-nums">{{ formatCount(estimate.targets) }}</b> 个目标，预估时长
           <b>{{ formatNsDuration(estimate.est_duration) }}</b>。
         </p>
         <p v-if="estimate.reasons?.length" class="mt-2 text-xs text-gray-500">{{ estimate.reasons.join('；') }}</p>
-        <p class="mt-2 text-xs text-gray-500">这是一个安全/法律约束的二次确认（architecture §8.7）。</p>
+        <p class="mt-2 text-xs text-gray-500">这是一个安全/法律约束的二次确认。</p>
       </div>
       <template #action>
         <NButton @click="confirmVisible = false">取消</NButton>
-        <NButton type="primary" @click="confirmAndCreate">确认创建</NButton>
+        <NButton type="primary" @click="confirmAndCreate">确认开始</NButton>
       </template>
     </NModal>
   </div>

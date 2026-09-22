@@ -108,3 +108,25 @@ func TestUnknownStrategy(t *testing.T) {
 	_, err := Template("nope", Params{})
 	require.ErrorContains(t, err, "unknown discovery strategy")
 }
+
+// TestVulnStrategyShape: the vuln strategy chains subdomain→resolve→http→tls
+// (SAN feedback)→vuln, without port scanning; the curated tag presets exist.
+func TestVulnStrategyShape(t *testing.T) {
+	tmpl, err := Template("vuln", Params{})
+	require.NoError(t, err)
+	caps := map[string]bool{}
+	for _, st := range tmpl.Stages {
+		caps[st.Capability] = true
+	}
+	require.False(t, caps[pipeline.CapPortScan], "vuln strategy probes web ports directly")
+	require.True(t, caps[pipeline.CapVulnScan], "vuln stage present")
+	require.NotEmpty(t, DefaultVulnTags, "curated tag presets required")
+	require.Contains(t, DefaultVulnTags, "unauth")
+}
+
+// TestParamsTagsOverride: user tag selection lands in the params (the service
+// layer injects them into the scan's capability options).
+func TestParamsTagsOverride(t *testing.T) {
+	_, err := Template("vuln", Params{Tags: []string{"cve", "rce"}})
+	require.NoError(t, err)
+}

@@ -5,7 +5,7 @@ declare namespace Api {
    * scan event stream (SSE replay, scan_event table)
    */
   namespace Event {
-    /** scan event types (14, scheduler) */
+    /** scan event types (15, scheduler + discovery domain events ADR 0009) */
     type ScanEventType =
       | 'scan_started'
       | 'scan_completed'
@@ -19,7 +19,8 @@ declare namespace Api {
       | 'stage_cancelled'
       | 'stage_appended'
       | 'stage_feedback'
-      | 'jobs_enqueued';
+      | 'jobs_enqueued'
+      | 'asset_discovered';
 
     interface ScanEvent {
       seq: number;
@@ -27,6 +28,5 @@ declare namespace Api {
       type: ScanEventType;
       payload?: Record<string, unknown>;
       created_at: string;
-    }
-  }
+    }  }
 }

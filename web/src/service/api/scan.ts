@@ -15,6 +15,16 @@ export function fetchCreateScan(data: Api.Scan.CreateScanRequest) {
   return request<Api.Scan.CreateScanResult>({ url: '/scans', method: 'post', data });
 }
 
+/** start a discovery run (POST /discoveries, ADR 0009; 202 when confirmation required) */
+export function fetchCreateDiscovery(data: Api.Scan.CreateScanRequest) {
+  return request<Api.Scan.CreateScanResult>({ url: '/discoveries', method: 'post', data });
+}
+
+/** list discovery runs (GET /discoveries) — bare array */
+export function fetchListDiscoveries(params?: { project_id?: string; limit?: number }) {
+  return request<Api.Scan.Scan[]>({ url: '/discoveries', params });
+}
+
 /** estimate scan (POST /scans/:id/estimate with CreateScanRequest body) */
 export function fetchEstimateScan(data: Api.Scan.CreateScanRequest) {
   return request<Api.Scan.CreateScanResult>({ url: '/scans/_/estimate', method: 'post', data });

@@ -673,3 +673,79 @@ func TestDiscoveryWebStrategyChain(t *testing.T) {
 	require.Equal(t, http.StatusOK, code, body)
 	require.Contains(t, string(body), `"pipeline":"web"`)
 }
+
+// vulnFake captures the nuclei tag selection and emits one finding.
+type vulnFake struct {
+	gotTags []string
+	gotURLs []string
+}
+
+func (v *vulnFake) Scan(_ context.Context, q capability.VulnScanQuery, emit func(capability.VulnResult) error) error {
+	v.gotTags = q.Tags
+	v.gotURLs = append(v.gotURLs, q.Targets...)
+	for _, t := range q.Targets {
+		if err := emit(capability.VulnResult{
+			TemplateID: "unauth-example", Name: "Example Unauthenticated Panel",
+			Severity: "high", Tags: []string{"unauth"}, Host: hostOf(t), MatchedAt: t, Type: "http",
+		}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// TestDiscoveryVulnStrategy: the vuln strategy runs nuclei (fake) on live web
+// assets with the curated tag presets riding the job's capability options
+// (D3); params.tags overrides the presets.
+func TestDiscoveryVulnStrategy(t *testing.T) {
+	vf := &vulnFake{}
+	rt := newRuntimeBuild(t, "", func(store *storage.Store) map[string]model.Executor {
+		base := policy.ExecutionPolicy{}
+		return map[string]model.Executor{
+			"subdomain": exec.Subdomain(&capability.FakeSubdomainEnumerator{
+				Results: []capability.Subdomain{{Host: "sub.example.com", Source: "fake"}},
+			}, exec.SubdomainQuery(base, policy.SubdomainOptions{})).WithOutputs(store),
+			"resolve": exec.Resolve(&capability.FakeResolver{Results: map[string]capability.ResolveResult{
+				"sub.example.com": {IPs: []string{"203.0.113.5"}},
+			}}, exec.ResolveQuery(base, policy.DNSOptions{})).WithOutputs(store),
+			"http_probe":  exec.HTTP(&recordingProber{alive: map[string]bool{"sub.example.com": true}, seen: map[string]bool{}}, exec.HTTPQuery(base, policy.HTTPOptions{})).WithOutputs(store),
+			"tls_inspect": exec.TLS(&sanInspector{sans: map[string][]string{}}, exec.TLSQuery(base, policy.TLSOptions{})).WithOutputs(store),
+			"vuln_scan":   exec.VulnScan(vf, exec.VulnScanQuery(policy.ExecutionPolicy{}, policy.VulnOptions{})).WithOutputs(store),
+		}
+	})
+	auth := map[string]string{}
+	code, body := rt.do(t, "POST", "/api/v1/projects",
+		`{"name":"vuln-e2e","scope_domains":["example.com"]}`, auth)
+	require.Equal(t, http.StatusCreated, code, body)
+	var proj asset.Project
+	require.NoError(t, json.Unmarshal([]byte(body), &proj))
+
+	// Custom tags override the curated presets.
+	req := fmt.Sprintf(`{"project_id":%q,"strategy":"vuln","targets":["example.com"],"params":{"tags":["cve","rce"]}}`, proj.ID)
+	code, body = rt.do(t, "POST", "/api/v1/discoveries", req, auth)
+	require.Equal(t, http.StatusCreated, code, body)
+	var created struct {
+		Scan *model.Scan `json:"scan"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(body), &created))
+	require.Equal(t, "vuln", created.Scan.Pipeline)
+
+	var scan model.Scan
+	require.Eventually(t, func() bool {
+		c, b := rt.do(t, "GET", "/api/v1/scans/"+created.Scan.ID, "", auth)
+		if c != http.StatusOK {
+			return false
+		}
+		return json.Unmarshal(b, &scan) == nil && scan.Status.Terminal()
+	}, 20*time.Second, 100*time.Millisecond)
+	require.Equal(t, model.ScanCompleted, scan.Status)
+
+	// The tag selection reached the scanner via the job capability snapshot.
+	require.Equal(t, []string{"cve", "rce"}, vf.gotTags, "params.tags must override presets")
+	require.NotEmpty(t, vf.gotURLs, "the vuln stage must have received live web targets")
+
+	// The finding became a vulnerability asset.
+	code, body = rt.do(t, "GET", "/api/v1/assets?project_id="+proj.ID+"&type=vulnerability&limit=10", "", auth)
+	require.Equal(t, http.StatusOK, code, body)
+	require.Contains(t, string(body), "unauth-example", "vulnerability asset from the fake finding")
+}

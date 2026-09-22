@@ -20,7 +20,8 @@ const EVENT_TYPES: Api.Event.ScanEventType[] = [
   'stage_cancelled',
   'stage_appended',
   'stage_feedback',
-  'jobs_enqueued'
+  'jobs_enqueued',
+  'asset_discovered'
 ];
 
 /**

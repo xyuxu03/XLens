@@ -6,10 +6,12 @@ import ScanAssetTable from '@/components/custom/scan-asset-table/index.vue';
 import {
   fetchGetScan,
   fetchScanResults,
+  fetchScanEvents,
   fetchCancelScan,
   fetchPauseScan,
   fetchResumeScan,
-  fetchRetryScan
+  fetchRetryScan,
+  fetchListStrategies
 } from '@/service/api';
 import { scanStatusMeta, stageStatusMeta, formatDuration, formatFromNow } from '@/utils/format';
 
@@ -20,14 +22,26 @@ const scanId = route.params.id as string;
 const loading = ref(false);
 const detail = ref<Api.Scan.ScanDetail | null>(null);
 const results = ref<Api.Scan.ScanResults | null>(null);
+const events = ref<Api.Event.ScanEvent[]>([]);
 const activeTab = ref('overview');
 let poll: ReturnType<typeof setInterval> | null = null;
 
+/** strategy name → title (discovery runs carry the strategy name in pipeline) */
+const strategyTitles = ref<Record<string, string>>({});
+
 async function load() {
   loading.value = true;
-  const [scanRes, resRes] = await Promise.all([fetchGetScan(scanId), fetchScanResults(scanId)]);
+  const [scanRes, resRes, evRes] = await Promise.all([
+    fetchGetScan(scanId),
+    fetchScanResults(scanId),
+    fetchScanEvents(scanId, 0, 300)
+  ]);
   if (!scanRes.error && scanRes.data) detail.value = scanRes.data;
   if (!resRes.error && resRes.data) results.value = resRes.data;
+  if (!evRes.error && evRes.data) {
+    // newest last for the timeline; cap the display list
+    events.value = evRes.data.slice(-300);
+  }
   loading.value = false;
   // Live progress while the scan runs (the raw event stream was removed from
   // the UI; a light poll keeps progress/stage tables fresh).
@@ -38,9 +52,15 @@ async function load() {
   }
 }
 
-onMounted(() => {
+onMounted(async () => {
   load();
   poll = setInterval(load, 5000);
+  const { data, error } = await fetchListStrategies();
+  if (!error && data) {
+    const map: Record<string, string> = {};
+    for (const s of data.strategies) map[s.name] = s.title;
+    strategyTitles.value = map;
+  }
 });
 
 onUnmounted(() => {
@@ -122,6 +142,40 @@ const stageColumns = [
   },
   { title: '耗时', key: 'duration', width: 100, render: (row: Api.Scan.Stage) => formatDuration(row.started_at, row.finished_at) }
 ];
+
+// ---------------------------------------------------------------------------
+// discovery timeline (ADR 0009): asset_discovered + feedback rounds
+// ---------------------------------------------------------------------------
+
+/** timeline shows discovery progress: what was found and which round it came from */
+const timeline = computed(() =>
+  events.value
+    .filter(e => e.type === 'asset_discovered' || e.type === 'stage_feedback' || e.type === 'scan_completed')
+    .slice()
+    .reverse()
+);
+
+const TIMELINE_MAX = 200;
+const timelineVisible = computed(() => timeline.value.slice(0, TIMELINE_MAX));
+
+function timelineTypeColor(type: string) {
+  return type === 'asset_discovered' ? 'success' : type === 'stage_feedback' ? 'info' : 'warning';
+}
+
+function timelineText(e: Api.Event.ScanEvent) {
+  if (e.type === 'asset_discovered') {
+    const t = e.payload?.asset_type as string | undefined;
+    const v = e.payload?.value as string | undefined;
+    return `${t ?? 'asset'} · ${v ?? ''}`;
+  }
+  if (e.type === 'stage_feedback') {
+    const st = e.payload?.stage as string | undefined;
+    const round = e.payload?.round as number | undefined;
+    const recs = e.payload?.records as number | undefined;
+    return `${st ?? ''} 反馈轮次 ${round ?? '-'}（新增 ${recs ?? 0} 条输入）`;
+  }
+  return `发现完成：${(e.payload?.findings as number | undefined) ?? 0} 项发现`;
+}
 </script>
 
 <template>
@@ -138,8 +192,11 @@ const stageColumns = [
                 {{ scanStatusMeta(scan.status).label }}
               </NTag>
             </div>
-            <div class="mt-2 text-lg font-medium">{{ scan?.pipeline || '—' }}</div>
-            <div class="mt-1 text-xs text-gray-400">创建于 {{ formatFromNow(scan?.created_at) }} · 目标集 {{ scan?.target_set_id }}</div>
+            <div class="mt-2 text-lg font-medium">{{ strategyTitles[scan?.pipeline ?? ''] || scan?.pipeline || '—' }}</div>
+            <div class="mt-1 text-xs text-gray-400">
+              创建于 {{ formatFromNow(scan?.created_at) }} · 目标集 {{ scan?.target_set_id }} ·
+              <span class="font-mono">{{ scan?.pipeline }}</span>
+            </div>
             <div v-if="scan?.error" class="mt-2 rounded bg-red-50 px-2 py-1 text-xs text-red-600">{{ scan.error }}</div>
           </div>
           <NSpace :size="8">
@@ -156,10 +213,33 @@ const stageColumns = [
       <NCard :bordered="false" class="card-wrapper">
         <NTabs v-model:value="activeTab" type="line" size="small">
           <NTab name="overview" tab="概览" />
+          <NTab name="timeline" :tab="`发现时间线 (${timeline.length})`" />
           <NTab v-for="t in tabs" :key="t.name" :name="t.name" :tab="`${t.label} (${tabCount(t.types)})`" />
         </NTabs>
 
         <div class="pt-3">
+          <!-- discovery timeline (ADR 0009) -->
+          <div v-show="activeTab === 'timeline'">
+            <NCard :bordered="false" class="card-wrapper" size="small">
+              <div class="max-h-96 overflow-auto pr-2">
+                <NTimeline>
+                  <NTimelineItem
+                    v-for="e in timelineVisible"
+                    :key="e.seq"
+                    :type="timelineTypeColor(e.type)"
+                    :title="e.type === 'asset_discovered' ? '发现资产' : e.type === 'stage_feedback' ? '反馈扩展' : '发现完成'"
+                    :content="timelineText(e)"
+                    :time="formatFromNow(e.created_at)"
+                  />
+                </NTimeline>
+                <NEmpty v-if="!timeline.length" description="暂无发现事件" />
+                <div v-if="timeline.length > TIMELINE_MAX" class="pt-2 text-center text-xs text-gray-400">
+                  仅显示最近 {{ TIMELINE_MAX }} 条（共 {{ timeline.length }} 条）
+                </div>
+              </div>
+            </NCard>
+          </div>
+
           <!-- overview -->
           <div v-show="activeTab === 'overview'">
             <NGrid :x-gap="16" :y-gap="16" responsive="screen" item-responsive cols="1 m:3">
