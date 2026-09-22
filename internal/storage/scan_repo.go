@@ -77,6 +77,14 @@ func (r *ScanRepo) ListScans(ctx context.Context, q model.ScanQuery) ([]*model.S
 		}
 		where = append(where, "status IN ("+strings.Join(ph, ",")+")")
 	}
+	if len(q.Pipelines) > 0 {
+		ph := make([]string, len(q.Pipelines))
+		for i, p := range q.Pipelines {
+			ph[i] = "?"
+			args = append(args, p)
+		}
+		where = append(where, "pipeline IN ("+strings.Join(ph, ",")+")")
+	}
 	sqlStr := scanSelect
 	if len(where) > 0 {
 		sqlStr += " WHERE " + strings.Join(where, " AND ")

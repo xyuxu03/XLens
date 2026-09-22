@@ -27,3 +27,6 @@ internal/resources/assets/*
 
 # opencode local config/skills
 .opencode/
+
+# playwright local artifacts
+.playwright-mcp/

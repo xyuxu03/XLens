@@ -1,0 +1,263 @@
+// Package discovery defines the event-driven discovery strategies (ADR 0009):
+// the user-facing product concept that replaces manual pipeline selection.
+//
+// A strategy materializes into a pipeline.Template whose expansion-prone
+// stages carry feedback edges and budgets: the existing scheduler feedback
+// mechanism (cursor-incremental re-opens, checkFeedback) then drives the
+// event-driven graph expansion — every settled upstream with new records
+// re-opens its consumers, bounded by MaxRounds/Budget, deduped by cursors.
+// The pipeline/Stage/Converter machinery becomes an internal implementation
+// detail: users pick a strategy, never a pipeline.
+package discovery
+
+import (
+	"fmt"
+
+	"github.com/xyuxu/xlens/internal/scanner/pipeline"
+)
+
+// Params are the user-tunable strategy controls (the "advanced" panel):
+// depth ≈ feedback rounds per stage, budget = jobs per feedback round set.
+// Zero values fall back to the strategy defaults.
+type Params struct {
+	// MaxRounds caps feedback re-opens per stage (chain depth).
+	MaxRounds int `json:"max_rounds,omitempty"`
+	// MaxJobsPerStage caps the jobs a stage may enqueue across feedback
+	// rounds (resource ceiling; 0 = strategy default).
+	MaxJobsPerStage int `json:"max_jobs_per_stage,omitempty"`
+}
+
+// Strategy describes one discovery strategy.
+type Strategy struct {
+	Name        string
+	Title       string
+	Description string
+	// Defaults are the parameter fallbacks for this strategy.
+	Defaults Params
+	// build materializes the strategy into a validated template.
+	build func(p Params) pipeline.Template
+}
+
+// fb is shorthand for a feedback edge.
+func fb(from, convert string) pipeline.InputEdge {
+	return pipeline.InputEdge{From: from, Convert: convert, Feedback: true}
+}
+
+// pol builds a feedback policy for params (with strategy defaults applied).
+func pol(p, def Params) *pipeline.FeedbackPolicy {
+	rounds := p.MaxRounds
+	if rounds <= 0 {
+		rounds = def.MaxRounds
+	}
+	budget := p.MaxJobsPerStage
+	if budget <= 0 {
+		budget = def.MaxJobsPerStage
+	}
+	return &pipeline.FeedbackPolicy{Enabled: true, MaxRounds: rounds, Budget: budget}
+}
+
+var strategies = map[string]Strategy{
+	// Subdomain discovery: enumerate subdomains, resolve them, and grow the
+	// subdomain set via certificate SANs (tls → resolve feedback).
+	"subdomain": {
+		Name:        "subdomain",
+		Title:       "子域名发现",
+		Description: "子域名枚举 → DNS 解析 → 证书 SAN 反哺扩展子域集（不扫端口、不爬取）",
+		Defaults:    Params{MaxRounds: 3, MaxJobsPerStage: 500},
+		build: func(p Params) pipeline.Template {
+			d := Params{MaxRounds: 3, MaxJobsPerStage: 500}
+			return pipeline.Template{
+				Name: "subdomain",
+				Stages: []pipeline.StageTemplate{
+					{Name: "subdomain", Capability: pipeline.CapSubdomain, Inputs: []pipeline.InputEdge{{From: pipeline.TargetSetSource}}},
+					{Name: "resolve", Capability: pipeline.CapResolve, Feedback: pol(p, d), Inputs: []pipeline.InputEdge{
+						{From: "subdomain", Convert: "subdomain_records_to_resolve_names"},
+						fb("tls", "tls_records_to_resolve_names"),
+					}},
+					{Name: "tls", Capability: pipeline.CapTLSInspect, Feedback: pol(p, d), Inputs: []pipeline.InputEdge{
+						fb("resolve", "resolve_records_to_tls_hosts"),
+					}},
+				},
+			}
+		},
+	},
+	// Web asset discovery (the "no port scan" web path): subdomains → DNS →
+	// direct HTTP probe on common web ports → TLS/crawl/API on live hosts.
+	"web": {
+		Name:        "web",
+		Title:       "Web 资产发现",
+		Description: "子域名 → DNS → HTTP 直探（80/443/8080/8443，不做端口扫描）→ TLS/爬取/Endpoint 与 API 提取；证书 SAN 反哺新域名",
+		Defaults:    Params{MaxRounds: 3, MaxJobsPerStage: 500},
+		build: func(p Params) pipeline.Template {
+			d := Params{MaxRounds: 3, MaxJobsPerStage: 500}
+			return pipeline.Template{
+				Name: "web",
+				Stages: []pipeline.StageTemplate{
+					{Name: "subdomain", Capability: pipeline.CapSubdomain, Inputs: []pipeline.InputEdge{{From: pipeline.TargetSetSource}}},
+					{Name: "resolve", Capability: pipeline.CapResolve, Feedback: pol(p, d), Inputs: []pipeline.InputEdge{
+						{From: "subdomain", Convert: "subdomain_records_to_resolve_names"},
+						fb("tls", "tls_records_to_resolve_names"),
+					}},
+					{Name: "http", Capability: pipeline.CapHTTPProbe, Feedback: pol(p, d), Inputs: []pipeline.InputEdge{
+						fb("resolve", "resolve_records_to_probe_targets"),
+					}},
+					{Name: "tls", Capability: pipeline.CapTLSInspect, Feedback: pol(p, d), Inputs: []pipeline.InputEdge{
+						fb("http", "probe_records_to_tls_hosts"),
+					}},
+					{Name: "crawl", Capability: pipeline.CapCrawl, Optional: true, Feedback: pol(p, d), Inputs: []pipeline.InputEdge{
+						fb("http", "probe_records_to_crawl_roots"),
+					}},
+					{Name: "api", Capability: pipeline.CapAPIExtract, Optional: true, Feedback: pol(p, d), Inputs: []pipeline.InputEdge{
+						fb("crawl", ""),
+					}},
+				},
+			}
+		},
+	},
+	// Network asset discovery: targets (ip/cidr/domain) → DNS → port scan →
+	// service/http/tls on open ports.
+	"network": {
+		Name:        "network",
+		Title:       "网络资产发现",
+		Description: "IP/CIDR/域名 → DNS 解析 → 端口扫描 → 开放端口上的 HTTP/TLS 服务识别",
+		Defaults:    Params{MaxRounds: 2, MaxJobsPerStage: 1000},
+		build: func(p Params) pipeline.Template {
+			d := Params{MaxRounds: 2, MaxJobsPerStage: 1000}
+			return pipeline.Template{
+				Name: "network",
+				Stages: []pipeline.StageTemplate{
+					{Name: "resolve", Capability: pipeline.CapResolve, Inputs: []pipeline.InputEdge{
+						{From: pipeline.TargetSetSource, Convert: "targets_to_resolve_names"},
+					}},
+					{Name: "port", Capability: pipeline.CapPortScan, Feedback: pol(p, d), Inputs: []pipeline.InputEdge{
+						{From: pipeline.TargetSetSource, Convert: "targets_to_port_targets"},
+						fb("resolve", "resolve_records_to_port_targets"),
+					}},
+					{Name: "http", Capability: pipeline.CapHTTPProbe, Feedback: pol(p, d), Inputs: []pipeline.InputEdge{
+						fb("port", "port_records_to_probe_targets"),
+					}},
+					{Name: "tls", Capability: pipeline.CapTLSInspect, Feedback: pol(p, d), Inputs: []pipeline.InputEdge{
+						fb("port", "port_records_to_tls_hosts"),
+					}},
+				},
+			}
+		},
+	},
+	// Full discovery: everything above chained (subdomain → dns → port →
+	// http/tls → crawl → api) with SAN feedback and optional ASN expansion.
+	"full": {
+		Name:        "full",
+		Title:       "全面资产发现",
+		Description: "子域名 → DNS → 端口 → HTTP/TLS → 爬取/Endpoint/API + 证书 SAN 反哺 + ASN 扩展（可选）",
+		Defaults:    Params{MaxRounds: 4, MaxJobsPerStage: 2000},
+		build: func(p Params) pipeline.Template {
+			d := Params{MaxRounds: 4, MaxJobsPerStage: 2000}
+			return pipeline.Template{
+				Name: "full",
+				Stages: []pipeline.StageTemplate{
+					{Name: "subdomain", Capability: pipeline.CapSubdomain, Inputs: []pipeline.InputEdge{{From: pipeline.TargetSetSource}}},
+					{Name: "resolve", Capability: pipeline.CapResolve, Feedback: pol(p, d), Inputs: []pipeline.InputEdge{
+						{From: "subdomain", Convert: "subdomain_records_to_resolve_names"},
+						fb("tls", "tls_records_to_resolve_names"),
+					}},
+					{Name: "port", Capability: pipeline.CapPortScan, Feedback: pol(p, d), Inputs: []pipeline.InputEdge{
+						{From: pipeline.TargetSetSource, Convert: "targets_to_port_targets"},
+						fb("resolve", "resolve_records_to_port_targets"),
+					}},
+					{Name: "http", Capability: pipeline.CapHTTPProbe, Feedback: pol(p, d), Inputs: []pipeline.InputEdge{
+						fb("port", "port_records_to_probe_targets"),
+					}},
+					{Name: "tls", Capability: pipeline.CapTLSInspect, Feedback: pol(p, d), Inputs: []pipeline.InputEdge{
+						fb("port", "port_records_to_tls_hosts"),
+					}},
+					{Name: "crawl", Capability: pipeline.CapCrawl, Optional: true, Feedback: pol(p, d), Inputs: []pipeline.InputEdge{
+						fb("http", "probe_records_to_crawl_roots"),
+					}},
+					{Name: "api", Capability: pipeline.CapAPIExtract, Optional: true, Feedback: pol(p, d), Inputs: []pipeline.InputEdge{
+						fb("crawl", ""),
+					}},
+					{Name: "asn", Capability: pipeline.CapASNResolve, Optional: true, Inputs: []pipeline.InputEdge{
+						{From: "resolve", Convert: "resolve_records_to_asn_targets"},
+					}},
+				},
+			}
+		},
+	},
+	// TLS/certificate discovery: resolve → cert inspect → SAN domains →
+	// re-resolve loop (the certificate-centric feedback spiral).
+	"tls": {
+		Name:        "tls",
+		Title:       "TLS/证书发现",
+		Description: "DNS 解析 → 证书采集（CN/SAN/指纹）→ SAN 新域名反哺继续解析（不扫端口、不爬取）",
+		Defaults:    Params{MaxRounds: 4, MaxJobsPerStage: 500},
+		build: func(p Params) pipeline.Template {
+			d := Params{MaxRounds: 4, MaxJobsPerStage: 500}
+			return pipeline.Template{
+				Name: "tls",
+				Stages: []pipeline.StageTemplate{
+					{Name: "resolve", Capability: pipeline.CapResolve, Feedback: pol(p, d), Inputs: []pipeline.InputEdge{
+						{From: pipeline.TargetSetSource, Convert: "targets_to_resolve_names"},
+						fb("tls", "tls_records_to_resolve_names"),
+					}},
+					{Name: "tls", Capability: pipeline.CapTLSInspect, Feedback: pol(p, d), Inputs: []pipeline.InputEdge{
+						fb("resolve", "resolve_records_to_tls_hosts"),
+					}},
+				},
+			}
+		},
+	},
+}
+
+// ByName returns a strategy descriptor by name.
+func ByName(name string) (Strategy, bool) {
+	s, ok := strategies[name]
+	return s, ok
+}
+
+// List returns the strategy descriptors (sorted by name).
+func List() []Strategy {
+	out := make([]Strategy, 0, len(strategies))
+	for _, s := range strategies {
+		out = append(out, Strategy{Name: s.Name, Title: s.Title, Description: s.Description, Defaults: s.Defaults})
+	}
+	// deterministic order for REST/MCP output
+	for i := 0; i < len(out); i++ {
+		for j := i + 1; j < len(out); j++ {
+			if out[j].Name < out[i].Name {
+				out[i], out[j] = out[j], out[i]
+			}
+		}
+	}
+	return out
+}
+
+// Template materializes a strategy into a validated pipeline template. The
+// template's feedback policies carry the effective params (user overrides
+// merged into the strategy defaults).
+func Template(name string, p Params) (pipeline.Template, error) {
+	s, ok := strategies[name]
+	if !ok {
+		return pipeline.Template{}, fmt.Errorf("unknown discovery strategy %q", name)
+	}
+	t := s.build(p)
+	if err := pipeline.ValidateTemplate(t); err != nil {
+		return pipeline.Template{}, fmt.Errorf("strategy %q: %w", name, err)
+	}
+	return t, nil
+}
+
+// StrategyNames lists the strategy names (used to tag discovery scans).
+func StrategyNames() []string {
+	out := make([]string, 0, len(strategies))
+	for name := range strategies {
+		out = append(out, name)
+	}
+	return out
+}
+
+// IsStrategy reports whether name is a discovery strategy (discovery scans
+// carry the strategy name in the scan's pipeline field).
+func IsStrategy(name string) bool {
+	_, ok := strategies[name]
+	return ok
+}

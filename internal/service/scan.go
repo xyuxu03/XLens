@@ -1,6 +1,7 @@
 package service
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/xyuxu/xlens/internal/capability"
 	"github.com/xyuxu/xlens/internal/core/asset"
+	"github.com/xyuxu/xlens/internal/discovery"
 	"github.com/xyuxu/xlens/internal/scanner/model"
 	"github.com/xyuxu/xlens/internal/scanner/pipeline"
 	"github.com/xyuxu/xlens/internal/scanner/planner"
@@ -46,13 +48,22 @@ func NewScanService(store emitStore, projects asset.ProjectStore, queries asset.
 	return &ScanService{store: store, projects: projects, queries: queries, planner: pl, sch: sch, asn: asn, proxyURL: proxyURL, log: log}
 }
 
-// CreateScanRequest is the payload for scan creation.
+// CreateScanRequest is the payload for scan creation. Either Pipeline (a
+// built-in template) or Strategy (a discovery strategy, ADR 0009) selects the
+// stage set; a strategy run is a discovery run — its feedback budgets drive
+// event-driven graph expansion.
 type CreateScanRequest struct {
 	ProjectID string   `json:"project_id"`
 	Name      string   `json:"name"`
 	Targets   []string `json:"targets"`
 	Preset    string   `json:"preset"`
 	Pipeline  string   `json:"pipeline"`
+	// Strategy is a discovery strategy name (subdomain|web|network|full|tls).
+	// Takes precedence over Pipeline when set.
+	Strategy string `json:"strategy,omitempty"`
+	// Params are the strategy controls (strict decode: unknown fields are
+	// rejected): max_rounds (feedback depth) and max_jobs_per_stage.
+	Params json.RawMessage `json:"params,omitempty"`
 	// Override is the raw policy override JSON; decoded strictly (unknown
 	// fields are rejected) so a typo cannot silently run the wrong options
 	// (audit P1-4).
@@ -149,8 +160,13 @@ func (s *ScanService) plan(ctx context.Context, req CreateScanRequest) (*planner
 	if err != nil {
 		return nil, nil, err
 	}
-	if req.Pipeline == "" {
+	origin := "inline"
+	if req.Pipeline == "" && req.Strategy == "" {
 		req.Pipeline = "dns"
+	}
+	if req.Strategy != "" {
+		req.Pipeline = "" // the strategy template replaces the pipeline
+		origin = "discovery"
 	}
 	if req.Preset == "" {
 		req.Preset = "normal"
@@ -169,6 +185,25 @@ func (s *ScanService) plan(ctx context.Context, req CreateScanRequest) (*planner
 	if err := enforceEntryScope(proj, targets); err != nil {
 		return nil, nil, err
 	}
+	// Discovery strategy (ADR 0009): materialize the strategy template with
+	// the user params (strict decode) merged into the strategy defaults; the
+	// template's feedback policies drive the event-driven expansion.
+	var tmplPtr *pipeline.Template
+	if req.Strategy != "" {
+		dp := discovery.Params{}
+		if len(req.Params) > 0 && !bytes.Equal(bytes.TrimSpace(req.Params), []byte("null")) {
+			dec := json.NewDecoder(bytes.NewReader(req.Params))
+			dec.DisallowUnknownFields()
+			if err := dec.Decode(&dp); err != nil {
+				return nil, nil, errValidation("params: " + err.Error() + " (allowed: max_rounds, max_jobs_per_stage)")
+			}
+		}
+		tmpl, err := discovery.Template(req.Strategy, dp)
+		if err != nil {
+			return nil, nil, errValidation(err.Error())
+		}
+		tmplPtr = &tmpl
+	}
 	// Strict override decode: unknown/misspelled keys fail the request
 	// instead of being silently swallowed (audit P1-4).
 	var override *policy.ScanPolicy
@@ -185,9 +220,10 @@ func (s *ScanService) plan(ctx context.Context, req CreateScanRequest) (*planner
 		Targets:     targets,
 		Preset:      req.Preset,
 		Pipeline:    req.Pipeline,
+		Template:    tmplPtr,
 		Override:    override,
 		Confirm:     req.Confirm,
-		Origin:      "inline",
+		Origin:      origin,
 		ProxyURL:    s.proxyFor(proj),
 		Enforcement: enforcementFor(proj),
 	})
@@ -557,4 +593,41 @@ func ListCapabilities() []CapabilityInfo {
 // PolicyInfo describes the default policy preset platform default.
 type PolicyInfo struct {
 	DefaultPreset string `json:"default_preset"`
+}
+
+// ---------------------------------------------------------------------------
+// Discovery strategies (ADR 0009)
+// ---------------------------------------------------------------------------
+
+// StrategyInfo describes a discovery strategy for REST/MCP/UI.
+type StrategyInfo struct {
+	Name        string           `json:"name"`
+	Title       string           `json:"title"`
+	Description string           `json:"description"`
+	Defaults    discovery.Params `json:"defaults"`
+}
+
+// DiscoveryParams is the user-facing strategy control shape (MCP input).
+type DiscoveryParams = discovery.Params
+
+// ListStrategies returns the discovery strategy descriptors.
+func ListStrategies() []StrategyInfo {
+	out := make([]StrategyInfo, 0)
+	for _, s := range discovery.List() {
+		out = append(out, StrategyInfo{Name: s.Name, Title: s.Title, Description: s.Description, Defaults: s.Defaults})
+	}
+	return out
+}
+
+// ListDiscoveries returns the discovery runs (scans created by a strategy) of
+// a project, newest first.
+func (s *ScanService) ListDiscoveries(ctx context.Context, projectID string, limit int) ([]*model.Scan, error) {
+	if limit <= 0 || limit > 500 {
+		limit = 100
+	}
+	return s.store.ListScans(ctx, model.ScanQuery{
+		ProjectID: projectID,
+		Pipelines: discovery.StrategyNames(),
+		Limit:     limit,
+	})
 }

@@ -38,6 +38,9 @@ const (
 	EvStageAppended  = "stage_appended"
 	EvStageFeedback  = "stage_feedback"
 	EvJobsEnqueued   = "jobs_enqueued"
+	// EvAssetDiscovered is the domain event appended by the merger/emit
+	// path when a finding is ingested (ADR 0009 discovery timeline).
+	EvAssetDiscovered = "asset_discovered"
 )
 
 // Config configures a Scheduler.

@@ -1,0 +1,110 @@
+package discovery
+
+import (
+	"testing"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/xyuxu/xlens/internal/scanner/pipeline"
+)
+
+// TestAllStrategiesValidate: every strategy template must pass the pipeline
+// contract validation (capabilities, converters, edge kinds, feedback pairing)
+// — the type system is the rule engine's safety net (ADR 0009).
+func TestAllStrategiesValidate(t *testing.T) {
+	for _, name := range StrategyNames() {
+		t.Run(name, func(t *testing.T) {
+			_, err := Template(name, Params{})
+			require.NoError(t, err, "strategy %s must validate with default params", name)
+		})
+	}
+}
+
+// TestParamsOverrideFeedback: user params (max_rounds / max_jobs_per_stage)
+// must land in every feedback policy of the materialized template.
+func TestParamsOverrideFeedback(t *testing.T) {
+	tmpl, err := Template("web", Params{MaxRounds: 2, MaxJobsPerStage: 42})
+	require.NoError(t, err)
+	for _, st := range tmpl.Stages {
+		if st.Feedback == nil {
+			continue
+		}
+		require.True(t, st.Feedback.Enabled)
+		require.Equal(t, 2, st.Feedback.MaxRounds)
+		require.Equal(t, 42, st.Feedback.Budget, "stage %s", st.Name)
+	}
+}
+
+// TestWebStrategyNoPortScan: the web strategy probes common web ports
+// directly — the port-scan capability must not appear in its stages.
+func TestWebStrategyNoPortScan(t *testing.T) {
+	tmpl, err := Template("web", Params{})
+	require.NoError(t, err)
+	for _, st := range tmpl.Stages {
+		require.NotEqual(t, pipeline.CapPortScan, st.Capability,
+			"web strategy must not port-scan (ADR 0009)")
+	}
+	var http *pipeline.StageTemplate
+	for i, st := range tmpl.Stages {
+		if st.Capability == pipeline.CapHTTPProbe {
+			http = &tmpl.Stages[i]
+		}
+	}
+	require.NotNil(t, http, "web strategy must contain the http probe stage")
+	// The direct-probe edge: resolve records → probe targets, marked feedback
+	// so the stage re-opens whenever new hosts resolve.
+	require.Len(t, http.Inputs, 1)
+	require.Equal(t, "resolve", http.Inputs[0].From)
+	require.Equal(t, "resolve_records_to_probe_targets", http.Inputs[0].Convert)
+	require.True(t, http.Inputs[0].Feedback)
+}
+
+// TestChainStagesFeedbackDriven: every chain stage (http/tls/crawl/api in the
+// web strategy) carries a feedback edge — expansion is event-driven through
+// the scheduler's checkFeedback, not a fixed one-shot DAG.
+func TestChainStagesFeedbackDriven(t *testing.T) {
+	tmpl, err := Template("web", Params{})
+	require.NoError(t, err)
+	hasFB := func(cap string) bool {
+		for _, st := range tmpl.Stages {
+			if st.Capability != cap {
+				continue
+			}
+			for _, e := range st.Inputs {
+				if e.Feedback {
+					return true
+				}
+			}
+		}
+		return false
+	}
+	for _, cap := range []string{pipeline.CapHTTPProbe, pipeline.CapTLSInspect, pipeline.CapCrawl, pipeline.CapAPIExtract} {
+		require.True(t, hasFB(cap), "%s stage must be feedback-driven", cap)
+	}
+}
+
+// TestSanFeedbackPresent: the certificate-SAN → resolve loop (the classic
+// event-driven expansion) exists in subdomain/web/full/tls strategies.
+func TestSanFeedbackPresent(t *testing.T) {
+	for _, name := range []string{"subdomain", "web", "full", "tls"} {
+		tmpl, err := Template(name, Params{})
+		require.NoError(t, err)
+		found := false
+		for _, st := range tmpl.Stages {
+			if st.Capability != pipeline.CapResolve {
+				continue
+			}
+			for _, e := range st.Inputs {
+				if e.Feedback && e.From == "tls" && e.Convert == "tls_records_to_resolve_names" {
+					found = true
+				}
+			}
+		}
+		require.True(t, found, "strategy %s must close the SAN→resolve feedback loop", name)
+	}
+}
+
+func TestUnknownStrategy(t *testing.T) {
+	_, err := Template("nope", Params{})
+	require.ErrorContains(t, err, "unknown discovery strategy")
+}

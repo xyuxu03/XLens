@@ -14,13 +14,14 @@ Domain → Subdomain → IP → Port → Service → URL → Technology/Certific
 
 - [架构设计](docs/architecture.md)
 - [开发规划](docs/development-plan.md)（里程碑 M1–M7）
-- ADR：[0001 分层与依赖规则](docs/adr/0001-monorepo-and-layers.md) · [0002 CIDRTool 与反向边](docs/adr/0002-cidrtool-and-reversed-relations.md) · [0003 持久化队列](docs/adr/0003-scanner-core-persistent-queue.md) · [0004 强类型契约与展开预算](docs/adr/0004-typed-contracts-expansion-budget.md) · [0005 Observation/Policy/限速](docs/adr/0005-observation-policy-rate.md) · [0006 单能力/retry-rescan/WebApp/Phase2](docs/adr/0006-single-capability-retry-webapp.md) · [0007 单二进制/SQLite/web 单模式](docs/adr/0007-single-binary.md) · [0008 出站代理与扫侧强制](docs/adr/0008-proxy-and-scan-side-enforcement.md)
+- ADR：[0001 分层与依赖规则](docs/adr/0001-monorepo-and-layers.md) · [0002 CIDRTool 与反向边](docs/adr/0002-cidrtool-and-reversed-relations.md) · [0003 持久化队列](docs/adr/0003-scanner-core-persistent-queue.md) · [0004 强类型契约与展开预算](docs/adr/0004-typed-contracts-expansion-budget.md) · [0005 Observation/Policy/限速](docs/adr/0005-observation-policy-rate.md) · [0006 单能力/retry-rescan/WebApp/Phase2](docs/adr/0006-single-capability-retry-webapp.md) · [0007 单二进制/SQLite/web 单模式](docs/adr/0007-single-binary.md) · [0008 出站代理/扫侧强制](docs/adr/0008-proxy-and-scan-side-enforcement.md) · [0009 事件驱动发现策略](docs/adr/0009-discovery-strategy-event-driven.md) · [0008 出站代理与扫侧强制](docs/adr/0008-proxy-and-scan-side-enforcement.md)
 - [开发环境](docs/dev-environment.md) · [部署](deploy/README.md)
 
 ## 入口
 
 - **REST/SSE**：`GET /api/v1/...`（projects 含 scope/egress PATCH、targets/parse、policies、pipelines、capabilities、scans 全生命周期 + summary/targets/results?type= + SSE `scans/:id/stream`、assets/urls/endpoints/apis/profiles），Bearer 鉴权；auth（login/register/refreshToken/setup-status）+ users 管理（system_admin）
-- **MCP**：`/mcp` streamable-HTTP（同一端口、同一 Bearer——静态 token 或控制台 JWT 均可）或 `xlens mcp`（stdio，本地免鉴权）——47 个工具（项目/扫描/便捷 scan_*/单能力/查询/画像/元信息/OOB）
+- **MCP**：`/mcp` streamable-HTTP（同一端口、同一 Bearer——静态 token 或控制台 JWT 均可）或 `xlens mcp`（stdio，本地免鉴权）——50 个工具（发现 discover_assets / 项目 / 扫描 / 便捷 scan_* / 单能力 / 查询 / 画像 / 元信息 / OOB）
+- **发现策略（ADR 0009）**：`POST /api/v1/discoveries` + MCP `discover_assets`——目标 + 策略（subdomain/web/network/full/tls）即自主扩展资产图（事件驱动、SAN 反哺、预算封顶），Pipeline 降级为内部实现
 - 所有入口走同一 `planner→scheduler→queue→worker→exec→reduce→merger` 执行路径，无绕过
 
 ## 分层（depguard 编译期强制）

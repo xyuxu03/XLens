@@ -280,6 +280,14 @@ func NewEmitFactory(store emitStore, projects asset.ProjectStore, findings *coun
 			ok, err := m.Process(ctx, f)
 			if ok {
 				findings.Inc(job.StageID)
+				// Domain discovery event (ADR 0009): every ingested finding
+				// is one row of the run's discovery timeline (SSE/event log).
+				_, _ = store.AppendEvent(ctx, &model.ScanEvent{
+					ScanID:    job.ScanID,
+					Type:      scheduler.EvAssetDiscovered,
+					Payload:   map[string]any{"asset_type": string(f.Type), "value": f.Value, "source": f.Source},
+					CreatedAt: time.Now(),
+				})
 			}
 			return err
 		}, nil

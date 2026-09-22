@@ -105,6 +105,8 @@ func init() {
 	register(Converter{Name: "probe_records_to_crawl_roots", From: InputProbeRecords, To: InputCrawlRoots, Fn: probeRecordsToCrawlRoots})
 	register(Converter{Name: "probe_records_to_vuln_targets", From: InputProbeRecords, To: InputVulnTargets, Fn: probeRecordsToVulnTargets})
 	register(Converter{Name: "tls_records_to_resolve_names", From: InputTLSRecords, To: InputResolveNames, Fn: tlsRecordsToResolveNames})
+	register(Converter{Name: "resolve_records_to_probe_targets", From: InputResolveRecords, To: InputProbeTargets, Fn: resolveRecordsToProbeTargets})
+	register(Converter{Name: "resolve_records_to_tls_hosts", From: InputResolveRecords, To: InputTLSHosts, Fn: resolveRecordsToTLSHosts})
 }
 
 func targetsToResolveNames(items []json.RawMessage) ([]json.RawMessage, error) {
@@ -396,4 +398,44 @@ func urlHostPort(raw string, def int) (string, int) {
 		}
 	}
 	return host, port
+}
+
+// resolveRecordsToProbeTargets maps resolved hosts (name + at least one IP)
+// to direct HTTP probes on the common web ports — the "web discovery without
+// port scanning" path (ADR 0009): no port stage, probe 80/443/8080/8443.
+func resolveRecordsToProbeTargets(items []json.RawMessage) ([]json.RawMessage, error) {
+	recs, err := decodeAll[model.ResolveRecord](items)
+	if err != nil {
+		return nil, err
+	}
+	var out []model.ProbeTarget
+	for _, r := range recs {
+		if len(r.IPs) == 0 || r.Name == "" {
+			continue // unresolvable names cannot be probed
+		}
+		for _, p := range []struct {
+			scheme string
+			port   int
+		}{{"http", 80}, {"https", 443}, {"http", 8080}, {"https", 8443}} {
+			out = append(out, model.ProbeTarget{URL: hostPortURL(p.scheme, r.Name, p.port)})
+		}
+	}
+	return encodeAll(out)
+}
+
+// resolveRecordsToTLSHosts maps resolved hosts to TLS inspection targets on
+// port 443 (ADR 0009 tls/subdomain strategies).
+func resolveRecordsToTLSHosts(items []json.RawMessage) ([]json.RawMessage, error) {
+	recs, err := decodeAll[model.ResolveRecord](items)
+	if err != nil {
+		return nil, err
+	}
+	var out []model.TLSHost
+	for _, r := range recs {
+		if len(r.IPs) == 0 || r.Name == "" {
+			continue
+		}
+		out = append(out, model.TLSHost{Host: r.Name, Port: 443})
+	}
+	return encodeAll(out)
 }

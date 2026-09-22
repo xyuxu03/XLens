@@ -2,12 +2,14 @@ package main_test
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -48,6 +50,13 @@ type runtime struct {
 
 func newRuntime(t *testing.T, token string, execs map[string]model.Executor) *runtime {
 	t.Helper()
+	return newRuntimeBuild(t, token, func(_ *storage.Store) map[string]model.Executor { return execs })
+}
+
+// newRuntimeBuild builds the runtime with executors that may bind the store
+// (WithOutputs: downstream stage materialization needs persisted records).
+func newRuntimeBuild(t *testing.T, token string, build func(*storage.Store) map[string]model.Executor) *runtime {
+	t.Helper()
 	dbPath := filepath.Join(t.TempDir(), "e2e.db")
 	ctx := context.Background()
 	require.NoError(t, storage.Migrate(ctx, dbPath))
@@ -65,7 +74,7 @@ func newRuntime(t *testing.T, token string, execs map[string]model.Executor) *ru
 	sch := scheduler.New(store, q, scheduler.Config{PollInterval: 30 * time.Millisecond}, nil).
 		WithCancels(reg).WithFindings(findings)
 	emit := service.NewEmitFactory(store, store, findings, nil)
-	wpool := worker.New(q, execs, emit, worker.Config{
+	wpool := worker.New(q, build(store), emit, worker.Config{
 		Owner: "it", Slots: map[string]int{"resolve": 4}, PollInterval: 20 * time.Millisecond, LeaseTTL: 5 * time.Second,
 	}, nil).WithCancels(reg)
 	go func() { _ = sch.Run(runCtx) }()
@@ -454,4 +463,213 @@ func TestAuthRegisterBootstrap(t *testing.T) {
 	// Regular accounts are freely demotable.
 	code, _ = do("PATCH", "/api/v1/users/"+bob.ID, `{"role":"viewer"}`, rootSess.Token)
 	require.Equal(t, http.StatusOK, code)
+}
+
+// ---------------------------------------------------------------------------
+// Discovery strategies (ADR 0009)
+// ---------------------------------------------------------------------------
+
+// Input-aware fakes: the whole point is exercising the event-driven chain
+// (subdomain → resolve → http → tls SAN feedback → resolve r2 → crawl/api).
+
+type recordingProber struct {
+	alive map[string]bool // host → web-alive
+	seen  map[string]bool // probed hosts
+}
+
+func (p *recordingProber) Probe(_ context.Context, q capability.ProbeQuery, emit func(capability.ProbeResult) error) error {
+	for _, u := range q.Targets {
+		host := hostOf(u)
+		if host == "" || !p.alive[host] {
+			continue
+		}
+		p.seen[host] = true
+		if err := emit(capability.ProbeResult{
+			Input: u, URL: u, Host: host, Scheme: "https", StatusCode: 200, Technologies: []string{"nginx"},
+		}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+type sanInspector struct {
+	sans map[string][]string // host → SAN entries
+}
+
+func (s *sanInspector) Inspect(_ context.Context, q capability.TLSQuery, emit func(capability.TLSResult) error) error {
+	for _, h := range q.Hosts {
+		host, _, _ := strings.Cut(h, ":")
+		if sans, ok := s.sans[host]; ok {
+			if err := emit(capability.TLSResult{Host: host, Port: "443", CN: host, SANs: sans,
+				FingerprintSHA256: fmt.Sprintf("%064x", sha256.Sum256([]byte(host)))}); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+type rootCrawler struct{}
+
+func (rootCrawler) Crawl(_ context.Context, q capability.CrawlQuery, emit func(capability.CrawlResult) error) error {
+	for _, u := range []string{q.Root, q.Root + "/api/v1/users"} {
+		if err := emit(capability.CrawlResult{URL: u, Method: "GET", Tag: "html"}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+type recordExtractor struct{}
+
+func (recordExtractor) Extract(_ context.Context, q capability.ExtractQuery, emit func(capability.ExtractCandidate) error) error {
+	for _, r := range q.Records {
+		if !strings.Contains(r.URL, "/api/") {
+			continue
+		}
+		if err := emit(capability.ExtractCandidate{Method: r.Method, URL: r.URL, Source: "katana", Confidence: "candidate"}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func hostOf(u string) string {
+	h := u
+	if i := strings.Index(h, "://"); i >= 0 {
+		h = h[i+3:]
+	}
+	if i := strings.Index(h, ":"); i >= 0 {
+		h = h[:i]
+	}
+	if i := strings.Index(h, "/"); i >= 0 {
+		h = h[:i]
+	}
+	return h
+}
+
+// TestDiscoveryWebStrategyChain drives the web discovery strategy end to end
+// with input-aware fakes: subdomain → resolve → direct HTTP probe (no port
+// scan!) → TLS SAN feedback → resolve round 2 on the SAN domain → crawl →
+// API extract, all through the existing feedback machinery (ADR 0009).
+func TestDiscoveryWebStrategyChain(t *testing.T) {
+	rt := newRuntimeBuild(t, "", func(store *storage.Store) map[string]model.Executor {
+		base := policy.ExecutionPolicy{}
+		prober := &recordingProber{alive: map[string]bool{"sub.example.com": true}, seen: map[string]bool{}}
+		return map[string]model.Executor{
+			"subdomain": exec.Subdomain(&capability.FakeSubdomainEnumerator{
+				Results: []capability.Subdomain{{Host: "sub.example.com", Source: "fake"}},
+			}, exec.SubdomainQuery(base, policy.SubdomainOptions{})).WithOutputs(store),
+			"resolve": exec.Resolve(&capability.FakeResolver{Results: map[string]capability.ResolveResult{
+				"sub.example.com": {IPs: []string{"203.0.113.5"}},
+				"newdomain.com":   {IPs: []string{"203.0.113.99"}},
+			}}, exec.ResolveQuery(base, policy.DNSOptions{})).WithOutputs(store),
+			"http_probe": exec.HTTP(prober, exec.HTTPQuery(base, policy.HTTPOptions{})).WithOutputs(store),
+			"tls_inspect": exec.TLS(&sanInspector{sans: map[string][]string{
+				"sub.example.com": {"newdomain.com"},
+			}}, exec.TLSQuery(base, policy.TLSOptions{})).WithOutputs(store),
+			"crawl":       exec.Crawl(rootCrawler{}, exec.CrawlQuery(base, policy.CrawlOptions{})).WithOutputs(store),
+			"api_extract": exec.APIExtract(recordExtractor{}, exec.ExtractQuery(base, policy.ExtractOptions{})).WithOutputs(store),
+		}
+	})
+	auth := map[string]string{}
+
+	// Project covering both the seed domain and the SAN-discovered domain.
+	code, body := rt.do(t, "POST", "/api/v1/projects",
+		`{"name":"discovery-e2e","scope_domains":["example.com","newdomain.com"]}`, auth)
+	require.Equal(t, http.StatusCreated, code, body)
+	var proj asset.Project
+	require.NoError(t, json.Unmarshal([]byte(body), &proj))
+
+	// Strategy listing is exposed over REST.
+	code, body = rt.do(t, "GET", "/api/v1/strategies", "", auth)
+	require.Equal(t, http.StatusOK, code, body)
+	require.Contains(t, string(body), `"name":"web"`)
+
+	// Start the discovery run.
+	code, body = rt.do(t, "POST", "/api/v1/discoveries",
+		fmt.Sprintf(`{"project_id":%q,"name":"web-chain","strategy":"web","targets":["example.com"]}`, proj.ID), auth)
+	require.Equal(t, http.StatusCreated, code, body)
+	var created struct {
+		Scan *model.Scan `json:"scan"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(body), &created))
+	require.NotNil(t, created.Scan)
+	require.Equal(t, "web", created.Scan.Pipeline, "the scan records the strategy name")
+
+	// Wait for completion (feedback rounds need a few scheduler passes).
+	var scan model.Scan
+	require.Eventually(t, func() bool {
+		c, b := rt.do(t, "GET", "/api/v1/scans/"+created.Scan.ID, "", auth)
+		if c != http.StatusOK {
+			return false
+		}
+		if err := json.Unmarshal(b, &scan); err != nil {
+			return false
+		}
+		return scan.Status.Terminal()
+	}, 20*time.Second, 100*time.Millisecond)
+	require.Equal(t, model.ScanCompleted, scan.Status, "progress=%+v", scan.Progress)
+
+	// No port_scan stage: the web strategy probes common web ports directly.
+	stages, err := rt.store.ListStages(context.Background(), scan.ID)
+	require.NoError(t, err)
+	caps := map[string]bool{}
+	for _, st := range stages {
+		caps[st.Capability] = true
+	}
+	require.False(t, caps["port_scan"], "web strategy must not port-scan")
+	require.True(t, caps["http_probe"] && caps["tls_inspect"] && caps["crawl"], "chain stages present: %v", caps)
+
+	// The SAN feedback loop closed: the SAN domain was resolved (round 2) and
+	// probed (http round 2), even though it was never a seed target.
+	var events []model.ScanEvent
+	require.Eventually(t, func() bool {
+		c, b := rt.do(t, "GET", "/api/v1/scans/"+scan.ID+"/events?limit=500", "", auth)
+		if c != http.StatusOK {
+			return false
+		}
+		return json.Unmarshal(b, &events) == nil
+	}, 5*time.Second, 100*time.Millisecond)
+	feedbackStages := map[string]int{}
+	discovered := map[string]bool{}
+	for _, ev := range events {
+		if ev.Type == "stage_feedback" {
+			if s, ok := ev.Payload["stage"].(string); ok {
+				feedbackStages[s]++
+			}
+		}
+		if ev.Type == "asset_discovered" {
+			if v, ok := ev.Payload["value"].(string); ok {
+				discovered[v] = true
+			}
+		}
+	}
+	require.NotEmpty(t, feedbackStages, "feedback rounds must have happened")
+	require.Contains(t, feedbackStages, "resolve", "SAN → resolve feedback: %v", feedbackStages)
+
+	// Assets: the SAN domain's IP proves the feedback round resolved it.
+	code, body = rt.do(t, "GET", "/api/v1/assets?project_id="+proj.ID+"&limit=100", "", auth)
+	require.Equal(t, http.StatusOK, code, body)
+	var assets []asset.Asset
+	require.NoError(t, json.Unmarshal([]byte(body), &assets))
+	values := map[string]bool{}
+	for _, a := range assets {
+		values[a.Value] = true
+	}
+	require.True(t, values["sub.example.com"], "subdomain asset: %v", values)
+	require.True(t, values["203.0.113.5"], "resolved IP")
+	require.True(t, values["203.0.113.99"], "SAN-discovered domain resolved (feedback round)")
+	require.True(t, discovered["203.0.113.99"], "asset_discovered event for the feedback finding")
+
+	// Endpoints from the crawl → api chain.
+	code, body = rt.do(t, "GET", "/api/v1/endpoints?project_id="+proj.ID+"&limit=50", "", auth)
+	require.Equal(t, http.StatusOK, code, body)
+	require.Contains(t, string(body), "/api/v1/users", "api extraction produced the endpoint")
+
+	// Discovery listing surfaces the run.
+	code, body = rt.do(t, "GET", "/api/v1/discoveries?project_id="+proj.ID, "", auth)
+	require.Equal(t, http.StatusOK, code, body)
+	require.Contains(t, string(body), `"pipeline":"web"`)
 }

@@ -140,3 +140,36 @@ func TestPhase2CapabilitiesRegistered(t *testing.T) {
 		require.Equal(t, 2, info.Phase, name)
 	}
 }
+
+func TestResolveRecordsToProbeTargets(t *testing.T) {
+	in := []json.RawMessage{
+		encode(t, model.ResolveRecord{Name: "web.example.com", IPs: []string{"1.2.3.4"}}),
+		encode(t, model.ResolveRecord{Name: "dead.example.com"}), // unresolvable: no probe
+		encode(t, model.ResolveRecord{Name: "v6.example.com", IPs: []string{"2001:db8::1"}}),
+	}
+	got := runConverter[model.ProbeTarget](t, "resolve_records_to_probe_targets", in)
+	urls := make([]string, 0, len(got))
+	for _, p := range got {
+		urls = append(urls, p.URL)
+	}
+	// The no-port-scan web path (ADR 0009): common web ports only.
+	require.Equal(t, []string{
+		"http://web.example.com",
+		"https://web.example.com",
+		"http://web.example.com:8080",
+		"https://web.example.com:8443",
+		"http://v6.example.com",
+		"https://v6.example.com",
+		"http://v6.example.com:8080",
+		"https://v6.example.com:8443",
+	}, urls)
+}
+
+func TestResolveRecordsToTLSHosts(t *testing.T) {
+	in := []json.RawMessage{
+		encode(t, model.ResolveRecord{Name: "web.example.com", IPs: []string{"1.2.3.4"}}),
+		encode(t, model.ResolveRecord{Name: "dead.example.com"}),
+	}
+	got := runConverter[model.TLSHost](t, "resolve_records_to_tls_hosts", in)
+	require.Equal(t, []model.TLSHost{{Host: "web.example.com", Port: 443}}, got)
+}

@@ -418,10 +418,22 @@ func (s *Store) ListScans(_ context.Context, q model.ScanQuery) ([]*model.Scan, 
 		if len(q.Statuses) > 0 && !containsStatus(q.Statuses, sc.Status) {
 			continue
 		}
+		if len(q.Pipelines) > 0 && !containsString(q.Pipelines, sc.Pipeline) {
+			continue
+		}
 		out = append(out, cloneScan(sc))
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].CreatedAt.After(out[j].CreatedAt) })
 	return paginate(out, q.Offset, q.Limit), nil
+}
+
+func containsString(list []string, v string) bool {
+	for _, x := range list {
+		if x == v {
+			return true
+		}
+	}
+	return false
 }
 
 func containsStatus(statuses []model.ScanStatus, st model.ScanStatus) bool {

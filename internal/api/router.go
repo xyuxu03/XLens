@@ -63,6 +63,12 @@ func (r *Router) Mount(e *gin.Engine) {
 	api.GET("/policies", r.listPolicies)
 	api.GET("/pipelines", r.listPipelines)
 	api.GET("/capabilities", r.listCapabilities)
+	api.GET("/strategies", r.listStrategies)
+	// Discovery runs (ADR 0009): strategy-driven event-driven graph
+	// expansion; reuses the scan machinery end to end.
+	api.POST("/discoveries", r.createDiscovery)
+	api.GET("/discoveries", r.listDiscoveries)
+	api.GET("/discoveries/:id", r.getScan)
 	// Scans.
 	api.POST("/scans", r.createScan)
 	api.GET("/scans", r.listScans)
@@ -402,6 +408,36 @@ func (r *Router) listCapabilities(c *gin.Context) {
 		"capabilities":     service.ListCapabilities(),
 		"proxy_configured": r.svc.ProxyConfigured,
 	})
+}
+
+func (r *Router) listStrategies(c *gin.Context) {
+	c.JSON(http.StatusOK, gin.H{"strategies": service.ListStrategies()})
+}
+
+// createDiscovery starts a discovery run (ADR 0009): targets + strategy →
+// the strategy template materializes with feedback budgets; expansions beyond
+// the estimate budget keep the two-phase confirmation flow (202).
+func (r *Router) createDiscovery(c *gin.Context) {
+	var req service.CreateScanRequest
+	if !bind(c, &req) {
+		return
+	}
+	if req.Strategy == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "strategy is required"})
+		return
+	}
+	req.Pipeline = ""
+	res, err := r.svc.Scans.Create(c.Request.Context(), req)
+	if errors.Is(err, service.ErrConfirmationRequired) {
+		c.JSON(http.StatusAccepted, res)
+		return
+	}
+	response(c, res, err, http.StatusCreated)
+}
+
+func (r *Router) listDiscoveries(c *gin.Context) {
+	scans, err := r.svc.Scans.ListDiscoveries(c.Request.Context(), c.Query("project_id"), intQuery(c, "limit", 100))
+	response(c, scans, err, http.StatusOK)
 }
 
 // ---------------------------------------------------------------------------

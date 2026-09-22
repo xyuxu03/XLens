@@ -35,6 +35,9 @@ func IsNotFound(err error) bool { return errors.Is(err, ErrNotFound) }
 type ScanQuery struct {
 	ProjectID string
 	Statuses  []ScanStatus
+	// Pipelines filters by the scan's pipeline/strategy name (discovery
+	// runs carry the strategy name there, ADR 0009).
+	Pipelines []string
 	Limit     int
 	Offset    int
 }

@@ -290,6 +290,17 @@ PG 使用面已全量审计（58 条 SQL：76% 机械替换、21% 轻改写、3 
 | **P7 收尾** | scan_event retention 实际落地（`events.retention_days`，默认 30 天、0=永久；启动 + 每 6h 后台清理，迁移 0002 索引）+ release 版本号注入（`git describe` → `main.version`） | **已完成** |
 | **P8 审计修复 + 出站代理**（ADR 0008） | 真网审计 P0/P1：①capability 选项随 job 快照下发（tech_detect 等 9 类选项活路径，迁移 0003 job.policy 列）②egress/scope 扫侧强制（exec.guard，显式 deny 优先）③通配符 SAN 剥 `*.` ④统一出站代理 netx + 5 引擎矩阵 + 项目开关 use_proxy ⑤/mcp 同 Bearer 支持 JWT ⑥生命周期错误 409、override 严格解析 422、scan_completed 事件带统计、profile 缺参 422、预设默认 tech_detect | **已完成（单测 + e2e 全绿）** |
 
+### 事件驱动资产发现（D 系列，ADR 0009，2026-09-22 起）
+
+产品面收敛：用户/Agent 只选"发现策略"，平台自主扩展资产图；Pipeline 降级为内部实现。
+
+| 阶段 | 内容 | 状态 |
+|---|---|---|
+| **D1 事件与日志** | merger 路径发射 `asset_discovered` 领域事件（复用 scan_event：SSE/retention 免费继承）+ e2e 验证 | **已完成（e2e 闭环）** |
+| **D2 策略引擎** | `internal/discovery` 注册表（subdomain/web/network/full/tls，数据驱动 + pipeline 合约校验）；触发 = feedback 机制泛化（游标增量 + MaxRounds/Budget 防环）；planner 显式模板注入；新 converter resolve→probe 直探（web 策略免端口扫描）+ resolve→tls；REST /strategies /discoveries + MCP discover_assets/list_strategies/list_discoveries | **已完成（含 SAN 回流闭环 e2e）** |
+| **D3 vuln 策略** | nuclei 精选 tag（unauth/暴露面/默认口令）在 web 资产上运行；高级面板开放自选 tag | |
+| **D4 前端** | 新建扫描页改"策略选择器 + 高级折叠面板"（旧 pipeline 入口隐藏）；发现时间线页（asset_discovered + stage_feedback 可视化）；run 详情展示反馈轮次 | |
+
 原则：每阶段结束 `make all` 全绿、可独立交付；P0–P2 无依赖可连续推进，P3/P4 依赖 P1/P2。
 
 ---

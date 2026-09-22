@@ -49,6 +49,50 @@ func registerScanTools(s *mcp.Server, svc *service.Services) {
 			return toolOut(svc.Projects.Get(ctx, in.ProjectID))
 		})
 
+	// ----- Discovery (ADR 0009) ---------------------------------------------
+	// The agent-ergonomic entry: targets + strategy → the platform expands
+	// the asset graph autonomously (event-driven, budget-bounded). Agents
+	// should prefer this over hand-picking pipeline templates.
+
+	type discoverAssetsIn struct {
+		ProjectID string                   `json:"project_id"`
+		Targets   []string                 `json:"targets" jsonschema:"raw targets (domains, subdomains, IPs, CIDRs, ranges, URLs)"`
+		Strategy  string                   `json:"strategy" jsonschema:"subdomain|web|network|full|tls"`
+		Name      string                   `json:"name,omitempty"`
+		Confirm   bool                     `json:"confirm,omitempty" jsonschema:"set true to confirm an over-budget expansion estimate"`
+		Preset    string                   `json:"preset,omitempty" jsonschema:"stealth|normal|aggressive|custom"`
+		Params    *service.DiscoveryParams `json:"params,omitempty" jsonschema:"advanced: max_rounds (feedback depth), max_jobs_per_stage"`
+	}
+	mcp.AddTool(s, &mcp.Tool{Name: "discover_assets", Description: "Start an autonomous discovery run: give targets + a discovery strategy (subdomain|web|network|full|tls); XLens expands the asset graph itself (event-driven, scope-guarded, budget-bounded) — no pipeline knowledge needed. Returns the run handle, or an estimate requiring confirm=true."},
+		func(ctx context.Context, req *mcp.CallToolRequest, in discoverAssetsIn) (*mcp.CallToolResult, any, error) {
+			r := service.CreateScanRequest{
+				ProjectID: in.ProjectID, Name: in.Name, Targets: in.Targets,
+				Strategy: in.Strategy, Preset: in.Preset, Confirm: in.Confirm,
+			}
+			if in.Params != nil {
+				b, err := json.Marshal(in.Params)
+				if err != nil {
+					return nil, nil, err
+				}
+				r.Params = b
+			}
+			return toolOut(scans.Create(ctx, r))
+		})
+
+	type listStrategiesIn struct{}
+	mcp.AddTool(s, &mcp.Tool{Name: "list_strategies", Description: "List the discovery strategies (titles, descriptions, default budgets) with their stage chains."},
+		func(ctx context.Context, req *mcp.CallToolRequest, _ listStrategiesIn) (*mcp.CallToolResult, any, error) {
+			return toolOut(service.ListStrategies(), nil)
+		})
+
+	type listDiscoveriesIn struct {
+		ProjectID string `json:"project_id,omitempty"`
+	}
+	mcp.AddTool(s, &mcp.Tool{Name: "list_discoveries", Description: "List discovery runs (strategy-driven scans), newest first."},
+		func(ctx context.Context, req *mcp.CallToolRequest, in listDiscoveriesIn) (*mcp.CallToolResult, any, error) {
+			return toolOut(scans.ListDiscoveries(ctx, in.ProjectID, 100))
+		})
+
 	// ----- Scan creation ----------------------------------------------------
 
 	type createScanIn struct {

@@ -21,11 +21,15 @@ const DefaultBatchSize = 100
 
 // Request describes a plan request.
 type Request struct {
-	ProjectID   string
-	Name        string
-	Targets     []*model.Target
-	Preset      string
-	Pipeline    string
+	ProjectID string
+	Name      string
+	Targets   []*model.Target
+	Preset    string
+	Pipeline  string
+	// Template is an explicit pipeline template (ADR 0009 discovery
+	// strategies). When set it takes precedence over Pipeline; the scan's
+	// pipeline field records the template name either way.
+	Template    *pipeline.Template
 	Override    *policy.ScanPolicy
 	Confirm     bool
 	TargetSetID string
@@ -78,9 +82,15 @@ func (p *Planner) Plan(req Request) (*Plan, error) {
 	if len(req.Targets) == 0 {
 		return nil, fmt.Errorf("no targets")
 	}
-	tmpl, ok := pipeline.TemplateByName(req.Pipeline)
-	if !ok {
-		return nil, fmt.Errorf("unknown pipeline %q", req.Pipeline)
+	var tmpl pipeline.Template
+	if req.Template != nil {
+		tmpl = *req.Template
+	} else {
+		t, ok := pipeline.TemplateByName(req.Pipeline)
+		if !ok {
+			return nil, fmt.Errorf("unknown pipeline %q", req.Pipeline)
+		}
+		tmpl = t
 	}
 	if err := pipeline.ValidateTemplate(tmpl); err != nil {
 		return nil, err
