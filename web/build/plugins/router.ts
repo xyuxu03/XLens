@@ -41,7 +41,6 @@ export function setupElegantRouter() {
         tasks: 'mdi:radar',
         tasks_new: 'mdi:plus-box-multiple-outline',
         tasks_scans: 'mdi:clipboard-list-outline',
-        tasks_history: 'mdi:history',
         assets: 'mdi:database-outline',
         assets_overview: 'mdi:apps',
         assets_domains: 'mdi:domain',
@@ -66,7 +65,6 @@ export function setupElegantRouter() {
         settings: 5,
         tasks_new: 1,
         tasks_scans: 2,
-        tasks_history: 3,
         settings_scan: 1,
         settings_mcp: 2,
         // asset menu order: overview first, then the recon-pipeline order

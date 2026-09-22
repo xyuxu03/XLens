@@ -2,7 +2,7 @@
 import { computed, h, onMounted, ref } from 'vue';
 import { NTag, NProgress, NButton } from 'naive-ui';
 import { useRoute, useRouter } from 'vue-router';
-import { fetchListScans, fetchListProjects, fetchCancelScan, fetchPauseScan, fetchResumeScan, fetchRetryScan } from '@/service/api';
+import { fetchListScans, fetchListProjects, fetchListStrategies, fetchCancelScan, fetchPauseScan, fetchResumeScan, fetchRetryScan } from '@/service/api';
 import { scanStatusMeta, formatDuration, formatFromNow } from '@/utils/format';
 
 const route = useRoute();
@@ -24,10 +24,18 @@ async function load() {
   loading.value = false;
 }
 
+/** strategy name → title (discovery runs carry the strategy name in pipeline) */
+const strategyTitles = ref<Record<string, string>>({});
+
 onMounted(async () => {
   load();
-  const { data, error } = await fetchListProjects();
-  if (!error && data) projects.value = data;
+  const [projRes, stratRes] = await Promise.all([fetchListProjects(), fetchListStrategies()]);
+  if (!projRes.error && projRes.data) projects.value = projRes.data;
+  if (!stratRes.error && stratRes.data) {
+    const map: Record<string, string> = {};
+    for (const st of stratRes.data.strategies) map[st.name] = st.title;
+    strategyTitles.value = map;
+  }
 });
 
 const projectOptions = computed(() => [
@@ -53,8 +61,8 @@ async function doAction(scan: Api.Scan.Scan, action: LifecycleAction) {
 }
 
 const columns = [
-  { title: 'ID', key: 'id', width: 130, render: (row: Api.Scan.Scan) => h('span', { class: 'font-mono text-xs' }, row.id) },
-  { title: 'Pipeline', key: 'pipeline', width: 140, render: (row: Api.Scan.Scan) => h('span', { class: 'font-mono' }, row.pipeline) },
+  { title: '#', key: 'seq', width: 60, render: (row: Api.Scan.Scan) => h('span', { class: 'font-mono font-medium tabular-nums' }, `#${row.seq}`) },
+  { title: '策略', key: 'pipeline', width: 140, render: (row: Api.Scan.Scan) => h('span', {}, strategyTitles.value[row.pipeline] || row.pipeline) },
   {
     title: '状态',
     key: 'status',
@@ -125,7 +133,7 @@ const columns = [
           </NButton>
           <NButton size="small" type="primary" @click="router.push('/tasks/new')">
             <template #icon><SvgIcon icon="mdi:plus" /></template>
-            新建扫描
+            新建发现
           </NButton>
         </NSpace>
       </template>

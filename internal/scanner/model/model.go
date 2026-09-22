@@ -144,7 +144,10 @@ type ScanProgress struct {
 func (p ScanProgress) Settled() int { return p.Done + p.Failed + p.Cancelled }
 
 type Scan struct {
-	ID          string          `json:"id"`
+	ID string `json:"id"`
+	// Seq is the human-friendly display sequence (#1, #2, …) — stable key
+	// remains the ID; the UI shows Seq (ADR 0009 product polish).
+	Seq         int             `json:"seq"`
 	ProjectID   string          `json:"project_id"`
 	TargetSetID string          `json:"target_set_id"`
 	Pipeline    string          `json:"pipeline"`

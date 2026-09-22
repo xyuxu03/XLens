@@ -2,12 +2,13 @@
 import { computed, h, onMounted, ref } from 'vue';
 import { useRouter } from 'vue-router';
 import SvgIcon from '@/components/custom/svg-icon.vue';
-import { fetchListAssets } from '@/service/api';
+import { fetchListAssets, fetchListProjects } from '@/service/api';
 import { formatFromNow, profileKindForAssetType } from '@/utils/format';
 
 const router = useRouter();
 const loading = ref(false);
 const assets = ref<Api.Asset.Asset[]>([]);
+const projectNames = ref<Record<string, string>>({});
 const typeFilter = ref<Api.Asset.AssetType | ''>('');
 const search = ref('');
 
@@ -60,6 +61,13 @@ async function load() {
 onMounted(() => {
   loadCounts();
   load();
+  fetchListProjects().then(({ data, error }) => {
+    if (!error && data) {
+      const map: Record<string, string> = {};
+      for (const proj of data) map[proj.id] = proj.name;
+      projectNames.value = map;
+    }
+  });
 });
 
 function onFilter() {
@@ -88,7 +96,7 @@ const columns = [
     render: (row: Api.Asset.Asset) =>
       h('span', { class: 'font-mono text-xs text-gray-500' }, row.attrs ? Object.keys(row.attrs).slice(0, 4).join(', ') : '—')
   },
-  { title: '来源扫描', key: 'source_scan_id', width: 120, render: (row: Api.Asset.Asset) => h('span', { class: 'font-mono text-xs text-gray-500' }, row.source_scan_id || '—') },
+  { title: '项目', key: 'project_id', width: 120, render: (row: Api.Asset.Asset) => h('span', { class: 'text-xs text-gray-500' }, projectNames.value[row.project_id] || '—') },
   { title: '最近发现', key: 'last_seen', width: 130, render: (row: Api.Asset.Asset) => formatFromNow(row.last_seen) },
   { title: '操作', key: 'actions', width: 80, render: (row: Api.Asset.Asset) => h('a', { class: 'text-sm text-primary', onClick: () => goProfile(row) }, '画像') }
 ];

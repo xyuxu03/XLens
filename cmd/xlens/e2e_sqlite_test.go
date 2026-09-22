@@ -597,6 +597,7 @@ func TestDiscoveryWebStrategyChain(t *testing.T) {
 	require.NoError(t, json.Unmarshal([]byte(body), &created))
 	require.NotNil(t, created.Scan)
 	require.Equal(t, "web", created.Scan.Pipeline, "the scan records the strategy name")
+	require.GreaterOrEqual(t, created.Scan.Seq, 1, "display sequence assigned")
 
 	// Wait for completion (feedback rounds need a few scheduler passes).
 	var scan model.Scan

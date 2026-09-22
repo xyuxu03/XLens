@@ -157,6 +157,7 @@ function scanHandlers(): HttpHandler[] {
       }
       const scan: Api.Scan.Scan = {
         id: `scan_${Date.now()}`,
+        seq: fx.scans.length + 1,
         project_id: body.project_id,
         target_set_id: `ts_${Date.now()}`,
         pipeline: body.pipeline || 'dns',

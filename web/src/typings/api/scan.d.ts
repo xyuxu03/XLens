@@ -28,6 +28,8 @@ declare namespace Api {
     /** model.Scan */
     interface Scan {
       id: string;
+      /** human-friendly display sequence (#1, #2, …); the id stays the stable key */
+      seq: number;
       project_id: string;
       target_set_id: string;
       pipeline: string;

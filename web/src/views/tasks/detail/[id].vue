@@ -187,16 +187,13 @@ function timelineText(e: Api.Event.ScanEvent) {
           <div>
             <div class="flex items-center gap-3">
               <a class="text-sm text-gray-400 hover:text-primary" @click="router.back()">← 返回</a>
-              <span class="font-mono text-sm text-gray-500">{{ scan?.id }}</span>
+              <span v-if="scan" class="font-mono text-sm font-medium">#{{ scan.seq }}</span>
               <NTag v-if="scan" size="small" :type="scanStatusMeta(scan.status).color" :bordered="false">
                 {{ scanStatusMeta(scan.status).label }}
               </NTag>
             </div>
             <div class="mt-2 text-lg font-medium">{{ strategyTitles[scan?.pipeline ?? ''] || scan?.pipeline || '—' }}</div>
-            <div class="mt-1 text-xs text-gray-400">
-              创建于 {{ formatFromNow(scan?.created_at) }} · 目标集 {{ scan?.target_set_id }} ·
-              <span class="font-mono">{{ scan?.pipeline }}</span>
-            </div>
+            <div class="mt-1 text-xs text-gray-400">创建于 {{ formatFromNow(scan?.created_at) }}</div>
             <div v-if="scan?.error" class="mt-2 rounded bg-red-50 px-2 py-1 text-xs text-red-600">{{ scan.error }}</div>
           </div>
           <NSpace :size="8">

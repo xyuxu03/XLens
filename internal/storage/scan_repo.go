@@ -19,21 +19,31 @@ func NewScanRepo(db *sql.DB) *ScanRepo { return &ScanRepo{db: db} }
 func (r *ScanRepo) CreateScan(ctx context.Context, s *model.Scan) error {
 	progress := mustJSON(s.Progress)
 	stats := []byte("{}")
-	_, err := r.db.ExecContext(ctx, `
-INSERT INTO scan (id, project_id, target_set_id, pipeline, policy_snapshot, status, progress, stats, error, created_at, started_at, finished_at)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+	// seq is assigned atomically from the table max (INSERT…SELECT on the
+	// same table is single-statement-atomic under the SQLite single writer).
+	res, err := r.db.ExecContext(ctx, `
+INSERT INTO scan (id, seq, project_id, target_set_id, pipeline, policy_snapshot, status, progress, stats, error, created_at, started_at, finished_at)
+SELECT ?, COALESCE(MAX(seq), 0) + 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? FROM scan`,
 		s.ID, s.ProjectID, s.TargetSetID, s.Pipeline, rawJSON(s.Policy), string(s.Status),
 		progress, stats, s.Error, formatTime(s.CreatedAt), nullableTime(s.StartedAt), nullableTime(s.FinishedAt))
-	return err
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return nil
+	}
+	// Read back the assigned seq for the caller/UI (single row).
+	_ = r.db.QueryRowContext(ctx, `SELECT seq FROM scan WHERE id = ?`, s.ID).Scan(&s.Seq)
+	return nil
 }
 
-const scanSelect = `SELECT id, project_id, target_set_id, pipeline, policy_snapshot, status, progress, error, created_at, started_at, finished_at FROM scan`
+const scanSelect = `SELECT id, seq, project_id, target_set_id, pipeline, policy_snapshot, status, progress, error, created_at, started_at, finished_at FROM scan`
 
 func scanScan(row *sql.Rows) (*model.Scan, error) {
 	var s model.Scan
 	var policyRaw, progressRaw, createdRaw []byte
 	var started, finished sql.NullString
-	if err := row.Scan(&s.ID, &s.ProjectID, &s.TargetSetID, &s.Pipeline, &policyRaw, &s.Status,
+	if err := row.Scan(&s.ID, &s.Seq, &s.ProjectID, &s.TargetSetID, &s.Pipeline, &policyRaw, &s.Status,
 		&progressRaw, &s.Error, &createdRaw, &started, &finished); err != nil {
 		return nil, err
 	}

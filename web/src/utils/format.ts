@@ -36,14 +36,14 @@ export function formatDuration(startIso?: string | null, endIso?: string | null)
 /** scan status → { color, label } for NTag */
 export function scanStatusMeta(status: Api.Scan.ScanStatus): { color: 'default' | 'success' | 'warning' | 'error' | 'info'; label: string } {
   const map: Record<Api.Scan.ScanStatus, { color: 'default' | 'success' | 'warning' | 'error' | 'info'; label: string }> = {
-    pending: { color: 'default', label: 'Pending' },
-    running: { color: 'info', label: 'Running' },
-    pausing: { color: 'warning', label: 'Pausing' },
-    paused: { color: 'warning', label: 'Paused' },
-    cancelling: { color: 'warning', label: 'Cancelling' },
-    completed: { color: 'success', label: 'Completed' },
-    failed: { color: 'error', label: 'Failed' },
-    cancelled: { color: 'default', label: 'Cancelled' }
+    pending: { color: 'default', label: '等待中' },
+    running: { color: 'info', label: '运行中' },
+    pausing: { color: 'warning', label: '暂停中' },
+    paused: { color: 'warning', label: '已暂停' },
+    cancelling: { color: 'warning', label: '取消中' },
+    completed: { color: 'success', label: '已完成' },
+    failed: { color: 'error', label: '失败' },
+    cancelled: { color: 'default', label: '已取消' }
   };
   return map[status] || { color: 'default', label: status };
 }
@@ -51,11 +51,11 @@ export function scanStatusMeta(status: Api.Scan.ScanStatus): { color: 'default' 
 /** stage status → { color, label } */
 export function stageStatusMeta(status: Api.Scan.StageStatus): { color: 'default' | 'success' | 'warning' | 'error' | 'info'; label: string } {
   const map: Record<Api.Scan.StageStatus, { color: 'default' | 'success' | 'warning' | 'error' | 'info'; label: string }> = {
-    pending: { color: 'default', label: 'Pending' },
-    running: { color: 'info', label: 'Running' },
-    done: { color: 'success', label: 'Done' },
-    failed: { color: 'error', label: 'Failed' },
-    cancelled: { color: 'default', label: 'Cancelled' }
+    pending: { color: 'default', label: '等待中' },
+    running: { color: 'info', label: '运行中' },
+    done: { color: 'success', label: '已完成' },
+    failed: { color: 'error', label: '失败' },
+    cancelled: { color: 'default', label: '已取消' }
   };
   return map[status] || { color: 'default', label: status };
 }

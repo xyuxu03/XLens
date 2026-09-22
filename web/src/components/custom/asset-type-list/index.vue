@@ -78,12 +78,6 @@ const columns = [
           : '—'
       )
   },
-  {
-    title: '来源扫描',
-    key: 'source_scan_id',
-    width: 120,
-    render: (row: Api.Asset.Asset) => h('span', { class: 'font-mono text-xs text-gray-500' }, row.source_scan_id || '—')
-  },
   { title: '最近发现', key: 'last_seen', width: 130, render: (row: Api.Asset.Asset) => formatFromNow(row.last_seen) },
   {
     title: '操作',

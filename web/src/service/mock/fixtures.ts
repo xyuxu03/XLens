@@ -34,6 +34,7 @@ const scanProgress = (total: number, done: number, findings: number): Api.Scan.S
 export const scans: Api.Scan.Scan[] = [
   {
     id: 'scan-0001',
+    seq: 1,
     project_id: 'proj-0001',
     target_set_id: 'ts-0001',
     pipeline: 'full_recon',
@@ -45,6 +46,7 @@ export const scans: Api.Scan.Scan[] = [
   },
   {
     id: 'scan-0002',
+    seq: 2,
     project_id: 'proj-0001',
     target_set_id: 'ts-0002',
     pipeline: 'port_scan',
@@ -57,6 +59,7 @@ export const scans: Api.Scan.Scan[] = [
   },
   {
     id: 'scan-0003',
+    seq: 3,
     project_id: 'proj-0001',
     target_set_id: 'ts-0001',
     pipeline: 'web_discovery',
@@ -68,6 +71,7 @@ export const scans: Api.Scan.Scan[] = [
   },
   {
     id: 'scan-0004',
+    seq: 4,
     project_id: 'proj-0001',
     target_set_id: 'ts-0001',
     pipeline: 'vulnerability_scan',

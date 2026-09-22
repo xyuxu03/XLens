@@ -235,7 +235,6 @@ const local: App.I18n.Schema = {
     tasks: 'Tasks',
     tasks_new: 'New Scan',
     tasks_scans: 'Scans',
-    tasks_history: 'Scan History',
     tasks_detail: 'Scan Detail',
     assets: 'Assets',
     assets_overview: 'Overview',

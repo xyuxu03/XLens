@@ -43,7 +43,6 @@ declare module "@elegant-router/types" {
     "settings_users": "/settings/users";
     "tasks": "/tasks";
     "tasks_detail": "/tasks/detail/:id";
-    "tasks_history": "/tasks/history";
     "tasks_new": "/tasks/new";
     "tasks_scans": "/tasks/scans";
   };
@@ -128,7 +127,6 @@ declare module "@elegant-router/types" {
     | "settings_scan"
     | "settings_users"
     | "tasks_detail"
-    | "tasks_history"
     | "tasks_new"
     | "tasks_scans"
   >;

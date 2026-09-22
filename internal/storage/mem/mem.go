@@ -393,6 +393,14 @@ func (s *Store) CreateScan(_ context.Context, sc *model.Scan) error {
 	if _, ok := s.scans[sc.ID]; ok {
 		return model.ErrConflict
 	}
+	// Assign the display sequence (max+1 under the store lock).
+	max := 0
+	for _, other := range s.scans {
+		if other.Seq > max {
+			max = other.Seq
+		}
+	}
+	sc.Seq = max + 1
 	s.scans[sc.ID] = cloneScan(sc)
 	return nil
 }

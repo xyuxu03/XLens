@@ -301,17 +301,6 @@ export const generatedRoutes: GeneratedRoute[] = [
         }
       },
       {
-        name: 'tasks_history',
-        path: '/tasks/history',
-        component: 'view.tasks_history',
-        meta: {
-          title: 'tasks_history',
-          i18nKey: 'route.tasks_history',
-          icon: 'mdi:history',
-          order: 3
-        }
-      },
-      {
         name: 'tasks_new',
         path: '/tasks/new',
         component: 'view.tasks_new',
