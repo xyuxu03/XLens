@@ -10,6 +10,11 @@ export function fetchListPipelines() {
   return request<Api.Meta.PipelinesResponse>({ url: '/pipelines' });
 }
 
+/** capability registry + platform flags (GET /capabilities) */
+export function fetchGetCapabilities() {
+  return request<Api.Meta.CapabilitiesResponse>({ url: '/capabilities' });
+}
+
 /** profile queries (five endpoints sharing the service.Profile shape) */
 export function fetchDomainProfile(params: { project_id?: string; root: string; limit?: number }) {
   return request<Api.Meta.Profile>({ url: '/profiles/domain', params });

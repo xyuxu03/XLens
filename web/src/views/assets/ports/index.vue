@@ -3,7 +3,9 @@ import AssetTypeList from '@/components/custom/asset-type-list/index.vue';
 </script>
 
 <template>
-  <AssetTypeList type="port" />
+  <div class="h-full p-4">
+    <AssetTypeList :types="['port']" />
+  </div>
 </template>
 
 <style scoped></style>

@@ -29,6 +29,21 @@ declare namespace Api {
       presets: string[];
     }
 
+    /** service.CapabilityInfo (one capability registry entry) */
+    interface CapabilityInfo {
+      name: string;
+      input: string;
+      output?: string;
+      phase: number;
+    }
+
+    /** GET /capabilities response */
+    interface CapabilitiesResponse {
+      capabilities: CapabilityInfo[];
+      /** platform proxy.url is configured (ADR 0008) */
+      proxy_configured: boolean;
+    }
+
     /** service.Profile: subject + assets grouped by type (all five profile queries share this shape) */
     interface Profile {
       subject: string;

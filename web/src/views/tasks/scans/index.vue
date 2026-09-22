@@ -1,25 +1,39 @@
 <script setup lang="ts">
 import { computed, h, onMounted, ref } from 'vue';
 import { NTag, NProgress, NButton } from 'naive-ui';
-import { useRouter } from 'vue-router';
-import { fetchListScans, fetchCancelScan, fetchPauseScan, fetchResumeScan, fetchRetryScan } from '@/service/api';
+import { useRoute, useRouter } from 'vue-router';
+import { fetchListScans, fetchListProjects, fetchCancelScan, fetchPauseScan, fetchResumeScan, fetchRetryScan } from '@/service/api';
 import { scanStatusMeta, formatDuration, formatFromNow } from '@/utils/format';
 
+const route = useRoute();
 const router = useRouter();
 const loading = ref(false);
 const scans = ref<Api.Scan.Scan[]>([]);
 const statusFilter = ref<Api.Scan.ScanStatus | ''>('');
+/** project filter: preset from ?project_id= (project detail "扫描历史" entry) */
+const projectFilter = ref<string>((route.query.project_id as string) || '');
+const projects = ref<Api.Project.Project[]>([]);
 
 async function load() {
   loading.value = true;
   const params: Api.Scan.ListScansParams = { limit: 100 };
   if (statusFilter.value) params.status = statusFilter.value;
+  if (projectFilter.value) params.project_id = projectFilter.value;
   const { data, error } = await fetchListScans(params);
   if (!error && data) scans.value = data;
   loading.value = false;
 }
 
-onMounted(load);
+onMounted(async () => {
+  load();
+  const { data, error } = await fetchListProjects();
+  if (!error && data) projects.value = data;
+});
+
+const projectOptions = computed(() => [
+  { label: '全部项目', value: '' },
+  ...projects.value.map(p => ({ label: p.name, value: p.id }))
+]);
 
 const statusOptions = computed(() => [
   { label: '全部', value: '' },
@@ -103,6 +117,7 @@ const columns = [
       </template>
       <template #header-extra>
         <NSpace :size="12" align="center">
+          <NSelect v-model:value="projectFilter" :options="projectOptions" size="small" placeholder="项目筛选" style="width: 180px" @update:value="load" />
           <NSelect v-model:value="statusFilter" :options="statusOptions" size="small" placeholder="状态筛选" style="width: 140px" @update:value="load" />
           <NButton size="small" @click="load">
             <template #icon><SvgIcon icon="mdi:refresh" /></template>

@@ -5,23 +5,56 @@ import { fetchListAssets } from '@/service/api';
 import { formatFromNow, profileKindForAssetType } from '@/utils/format';
 
 const props = defineProps<{
-  type: Api.Asset.AssetType;
+  /** one or more asset types fetched as a single merged, paginated list */
+  types: Api.Asset.AssetType[];
+  /** project scoping (project detail tabs) */
+  projectId?: string;
 }>();
 
 const router = useRouter();
+
+const PAGE = 50;
+
 const loading = ref(false);
 const assets = ref<Api.Asset.Asset[]>([]);
+const searchInput = ref('');
 const search = ref('');
+const page = ref(1);
+const hasMore = ref(false);
 
+/** server-side paging with a hasMore probe (limit+1) */
 async function load() {
   loading.value = true;
-  const { data, error } = await fetchListAssets({ limit: 200, type: props.type, search: search.value || undefined });
-  if (!error && data) assets.value = data;
+  const { data, error } = await fetchListAssets({
+    limit: PAGE + 1,
+    offset: (page.value - 1) * PAGE,
+    type: props.types.join(','),
+    project_id: props.projectId,
+    search: search.value || undefined
+  });
+  if (!error && data) {
+    hasMore.value = data.length > PAGE;
+    assets.value = data.slice(0, PAGE);
+  } else if (error) {
+    assets.value = [];
+    hasMore.value = false;
+  }
   loading.value = false;
 }
 
 onMounted(load);
-watch(() => props.type, load);
+watch(() => [props.types, props.projectId], load);
+watch(page, load);
+
+let debounce: ReturnType<typeof setTimeout> | null = null;
+watch(searchInput, v => {
+  if (debounce) clearTimeout(debounce);
+  debounce = setTimeout(() => {
+    search.value = v.trim();
+    page.value = 1;
+    if (page.value === 1) load();
+  }, 400);
+});
 
 function goProfile(asset: Api.Asset.Asset) {
   router.push({ path: '/profile', query: { kind: profileKindForAssetType(asset.type), subject: asset.value } });
@@ -62,22 +95,43 @@ const columns = [
 </script>
 
 <template>
-  <div class="h-full p-4">
-    <NCard :bordered="false" class="card-wrapper">
-      <template #header-extra>
-        <NSpace :size="12" align="center">
-          <NInput v-model:value="search" placeholder="搜索…" size="small" clearable style="width: 200px" @update:value="load" />
-          <NButton size="small" @click="load">
-            <template #icon><SvgIcon icon="mdi:refresh" /></template>
-            刷新
-          </NButton>
-        </NSpace>
-      </template>
-      <NDataTable :columns="columns" :data="assets" :loading="loading" :bordered="false" size="small" :single-line="false" flex-height class="h-full">
-        <template #empty><NEmpty description="暂无资产" /></template>
+  <NCard :bordered="false" class="card-wrapper h-full">
+    <template #header-extra>
+      <NSpace :size="12" align="center">
+        <NInput v-model:value="searchInput" placeholder="搜索…" size="small" clearable style="width: 200px" />
+        <NButton size="small" @click="load">
+          <template #icon><SvgIcon icon="mdi:refresh" /></template>
+          刷新
+        </NButton>
+      </NSpace>
+    </template>
+    <div class="flex h-full min-h-420px flex-col">
+      <NDataTable
+        :columns="columns"
+        :data="assets"
+        :loading="loading"
+        :bordered="false"
+        size="small"
+        :single-line="false"
+        flex-height
+        class="min-h-0 flex-1"
+      >
+        <template #empty>
+          <NEmpty description="暂无资产" size="large" class="py-12" />
+        </template>
       </NDataTable>
-    </NCard>
-  </div>
+
+      <!-- server-side pager -->
+      <div class="mt-3 flex items-center justify-end gap-3 text-sm">
+        <span class="text-xs text-gray-400">每页 {{ PAGE }} 条</span>
+        <NSpace :size="6">
+          <NButton size="small" quaternary :disabled="page <= 1" @click="page--">上一页</NButton>
+          <span class="inline-flex h-26px items-center px-2 font-mono text-xs text-gray-500">第 {{ page }} 页</span>
+          <NButton size="small" quaternary :disabled="!hasMore" @click="page++">下一页</NButton>
+        </NSpace>
+      </div>
+    </div>
+  </NCard>
 </template>
 
 <style scoped></style>

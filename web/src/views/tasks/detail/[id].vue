@@ -6,13 +6,12 @@ import ScanAssetTable from '@/components/custom/scan-asset-table/index.vue';
 import {
   fetchGetScan,
   fetchScanResults,
-  subscribeScanEvents,
   fetchCancelScan,
   fetchPauseScan,
   fetchResumeScan,
   fetchRetryScan
 } from '@/service/api';
-import { scanStatusMeta, stageStatusMeta, formatDuration, formatDateTime, formatFromNow } from '@/utils/format';
+import { scanStatusMeta, stageStatusMeta, formatDuration, formatFromNow } from '@/utils/format';
 
 const route = useRoute();
 const router = useRouter();
@@ -21,9 +20,8 @@ const scanId = route.params.id as string;
 const loading = ref(false);
 const detail = ref<Api.Scan.ScanDetail | null>(null);
 const results = ref<Api.Scan.ScanResults | null>(null);
-const events = ref<Api.Event.ScanEvent[]>([]);
 const activeTab = ref('overview');
-let unsubscribe: (() => void) | null = null;
+let poll: ReturnType<typeof setInterval> | null = null;
 
 async function load() {
   loading.value = true;
@@ -31,16 +29,23 @@ async function load() {
   if (!scanRes.error && scanRes.data) detail.value = scanRes.data;
   if (!resRes.error && resRes.data) results.value = resRes.data;
   loading.value = false;
+  // Live progress while the scan runs (the raw event stream was removed from
+  // the UI; a light poll keeps progress/stage tables fresh).
+  const st = detail.value?.status;
+  if (poll && (!st || st === 'completed' || st === 'failed' || st === 'cancelled')) {
+    if (poll) clearInterval(poll);
+    poll = null;
+  }
 }
 
 onMounted(() => {
   load();
-  unsubscribe = subscribeScanEvents(scanId, e => {
-    events.value = [...events.value, e].slice(-200);
-  });
+  poll = setInterval(load, 5000);
 });
 
-onUnmounted(() => unsubscribe?.());
+onUnmounted(() => {
+  if (poll) clearInterval(poll);
+});
 
 async function doAction(action: 'cancel' | 'pause' | 'resume' | 'retry') {
   const fn = { cancel: fetchCancelScan, pause: fetchPauseScan, resume: fetchResumeScan, retry: fetchRetryScan }[action];
@@ -82,32 +87,11 @@ const typeCounts = computed(() => {
   return [...map.entries()].map(([type, count]) => ({ type, count })).sort((a, b) => b.count - a.count);
 });
 
-/** enterprise entity: ASN holder / org if present in results */
-const entity = computed(() => {
-  const asn = assets.value.find(a => a.type === 'asn');
-  const domain = assets.value.find(a => a.type === 'domain');
-  return {
-    target: domain?.value || results.value?.scan_id || '—',
-    asn: asn?.value || '—',
-    holder: (asn?.attrs?.holder as string) || '—'
-  };
+/** target overview: the scan's root target (first domain/subdomain asset) */
+const target = computed(() => {
+  const d = assets.value.find(a => a.type === 'domain' || a.type === 'subdomain');
+  return d?.value || scanId;
 });
-
-const eventColor: Record<Api.Event.ScanEventType, 'default' | 'success' | 'error' | 'info' | 'warning'> = {
-  scan_started: 'info',
-  scan_completed: 'success',
-  scan_failed: 'error',
-  scan_cancelled: 'default',
-  scan_paused: 'warning',
-  scan_resumed: 'info',
-  stage_started: 'info',
-  stage_done: 'success',
-  stage_failed: 'error',
-  stage_cancelled: 'default',
-  stage_appended: 'info',
-  stage_feedback: 'warning',
-  jobs_enqueued: 'default'
-};
 
 const stageColumns = [
   { title: 'Stage', key: 'name', width: 130, render: (row: Api.Scan.Stage) => h('span', { class: 'font-mono' }, row.name) },
@@ -180,11 +164,9 @@ const stageColumns = [
           <div v-show="activeTab === 'overview'">
             <NGrid :x-gap="16" :y-gap="16" responsive="screen" item-responsive cols="1 m:3">
               <NGi span="1 m:2">
-                <NCard title="企业主体 / 目标" :bordered="false" class="card-wrapper" size="small">
+                <NCard title="目标概览" :bordered="false" class="card-wrapper" size="small">
                   <NDescriptions :column="1" label-placement="left" size="small" bordered>
-                    <NDescriptionsItem label="目标">{{ entity.target }}</NDescriptionsItem>
-                    <NDescriptionsItem label="ASN">{{ entity.asn }}</NDescriptionsItem>
-                    <NDescriptionsItem label="归属">{{ entity.holder }}</NDescriptionsItem>
+                    <NDescriptionsItem label="目标">{{ target }}</NDescriptionsItem>
                     <NDescriptionsItem label="资产总数">{{ assets.length }}</NDescriptionsItem>
                   </NDescriptions>
                 </NCard>
@@ -214,17 +196,6 @@ const stageColumns = [
 
             <NCard title="Stage" :bordered="false" class="card-wrapper mt-4" size="small">
               <NDataTable :columns="stageColumns" :data="stages" :loading="loading" :bordered="false" size="small" :single-line="false" />
-            </NCard>
-
-            <NCard title="事件流" :bordered="false" class="card-wrapper mt-4" size="small">
-              <div class="h-56 overflow-auto rounded bg-gray-50 p-3 font-mono text-xs leading-relaxed">
-                <div v-if="!events.length" class="text-gray-400">等待事件…</div>
-                <div v-for="e in events" :key="e.seq" class="flex gap-3 py-0.5">
-                  <span class="shrink-0 text-gray-400">{{ formatDateTime(e.created_at) }}</span>
-                  <NTag size="tiny" :type="eventColor[e.type]" :bordered="false" class="shrink-0">{{ e.type }}</NTag>
-                  <span class="text-gray-600">{{ e.payload ? JSON.stringify(e.payload) : '' }}</span>
-                </div>
-              </div>
             </NCard>
           </div>
 

@@ -3,7 +3,9 @@ import AssetTypeList from '@/components/custom/asset-type-list/index.vue';
 </script>
 
 <template>
-  <AssetTypeList type="technology" />
+  <div class="h-full p-4">
+    <AssetTypeList :types="['technology']" />
+  </div>
 </template>
 
 <style scoped></style>

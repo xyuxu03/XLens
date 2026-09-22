@@ -38,7 +38,6 @@ declare module "@elegant-router/types" {
     "project-detail": "/project-detail/:id";
     "projects": "/projects";
     "settings": "/settings";
-    "settings_about": "/settings/about";
     "settings_mcp": "/settings/mcp";
     "settings_scan": "/settings/scan";
     "settings_users": "/settings/users";
@@ -125,7 +124,6 @@ declare module "@elegant-router/types" {
     | "profile"
     | "project-detail"
     | "projects"
-    | "settings_about"
     | "settings_mcp"
     | "settings_scan"
     | "settings_users"

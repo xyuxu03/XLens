@@ -57,7 +57,8 @@ export const generatedRoutes: GeneratedRoute[] = [
         meta: {
           title: 'assets_certificates',
           i18nKey: 'route.assets_certificates',
-          icon: 'mdi:certificate'
+          icon: 'mdi:certificate',
+          order: 8
         }
       },
       {
@@ -67,7 +68,8 @@ export const generatedRoutes: GeneratedRoute[] = [
         meta: {
           title: 'assets_domains',
           i18nKey: 'route.assets_domains',
-          icon: 'mdi:domain'
+          icon: 'mdi:domain',
+          order: 2
         }
       },
       {
@@ -77,7 +79,8 @@ export const generatedRoutes: GeneratedRoute[] = [
         meta: {
           title: 'assets_endpoints',
           i18nKey: 'route.assets_endpoints',
-          icon: 'mdi:api'
+          icon: 'mdi:api',
+          order: 7
         }
       },
       {
@@ -87,7 +90,8 @@ export const generatedRoutes: GeneratedRoute[] = [
         meta: {
           title: 'assets_findings',
           i18nKey: 'route.assets_findings',
-          icon: 'mdi:shield-alert-outline'
+          icon: 'mdi:shield-alert-outline',
+          order: 10
         }
       },
       {
@@ -97,7 +101,8 @@ export const generatedRoutes: GeneratedRoute[] = [
         meta: {
           title: 'assets_ips',
           i18nKey: 'route.assets_ips',
-          icon: 'mdi:ip-outline'
+          icon: 'mdi:ip-outline',
+          order: 3
         }
       },
       {
@@ -107,7 +112,8 @@ export const generatedRoutes: GeneratedRoute[] = [
         meta: {
           title: 'assets_overview',
           i18nKey: 'route.assets_overview',
-          icon: 'mdi:apps'
+          icon: 'mdi:apps',
+          order: 1
         }
       },
       {
@@ -117,7 +123,8 @@ export const generatedRoutes: GeneratedRoute[] = [
         meta: {
           title: 'assets_ports',
           i18nKey: 'route.assets_ports',
-          icon: 'mdi:ethernet-cable'
+          icon: 'mdi:ethernet-cable',
+          order: 4
         }
       },
       {
@@ -127,7 +134,8 @@ export const generatedRoutes: GeneratedRoute[] = [
         meta: {
           title: 'assets_services',
           i18nKey: 'route.assets_services',
-          icon: 'mdi:web'
+          icon: 'mdi:web',
+          order: 5
         }
       },
       {
@@ -137,7 +145,8 @@ export const generatedRoutes: GeneratedRoute[] = [
         meta: {
           title: 'assets_technologies',
           i18nKey: 'route.assets_technologies',
-          icon: 'mdi:chip'
+          icon: 'mdi:chip',
+          order: 9
         }
       },
       {
@@ -147,7 +156,8 @@ export const generatedRoutes: GeneratedRoute[] = [
         meta: {
           title: 'assets_webapps',
           i18nKey: 'route.assets_webapps',
-          icon: 'mdi:application'
+          icon: 'mdi:application',
+          order: 6
         }
       }
     ]
@@ -233,17 +243,6 @@ export const generatedRoutes: GeneratedRoute[] = [
       order: 5
     },
     children: [
-      {
-        name: 'settings_about',
-        path: '/settings/about',
-        component: 'view.settings_about',
-        meta: {
-          title: 'settings_about',
-          i18nKey: 'route.settings_about',
-          icon: 'mdi:information-outline',
-          order: 3
-        }
-      },
       {
         name: 'settings_mcp',
         path: '/settings/mcp',

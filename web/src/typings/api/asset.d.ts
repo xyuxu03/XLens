@@ -65,8 +65,8 @@ declare namespace Api {
 
     interface AssetQuery extends Common.PaginatingParams {
       project_id?: string;
-      /** single type filter (backend takes one `type` query param) */
-      type?: AssetType;
+      /** asset type filter; comma separated for merged multi-type lists */
+      type?: string;
       tag?: string;
       scan_id?: string;
       search?: string;

@@ -55,8 +55,7 @@ export function setupElegantRouter() {
         assets_findings: 'mdi:shield-alert-outline',
         settings: 'mdi:cog-outline',
         settings_scan: 'mdi:tune-vertical',
-        settings_mcp: 'mdi:console-network-outline',
-        settings_about: 'mdi:information-outline'
+        settings_mcp: 'mdi:console-network-outline'
       };
 
       const orderMap: Partial<Record<RouteKey, number>> = {
@@ -70,7 +69,17 @@ export function setupElegantRouter() {
         tasks_history: 3,
         settings_scan: 1,
         settings_mcp: 2,
-        settings_about: 3
+        // asset menu order: overview first, then the recon-pipeline order
+        assets_overview: 1,
+        assets_domains: 2,
+        assets_ips: 3,
+        assets_ports: 4,
+        assets_services: 5,
+        assets_webapps: 6,
+        assets_endpoints: 7,
+        assets_certificates: 8,
+        assets_technologies: 9,
+        assets_findings: 10
       };
 
       const meta: Partial<RouteMeta> = {

@@ -398,7 +398,10 @@ func (r *Router) listPipelines(c *gin.Context) {
 }
 
 func (r *Router) listCapabilities(c *gin.Context) {
-	c.JSON(http.StatusOK, gin.H{"capabilities": service.ListCapabilities()})
+	c.JSON(http.StatusOK, gin.H{
+		"capabilities":     service.ListCapabilities(),
+		"proxy_configured": r.svc.ProxyConfigured,
+	})
 }
 
 // ---------------------------------------------------------------------------
@@ -562,8 +565,14 @@ func (r *Router) listAssets(c *gin.Context) {
 		Limit:     intQuery(c, "limit", 200),
 		Offset:    intQuery(c, "offset", 0),
 	}
-	if t := c.Query("type"); t != "" && asset.Type(t).Valid() {
-		q.Types = []asset.Type{asset.Type(t)}
+	// Comma-separated types (e.g. type=url,webapp,service) — the project
+	// detail tabs fetch one merged, paginated list per tab.
+	if t := c.Query("type"); t != "" {
+		for _, part := range strings.Split(t, ",") {
+			if part = strings.TrimSpace(part); part != "" && asset.Type(part).Valid() {
+				q.Types = append(q.Types, asset.Type(part))
+			}
+		}
 	}
 	assets, err := r.svc.Queries.ListAssets(c.Request.Context(), q)
 	response(c, assets, err, http.StatusOK)

@@ -32,6 +32,10 @@ type Services struct {
 	Queries  *QueryService
 	Profiles *ProfileService
 	OOB      *OOBService
+	// ProxyConfigured reports whether a platform outbound proxy is set
+	// (ADR 0008); surfaced through /api/v1/capabilities so the console can
+	// present the per-project "scan via proxy" switch sensibly.
+	ProxyConfigured bool
 }
 
 // New wires all services. asn (optional) pre-resolves AS-prefixed targets
@@ -47,11 +51,12 @@ func New(store emitStore, projects asset.ProjectStore, queries asset.QueryStore,
 		oob = NewOOBService(nil, log)
 	}
 	return &Services{
-		Projects: NewProjectService(projects),
-		Scans:    NewScanService(store, projects, queries, pl, sch, asn, proxyURL, log),
-		Queries:  NewQueryService(queries, store),
-		Profiles: NewProfileService(queries),
-		OOB:      oob,
+		Projects:        NewProjectService(projects),
+		Scans:           NewScanService(store, projects, queries, pl, sch, asn, proxyURL, log),
+		Queries:         NewQueryService(queries, store),
+		Profiles:        NewProfileService(queries),
+		OOB:             oob,
+		ProxyConfigured: proxyURL != "",
 	}
 }
 

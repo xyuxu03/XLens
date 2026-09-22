@@ -5,11 +5,14 @@ declare namespace Api {
    * backend api module: "projects"
    */
   namespace Project {
-    /** project egress policy (project-level) */
+    /** project egress policy (backend keys, service.validateEgress) */
     type EgressPolicy = {
-      block_private?: boolean;
-      block_cloud_metadata?: boolean;
-      proxy?: string;
+      deny_private?: boolean;
+      deny_metadata?: boolean;
+      /** route scan traffic through the platform proxy (ADR 0008) */
+      use_proxy?: boolean;
+      allow_cidrs?: string[];
+      deny_cidrs?: string[];
       [key: string]: unknown;
     };
 

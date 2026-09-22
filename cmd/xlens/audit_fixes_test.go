@@ -16,6 +16,7 @@ import (
 	"github.com/xyuxu/xlens/internal/adapter/mapcidr"
 	"github.com/xyuxu/xlens/internal/api"
 	"github.com/xyuxu/xlens/internal/auth"
+	"github.com/xyuxu/xlens/internal/core/asset"
 	xlmcp "github.com/xyuxu/xlens/internal/mcp"
 	"github.com/xyuxu/xlens/internal/scanner/model"
 	"github.com/xyuxu/xlens/internal/scanner/planner"
@@ -76,6 +77,23 @@ func TestAuditFixesSQLite(t *testing.T) {
 	require.Equal(t, http.StatusUnprocessableEntity, code)
 	code, _ = rt.do(t, "GET", "/api/v1/profiles/domain?project_id="+proj.ID+"&root=example.com", "", authHeader)
 	require.Equal(t, http.StatusOK, code)
+
+	// Multi-type asset filter (comma separated, project-detail tabs) merges
+	// subdomain + ip into one paginated list.
+	code, body = rt.do(t, "GET", "/api/v1/assets?project_id="+proj.ID+"&type=subdomain,ip&limit=50", "", authHeader)
+	require.Equal(t, http.StatusOK, code)
+	var assets []asset.Asset
+	require.NoError(t, json.Unmarshal(body, &assets))
+	kinds := map[string]bool{}
+	for _, a := range assets {
+		kinds[string(a.Type)] = true
+	}
+	require.True(t, kinds["subdomain"] && kinds["ip"], "merged types: %v", kinds)
+
+	// Capabilities payload reports the platform proxy status.
+	code, body = rt.do(t, "GET", "/api/v1/capabilities", "", authHeader)
+	require.Equal(t, http.StatusOK, code)
+	require.Contains(t, string(body), `"proxy_configured":false`, "no proxy wired in this runtime")
 }
 
 // TestMCPTokenAndJWTAuthSQLite verifies the MCP gate accepts console JWTs

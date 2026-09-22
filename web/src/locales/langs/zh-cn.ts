@@ -248,8 +248,7 @@ const local: App.I18n.Schema = {
     settings: '设置',
     settings_scan: '扫描设置',
     settings_users: '账号管理',
-    settings_mcp: 'MCP 设置',
-    settings_about: '系统信息'
+    settings_mcp: 'MCP设置',
   },
   page: {
     login: {

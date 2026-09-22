@@ -39,7 +39,7 @@ function projectHandlers(): HttpHandler[] {
         name: body.name,
         scope_domains: body.scope_domains || [],
         scope_cidrs: body.scope_cidrs || [],
-        egress_policy: body.egress_policy,
+        egress_policy: body.egress_policy || { deny_private: true, deny_metadata: true },
         config: {},
         created_at: new Date().toISOString()
       };
@@ -242,13 +242,15 @@ function assetHandlers(): HttpHandler[] {
   return [
     http.get(`${API}/assets`, ({ request }) => {
       const url = new URL(request.url);
-      const type = url.searchParams.get('type') as Api.Asset.AssetType | null;
+      const types = (url.searchParams.get('type') || '').split(',').map(t => t.trim()).filter(Boolean);
+      const projectId = url.searchParams.get('project_id');
       const search = (url.searchParams.get('search') || '').toLowerCase();
       const scanId = url.searchParams.get('scan_id');
       const limit = Number(url.searchParams.get('limit') || '200');
       const offset = Number(url.searchParams.get('offset') || '0');
       let items = fx.assets;
-      if (type) items = items.filter(a => a.type === type);
+      if (types.length) items = items.filter(a => types.includes(a.type));
+      if (projectId) items = items.filter(a => a.project_id === projectId);
       if (scanId) items = items.filter(a => a.source_scan_id === scanId);
       if (search) items = items.filter(a => a.value.toLowerCase().includes(search));
       return ok(items.slice(offset, offset + limit));
@@ -327,7 +329,8 @@ function userHandlers(): HttpHandler[] {
 function metaHandlers(): HttpHandler[] {
   return [
     http.get(`${API}/policies`, () => ok({ presets: fx.presets })),
-    http.get(`${API}/pipelines`, () => ok({ pipelines: fx.pipelines }))
+    http.get(`${API}/pipelines`, () => ok({ pipelines: fx.pipelines })),
+    http.get(`${API}/capabilities`, () => ok({ capabilities: [], proxy_configured: true }))
   ];
 }
 
