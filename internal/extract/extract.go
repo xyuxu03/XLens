@@ -49,6 +49,9 @@ type Candidate struct {
 	StatusCode  int     `json:"status_code,omitempty"`
 	Source      string  `json:"source"`
 	Confidence  string  `json:"confidence"`
+	// From is the asset URL the candidate was mined from (the JS file, the
+	// HTML page, the spec document) — endpoint provenance.
+	From string `json:"from,omitempty"`
 }
 
 // Record is a crawled URL observation (model.CrawlRecord mapped in).
@@ -173,9 +176,15 @@ func Merge(in []Candidate) []Candidate {
 		}
 		if mergeRank(c.Confidence) < mergeRank(cur.Confidence) {
 			c.Params = unionParams(cur.Params, c.Params)
+			if c.From == "" {
+				c.From = cur.From
+			}
 			best[k] = c
 		} else {
 			cur.Params = unionParams(cur.Params, c.Params)
+			if cur.From == "" {
+				cur.From = c.From
+			}
 			best[k] = cur
 		}
 	}

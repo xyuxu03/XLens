@@ -30,6 +30,10 @@ func compactAsset(a *asset.Asset) string {
 		if sev, ok := a.Attrs["severity"].(string); ok && sev != "" {
 			return fmt.Sprintf("[%s] %s", sev, a.Value)
 		}
+	case asset.TypeSecret:
+		if kind, ok := a.Attrs["kind"].(string); ok && kind != "" {
+			return fmt.Sprintf("[%s] %s", kind, a.Value)
+		}
 	case asset.TypeCertificate:
 		if cn, ok := a.Attrs["common_name"].(string); ok && cn != "" && len(a.Value) >= 12 {
 			return fmt.Sprintf("%s (%s…)", cn, a.Value[:12])
@@ -358,9 +362,13 @@ func registerQueryTools(s *mcp.Server, svc *service.Services) {
 // registerMetaTools registers the meta and OOB tools.
 func registerMetaTools(s *mcp.Server, svc *service.Services) {
 	type noneIn struct{}
-	mcp.AddTool(s, &mcp.Tool{Name: "list_capabilities", Description: "List the capability registry (typed contracts)."},
+	mcp.AddTool(s, &mcp.Tool{Name: "list_capabilities", Description: "List the capability registry (typed contracts) plus platform flags: proxy_configured, subfinder_providers_configured (false = passive subdomain enumeration runs without API credentials, weak coverage — set adapters.subfinder.provider_config)."},
 		func(ctx context.Context, req *mcp.CallToolRequest, _ noneIn) (*mcp.CallToolResult, any, error) {
-			return toolOut(service.ListCapabilities(), nil)
+			return toolOut(map[string]any{
+				"capabilities":                   service.ListCapabilities(),
+				"proxy_configured":               svc.ProxyConfigured,
+				"subfinder_providers_configured": svc.SubfinderConfigured,
+			}, nil)
 		})
 	mcp.AddTool(s, &mcp.Tool{Name: "list_pipelines", Description: "List the built-in pipeline templates with their stages."},
 		func(ctx context.Context, req *mcp.CallToolRequest, _ noneIn) (*mcp.CallToolResult, any, error) {

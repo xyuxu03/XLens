@@ -27,6 +27,7 @@ export const views: Record<LastLevelRouteKey, RouteComponent | (() => Promise<Ro
   assets_ips: () => import("@/views/assets/ips/index.vue"),
   assets_overview: () => import("@/views/assets/overview/index.vue"),
   assets_ports: () => import("@/views/assets/ports/index.vue"),
+  assets_secrets: () => import("@/views/assets/secrets/index.vue"),
   assets_services: () => import("@/views/assets/services/index.vue"),
   assets_technologies: () => import("@/views/assets/technologies/index.vue"),
   assets_webapps: () => import("@/views/assets/webapps/index.vue"),

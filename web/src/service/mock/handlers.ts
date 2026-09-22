@@ -263,7 +263,21 @@ function assetHandlers(): HttpHandler[] {
     http.get(`${API}/assets/:id/graph`, ({ params }) => {
       const a = fx.assets.find(x => x.id === params.id);
       if (!a) return notFound();
-      return ok({ asset: a, edges: [], peers: [] });
+      const peers = fx.assets
+        .filter(x => x.id !== a.id)
+        .filter(x => x.project_id === a.project_id)
+        .slice(0, 4)
+        .map(x => ({ ...x }));
+      const edges = peers.map((p, i) => ({
+        id: `edge-${a.id}-${i}`,
+        project_id: a.project_id,
+        src_id: a.id,
+        dst_id: p.id,
+        relation: 'belongs_to' as const,
+        first_seen: a.last_seen,
+        last_seen: a.last_seen
+      }));
+      return ok({ asset: a, edges, peers });
     })
   ];
 }
@@ -331,7 +345,7 @@ function metaHandlers(): HttpHandler[] {
   return [
     http.get(`${API}/policies`, () => ok({ presets: fx.presets })),
     http.get(`${API}/pipelines`, () => ok({ pipelines: fx.pipelines })),
-    http.get(`${API}/capabilities`, () => ok({ capabilities: [], proxy_configured: true }))
+    http.get(`${API}/capabilities`, () => ok({ capabilities: [], proxy_configured: true, subfinder_providers_configured: true }))
   ];
 }
 

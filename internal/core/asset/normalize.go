@@ -103,6 +103,12 @@ func Normalize(typ Type, raw string) (string, error) {
 			return "", fmt.Errorf("%w: webapp %q: %w", ErrInvalidValue, raw, err)
 		}
 		return v, nil
+	case TypeSecret:
+		v := strings.TrimSpace(raw)
+		if v == "" || len(v) > 512 {
+			return "", fmt.Errorf("%w: secret %q", ErrInvalidValue, raw)
+		}
+		return v, nil
 	}
 	return "", fmt.Errorf("%w: unknown type %q", ErrInvalidValue, typ)
 }

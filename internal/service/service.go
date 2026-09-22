@@ -36,6 +36,9 @@ type Services struct {
 	// (ADR 0008); surfaced through /api/v1/capabilities so the console can
 	// present the per-project "scan via proxy" switch sensibly.
 	ProxyConfigured bool
+	// SubfinderConfigured reports whether passive-source API credentials
+	// are available (P1-A); without them subdomain coverage is weak.
+	SubfinderConfigured bool
 }
 
 // New wires all services. asn (optional) pre-resolves AS-prefixed targets

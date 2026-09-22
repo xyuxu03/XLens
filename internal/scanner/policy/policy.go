@@ -110,7 +110,13 @@ type CrawlOptions struct {
 	Depth      int      `json:"depth,omitempty"`
 	RateLimit  int      `json:"rate_limit,omitempty"`
 	OutOfScope []string `json:"out_of_scope,omitempty"`
-	JSExtract  bool     `json:"js_extract,omitempty"`
+	// JSExtract scrapes endpoints from JS bodies (overlay: bool can only
+	// be turned on, never off).
+	JSExtract bool `json:"js_extract,omitempty"`
+	// KnownFiles: "", "robots", "sitemap", "all" (empty = platform default).
+	KnownFiles string `json:"known_files,omitempty"`
+	// FormExtraction extracts form elements as endpoints (bool on-only).
+	FormExtraction bool `json:"form_extraction,omitempty"`
 }
 
 // ExtractOptions gates the M6 extractor registry. GraphQL introspection is a
@@ -121,11 +127,12 @@ type ExtractOptions struct {
 	JS       bool `json:"js,omitempty"`
 	Forms    bool `json:"forms,omitempty"`
 	Response bool `json:"response,omitempty"`
+	Secrets  bool `json:"secrets,omitempty"`
 }
 
 // DefaultExtract enables everything except GraphQL introspection.
 func DefaultExtract() ExtractOptions {
-	return ExtractOptions{OpenAPI: true, JS: true, Forms: true, Response: true}
+	return ExtractOptions{OpenAPI: true, JS: true, Forms: true, Response: true, Secrets: true}
 }
 
 type VulnOptions struct {

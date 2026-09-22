@@ -57,17 +57,18 @@ func Subdomain(r capability.Subdomain) []asset.Finding {
 }
 
 // Resolve reduces a DNS resolution result to a subdomain + its IPs (+CDN).
+// Wildcard DNS hits are dropped: a name that only resolves because its
+// parent zone answers everything (checked via a random label probe) is not
+// a real subdomain — standard bruteforce hygiene, else a wildcarded domain
+// turns a 200-word dictionary into hundreds of fake assets.
 func Resolve(r capability.ResolveResult) []asset.Finding {
 	name := strings.ToLower(strings.TrimSpace(r.Name))
-	if name == "" {
+	if name == "" || r.Wildcard {
 		return nil
 	}
 	attrs := map[string]any{}
 	if r.CNAME != "" {
 		attrs["cname"] = r.CNAME
-	}
-	if r.Wildcard {
-		attrs["wildcard"] = true
 	}
 	if r.IsCDN {
 		attrs["cdn"] = r.CDNName

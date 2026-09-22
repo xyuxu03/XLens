@@ -14,6 +14,9 @@ type ExtractQuery struct {
 	JS       bool
 	Forms    bool
 	Response bool
+	// Secrets additionally mines secret candidates (keys/tokens/internal
+	// URLs) from the fetched JS bodies.
+	Secrets bool
 }
 
 // ExtractRecord is one crawl observation handed to the extractor.
@@ -39,9 +42,21 @@ type ExtractCandidate struct {
 	StatusCode  int            `json:"status_code,omitempty"`
 	Source      string         `json:"source"`     // openapi|graphql|katana|js|form|response
 	Confidence  string         `json:"confidence"` // authoritative|candidate|weak
+	From        string         `json:"from,omitempty"`
 }
 
-// APIExtractor mines endpoint/API candidates (M6 extractor registry).
+// SecretResult is one mined secret: Kind names the rule (aws-access-key-id,
+// private-key-block, jwt, internal-url…), Value is the raw match, From is
+// the asset URL it was mined from, Context the surrounding snippet.
+type SecretResult struct {
+	Kind    string `json:"kind"`
+	Value   string `json:"value"`
+	From    string `json:"from,omitempty"`
+	Context string `json:"context,omitempty"`
+}
+
+// APIExtractor mines endpoint/API candidates (M6 extractor registry) and,
+// when the query gates secrets on, secret candidates from the same bodies.
 type APIExtractor interface {
-	Extract(ctx context.Context, q ExtractQuery, emit func(ExtractCandidate) error) error
+	Extract(ctx context.Context, q ExtractQuery, endpoints func(ExtractCandidate) error, secrets func(SecretResult) error) error
 }

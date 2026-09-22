@@ -63,3 +63,33 @@ Project/Scope → 发现策略（Discovery Strategy）→ 事件 → 能力 → 
 ## 修订记录
 
 - 2026-09-22：初版（D1 事件 + D2 策略引擎 + 最小 API 面 + e2e 闭环验证）。
+- 2026-09-22（二）：**打点能力增强（D6，BugBounty/HVV 导向审计）**：
+  - **katana 三选项默认开**：KnownFiles（robots.txt/sitemap.xml 等入口文件，默认 all）、
+    FormExtraction（表单→端点，source=form）、ScrapeJSResponses（JS 响应体刮端点，
+    source=js）——`adapters.katana.*` 可关；配置默认走 config.defaults()。
+  - **JS 秘密挖掘 + secret 资产类型**：extract 包 18 条高精度规则（AKIA/AIza/ghp_/xox/
+    sk_live_/私钥块/JWT/jdbc/db 连接串/内网 URL/LTAI/AKID/generic-secret/bearer），
+    骑 api_extract 能力第二 sink（capability "secret_extract" reducer → TypeSecret 资产，
+    belongsTo 归属 webapp）；ExtractOptions.Secrets 默认开；MCP list_assets type=secret
+    紧凑输出 `[kind] value`；前端「敏感信息」资产页。
+  - **端点溯源列**：Candidate/ExtractCandidate/Endpoint 增加 from（openapi=spec URL、
+    js=JS 文件、form=页面）；迁移 0005 endpoint.from_url；前端端点列表展示来源文件。
+  - **主动子域爆破（P2）**：generate（alterx）从死代码接线为 subdomain/web/full/vuln
+    四策略的 brute stage（默认开，params.no_brute 可关）：裸根=经典字典前缀爆破、
+    有子域样本=alterx 置换增强；内嵌 ~200 词精选字典（discovery.DefaultBruteWords，
+    `adapters.brute.wordlist` 可换文件）；候选一律经 resolve 验证（DNS 不存活不入库，
+    防泛解析污染）。
+  - **P3 细节**：三预设 http_probe FollowRedirects 默认开；vuln 策略 severities 参数
+    （REST/MCP/前端）；/capabilities 与 MCP list_capabilities 返回
+    subfinder_providers_configured（无凭据=被动覆盖弱，前端新建发现页警示条）；
+    资产关系抽屉（AssetGraphDrawer，按 relation 分组邻居，消费既有 /assets/:id/graph）。
+  - **真网健壮性五修（本轮实测暴露）**：①`/assets/counts?project_id=` SQL 把 WHERE
+    拼在 GROUP BY 后——带项目过滤必炸（修语序）②`xlens web` 从未启动 lease reaper，
+    崩溃/被杀后僵尸租约饿死 stage（main.go 补 RunReaper）③job 无执行墙钟：个别
+    DNS 查询在本机 TUN 环境永不返回而心跳无限续租（job ctx 挂策略快照 Timeout×4
+    [2min,1h] 死线）④pause/cancel 与 lease→register 竞态打空则永卡 pausing（cancel
+    Registry 墓碑：晚注册自中断）⑤泛解析污染：vulnweb 爆出 898 假子域（reduce 丢弃
+    wildcard 命中 + 三预设 DNS DropWildcard 默认开）。
+  - **已知限制（后续）**：feedback 轮次被"空批次重开"消耗——慢 resolve 下下游探测
+    可能提前结算（部分数据可用语义，预算机制兜底）；RunSecrets 与 JS 端点提取对
+    同一 JS 各取一次（双 GET，可合并缓存）。

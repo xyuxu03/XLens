@@ -243,6 +243,7 @@ const local: App.I18n.Schema = {
     assets_certificates: '证书',
     assets_technologies: '技术',
     assets_findings: '漏洞',
+    assets_secrets: '敏感信息',
     profile: '资产画像',
     settings: '设置',
     settings_scan: '扫描设置',

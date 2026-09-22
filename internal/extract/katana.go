@@ -30,6 +30,7 @@ func (e KatanaExtractor) Extract(ctx context.Context, client *http.Client, req R
 			StatusCode: r.StatusCode,
 			Source:     SourceKatana,
 			Confidence: ConfidenceCandidate,
+			From:       r.URL,
 		}); err != nil {
 			return err
 		}
@@ -58,6 +59,7 @@ func (e JSStaticExtractor) Extract(ctx context.Context, client *http.Client, req
 			continue
 		}
 		for _, cand := range mineJS(string(body), r.URL) {
+			cand.From = r.URL
 			if err := emit(cand); err != nil {
 				return err
 			}

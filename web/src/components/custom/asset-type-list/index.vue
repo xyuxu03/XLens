@@ -3,6 +3,7 @@ import { h, onMounted, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
 import { fetchListAssetsPaged } from '@/service/api';
 import { formatFromNow, profileKindForAssetType } from '@/utils/format';
+import AssetGraphDrawer from '@/components/custom/asset-graph-drawer/index.vue';
 
 const props = defineProps<{
   /** one or more asset types fetched as a single merged, paginated list */
@@ -21,6 +22,13 @@ const searchInput = ref('');
 const search = ref('');
 const page = ref(1);
 const total = ref(0);
+const graphVisible = ref(false);
+const graphAssetId = ref<string | undefined>(undefined);
+
+function openGraph(asset: Api.Asset.Asset) {
+  graphAssetId.value = asset.id;
+  graphVisible.value = true;
+}
 
 /** server-side paging with the total envelope (with_total=1) */
 async function load() {
@@ -60,6 +68,16 @@ watch(searchInput, v => {
 });
 
 function goProfile(asset: Api.Asset.Asset) {
+  if (asset.type === 'secret' && asset.attrs?.from) {
+    try {
+      const u = new URL(String(asset.attrs.from));
+      const scheme = u.protocol.replace(/:$/, '');
+      router.push({ path: '/profile', query: { kind: 'webapp', subject: `${scheme}://${u.host}` } });
+      return;
+    } catch {
+      /* fall through to the default mapping */
+    }
+  }
   router.push({ path: '/profile', query: { kind: profileKindForAssetType(asset.type), subject: asset.value } });
 }
 
@@ -85,8 +103,12 @@ const columns = [
   {
     title: '操作',
     key: 'actions',
-    width: 80,
-    render: (row: Api.Asset.Asset) => h('a', { class: 'text-sm text-primary', onClick: () => goProfile(row) }, '画像')
+    width: 110,
+    render: (row: Api.Asset.Asset) =>
+      h('div', { class: 'flex gap-2' }, [
+        h('a', { class: 'text-sm text-primary', onClick: () => goProfile(row) }, '画像'),
+        h('a', { class: 'text-sm text-primary', onClick: () => openGraph(row) }, '图谱')
+      ])
   }
 ];
 </script>
@@ -123,6 +145,7 @@ const columns = [
         <NPagination v-model:page="page" :item-count="total" :page-size="PAGE" size="small" />
       </div>
     </div>
+    <AssetGraphDrawer v-model:show="graphVisible" :asset-id="graphAssetId" />
   </NCard>
 </template>
 

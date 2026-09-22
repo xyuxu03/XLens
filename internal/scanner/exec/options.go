@@ -68,9 +68,12 @@ func TLSQuery(e policy.ExecutionPolicy, o policy.TLSOptions) capability.TLSQuery
 // CrawlQuery builds the crawl capability query.
 func CrawlQuery(e policy.ExecutionPolicy, o policy.CrawlOptions) capability.CrawlQuery {
 	q := capability.CrawlQuery{
-		Depth:      o.Depth,
-		Timeout:    e.Timeout,
-		OutOfScope: o.OutOfScope,
+		Depth:             o.Depth,
+		Timeout:           e.Timeout,
+		OutOfScope:        o.OutOfScope,
+		KnownFiles:        o.KnownFiles,
+		FormExtraction:    o.FormExtraction,
+		ScrapeJSResponses: o.JSExtract,
 	}
 	if o.RateLimit > 0 {
 		q.RateLimit = o.RateLimit
@@ -102,6 +105,15 @@ func GeneratorQuery(e policy.ExecutionPolicy, o policy.BruteforceOptions) capabi
 	return q
 }
 
+// overlayGeneratorOptions applies per-scan bruteforce options (job snapshot):
+// a non-empty override wordlist wins over the platform base.
+func overlayGeneratorOptions(q capability.GeneratorQuery, o policy.BruteforceOptions) capability.GeneratorQuery {
+	if o.Wordlist != "" {
+		q.Words = splitComma(o.Wordlist)
+	}
+	return q
+}
+
 // ExtractQuery builds the api_extract capability query (M6 gates).
 func ExtractQuery(e policy.ExecutionPolicy, o policy.ExtractOptions) capability.ExtractQuery {
 	return capability.ExtractQuery{
@@ -110,6 +122,7 @@ func ExtractQuery(e policy.ExecutionPolicy, o policy.ExtractOptions) capability.
 		JS:       o.JS,
 		Forms:    o.Forms,
 		Response: o.Response,
+		Secrets:  o.Secrets,
 	}
 }
 
@@ -204,6 +217,15 @@ func overlayCrawlOptions(q capability.CrawlQuery, o policy.CrawlOptions) capabil
 	if len(o.OutOfScope) > 0 {
 		q.OutOfScope = o.OutOfScope
 	}
+	if o.KnownFiles != "" {
+		q.KnownFiles = o.KnownFiles
+	}
+	if o.FormExtraction {
+		q.FormExtraction = true
+	}
+	if o.JSExtract {
+		q.ScrapeJSResponses = true
+	}
 	return q
 }
 
@@ -235,6 +257,9 @@ func overlayExtractOptions(q capability.ExtractQuery, o policy.ExtractOptions) c
 	}
 	if o.Response {
 		q.Response = true
+	}
+	if o.Secrets {
+		q.Secrets = true
 	}
 	return q
 }

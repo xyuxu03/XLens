@@ -14,6 +14,8 @@ import (
 	"github.com/xyuxu/xlens/internal/scanner/cancel"
 	"github.com/xyuxu/xlens/internal/scanner/model"
 	"github.com/xyuxu/xlens/internal/scanner/queue"
+
+	scanexec "github.com/xyuxu/xlens/internal/scanner/exec"
 )
 
 // EmitFactory builds a job-scoped emit func (a Finding Merger bound to the
@@ -128,7 +130,15 @@ func (p *Pool) runJob(ctx context.Context, capName string, job *model.Job) {
 		return
 	}
 
-	jobCtx, cancel := context.WithCancel(ctx)
+	// The job context carries the execution deadline from the job's policy
+	// snapshot (ADR 0008): a hung executor is bounded, not leased forever.
+	var jobCtx context.Context
+	var cancel context.CancelFunc
+	if timeout := scanexec.JobTimeout(job); timeout > 0 {
+		jobCtx, cancel = context.WithTimeout(ctx, timeout)
+	} else {
+		jobCtx, cancel = context.WithCancel(ctx)
+	}
 	defer cancel()
 	if p.cancels != nil {
 		defer p.cancels.Add(job.ScanID, job.ID, cancel)()

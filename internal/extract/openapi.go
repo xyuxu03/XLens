@@ -106,6 +106,7 @@ func emitSpec(ctx context.Context, doc map[string]any, specURL string, emit func
 				Source:      SourceOpenAPI,
 				Confidence:  ConfidenceAuthoritative,
 				ContentType: "application/json",
+				From:        specURL,
 			}
 			if opMap, ok := op.(map[string]any); ok {
 				cand.Params = specParams(opMap)

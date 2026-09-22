@@ -119,6 +119,15 @@ type CrawlQuery struct {
 	RateLimit  int
 	Timeout    time.Duration
 	OutOfScope []string
+	// KnownFiles crawls well-known entry files (robots.txt, sitemap.xml,
+	// CTFd-style known files): "", "robots", "sitemap", "all".
+	KnownFiles string
+	// FormExtraction extracts form/input/textarea/select elements as
+	// endpoints (source=form).
+	FormExtraction bool
+	// ScrapeJSResponses scrapes relative endpoints from JavaScript bodies
+	// (source=js).
+	ScrapeJSResponses bool
 	// Proxy routes HTTP traffic through an outbound proxy (ADR 0008).
 	Proxy string
 }

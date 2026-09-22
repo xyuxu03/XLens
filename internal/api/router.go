@@ -408,8 +408,9 @@ func (r *Router) listPipelines(c *gin.Context) {
 
 func (r *Router) listCapabilities(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{
-		"capabilities":     service.ListCapabilities(),
-		"proxy_configured": r.svc.ProxyConfigured,
+		"capabilities":                   service.ListCapabilities(),
+		"proxy_configured":               r.svc.ProxyConfigured,
+		"subfinder_providers_configured": r.svc.SubfinderConfigured,
 	})
 }
 

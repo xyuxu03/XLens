@@ -35,6 +35,7 @@ import (
 	"github.com/xyuxu/xlens/internal/config"
 	"github.com/xyuxu/xlens/internal/core/user"
 	"github.com/xyuxu/xlens/internal/dirs"
+	"github.com/xyuxu/xlens/internal/discovery"
 	"github.com/xyuxu/xlens/internal/logging"
 	xlmcp "github.com/xyuxu/xlens/internal/mcp"
 	"github.com/xyuxu/xlens/internal/resources"
@@ -410,12 +411,17 @@ func buildRuntime(ctx context.Context, c *config.Config, layout *dirs.Layout, lo
 	}, log).WithCancels(reg)
 
 	svc := service.New(store, store, store, pl, sch, asnResolver, oob, c.Proxy.URL, log)
+	svc.SubfinderConfigured = subfinder.ProvidersConfigured(c.Adapters.Subfinder.ProviderConfig)
 
 	go func() {
 		if err := sch.Run(ctx); err != nil && !errors.Is(err, context.Canceled) {
 			log.Error("scheduler stopped", "err", err)
 		}
 	}()
+	// The lease reaper reclaims jobs whose worker died (crash, SIGKILL,
+	// hung executor): without it a restart leaves zombie leases that starve
+	// their stage forever.
+	go q.RunReaper(ctx, queue.DefaultReapInterval, log)
 	workers := make(chan struct{})
 	go func() {
 		defer close(workers)
@@ -573,10 +579,13 @@ func buildExecutors(c *config.Config, layout *dirs.Layout, outputs exec.OutputSt
 		Timeout:  c.Adapters.Naabu.Timeout,
 	}, log)
 	crawlAd := katana.New(katana.Config{
-		DefaultDepth: c.Adapters.Katana.Depth,
-		Concurrency:  c.Adapters.Katana.Concurrency,
-		RateLimit:    c.Adapters.Katana.RateLimit,
-		Timeout:      c.Adapters.Katana.Timeout,
+		DefaultDepth:      c.Adapters.Katana.Depth,
+		Concurrency:       c.Adapters.Katana.Concurrency,
+		RateLimit:         c.Adapters.Katana.RateLimit,
+		Timeout:           c.Adapters.Katana.Timeout,
+		KnownFiles:        c.Adapters.Katana.KnownFiles,
+		FormExtraction:    c.Adapters.Katana.FormExtraction,
+		ScrapeJSResponses: c.Adapters.Katana.ScrapeJSResponses,
 	}, log)
 	templateDirs := c.Adapters.Nuclei.TemplateDirs
 	if len(templateDirs) == 0 {
@@ -604,6 +613,13 @@ func buildExecutors(c *config.Config, layout *dirs.Layout, outputs exec.OutputSt
 	}, log)
 	closers = append(closers, vulnAd.Close)
 	genAd := alterx.New(log)
+	// Active subdomain bruteforce wordlist: config file path or the embedded
+	// curated set (P2, ADR 0009 brute stage).
+	bruteWords, err := discovery.LoadBruteWords(c.Adapters.Brute.Wordlist)
+	if err != nil {
+		log.Warn("brute wordlist load failed, using embedded default", "err", err)
+		bruteWords = discovery.DefaultBruteWords()
+	}
 	extractAd := apiextract.New(apiextract.Config{}, log)
 
 	// Base queries translate platform config into capability semantics; the
@@ -620,8 +636,9 @@ func buildExecutors(c *config.Config, layout *dirs.Layout, outputs exec.OutputSt
 		}, policy.DNSOptions{
 			Resolvers: c.Adapters.DNSX.Resolvers,
 		})).WithOutputs(outputs).WithRate(rateCtl, rate.ClassQPS),
-		"generate": exec.Generate(genAd, exec.GeneratorQuery(defaultExec, policy.BruteforceOptions{})).
-			WithOutputs(outputs).WithRate(rateCtl, rate.ClassQPS),
+		"generate": exec.Generate(genAd, exec.GeneratorQuery(defaultExec, policy.BruteforceOptions{
+			Wordlist: strings.Join(bruteWords, ","),
+		})).WithOutputs(outputs).WithRate(rateCtl, rate.ClassQPS),
 		"port_scan": exec.Port(portAd, exec.PortQuery(policy.ExecutionPolicy{
 			PPS:     c.Adapters.Naabu.Rate,
 			Timeout: c.Adapters.Naabu.Timeout,
@@ -640,8 +657,11 @@ func buildExecutors(c *config.Config, layout *dirs.Layout, outputs exec.OutputSt
 		"crawl": exec.Crawl(crawlAd, exec.CrawlQuery(policy.ExecutionPolicy{
 			Timeout: c.Adapters.Katana.Timeout,
 		}, policy.CrawlOptions{
-			Depth:     c.Adapters.Katana.Depth,
-			RateLimit: c.Adapters.Katana.RateLimit,
+			Depth:          c.Adapters.Katana.Depth,
+			RateLimit:      c.Adapters.Katana.RateLimit,
+			KnownFiles:     c.Adapters.Katana.KnownFiles,
+			FormExtraction: c.Adapters.Katana.FormExtraction,
+			JSExtract:      c.Adapters.Katana.ScrapeJSResponses,
 		})).WithOutputs(outputs).WithRate(rateCtl, rate.ClassQPS),
 		"vuln_scan": exec.VulnScan(vulnAd, exec.VulnScanQuery(policy.ExecutionPolicy{
 			Timeout: c.Adapters.Nuclei.Timeout,

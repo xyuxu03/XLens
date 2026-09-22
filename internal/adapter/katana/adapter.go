@@ -22,6 +22,12 @@ type Config struct {
 	Concurrency  int
 	RateLimit    int
 	Timeout      time.Duration
+	// KnownFiles: "", "robots", "sitemap", "all" (default "all" — the
+	// bug-bounty entry points robots.txt/sitemap.xml are free wins).
+	KnownFiles string
+	// FormExtraction + ScrapeJSResponses default on (endpoint surface).
+	FormExtraction    bool
+	ScrapeJSResponses bool
 }
 
 type Adapter struct {
@@ -30,6 +36,18 @@ type Adapter struct {
 }
 
 var silenceOnce sync.Once
+
+// knownFilesMode resolves the crawl known-files mode: the job-level value
+// (per-scan overlay) wins, then the adapter config, then "all".
+func knownFilesMode(job, cfg string) string {
+	if job != "" {
+		return job
+	}
+	if cfg != "" {
+		return cfg
+	}
+	return "all"
+}
 
 func New(cfg Config, log *slog.Logger) *Adapter {
 	if cfg.Concurrency <= 0 {
@@ -40,6 +58,12 @@ func New(cfg Config, log *slog.Logger) *Adapter {
 	}
 	if cfg.Timeout <= 0 {
 		cfg.Timeout = 10 * time.Minute
+	}
+	// known-files default "all": robots.txt/sitemap.xml are free bug-bounty
+	// entry points. The form/JS bools come from config (defaults on there);
+	// New() never forces them — explicit yaml can turn either off.
+	if cfg.KnownFiles == "" {
+		cfg.KnownFiles = "all"
 	}
 	if log == nil {
 		log = slog.Default()
@@ -72,8 +96,13 @@ func (a *Adapter) Crawl(ctx context.Context, q capability.CrawlQuery, emit func(
 		BodyReadSize: math.MaxInt32,
 		Silent:       true,
 		NoScope:      false,
-		Context:      ctx,
-		OnResult:     func(result output.Result) {},
+		// Endpoint surface (audit P0-B): known files (robots.txt/sitemap
+		// and friends), form extraction, and JS-body endpoint scraping.
+		KnownFiles:        knownFilesMode(q.KnownFiles, a.cfg.KnownFiles),
+		FormExtraction:    q.FormExtraction || a.cfg.FormExtraction,
+		ScrapeJSResponses: q.ScrapeJSResponses || a.cfg.ScrapeJSResponses,
+		Context:           ctx,
+		OnResult:          func(result output.Result) {},
 	}
 	// Outbound proxy (ADR 0008): katana honors http:// and socks5:// URLs.
 	if q.Proxy != "" {

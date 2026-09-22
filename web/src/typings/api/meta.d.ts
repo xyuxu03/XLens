@@ -32,12 +32,16 @@ declare namespace Api {
       defaults: DiscoveryParams;
     }
 
-    /** strategy advanced params (max_rounds / max_jobs_per_stage / tags) */
+    /** strategy advanced params (max_rounds / max_jobs_per_stage / tags / severities / no_brute) */
     interface DiscoveryParams {
       max_rounds?: number;
       max_jobs_per_stage?: number;
       /** vuln strategy only: nuclei tags (empty = curated presets) */
       tags?: string[];
+      /** vuln strategy only: nuclei severity filter (critical|high|medium|low|info) */
+      severities?: string[];
+      /** true = skip the active subdomain bruteforce stage */
+      no_brute?: boolean;
     }
 
     /** GET /strategies response */
@@ -63,6 +67,8 @@ declare namespace Api {
       capabilities: CapabilityInfo[];
       /** platform proxy.url is configured (ADR 0008) */
       proxy_configured: boolean;
+      /** passive-source API credentials available (false = weak subdomain coverage) */
+      subfinder_providers_configured: boolean;
     }
 
     /** service.Profile: subject + assets grouped by type (all five profile queries share this shape) */

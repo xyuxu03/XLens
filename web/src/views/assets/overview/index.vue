@@ -30,7 +30,8 @@ const typeIcon: Record<Api.Asset.AssetType, string> = {
   waf: 'mdi:shield-check',
   vulnerability: 'mdi:shield-alert',
   endpoint: 'mdi:api',
-  webapp: 'mdi:application'
+  webapp: 'mdi:application',
+  secret: 'mdi:key-outline'
 };
 
 const typeOptions = computed(() => [

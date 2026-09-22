@@ -18,6 +18,9 @@ func init() {
 	// api_extract candidates become Endpoint assets; the merger additionally
 	// upserts the canonical endpoint table (M6).
 	Register("api_extract", func(a any) []asset.Finding { return APIExtract(a.(capability.ExtractCandidate)) })
+	// secret_extract candidates become Secret assets (kind + value + the
+	// webapp they were mined from).
+	Register("secret_extract", func(a any) []asset.Finding { return Secret(a.(capability.SecretResult)) })
 }
 
 // APIExtract reduces an extractor candidate to an Endpoint finding keyed
@@ -35,6 +38,9 @@ func APIExtract(r capability.ExtractCandidate) []asset.Finding {
 		"confidence": r.Confidence,
 		"source":     r.Source,
 	}
+	if r.From != "" {
+		attrs["from"] = r.From
+	}
 	if r.ContentType != "" {
 		attrs["content_type"] = r.ContentType
 	}
@@ -51,6 +57,38 @@ func APIExtract(r capability.ExtractCandidate) []asset.Finding {
 		Source: r.Source,
 	}
 	if origin, err := asset.NormalizeOrigin(u); err == nil {
+		f.Relations = append(f.Relations, asset.FindingRelation{
+			Relation: asset.RelBelongsTo,
+			Target:   asset.Ref{Type: asset.TypeWebApp, Value: origin},
+		})
+	}
+	return []asset.Finding{f}
+}
+
+// Secret reduces a mined secret to a Secret finding: the value is the raw
+// match, the kind/from/context ride the attrs, and the finding belongs to
+// the webapp whose asset it was mined from.
+func Secret(r capability.SecretResult) []asset.Finding {
+	v := strings.TrimSpace(r.Value)
+	if v == "" || r.Kind == "" {
+		return nil
+	}
+	attrs := map[string]any{
+		"kind": r.Kind,
+	}
+	if r.From != "" {
+		attrs["from"] = r.From
+	}
+	if r.Context != "" {
+		attrs["context"] = r.Context
+	}
+	f := asset.Finding{
+		Type:   asset.TypeSecret,
+		Value:  v,
+		Attrs:  attrs,
+		Source: "js",
+	}
+	if origin, err := asset.NormalizeOrigin(r.From); err == nil && origin != "" {
 		f.Relations = append(f.Relations, asset.FindingRelation{
 			Relation: asset.RelBelongsTo,
 			Target:   asset.Ref{Type: asset.TypeWebApp, Value: origin},

@@ -1,6 +1,7 @@
 package discovery
 
 import (
+	"os"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -129,4 +130,59 @@ func TestVulnStrategyShape(t *testing.T) {
 func TestParamsTagsOverride(t *testing.T) {
 	_, err := Template("vuln", Params{Tags: []string{"cve", "rce"}})
 	require.NoError(t, err)
+}
+
+// TestBruteStageOnByDefault: the subdomain/web/full/vuln strategies carry the
+// active subdomain bruteforce stage (P2, ADR 0009) feeding resolve.
+func TestBruteStageOnByDefault(t *testing.T) {
+	for _, name := range []string{"subdomain", "web", "full", "vuln"} {
+		tmpl, err := Template(name, Params{})
+		require.NoError(t, err)
+		var brute, resolve *pipeline.StageTemplate
+		for i, st := range tmpl.Stages {
+			switch st.Name {
+			case "brute":
+				brute = &tmpl.Stages[i]
+			case "resolve":
+				resolve = &tmpl.Stages[i]
+			}
+		}
+		require.NotNil(t, brute, "%s must contain the brute stage", name)
+		require.NotNil(t, resolve, "%s must contain the resolve stage", name)
+		var fromBrute bool
+		for _, e := range resolve.Inputs {
+			if e.From == "brute" {
+				fromBrute = true
+			}
+		}
+		require.True(t, fromBrute, "%s resolve must consume brute outputs", name)
+	}
+}
+
+// TestNoBruteDropsStage: params.no_brute removes the bruteforce stage and
+// every edge consuming it.
+func TestNoBruteDropsStage(t *testing.T) {
+	tmpl, err := Template("web", Params{NoBrute: true})
+	require.NoError(t, err)
+	for _, st := range tmpl.Stages {
+		require.NotEqual(t, "brute", st.Name, "no_brute must drop the brute stage")
+		for _, e := range st.Inputs {
+			require.NotEqual(t, "brute", e.From, "no_brute must drop brute edges")
+		}
+	}
+}
+
+// TestLoadBruteWords: the embedded default wordlist loads without a path and
+// a custom file replaces it.
+func TestLoadBruteWords(t *testing.T) {
+	embedded, err := LoadBruteWords("")
+	require.NoError(t, err)
+	require.NotEmpty(t, embedded)
+	require.Contains(t, embedded, "api")
+
+	path := t.TempDir() + "/words.txt"
+	require.NoError(t, os.WriteFile(path, []byte("# comment\n\ncustom1\nCustom2  \n"), 0o600))
+	words, err := LoadBruteWords(path)
+	require.NoError(t, err)
+	require.Equal(t, []string{"custom1", "custom2"}, words)
 }

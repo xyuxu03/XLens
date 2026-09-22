@@ -22,27 +22,28 @@ func (r *EndpointRepo) UpsertEndpoint(ctx context.Context, e *model.Endpoint) er
 		params = []model.Param{}
 	}
 	_, err := r.db.ExecContext(ctx, `
-INSERT INTO endpoint (id, project_id, method, url, params, content_type, status_code, source, confidence, first_seen, last_seen)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+INSERT INTO endpoint (id, project_id, method, url, params, content_type, status_code, source, confidence, from_url, first_seen, last_seen)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT (project_id, method, url) DO UPDATE SET
     params = excluded.params,
     content_type = CASE WHEN excluded.content_type = '' THEN endpoint.content_type ELSE excluded.content_type END,
     status_code = CASE WHEN excluded.status_code = 0 THEN endpoint.status_code ELSE excluded.status_code END,
     source = CASE WHEN excluded.source = '' THEN endpoint.source ELSE excluded.source END,
     confidence = excluded.confidence,
+    from_url = CASE WHEN excluded.from_url = '' THEN endpoint.from_url ELSE excluded.from_url END,
     last_seen = excluded.last_seen`,
 		e.ID, e.ProjectID, e.Method, e.URL, mustJSON(params), e.ContentType, e.StatusCode,
-		e.Source, e.Confidence, formatTime(e.FirstSeen), formatTime(e.LastSeen))
+		e.Source, e.Confidence, e.From, formatTime(e.FirstSeen), formatTime(e.LastSeen))
 	return err
 }
 
-const endpointSelect = `SELECT id, project_id, method, url, params, content_type, status_code, source, confidence, first_seen, last_seen FROM endpoint`
+const endpointSelect = `SELECT id, project_id, method, url, params, content_type, status_code, source, confidence, from_url, first_seen, last_seen FROM endpoint`
 
 func scanEndpoint(row *sql.Rows) (*model.Endpoint, error) {
 	var e model.Endpoint
 	var paramsRaw, firstRaw, lastRaw []byte
 	if err := row.Scan(&e.ID, &e.ProjectID, &e.Method, &e.URL, &paramsRaw, &e.ContentType,
-		&e.StatusCode, &e.Source, &e.Confidence, &firstRaw, &lastRaw); err != nil {
+		&e.StatusCode, &e.Source, &e.Confidence, &e.From, &firstRaw, &lastRaw); err != nil {
 		return nil, err
 	}
 	if err := json.Unmarshal(paramsRaw, &e.Params); err != nil {

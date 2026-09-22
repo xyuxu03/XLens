@@ -51,7 +51,9 @@ func TestApiDiscoveryEndToEnd(t *testing.T) {
 				"/api/orders":{"post":{}}}}`))
 		case "/static/app.js":
 			w.Header().Set("Content-Type", "application/javascript")
-			_, _ = w.Write([]byte(`fetch("/api/items");`))
+			_, _ = w.Write([]byte(`fetch("/api/items");
+				const AWS_ACCESS_KEY_ID = "AKIAIOSFODNN7EXAMPLE";
+				const apiHost = "http://10.1.2.3:8080/admin";`))
 		case "/login":
 			w.Header().Set("Content-Type", "text/html")
 			_, _ = w.Write([]byte(`<form action="/auth/login" method="POST"><input name="user"></form>`))
@@ -117,6 +119,36 @@ func TestApiDiscoveryEndToEnd(t *testing.T) {
 	require.Contains(t, byKey, "GET "+fixture.URL+"/api/items", "js candidate")
 	// The crawled /login page itself is a katana candidate.
 	require.Contains(t, byKey, "GET "+fixture.URL+"/login")
+
+	// Endpoint provenance: the asset URL each endpoint was mined from.
+	require.Equal(t, fixture.URL+"/openapi.json", byKey["GET "+fixture.URL+"/api/users"].From)
+	require.Equal(t, fixture.URL+"/static/app.js", byKey["GET "+fixture.URL+"/api/items"].From)
+	require.Equal(t, fixture.URL+"/login", byKey["POST "+fixture.URL+"/auth/login"].From)
+
+	// Secret assets (P1b): the AKIA key and the internal URL from app.js.
+	secrets, err := store.ListAssets(context.Background(), asset.AssetQuery{ProjectID: "p1", Types: []asset.Type{asset.TypeSecret}})
+	require.NoError(t, err)
+	secretKinds := map[string]*asset.Asset{}
+	for _, s := range secrets {
+		kind, _ := s.Attrs["kind"].(string)
+		secretKinds[kind] = s
+	}
+	require.Contains(t, secretKinds, "aws-access-key-id")
+	require.Equal(t, "AKIAIOSFODNN7EXAMPLE", secretKinds["aws-access-key-id"].Value)
+	require.Equal(t, fixture.URL+"/static/app.js", secretKinds["aws-access-key-id"].Attrs["from"])
+	require.Contains(t, secretKinds, "internal-url")
+	require.Equal(t, "http://10.1.2.3:8080/admin", secretKinds["internal-url"].Value)
+	var secretEdge bool
+	for _, s := range secrets {
+		edges, _, err := store.ListAssetEdges(context.Background(), s.ID)
+		require.NoError(t, err)
+		for _, e := range edges {
+			if e.Relation == asset.RelBelongsTo {
+				secretEdge = true
+			}
+		}
+	}
+	require.True(t, secretEdge, "secret belongs_to webapp edge")
 
 	// Endpoint assets + belongs_to webapp edge.
 	assets, err := store.ListAssets(context.Background(), asset.AssetQuery{ProjectID: "p1", Types: []asset.Type{asset.TypeEndpoint}})

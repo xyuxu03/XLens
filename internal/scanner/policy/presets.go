@@ -12,6 +12,7 @@ var presets = map[string]ScanPolicy{
 		Name: PresetStealth,
 		Execution: map[string]ExecutionPolicy{
 			"subdomain":   {Concurrency: 1, Timeout: 2 * time.Minute, Retry: 1, BatchSize: 1},
+			"generate":    {Concurrency: 1, Timeout: time.Minute, Retry: 0, BatchSize: 5000},
 			"resolve":     {Concurrency: 25, QPS: 50, Timeout: 5 * time.Second, Retry: 1, BatchSize: 50, Delay: 200 * time.Millisecond},
 			"port_scan":   {Concurrency: 4, PPS: 300, Timeout: 10 * time.Minute, Retry: 1, BatchSize: 1, Delay: 500 * time.Millisecond},
 			"http_probe":  {Concurrency: 25, QPS: 50, Timeout: 10 * time.Second, Retry: 1, BatchSize: 25, Delay: 200 * time.Millisecond},
@@ -22,7 +23,7 @@ var presets = map[string]ScanPolicy{
 		// Technology detection is passive response analysis (no extra
 		// requests): on by default so the technology view fills without an
 		// explicit override (audit P0-1).
-		Capability: CapabilityOptions{HTTP: HTTPOptions{TechDetect: true}},
+		Capability: CapabilityOptions{HTTP: HTTPOptions{TechDetect: true, FollowRedirects: true}, DNS: DNSOptions{DropWildcard: true}},
 		Target:     TargetPolicy{ScopeEnforcement: ScopeStrict, MaxTargets: 1000, ExpansionBudget: ExpansionBudget{MaxTargets: 1000, MaxAddresses: 65536, MaxPrefixes: 64}},
 		Pipeline:   PipelineOptions{FeedbackMaxRounds: 1, FeedbackBudget: 500, PauseMode: PauseGraceful},
 	},
@@ -30,6 +31,7 @@ var presets = map[string]ScanPolicy{
 		Name: PresetNormal,
 		Execution: map[string]ExecutionPolicy{
 			"subdomain":   {Concurrency: 2, Timeout: 5 * time.Minute, Retry: 2, BatchSize: 1},
+			"generate":    {Concurrency: 2, Timeout: 2 * time.Minute, Retry: 0, BatchSize: 10000},
 			"resolve":     {Concurrency: 200, QPS: 1000, Timeout: 5 * time.Second, Retry: 2, BatchSize: 200},
 			"port_scan":   {Concurrency: 20, PPS: 2000, Timeout: 10 * time.Minute, Retry: 2, BatchSize: 1},
 			"http_probe":  {Concurrency: 100, QPS: 500, Timeout: 10 * time.Second, Retry: 2, BatchSize: 100},
@@ -37,7 +39,7 @@ var presets = map[string]ScanPolicy{
 			"crawl":       {Concurrency: 10, QPS: 150, Timeout: 10 * time.Minute, Retry: 2, BatchSize: 1},
 			"vuln_scan":   {Concurrency: 25, QPS: 100, Timeout: 15 * time.Minute, Retry: 2, BatchSize: 25},
 		},
-		Capability: CapabilityOptions{HTTP: HTTPOptions{TechDetect: true}},
+		Capability: CapabilityOptions{HTTP: HTTPOptions{TechDetect: true, FollowRedirects: true}, DNS: DNSOptions{DropWildcard: true}},
 		Target:     TargetPolicy{ScopeEnforcement: ScopeStrict, MaxTargets: 100000, ExpansionBudget: ExpansionBudget{MaxTargets: 100000, MaxAddresses: 1 << 20, MaxPrefixes: 1024}},
 		Pipeline:   PipelineOptions{FeedbackMaxRounds: 2, FeedbackBudget: 5000, PauseMode: PauseGraceful},
 	},
@@ -45,6 +47,7 @@ var presets = map[string]ScanPolicy{
 		Name: PresetAggressive,
 		Execution: map[string]ExecutionPolicy{
 			"subdomain":   {Concurrency: 4, Timeout: 10 * time.Minute, Retry: 3, BatchSize: 1},
+			"generate":    {Concurrency: 4, Timeout: 3 * time.Minute, Retry: 0, BatchSize: 20000},
 			"resolve":     {Concurrency: 500, QPS: 5000, Timeout: 5 * time.Second, Retry: 3, BatchSize: 500},
 			"port_scan":   {Concurrency: 50, PPS: 10000, Timeout: 10 * time.Minute, Retry: 3, BatchSize: 1},
 			"http_probe":  {Concurrency: 300, QPS: 2000, Timeout: 10 * time.Second, Retry: 3, BatchSize: 200},
@@ -52,7 +55,7 @@ var presets = map[string]ScanPolicy{
 			"crawl":       {Concurrency: 25, QPS: 500, Timeout: 15 * time.Minute, Retry: 3, BatchSize: 1},
 			"vuln_scan":   {Concurrency: 100, QPS: 500, Timeout: 20 * time.Minute, Retry: 3, BatchSize: 50},
 		},
-		Capability: CapabilityOptions{HTTP: HTTPOptions{TechDetect: true}},
+		Capability: CapabilityOptions{HTTP: HTTPOptions{TechDetect: true, FollowRedirects: true}, DNS: DNSOptions{DropWildcard: true}},
 		Target:     TargetPolicy{ScopeEnforcement: ScopeDetect, MaxTargets: 0, ExpansionBudget: ExpansionBudget{MaxTargets: 0, MaxAddresses: 0, MaxPrefixes: 0}},
 		Pipeline:   PipelineOptions{FeedbackMaxRounds: 3, FeedbackBudget: 20000, PauseMode: PauseGraceful},
 	},

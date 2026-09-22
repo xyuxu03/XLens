@@ -247,6 +247,7 @@ const local: App.I18n.Schema = {
     assets_certificates: 'Certificates',
     assets_technologies: 'Technologies',
     assets_findings: 'Findings',
+    assets_secrets: 'Secrets',
     profile: 'Asset Profile',
     settings: 'Settings',
     settings_scan: 'Scan Settings',

@@ -150,5 +150,6 @@ func (f *formState) candidate(base *url.URL) (Candidate, bool) {
 		ContentType: "application/x-www-form-urlencoded",
 		Source:      SourceForm,
 		Confidence:  ConfidenceCandidate,
+		From:        base.String(),
 	}, true
 }

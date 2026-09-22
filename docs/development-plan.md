@@ -300,6 +300,7 @@ PG 使用面已全量审计（58 条 SQL：76% 机械替换、21% 轻改写、3 
 | **D2 策略引擎** | `internal/discovery` 注册表（subdomain/web/network/full/tls，数据驱动 + pipeline 合约校验）；触发 = feedback 机制泛化（游标增量 + MaxRounds/Budget 防环）；planner 显式模板注入；新 converter resolve→probe 直探（web 策略免端口扫描）+ resolve→tls；REST /strategies /discoveries + MCP discover_assets/list_strategies/list_discoveries | **已完成（含 SAN 回流闭环 e2e）** |
 | **D3 vuln 策略** | nuclei 精选 tag（unauth≈355/exposure≈153/misconfig≈16/default-login≈13，按 14132 模板库实测）在存活 web 资产上运行，tag 经 job 能力选项快照直达 nuclei（ADR 0008 通道）；高级自选 tags（Params.Tags，默认精选预设可覆盖） | **已完成（e2e：tags 直达 + 漏洞资产落库）** |
 | **D4 前端** | 新建发现页：6 策略卡片 + 高级折叠（深度/预算/vuln tags）；详情页"发现时间线"tab（asset_discovered/反馈轮次 NTimeline）+ 策略标题映射；设置页 Pipeline tab 移除（旧入口隐藏，API/MCP 保留兼容） | **已完成（typecheck/lint/build 全绿，真网演示通过）** |
+| **D6 打点能力增强**（ADR 0009 修订二） | BugBounty/HVV 导向审计四件套：katana KnownFiles/FormExtraction/ScrapeJSResponses 默认开；JS 秘密挖掘（18 规则）→ secret 资产类型全链路；端点 from 溯源列（迁移 0005）；主动子域爆破 brute stage（alterx 接线 + 内嵌字典，no_brute 可关，泛解析过滤）+ FollowRedirects 默认开 + vuln severities + subfinder 凭据可见 + 资产关系抽屉；真网健壮性五修（counts SQL / web reaper 缺失 / job 执行死线 / pause 注册竞态墓碑 / wildcard 污染） | **已完成（ksyun 真网双策略验收：子域 2→248、15 webapp、14 带 from 端点；make all 0 issues）** |
 
 原则：每阶段结束 `make all` 全绿、可独立交付；P0–P2 无依赖可连续推进，P3/P4 依赖 P1/P2。
 

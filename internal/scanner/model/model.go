@@ -315,6 +315,7 @@ type Endpoint struct {
 	StatusCode  int       `json:"status_code,omitempty"`
 	Source      string    `json:"source"`     // openapi|graphql|katana|js|form|response|manual
 	Confidence  string    `json:"confidence"` // authoritative|candidate|weak
+	From        string    `json:"from,omitempty"`
 	FirstSeen   time.Time `json:"first_seen"`
 	LastSeen    time.Time `json:"last_seen"`
 }

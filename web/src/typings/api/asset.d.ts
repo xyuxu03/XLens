@@ -6,7 +6,7 @@ declare namespace Api {
    * 15 asset types + 12 relations (core/asset)
    */
   namespace Asset {
-    /** asset type (15) */
+    /** asset type (16) */
     type AssetType =
       | 'domain'
       | 'subdomain'
@@ -22,7 +22,8 @@ declare namespace Api {
       | 'waf'
       | 'vulnerability'
       | 'endpoint'
-      | 'webapp';
+      | 'webapp'
+      | 'secret';
 
     /** relation (12) */
     type Relation =

@@ -8,16 +8,21 @@ import (
 	"sync"
 )
 
-// Registry maps (scanID, jobID) to a cancel func.
+// Registry maps (scanID, jobID) to a cancel func. A scan whose CancelScan
+// already fired carries a tombstone: jobs registering after that moment
+// self-interrupt immediately — otherwise a pause/cancel racing the
+// lease→register window would leave the job interruptible-never and the
+// scan stuck in pausing until the lease expires.
 type Registry struct {
-	mu     sync.Mutex
-	byKey  map[string]context.CancelFunc
-	byScan map[string]map[string]struct{}
+	mu         sync.Mutex
+	byKey      map[string]context.CancelFunc
+	byScan     map[string]map[string]struct{}
+	tombstoned map[string]bool
 }
 
 // New builds a Registry.
 func New() *Registry {
-	return &Registry{byKey: map[string]context.CancelFunc{}, byScan: map[string]map[string]struct{}{}}
+	return &Registry{byKey: map[string]context.CancelFunc{}, byScan: map[string]map[string]struct{}{}, tombstoned: map[string]bool{}}
 }
 
 func key(scanID, jobID string) string { return scanID + "\x00" + jobID }
@@ -34,7 +39,11 @@ func (r *Registry) Add(scanID, jobID string, cancel context.CancelFunc) func() {
 		r.byScan[scanID] = map[string]struct{}{}
 	}
 	r.byScan[scanID][k] = struct{}{}
+	late := r.tombstoned[scanID]
 	r.mu.Unlock()
+	if late {
+		cancel()
+	}
 	return func() {
 		r.mu.Lock()
 		delete(r.byKey, k)
@@ -42,6 +51,9 @@ func (r *Registry) Add(scanID, jobID string, cancel context.CancelFunc) func() {
 			delete(m, k)
 			if len(m) == 0 {
 				delete(r.byScan, scanID)
+				// The last interrupted job left: a future resume may lease
+				// fresh jobs for this scan — clear the tombstone.
+				delete(r.tombstoned, scanID)
 			}
 		}
 		r.mu.Unlock()
@@ -54,6 +66,7 @@ func (r *Registry) CancelScan(scanID string) int {
 		return 0
 	}
 	r.mu.Lock()
+	r.tombstoned[scanID] = true
 	keys := make([]string, 0, len(r.byScan[scanID]))
 	for k := range r.byScan[scanID] {
 		keys = append(keys, k)

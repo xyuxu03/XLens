@@ -108,6 +108,26 @@ func policyOf(job *model.Job) jobPolicy {
 	return jp
 }
 
+// JobTimeout returns the per-job wall-clock execution deadline derived from
+// the job's policy snapshot (ADR 0008): the capability's execution timeout
+// with headroom for a full batch, floored at 2 minutes and capped at 1 hour.
+// It bounds stuck executors — a hung engine call cannot hold its lease and
+// starve the stage forever (heartbeat renewal otherwise never stops).
+func JobTimeout(job *model.Job) time.Duration {
+	t := policyOf(job).Timeout
+	if t <= 0 {
+		return 0
+	}
+	d := 4 * t
+	if d < 2*time.Minute {
+		d = 2 * time.Minute
+	}
+	if d > time.Hour {
+		d = time.Hour
+	}
+	return d
+}
+
 // capOpts decodes the per-scan capability options from the snapshot.
 func capOpts[T any](jp jobPolicy) (T, error) {
 	var v T
@@ -492,6 +512,12 @@ func Generate(g capability.SubdomainGenerator, base capability.GeneratorQuery) *
 		if err != nil {
 			return err
 		}
+		jp := policyOf(job)
+		if o, oerr := capOpts[policy.BruteforceOptions](jp); oerr != nil {
+			return oerr
+		} else {
+			base = overlayGeneratorOptions(base, o)
+		}
 		hosts := make([]string, 0, len(names))
 		q := base
 		q.Samples = q.Samples[:0]
@@ -515,7 +541,8 @@ func Generate(g capability.SubdomainGenerator, base capability.GeneratorQuery) *
 
 // APIExtract builds an Executor for the api_extract capability (M6): crawl
 // records are mined by the extractor registry; origins are derived from the
-// record URLs for spec probing.
+// record URLs for spec probing. Secrets ride the same stage through a second
+// sink (capability "secret_extract") so both products share one fetch pass.
 func APIExtract(x capability.APIExtractor, base capability.ExtractQuery) *Executor {
 	e := &Executor{capability: "api_extract"}
 	e.run = func(ctx context.Context, job *model.Job, records []json.RawMessage, emit model.EmitFunc) error {
@@ -560,7 +587,12 @@ func APIExtract(x capability.APIExtractor, base capability.ExtractQuery) *Execut
 		if err != nil {
 			return err
 		}
-		return x.Extract(ctx, q, func(res capability.ExtractCandidate) error { return em(res) })
+		emSecret, err := e.sink(ctx, job, "secret_extract", emit)
+		if err != nil {
+			return err
+		}
+		return x.Extract(ctx, q, func(res capability.ExtractCandidate) error { return em(res) },
+			func(res capability.SecretResult) error { return emSecret(res) })
 	}
 	return e
 }

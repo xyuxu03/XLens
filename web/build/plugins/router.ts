@@ -52,6 +52,7 @@ export function setupElegantRouter() {
         assets_certificates: 'mdi:certificate',
         assets_technologies: 'mdi:chip',
         assets_findings: 'mdi:shield-alert-outline',
+        assets_secrets: 'mdi:key-outline',
         settings: 'mdi:cog-outline',
         settings_scan: 'mdi:tune-vertical',
         settings_mcp: 'mdi:console-network-outline'
@@ -77,7 +78,8 @@ export function setupElegantRouter() {
         assets_endpoints: 7,
         assets_certificates: 8,
         assets_technologies: 9,
-        assets_findings: 10
+        assets_findings: 10,
+        assets_secrets: 11
       };
 
       const meta: Partial<RouteMeta> = {

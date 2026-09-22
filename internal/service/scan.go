@@ -195,7 +195,7 @@ func (s *ScanService) plan(ctx context.Context, req CreateScanRequest) (*planner
 			dec := json.NewDecoder(bytes.NewReader(req.Params))
 			dec.DisallowUnknownFields()
 			if err := dec.Decode(&dp); err != nil {
-				return nil, nil, errValidation("params: " + err.Error() + " (allowed: max_rounds, max_jobs_per_stage, tags)")
+				return nil, nil, errValidation("params: " + err.Error() + " (allowed: max_rounds, max_jobs_per_stage, tags, severities, no_brute)")
 			}
 		}
 		tmpl, err := discovery.Template(req.Strategy, dp)
@@ -218,6 +218,9 @@ func (s *ScanService) plan(ctx context.Context, req CreateScanRequest) (*planner
 				}
 			}
 			ov.Capability.Vuln.Tags = tags
+			if len(dp.Severities) > 0 {
+				ov.Capability.Vuln.Severities = dp.Severities
+			}
 			if b, err := json.Marshal(ov); err == nil {
 				req.Override = b
 			}

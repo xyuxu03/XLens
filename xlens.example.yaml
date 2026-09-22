@@ -66,10 +66,19 @@ adapters:
     depth: 3
     rate_limit: 150
     concurrency: 10
+    # 打点增强（默认开）：known_files=爬 robots.txt/sitemap.xml 等入口文件；
+    # form_extraction=表单/输入项提取为端点；scrape_js_responses=从 JS 响应体刮端点
+    known_files: "all"
+    form_extraction: true
+    scrape_js_responses: true
   naabu:
     scan_mode: "c"
     rate: 1000
     retries: 2
+  # 主动子域爆破字典（P2）：留空 = 内嵌精选字典（~200 词：环境层级/业务/中间件/企业门户）；
+  # 填文件路径则替换（每行一个词，# 开头为注释）
+  brute:
+    wordlist: ""
 
 oob:
   enabled: false

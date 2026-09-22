@@ -41,6 +41,7 @@ func (e ResponseExtractor) Extract(ctx context.Context, client *http.Client, req
 			ContentType: "application/json",
 			Source:      SourceResponse,
 			Confidence:  ConfidenceWeak,
+			From:        r.URL,
 		}
 		// Object keys at the top level hint at the response shape.
 		var probe map[string]any

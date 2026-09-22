@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
-import { fetchListProjects, fetchListPolicies, fetchListStrategies, fetchCreateDiscovery } from '@/service/api';
+import { fetchListProjects, fetchListPolicies, fetchListStrategies, fetchCreateDiscovery, fetchGetCapabilities } from '@/service/api';
 import { formatCount, formatNsDuration } from '@/utils/format';
 
 const route = useRoute();
@@ -23,12 +23,15 @@ const form = reactive({
 const advanced = reactive({
   max_rounds: null as number | null,
   max_jobs_per_stage: null as number | null,
-  tags: '' as string
+  tags: '' as string,
+  severities: '' as string,
+  no_brute: false as boolean
 });
 
 const estimate = ref<Api.Policy.ExpansionEstimate | null>(null);
 const creating = ref(false);
 const confirmVisible = ref(false);
+const subfinderConfigured = ref(true);
 
 const projectOptions = computed(() => projects.value.map(p => ({ label: p.name, value: p.id })));
 const presetOptions = computed(() => presets.value.map(p => ({ label: p, value: p })));
@@ -76,6 +79,10 @@ onMounted(async () => {
   if (!polRes.error && polRes.data) presets.value = polRes.data.presets;
 });
 
+void fetchGetCapabilities().then(res => {
+  if (!res.error && res.data) subfinderConfigured.value = res.data.subfinder_providers_configured !== false;
+});
+
 watch(() => route.query.project_id, applyQueryProject);
 
 /** discovery params: only the fields the user actually set (zero = defaults) */
@@ -90,6 +97,13 @@ function buildParams(): Api.Meta.DiscoveryParams {
       .map(t => t.trim())
       .filter(Boolean);
   }
+  if (form.strategy === 'vuln' && advanced.severities.trim()) {
+    params.severities = advanced.severities
+      .split(/[,，\s]+/)
+      .map(s => s.trim().toLowerCase())
+      .filter(Boolean);
+  }
+  if (advanced.no_brute) params.no_brute = true;
   return params;
 }
 
@@ -129,6 +143,9 @@ function confirmAndCreate() {
       <NGi>
         <NCard title="新建发现" :bordered="false" class="card-wrapper">
           <NSpace vertical :size="16">
+            <NAlert v-if="!subfinderConfigured" type="warning" :show-icon="true" title="被动子域枚举覆盖较弱">
+              未配置被动源 API 凭据（adapters.subfinder.provider_config），无凭据时被动源仅有少量可用。主动子域爆破默认已开启可部分弥补；配置凭据后被动枚举完整生效。
+            </NAlert>
             <NFormItem label="项目">
               <NSelect v-model:value="form.project_id" :options="projectOptions" placeholder="选择项目" />
             </NFormItem>
@@ -201,6 +218,17 @@ function confirmAndCreate() {
                     v-model:value="advanced.tags"
                     placeholder="默认精选：unauth, exposure, misconfig, default-login"
                   />
+                </NFormItem>
+                <NFormItem v-if="form.strategy === 'vuln'" label="severity 过滤（vuln）">
+                  <NInput
+                    v-model:value="advanced.severities"
+                    placeholder="例：critical, high（默认不过滤，低危暴露不丢）"
+                  />
+                </NFormItem>
+                <NFormItem label="主动子域爆破">
+                  <NCheckbox :checked="!advanced.no_brute" @update:checked="(v: boolean) => (advanced.no_brute = !v)">
+                    开启（默认）：被动枚举 + 字典爆破/alterx 置换，候选经 DNS 验证后入库
+                  </NCheckbox>
                 </NFormItem>
               </NCollapseItem>
             </NCollapse>

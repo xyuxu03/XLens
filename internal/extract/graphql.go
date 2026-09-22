@@ -78,6 +78,7 @@ func (e GraphQLIntrospector) Extract(ctx context.Context, client *http.Client, r
 			StatusCode:  resp.StatusCode,
 			Source:      SourceGraphQL,
 			Confidence:  ConfidenceAuthoritative,
+			From:        endpoint,
 		}); err != nil {
 			return err
 		}

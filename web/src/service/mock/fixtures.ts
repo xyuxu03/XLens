@@ -170,7 +170,13 @@ export const assets: Api.Asset.Asset[] = [
   mkAsset(16, 'certificate', 'demo.corp', { issuer: "Let's Encrypt", not_after: iso(1000 * 60 * 60 * 24 * 60) }),
   mkAsset(17, 'cdn', 'Cloudflare'),
   mkAsset(18, 'vulnerability', 'CVE-2023-44487', { severity: 'high', template: 'http/cves/2023/CVE-2023-44487' }),
-  mkAsset(19, 'asn', 'AS64500', { holder: 'Demo Networks' })
+  mkAsset(19, 'asn', 'AS64500', { holder: 'Demo Networks' }),
+  mkAsset(20, 'secret', 'AKIAIOSFODNN7EXAMPLE', { kind: 'aws-access-key-id', from: 'https://demo.corp/static/app.min.js' }),
+  mkAsset(21, 'secret', 'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.abc123def456', {
+    kind: 'jwt',
+    from: 'https://demo.corp/static/vendor.js',
+    context: 'const token = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.abc123def456";'
+  })
 ];
 
 export const observations: Record<string, Api.Observation.Observation[]> = {
@@ -192,7 +198,7 @@ export const endpoints: Api.Endpoint.Endpoint[] = [
   {
     id: 'ep-0001', project_id: 'proj-0001', method: 'GET', url: 'https://demo.corp/api/v1/users',
     params: [{ name: 'page', in: 'query', type: 'integer' }], content_type: 'application/json',
-    status_code: 200, source: 'openapi', confidence: 'authoritative',
+    status_code: 200, source: 'openapi', confidence: 'authoritative', from: 'https://demo.corp/openapi.json',
     first_seen: iso(-1000 * 60 * 30), last_seen: iso(-1000 * 60 * 5)
   },
   {

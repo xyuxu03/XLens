@@ -28,6 +28,12 @@ type Params struct {
 	// Tags selects the nuclei template tags (vuln strategy only; empty = the
 	// curated unauthorized/exposure presets below).
 	Tags []string `json:"tags,omitempty"`
+	// Severities filters nuclei severities (vuln strategy only; empty = no
+	// filter, low-severity exposure findings stay visible).
+	Severities []string `json:"severities,omitempty"`
+	// NoBrute skips the active subdomain bruteforce stage (it is on by
+	// default in the subdomain/web/full/vuln strategies).
+	NoBrute bool `json:"no_brute,omitempty"`
 }
 
 // DefaultVulnTags are the curated nuclei tag presets for the vuln strategy:
@@ -71,7 +77,7 @@ var strategies = map[string]Strategy{
 	"subdomain": {
 		Name:        "subdomain",
 		Title:       "子域名发现",
-		Description: "子域名枚举 → DNS 解析 → 证书 SAN 反哺扩展子域集（不扫端口、不爬取）",
+		Description: "子域名枚举 + 主动子域爆破（alterx 置换增强）→ DNS 解析 → 证书 SAN 反哺扩展子域集（不扫端口、不爬取）",
 		Defaults:    Params{MaxRounds: 3, MaxJobsPerStage: 500},
 		build: func(p Params) pipeline.Template {
 			d := Params{MaxRounds: 3, MaxJobsPerStage: 500}
@@ -79,8 +85,13 @@ var strategies = map[string]Strategy{
 				Name: "subdomain",
 				Stages: []pipeline.StageTemplate{
 					{Name: "subdomain", Capability: pipeline.CapSubdomain, Inputs: []pipeline.InputEdge{{From: pipeline.TargetSetSource}}},
+					{Name: "brute", Capability: pipeline.CapGenerate, Optional: true, Inputs: []pipeline.InputEdge{
+						{From: pipeline.TargetSetSource, Convert: "targets_to_resolve_names"},
+						{From: "subdomain", Convert: "subdomain_records_to_resolve_names"},
+					}},
 					{Name: "resolve", Capability: pipeline.CapResolve, Feedback: pol(p, d), Inputs: []pipeline.InputEdge{
 						{From: "subdomain", Convert: "subdomain_records_to_resolve_names"},
+						{From: "brute", Convert: "subdomain_records_to_resolve_names"},
 						fb("tls", "tls_records_to_resolve_names"),
 					}},
 					{Name: "tls", Capability: pipeline.CapTLSInspect, Feedback: pol(p, d), Inputs: []pipeline.InputEdge{
@@ -95,7 +106,7 @@ var strategies = map[string]Strategy{
 	"web": {
 		Name:        "web",
 		Title:       "Web 资产发现",
-		Description: "子域名 → DNS → HTTP 直探（80/443/8080/8443，不做端口扫描）→ TLS/爬取/Endpoint 与 API 提取；证书 SAN 反哺新域名",
+		Description: "子域名枚举 + 主动子域爆破 → DNS → HTTP 直探（80/443/8080/8443，不做端口扫描）→ TLS/爬取/Endpoint 与 API 提取/JS 秘密挖掘；证书 SAN 反哺新域名",
 		Defaults:    Params{MaxRounds: 3, MaxJobsPerStage: 500},
 		build: func(p Params) pipeline.Template {
 			d := Params{MaxRounds: 3, MaxJobsPerStage: 500}
@@ -103,8 +114,13 @@ var strategies = map[string]Strategy{
 				Name: "web",
 				Stages: []pipeline.StageTemplate{
 					{Name: "subdomain", Capability: pipeline.CapSubdomain, Inputs: []pipeline.InputEdge{{From: pipeline.TargetSetSource}}},
+					{Name: "brute", Capability: pipeline.CapGenerate, Optional: true, Inputs: []pipeline.InputEdge{
+						{From: pipeline.TargetSetSource, Convert: "targets_to_resolve_names"},
+						{From: "subdomain", Convert: "subdomain_records_to_resolve_names"},
+					}},
 					{Name: "resolve", Capability: pipeline.CapResolve, Feedback: pol(p, d), Inputs: []pipeline.InputEdge{
 						{From: "subdomain", Convert: "subdomain_records_to_resolve_names"},
+						{From: "brute", Convert: "subdomain_records_to_resolve_names"},
 						fb("tls", "tls_records_to_resolve_names"),
 					}},
 					{Name: "http", Capability: pipeline.CapHTTPProbe, Feedback: pol(p, d), Inputs: []pipeline.InputEdge{
@@ -157,7 +173,7 @@ var strategies = map[string]Strategy{
 	"full": {
 		Name:        "full",
 		Title:       "全面资产发现",
-		Description: "子域名 → DNS → 端口 → HTTP/TLS → 爬取/Endpoint/API + 证书 SAN 反哺 + ASN 扩展（可选）",
+		Description: "子域名枚举 + 主动子域爆破 → DNS → 端口 → HTTP/TLS → 爬取/Endpoint/API/JS 秘密 + 证书 SAN 反哺 + ASN 扩展（可选）",
 		Defaults:    Params{MaxRounds: 4, MaxJobsPerStage: 2000},
 		build: func(p Params) pipeline.Template {
 			d := Params{MaxRounds: 4, MaxJobsPerStage: 2000}
@@ -165,8 +181,13 @@ var strategies = map[string]Strategy{
 				Name: "full",
 				Stages: []pipeline.StageTemplate{
 					{Name: "subdomain", Capability: pipeline.CapSubdomain, Inputs: []pipeline.InputEdge{{From: pipeline.TargetSetSource}}},
+					{Name: "brute", Capability: pipeline.CapGenerate, Optional: true, Inputs: []pipeline.InputEdge{
+						{From: pipeline.TargetSetSource, Convert: "targets_to_resolve_names"},
+						{From: "subdomain", Convert: "subdomain_records_to_resolve_names"},
+					}},
 					{Name: "resolve", Capability: pipeline.CapResolve, Feedback: pol(p, d), Inputs: []pipeline.InputEdge{
 						{From: "subdomain", Convert: "subdomain_records_to_resolve_names"},
+						{From: "brute", Convert: "subdomain_records_to_resolve_names"},
 						fb("tls", "tls_records_to_resolve_names"),
 					}},
 					{Name: "port", Capability: pipeline.CapPortScan, Feedback: pol(p, d), Inputs: []pipeline.InputEdge{
@@ -222,7 +243,7 @@ var strategies = map[string]Strategy{
 	"vuln": {
 		Name:        "vuln",
 		Title:       "漏洞发现",
-		Description: "子域名 → DNS → HTTP 直探 → 存活 Web 资产上运行 nuclei 精选模板（未授权/暴露面/默认口令，高级面板可自选 tag）；证书 SAN 反哺扩展",
+		Description: "子域名枚举 + 主动子域爆破 → DNS → HTTP 直探 → 存活 Web 资产上运行 nuclei 精选模板（未授权/暴露面/默认口令，高级面板可自选 tag 与 severity）；证书 SAN 反哺扩展",
 		Defaults:    Params{MaxRounds: 2, MaxJobsPerStage: 200},
 		build: func(p Params) pipeline.Template {
 			d := Params{MaxRounds: 2, MaxJobsPerStage: 200}
@@ -230,8 +251,13 @@ var strategies = map[string]Strategy{
 				Name: "vuln",
 				Stages: []pipeline.StageTemplate{
 					{Name: "subdomain", Capability: pipeline.CapSubdomain, Inputs: []pipeline.InputEdge{{From: pipeline.TargetSetSource}}},
+					{Name: "brute", Capability: pipeline.CapGenerate, Optional: true, Inputs: []pipeline.InputEdge{
+						{From: pipeline.TargetSetSource, Convert: "targets_to_resolve_names"},
+						{From: "subdomain", Convert: "subdomain_records_to_resolve_names"},
+					}},
 					{Name: "resolve", Capability: pipeline.CapResolve, Feedback: pol(p, d), Inputs: []pipeline.InputEdge{
 						{From: "subdomain", Convert: "subdomain_records_to_resolve_names"},
+						{From: "brute", Convert: "subdomain_records_to_resolve_names"},
 						fb("tls", "tls_records_to_resolve_names"),
 					}},
 					{Name: "http", Capability: pipeline.CapHTTPProbe, Feedback: pol(p, d), Inputs: []pipeline.InputEdge{
@@ -275,17 +301,40 @@ func List() []Strategy {
 
 // Template materializes a strategy into a validated pipeline template. The
 // template's feedback policies carry the effective params (user overrides
-// merged into the strategy defaults).
+// merged into the strategy defaults); no_brute drops the active subdomain
+// bruteforce stage and its consumer edges.
 func Template(name string, p Params) (pipeline.Template, error) {
 	s, ok := strategies[name]
 	if !ok {
 		return pipeline.Template{}, fmt.Errorf("unknown discovery strategy %q", name)
 	}
 	t := s.build(p)
+	if p.NoBrute {
+		dropBrute(&t)
+	}
 	if err := pipeline.ValidateTemplate(t); err != nil {
 		return pipeline.Template{}, fmt.Errorf("strategy %q: %w", name, err)
 	}
 	return t, nil
+}
+
+// dropBrute removes the bruteforce stage and every edge consuming it.
+func dropBrute(t *pipeline.Template) {
+	stages := make([]pipeline.StageTemplate, 0, len(t.Stages))
+	for _, st := range t.Stages {
+		if st.Name == "brute" {
+			continue
+		}
+		ins := st.Inputs[:0:0]
+		for _, e := range st.Inputs {
+			if e.From != "brute" {
+				ins = append(ins, e)
+			}
+		}
+		st.Inputs = ins
+		stages = append(stages, st)
+	}
+	t.Stages = stages
 }
 
 // StrategyNames lists the strategy names (used to tag discovery scans).

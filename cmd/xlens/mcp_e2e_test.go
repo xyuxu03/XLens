@@ -147,6 +147,9 @@ func mcpScanExecs() map[string]model.Executor {
 		"subdomain": exec.Subdomain(&capability.FakeSubdomainEnumerator{
 			Results: []capability.Subdomain{{Host: "mcp.example.com", Source: "fake"}},
 		}, exec.SubdomainQuery(policy.ExecutionPolicy{}, policy.SubdomainOptions{})),
+		"generate": exec.Generate(&capability.FakeGenerator{
+			Candidates: []string{"brute.mcp.example.com"},
+		}, exec.GeneratorQuery(policy.ExecutionPolicy{}, policy.BruteforceOptions{})),
 		"resolve": exec.Resolve(&capability.FakeResolver{
 			Results: map[string]capability.ResolveResult{
 				"mcp.example.com": {IPs: []string{"203.0.113.20"}},

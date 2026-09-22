@@ -130,6 +130,7 @@ func (m *Merger) upsertEndpoint(ctx context.Context, f asset.Finding) error {
 		StatusCode:  intAttr(f.Attrs, "status_code"),
 		Source:      firstNonEmpty(strAttr(f.Attrs, "source"), f.Source, "manual"),
 		Confidence:  firstNonEmpty(strAttr(f.Attrs, "confidence"), "candidate"),
+		From:        strAttr(f.Attrs, "from"),
 		FirstSeen:   now,
 		LastSeen:    now,
 	}

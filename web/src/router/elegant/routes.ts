@@ -128,6 +128,17 @@ export const generatedRoutes: GeneratedRoute[] = [
         }
       },
       {
+        name: 'assets_secrets',
+        path: '/assets/secrets',
+        component: 'view.assets_secrets',
+        meta: {
+          title: 'assets_secrets',
+          i18nKey: 'route.assets_secrets',
+          icon: 'mdi:key-outline',
+          order: 11
+        }
+      },
+      {
         name: 'assets_services',
         path: '/assets/services',
         component: 'view.assets_services',

@@ -51,7 +51,7 @@ func New(cfg Config, log *slog.Logger) *Adapter {
 	}
 }
 
-func (a *Adapter) Extract(ctx context.Context, q capability.ExtractQuery, emit func(capability.ExtractCandidate) error) error {
+func (a *Adapter) Extract(ctx context.Context, q capability.ExtractQuery, endpoints func(capability.ExtractCandidate) error, secrets func(capability.SecretResult) error) error {
 	gates := extract.Gates{
 		OpenAPI:  q.OpenAPI,
 		GraphQL:  q.GraphQL,
@@ -67,8 +67,15 @@ func (a *Adapter) Extract(ctx context.Context, q capability.ExtractQuery, emit f
 		req.Records = append(req.Records, extract.Record{URL: r.URL, Method: r.Method, StatusCode: r.StatusCode})
 	}
 	for _, c := range extract.Run(ctx, a.client, req, gates) {
-		if err := emit(toCandidate(c)); err != nil {
+		if err := endpoints(toCandidate(c)); err != nil {
 			return err
+		}
+	}
+	if q.Secrets {
+		for _, s := range extract.RunSecrets(ctx, a.client, req) {
+			if err := secrets(capability.SecretResult{Kind: s.Kind, Value: s.Value, From: s.From, Context: s.Context}); err != nil {
+				return err
+			}
 		}
 	}
 	return ctx.Err()
@@ -82,6 +89,7 @@ func toCandidate(c extract.Candidate) capability.ExtractCandidate {
 		StatusCode:  c.StatusCode,
 		Source:      c.Source,
 		Confidence:  c.Confidence,
+		From:        c.From,
 	}
 	for _, p := range c.Params {
 		out.Params = append(out.Params, capability.ExtractParam{Name: p.Name, In: p.In, Type: p.Type})

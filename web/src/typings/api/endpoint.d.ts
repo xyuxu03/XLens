@@ -24,6 +24,8 @@ declare namespace Api {
       status_code?: number;
       source: EndpointSource;
       confidence: EndpointConfidence;
+      /** the asset URL this endpoint was mined from (JS file / page / spec) */
+      from?: string;
       first_seen: string;
       last_seen: string;
     }

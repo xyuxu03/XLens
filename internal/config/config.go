@@ -72,6 +72,13 @@ type AdaptersConfig struct {
 	Nuclei    NucleiConfig    `koanf:"nuclei"`
 	Katana    KatanaConfig    `koanf:"katana"`
 	Naabu     NaabuConfig     `koanf:"naabu"`
+	Brute     BruteConfig     `koanf:"brute"`
+}
+
+// BruteConfig controls the active subdomain bruteforce wordlist: empty path
+// = the embedded curated set (discovery.DefaultBruteWords).
+type BruteConfig struct {
+	Wordlist string `koanf:"wordlist"`
 }
 
 type NucleiConfig struct {
@@ -89,6 +96,11 @@ type KatanaConfig struct {
 	RateLimit   int           `koanf:"rate_limit"`
 	Concurrency int           `koanf:"concurrency"`
 	Timeout     time.Duration `koanf:"timeout"`
+	// KnownFiles: "" | robots | sitemap | all (default all).
+	KnownFiles string `koanf:"known_files"`
+	// FormExtraction / ScrapeJSResponses default on (endpoint surface).
+	FormExtraction    bool `koanf:"form_extraction"`
+	ScrapeJSResponses bool `koanf:"scrape_js_responses"`
 }
 
 type NaabuConfig struct {
@@ -152,27 +164,30 @@ type CapabilityConfig struct {
 
 func defaults() map[string]any {
 	return map[string]any{
-		"listen":                      "127.0.0.1:8080",
-		"token":                       "",
-		"data_dir":                    "", // empty = platform standard dirs (ADR 0007)
-		"log.level":                   "info",
-		"log.format":                  "text",
-		"database.path":               "",
-		"events.retention_days":       30,
-		"proxy.url":                   "",
-		"engine.default_concurrency":  4,
-		"engine.default_timeout":      15 * time.Minute,
-		"engine.default_max_attempts": 3,
-		"engine.rate.global_qps":      0,
-		"engine.rate.global_pps":      0,
-		"engine.rate.per_group_qps":   0,
-		"engine.rate.per_group_pps":   0,
-		"engine.rate.per_host_qps":    0,
-		"engine.rate.per_host_pps":    0,
-		"policy.default_preset":       "normal",
-		"auth.jwt_secret":             "",
-		"auth.access_ttl":             2 * time.Hour,
-		"auth.refresh_ttl":            7 * 24 * time.Hour,
+		"listen":                              "127.0.0.1:8080",
+		"token":                               "",
+		"data_dir":                            "", // empty = platform standard dirs (ADR 0007)
+		"log.level":                           "info",
+		"log.format":                          "text",
+		"database.path":                       "",
+		"events.retention_days":               30,
+		"proxy.url":                           "",
+		"engine.default_concurrency":          4,
+		"engine.default_timeout":              15 * time.Minute,
+		"engine.default_max_attempts":         3,
+		"engine.rate.global_qps":              0,
+		"engine.rate.global_pps":              0,
+		"engine.rate.per_group_qps":           0,
+		"engine.rate.per_group_pps":           0,
+		"engine.rate.per_host_qps":            0,
+		"engine.rate.per_host_pps":            0,
+		"policy.default_preset":               "normal",
+		"adapters.katana.known_files":         "all",
+		"adapters.katana.form_extraction":     true,
+		"adapters.katana.scrape_js_responses": true,
+		"auth.jwt_secret":                     "",
+		"auth.access_ttl":                     2 * time.Hour,
+		"auth.refresh_ttl":                    7 * 24 * time.Hour,
 	}
 }
 

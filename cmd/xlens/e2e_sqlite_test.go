@@ -154,6 +154,9 @@ func fakeResolveExecs() map[string]model.Executor {
 				"it.example.com": {IPs: []string{"203.0.113.7"}, CNAME: "cdn.it.example.net"},
 			},
 		}, exec.ResolveQuery(policy.ExecutionPolicy{}, policy.DNSOptions{})),
+		"generate": exec.Generate(&capability.FakeGenerator{
+			Candidates: []string{"brute.it.example.com"},
+		}, exec.GeneratorQuery(policy.ExecutionPolicy{}, policy.BruteforceOptions{})),
 	}
 }
 
@@ -525,12 +528,12 @@ func (rootCrawler) Crawl(_ context.Context, q capability.CrawlQuery, emit func(c
 
 type recordExtractor struct{}
 
-func (recordExtractor) Extract(_ context.Context, q capability.ExtractQuery, emit func(capability.ExtractCandidate) error) error {
+func (recordExtractor) Extract(_ context.Context, q capability.ExtractQuery, emit func(capability.ExtractCandidate) error, _ func(capability.SecretResult) error) error {
 	for _, r := range q.Records {
 		if !strings.Contains(r.URL, "/api/") {
 			continue
 		}
-		if err := emit(capability.ExtractCandidate{Method: r.Method, URL: r.URL, Source: "katana", Confidence: "candidate"}); err != nil {
+		if err := emit(capability.ExtractCandidate{Method: r.Method, URL: r.URL, Source: "katana", Confidence: "candidate", From: r.URL}); err != nil {
 			return err
 		}
 	}
@@ -563,9 +566,13 @@ func TestDiscoveryWebStrategyChain(t *testing.T) {
 			"subdomain": exec.Subdomain(&capability.FakeSubdomainEnumerator{
 				Results: []capability.Subdomain{{Host: "sub.example.com", Source: "fake"}},
 			}, exec.SubdomainQuery(base, policy.SubdomainOptions{})).WithOutputs(store),
+			"generate": exec.Generate(&capability.FakeGenerator{
+				Candidates: []string{"brute.example.com"},
+			}, exec.GeneratorQuery(base, policy.BruteforceOptions{})).WithOutputs(store),
 			"resolve": exec.Resolve(&capability.FakeResolver{Results: map[string]capability.ResolveResult{
-				"sub.example.com": {IPs: []string{"203.0.113.5"}},
-				"newdomain.com":   {IPs: []string{"203.0.113.99"}},
+				"sub.example.com":   {IPs: []string{"203.0.113.5"}},
+				"newdomain.com":     {IPs: []string{"203.0.113.99"}},
+				"brute.example.com": {IPs: []string{"203.0.113.77"}},
 			}}, exec.ResolveQuery(base, policy.DNSOptions{})).WithOutputs(store),
 			"http_probe": exec.HTTP(prober, exec.HTTPQuery(base, policy.HTTPOptions{})).WithOutputs(store),
 			"tls_inspect": exec.TLS(&sanInspector{sans: map[string][]string{
@@ -664,6 +671,8 @@ func TestDiscoveryWebStrategyChain(t *testing.T) {
 	require.True(t, values["sub.example.com"], "subdomain asset: %v", values)
 	require.True(t, values["203.0.113.5"], "resolved IP")
 	require.True(t, values["203.0.113.99"], "SAN-discovered domain resolved (feedback round)")
+	require.True(t, values["brute.example.com"], "active bruteforce candidate resolved into an asset (P2)")
+	require.True(t, values["203.0.113.77"], "bruteforce candidate IP")
 	require.True(t, discovered["203.0.113.99"], "asset_discovered event for the feedback finding")
 
 	// Endpoints from the crawl → api chain.
@@ -708,6 +717,9 @@ func TestDiscoveryVulnStrategy(t *testing.T) {
 			"subdomain": exec.Subdomain(&capability.FakeSubdomainEnumerator{
 				Results: []capability.Subdomain{{Host: "sub.example.com", Source: "fake"}},
 			}, exec.SubdomainQuery(base, policy.SubdomainOptions{})).WithOutputs(store),
+			"generate": exec.Generate(&capability.FakeGenerator{
+				Candidates: []string{"brute.example.com"},
+			}, exec.GeneratorQuery(base, policy.BruteforceOptions{})).WithOutputs(store),
 			"resolve": exec.Resolve(&capability.FakeResolver{Results: map[string]capability.ResolveResult{
 				"sub.example.com": {IPs: []string{"203.0.113.5"}},
 			}}, exec.ResolveQuery(base, policy.DNSOptions{})).WithOutputs(store),

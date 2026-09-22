@@ -64,6 +64,14 @@ const columns = [
     render: (row: Api.Endpoint.Endpoint) => h('span', { class: `font-mono text-xs ${sourceColor[row.source]}` }, row.source)
   },
   {
+    title: '来源文件',
+    key: 'from',
+    width: 220,
+    ellipsis: { tooltip: true },
+    render: (row: Api.Endpoint.Endpoint) =>
+      row.from ? h('a', { class: 'font-mono text-xs text-primary', href: row.from, target: '_blank' }, row.from) : '—'
+  },
+  {
     title: '置信度',
     key: 'confidence',
     width: 110,
