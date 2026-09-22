@@ -68,6 +68,38 @@ func (r *EndpointRepo) GetEndpoint(ctx context.Context, id string) (*model.Endpo
 	return endpoints[0], nil
 }
 
+// CountEndpoints returns the total number of endpoints matching the query
+// (pagination envelope, M5.1).
+func (r *EndpointRepo) CountEndpoints(ctx context.Context, q model.EndpointQuery) (int, error) {
+	var where []string
+	var args []any
+	add := func(clause string, vals ...any) {
+		args = append(args, vals...)
+		where = append(where, clause)
+	}
+	if q.ProjectID != "" {
+		add("project_id = ?", q.ProjectID)
+	}
+	if q.Method != "" {
+		add("method = ?", strings.ToUpper(q.Method))
+	}
+	if q.Source != "" {
+		add("source = ?", q.Source)
+	}
+	if q.Search != "" {
+		add("url LIKE ?", "%"+q.Search+"%")
+	}
+	sqlStr := "SELECT count(*) FROM endpoint"
+	if len(where) > 0 {
+		sqlStr += " WHERE " + strings.Join(where, " AND ")
+	}
+	var n int
+	if err := r.db.QueryRowContext(ctx, sqlStr, args...).Scan(&n); err != nil {
+		return 0, err
+	}
+	return n, nil
+}
+
 func (r *EndpointRepo) ListEndpoints(ctx context.Context, q model.EndpointQuery) ([]*model.Endpoint, error) {
 	var where []string
 	var args []any

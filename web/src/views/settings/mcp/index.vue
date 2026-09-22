@@ -6,7 +6,7 @@ const origin = computed(() => window.location.origin.replace(/\/$/, ''));
 
 /** MCP tool inventory (architecture §11) */
 const toolGroups: { label: string; tools: string[] }[] = [
-  { label: '发现', tools: ['discover_assets', 'list_strategies', 'list_discoveries'] },
+  { label: '发现', tools: ['discover_assets', 'get_discovery', 'get_discovered_assets', 'watch_discovery', 'list_strategies', 'list_discoveries'] },
   { label: '项目', tools: ['create_project', 'list_projects', 'get_project'] },
   {
     label: '扫描',

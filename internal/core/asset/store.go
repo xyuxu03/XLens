@@ -29,6 +29,9 @@ type ProjectStore interface {
 type QueryStore interface {
 	GetAsset(ctx context.Context, id string) (*Asset, error)
 	ListAssets(ctx context.Context, q AssetQuery) ([]*Asset, error)
+	// CountAssets returns the total for the same query (pagination
+	// envelope, M5.1 agent surface).
+	CountAssets(ctx context.Context, q AssetQuery) (int, error)
 	ListAssetEdges(ctx context.Context, assetID string) ([]*Edge, []*Asset, error)
 }
 

@@ -27,6 +27,37 @@ func (s *QueryService) ListAssets(ctx context.Context, q asset.AssetQuery) ([]*a
 	return s.assets.ListAssets(ctx, q)
 }
 
+// Page is the pagination envelope for agent-facing list results (M5.1):
+// items + total + navigation fields so agents can page without flooding
+// their context window.
+type Page[T any] struct {
+	Items   []T  `json:"items"`
+	Total   int  `json:"total"`
+	Offset  int  `json:"offset"`
+	Limit   int  `json:"limit"`
+	HasMore bool `json:"has_more"`
+}
+
+// ListAssetsPage lists assets with the pagination envelope. limit defaults
+// to 100 and is capped at 1000 (agent-ergonomic defaults, M5.1).
+func (s *QueryService) ListAssetsPage(ctx context.Context, q asset.AssetQuery) (*Page[*asset.Asset], error) {
+	if q.Limit <= 0 || q.Limit > 1000 {
+		q.Limit = 100
+	}
+	if q.Offset < 0 {
+		q.Offset = 0
+	}
+	items, err := s.assets.ListAssets(ctx, q)
+	if err != nil {
+		return nil, err
+	}
+	total, err := s.assets.CountAssets(ctx, q)
+	if err != nil {
+		return nil, err
+	}
+	return &Page[*asset.Asset]{Items: items, Total: total, Offset: q.Offset, Limit: q.Limit, HasMore: q.Offset+len(items) < total}, nil
+}
+
 // GetAsset returns one asset.
 func (s *QueryService) GetAsset(ctx context.Context, id string) (*asset.Asset, error) {
 	return s.assets.GetAsset(ctx, id)
@@ -58,6 +89,25 @@ func (s *QueryService) ListEndpoints(ctx context.Context, q model.EndpointQuery)
 		q.Limit = 200
 	}
 	return s.endpoints.ListEndpoints(ctx, q)
+}
+
+// ListEndpointsPage lists endpoints with the pagination envelope (M5.1).
+func (s *QueryService) ListEndpointsPage(ctx context.Context, q model.EndpointQuery) (*Page[*model.Endpoint], error) {
+	if q.Limit <= 0 || q.Limit > 1000 {
+		q.Limit = 100
+	}
+	if q.Offset < 0 {
+		q.Offset = 0
+	}
+	items, err := s.endpoints.ListEndpoints(ctx, q)
+	if err != nil {
+		return nil, err
+	}
+	total, err := s.endpoints.CountEndpoints(ctx, q)
+	if err != nil {
+		return nil, err
+	}
+	return &Page[*model.Endpoint]{Items: items, Total: total, Offset: q.Offset, Limit: q.Limit, HasMore: q.Offset+len(items) < total}, nil
 }
 
 // GetEndpoint returns one endpoint row.

@@ -181,12 +181,17 @@ type EndpointStore interface {
 	UpsertEndpoint(ctx context.Context, e *Endpoint) error
 	GetEndpoint(ctx context.Context, id string) (*Endpoint, error)
 	ListEndpoints(ctx context.Context, q EndpointQuery) ([]*Endpoint, error)
+	// CountEndpoints returns the total for the same query (M5.1).
+	CountEndpoints(ctx context.Context, q EndpointQuery) (int, error)
 }
 
 // EventStore persists scan events for replay/audit.
 type EventStore interface {
 	AppendEvent(ctx context.Context, ev *ScanEvent) (int64, error)
 	ListEvents(ctx context.Context, scanID string, sinceSeq int64, limit int) ([]*ScanEvent, error)
+	// ListEventsByType returns events of one type after sinceSeq — the
+	// dense cursor for sparse feeds (asset_discovered, M5.1).
+	ListEventsByType(ctx context.Context, scanID string, sinceSeq int64, evType string, limit int) ([]*ScanEvent, error)
 	// PruneEvents deletes events older than the cutoff (retention, ADR 0007)
 	// and returns the number of removed rows.
 	PruneEvents(ctx context.Context, before time.Time) (int64, error)

@@ -103,16 +103,35 @@ func TestMCPClientFullLoop(t *testing.T) {
 	evList, ok := call("get_scan_events", map[string]any{"scan_id": scanID}).([]any)
 	require.True(t, ok && len(evList) > 0, "scan events")
 	results := obj(call("get_scan_results", map[string]any{"scan_id": scanID, "limit": 50}))
-	assets, _ := results["assets"].([]any)
-	require.NotEmpty(t, assets)
+	require.NotEmpty(t, results["items"], "paginated items")
+	require.Greater(t, toFloat(results["total"]), 0.0, "total in the envelope")
+	require.Contains(t, results, "has_more")
 
-	// 7. Queries and profile.
-	asList, ok := call("list_assets", map[string]any{
+	// 7. Queries and profile (M5.1 envelope + compact defaults).
+	assetsPage := obj(call("list_assets", map[string]any{
 		"project_id": projectID, "type": "subdomain",
-	}).([]any)
-	require.True(t, ok && len(asList) > 0, "subdomain assets via list_assets")
+	}))
+	asList, ok := assetsPage["items"].([]any)
+	require.True(t, ok && len(asList) > 0, "compact subdomain values via list_assets")
+	require.Greater(t, toFloat(assetsPage["total"]), 0.0, "list_assets envelope total")
+	verbosePage := obj(call("list_assets", map[string]any{
+		"project_id": projectID, "type": "subdomain", "verbose": true,
+	}))
+	fullItems, _ := verbosePage["items"].([]any)
+	require.NotEmpty(t, fullItems, "verbose records")
+	require.Contains(t, obj(fullItems[0]), "id", "verbose record keeps full fields")
 	profile := obj(call("get_domain_profile", map[string]any{"project_id": projectID, "root": "example.com"}))
-	require.Contains(t, profile, "subdomains")
+	subList, ok := profile["subdomains"].([]any)
+	require.True(t, ok && len(subList) > 0, "compact profile groups are value arrays")
+
+	// 7b. Discovery feed: incremental asset_discovered cursor paging.
+	feed := obj(call("get_discovered_assets", map[string]any{"discovery_id": scanID}))
+	feedItems, _ := feed["items"].([]any)
+	require.NotEmpty(t, feedItems, "discovered-asset feed")
+	require.Contains(t, feed, "last_seq")
+	d2 := obj(call("get_discovered_assets", map[string]any{"discovery_id": scanID, "since_seq": toFloat(feed["last_seq"])}))
+	feed2, _ := d2["items"].([]any)
+	require.Empty(t, feed2, "since_seq cursor returns only new discoveries")
 
 	// 8. Lifecycle on a terminal scan errors cleanly (tool error, not a
 	// transport error).

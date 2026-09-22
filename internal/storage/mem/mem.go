@@ -298,25 +298,44 @@ func (s *Store) ListAssets(_ context.Context, q asset.AssetQuery) ([]*asset.Asse
 	defer s.mu.RUnlock()
 	var out []*asset.Asset
 	for _, a := range s.assets {
-		if q.ProjectID != "" && a.ProjectID != q.ProjectID {
-			continue
-		}
-		if len(q.Types) > 0 && !containsType(q.Types, a.Type) {
-			continue
-		}
-		if q.Tag != "" && !hasTag(a.Tags, q.Tag) {
-			continue
-		}
-		if q.ScanID != "" && !s.observedByScan(q.ScanID, a) {
-			continue
-		}
-		if q.Search != "" && !strings.Contains(a.Value, q.Search) {
+		if !s.assetMatches(q, a) {
 			continue
 		}
 		out = append(out, cloneAsset(a))
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Value < out[j].Value })
 	return paginate(out, q.Offset, q.Limit), nil
+}
+
+func (s *Store) CountAssets(_ context.Context, q asset.AssetQuery) (int, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	n := 0
+	for _, a := range s.assets {
+		if s.assetMatches(q, a) {
+			n++
+		}
+	}
+	return n, nil
+}
+
+func (s *Store) assetMatches(q asset.AssetQuery, a *asset.Asset) bool {
+	if q.ProjectID != "" && a.ProjectID != q.ProjectID {
+		return false
+	}
+	if len(q.Types) > 0 && !containsType(q.Types, a.Type) {
+		return false
+	}
+	if q.Tag != "" && !hasTag(a.Tags, q.Tag) {
+		return false
+	}
+	if q.ScanID != "" && !s.observedByScan(q.ScanID, a) {
+		return false
+	}
+	if q.Search != "" && !strings.Contains(a.Value, q.Search) {
+		return false
+	}
+	return true
 }
 
 func (s *Store) observedByScan(scanID string, a *asset.Asset) bool {
@@ -1108,22 +1127,41 @@ func (s *Store) ListEndpoints(_ context.Context, q model.EndpointQuery) ([]*mode
 	defer s.mu.RUnlock()
 	var out []*model.Endpoint
 	for _, e := range s.endpoints {
-		if q.ProjectID != "" && e.ProjectID != q.ProjectID {
-			continue
-		}
-		if q.Method != "" && !strings.EqualFold(e.Method, q.Method) {
-			continue
-		}
-		if q.Source != "" && e.Source != q.Source {
-			continue
-		}
-		if q.Search != "" && !strings.Contains(e.URL, q.Search) {
+		if !endpointMatches(q, e) {
 			continue
 		}
 		out = append(out, cloneEndpoint(e))
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].URL < out[j].URL })
 	return paginate(out, q.Offset, q.Limit), nil
+}
+
+func (s *Store) CountEndpoints(_ context.Context, q model.EndpointQuery) (int, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	n := 0
+	for _, e := range s.endpoints {
+		if endpointMatches(q, e) {
+			n++
+		}
+	}
+	return n, nil
+}
+
+func endpointMatches(q model.EndpointQuery, e *model.Endpoint) bool {
+	if q.ProjectID != "" && e.ProjectID != q.ProjectID {
+		return false
+	}
+	if q.Method != "" && !strings.EqualFold(e.Method, q.Method) {
+		return false
+	}
+	if q.Source != "" && e.Source != q.Source {
+		return false
+	}
+	if q.Search != "" && !strings.Contains(e.URL, q.Search) {
+		return false
+	}
+	return true
 }
 
 // ---------------------------------------------------------------------------
@@ -1195,6 +1233,21 @@ func (s *Store) ListEvents(_ context.Context, scanID string, sinceSeq int64, lim
 	var out []*model.ScanEvent
 	for _, ev := range s.events[scanID] {
 		if ev.Seq > sinceSeq {
+			cp := *ev
+			cp.Payload = cloneAttrs(ev.Payload)
+			out = append(out, &cp)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Seq < out[j].Seq })
+	return paginate(out, 0, limit), nil
+}
+
+func (s *Store) ListEventsByType(_ context.Context, scanID string, sinceSeq int64, evType string, limit int) ([]*model.ScanEvent, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	var out []*model.ScanEvent
+	for _, ev := range s.events[scanID] {
+		if ev.Seq > sinceSeq && ev.Type == evType {
 			cp := *ev
 			cp.Payload = cloneAttrs(ev.Payload)
 			out = append(out, &cp)

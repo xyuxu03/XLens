@@ -145,6 +145,46 @@ func (r *AssetRepo) GetAsset(ctx context.Context, id string) (*asset.Asset, erro
 	return assets[0], nil
 }
 
+// CountAssets returns the total number of assets matching the query
+// (pagination envelope, ADR 0009 M5.1).
+func (r *AssetRepo) CountAssets(ctx context.Context, q asset.AssetQuery) (int, error) {
+	var where []string
+	var args []any
+	add := func(clause string, vals ...any) {
+		args = append(args, vals...)
+		where = append(where, clause)
+	}
+	if q.ProjectID != "" {
+		add("project_id = ?", q.ProjectID)
+	}
+	if len(q.Types) > 0 {
+		ph := make([]string, len(q.Types))
+		for i, t := range q.Types {
+			ph[i] = "?"
+			args = append(args, string(t))
+		}
+		add("type IN (" + strings.Join(ph, ",") + ")")
+	}
+	if q.Tag != "" {
+		add("EXISTS (SELECT 1 FROM json_each(tags) WHERE value = ?)", q.Tag)
+	}
+	if q.ScanID != "" {
+		add("EXISTS (SELECT 1 FROM observation o WHERE o.scan_id = ? AND o.subject_type = asset.type AND o.subject_value = asset.value)", q.ScanID)
+	}
+	if q.Search != "" {
+		add("value LIKE ?", "%"+q.Search+"%")
+	}
+	sqlStr := "SELECT count(*) FROM asset"
+	if len(where) > 0 {
+		sqlStr += " WHERE " + strings.Join(where, " AND ")
+	}
+	var n int
+	if err := r.db.QueryRowContext(ctx, sqlStr, args...).Scan(&n); err != nil {
+		return 0, err
+	}
+	return n, nil
+}
+
 func (r *AssetRepo) ListAssets(ctx context.Context, q asset.AssetQuery) ([]*asset.Asset, error) {
 	var where []string
 	var args []any

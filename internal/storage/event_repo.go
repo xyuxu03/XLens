@@ -26,6 +26,32 @@ VALUES (?, ?, ?, ?)`,
 	return res.LastInsertId()
 }
 
+// ListEventsByType returns events of one type after sinceSeq (dense paging
+// over a sparse feed — asset_discovered, M5.1).
+func (r *EventRepo) ListEventsByType(ctx context.Context, scanID string, sinceSeq int64, evType string, limit int) ([]*model.ScanEvent, error) {
+	sqlStr := `SELECT seq, scan_id, type, payload, created_at FROM scan_event WHERE scan_id = ? AND seq > ? AND type = ? ORDER BY seq`
+	args := []any{scanID, sinceSeq, evType}
+	if limit > 0 {
+		args = append(args, limit)
+		sqlStr += " LIMIT ?"
+	}
+	rows, err := r.db.QueryContext(ctx, sqlStr, args...)
+	if err != nil {
+		return nil, err
+	}
+	return collect(rows, func(row *sql.Rows) (*model.ScanEvent, error) {
+		var ev model.ScanEvent
+		var payloadRaw []byte
+		var createdRaw []byte
+		if err := row.Scan(&ev.Seq, &ev.ScanID, &ev.Type, &payloadRaw, &createdRaw); err != nil {
+			return nil, err
+		}
+		ev.Payload = attrs(payloadRaw)
+		ev.CreatedAt = parseTime(createdRaw)
+		return &ev, nil
+	})
+}
+
 func (r *EventRepo) ListEvents(ctx context.Context, scanID string, sinceSeq int64, limit int) ([]*model.ScanEvent, error) {
 	sqlStr := `SELECT seq, scan_id, type, payload, created_at FROM scan_event WHERE scan_id = ? AND seq > ? ORDER BY seq`
 	args := []any{scanID, sinceSeq}

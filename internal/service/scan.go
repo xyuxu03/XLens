@@ -544,6 +544,18 @@ func (s *ScanService) Events(ctx context.Context, scanID string, sinceSeq int64,
 	return s.store.ListEvents(ctx, scanID, sinceSeq, limit)
 }
 
+// EventsByType returns scan events of one type after sinceSeq — the dense
+// cursor for sparse agent feeds (asset_discovered, M5.1).
+func (s *ScanService) EventsByType(ctx context.Context, scanID string, sinceSeq int64, evType string, limit int) ([]*model.ScanEvent, error) {
+	if _, err := s.store.GetScan(ctx, scanID); err != nil {
+		return nil, err
+	}
+	if limit <= 0 || limit > 1000 {
+		limit = 200
+	}
+	return s.store.ListEventsByType(ctx, scanID, sinceSeq, evType, limit)
+}
+
 // ListPipelines returns the built-in pipeline templates with their stages.
 func ListPipelines() []PipelineInfo {
 	names := pipeline.TemplateNames()

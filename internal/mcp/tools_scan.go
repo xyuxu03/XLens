@@ -4,9 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"time"
 
 	mcp "github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/xyuxu/xlens/internal/core/asset"
 	"github.com/xyuxu/xlens/internal/scanner/model"
 	"github.com/xyuxu/xlens/internal/service"
 )
@@ -17,6 +19,7 @@ import (
 // (architecture §5.4 / §11).
 func registerScanTools(s *mcp.Server, svc *service.Services) {
 	scans := svc.Scans
+	queries := svc.Queries
 
 	// ----- Projects ---------------------------------------------------------
 
@@ -263,13 +266,23 @@ func registerScanTools(s *mcp.Server, svc *service.Services) {
 		})
 
 	type resultsIn struct {
-		ScanID string `json:"scan_id"`
-		Type   string `json:"type,omitempty" jsonschema:"optional asset type filter (subdomain|ip|port|url|webapp|endpoint|vulnerability|…)"`
-		Limit  int    `json:"limit,omitempty"`
+		ScanID  string `json:"scan_id"`
+		Type    string `json:"type,omitempty" jsonschema:"optional asset type filter (subdomain|ip|port|url|webapp|endpoint|vulnerability|…)"`
+		Limit   int    `json:"limit,omitempty" jsonschema:"page size (default 100, max 1000)"`
+		Offset  int    `json:"offset,omitempty" jsonschema:"page cursor"`
+		Verbose bool   `json:"verbose,omitempty" jsonschema:"true = full asset records"`
 	}
-	mcp.AddTool(s, &mcp.Tool{Name: "get_scan_results", Description: "Get the assets and observations produced by a scan, optionally filtered by asset type."},
+	mcp.AddTool(s, &mcp.Tool{Name: "get_scan_results", Description: "Get the assets a scan produced (paginated envelope {items, total, offset, has_more}; value strings by default). Observations are excluded — use get_asset for details."},
 		func(ctx context.Context, req *mcp.CallToolRequest, in resultsIn) (*mcp.CallToolResult, any, error) {
-			return toolOut(scans.Results(ctx, in.ScanID, in.Type, in.Limit))
+			q := asset.AssetQuery{ScanID: in.ScanID, Limit: in.Limit, Offset: in.Offset}
+			if in.Type != "" && asset.Type(in.Type).Valid() {
+				q.Types = []asset.Type{asset.Type(in.Type)}
+			}
+			p, err := queries.ListAssetsPage(ctx, q)
+			if err != nil {
+				return toolOut(nil, err)
+			}
+			return toolOut(assetPageOut(p, in.Verbose), nil)
 		})
 
 	type eventsIn struct {
@@ -294,4 +307,127 @@ func toolOut(v any, err error) (*mcp.CallToolResult, any, error) {
 		return nil, nil, err
 	}
 	return nil, v, nil
+}
+
+// ---------------------------------------------------------------------------
+// Discovery run tools (agent main loop, M5.1)
+// ---------------------------------------------------------------------------
+
+// discoveryOut renders the run state + summary counters for agents.
+func discoveryOut(sc *service.ScanDetail, sum *service.ScanSummary) any {
+	out := map[string]any{
+		"id":         sc.ID,
+		"seq":        sc.Seq,
+		"strategy":   sc.Pipeline,
+		"status":     string(sc.Status),
+		"progress":   sc.Progress,
+		"created_at": sc.CreatedAt,
+	}
+	if sc.Error != "" {
+		out["error"] = sc.Error
+	}
+	if sum != nil {
+		out["asset_counts"] = sum.AssetCounts
+	}
+	return out
+}
+
+func registerDiscoveryTools(s *mcp.Server, svc *service.Services) {
+	scans := svc.Scans
+
+	type discoveryIDIn struct {
+		DiscoveryID string `json:"discovery_id" jsonschema:"discovery run id (scan id of a discovery run)"`
+	}
+	mcp.AddTool(s, &mcp.Tool{Name: "get_discovery", Description: "Get one discovery run: status, progress, strategy and per-type asset counts. Poll this while the run expands the asset graph."},
+		func(ctx context.Context, req *mcp.CallToolRequest, in discoveryIDIn) (*mcp.CallToolResult, any, error) {
+			sc, err := scans.Get(ctx, in.DiscoveryID)
+			if err != nil {
+				return toolOut(nil, err)
+			}
+			sum, err := scans.Summary(ctx, in.DiscoveryID)
+			if err != nil {
+				sum = nil
+			}
+			return toolOut(discoveryOut(sc, sum), nil)
+		})
+
+	type discoveredAssetsIn struct {
+		DiscoveryID string `json:"discovery_id"`
+		Type        string `json:"type,omitempty" jsonschema:"optional filter: subdomain|ip|url|webapp|endpoint|service|technology|certificate|vulnerability|…"`
+		SinceSeq    int64  `json:"since_seq,omitempty" jsonschema:"cursor: return only discoveries with seq greater than this (incremental paging; start at 0, then pass last_seq)"`
+		Limit       int    `json:"limit,omitempty" jsonschema:"page size (default 100, max 1000)"`
+	}
+	mcp.AddTool(s, &mcp.Tool{Name: "get_discovered_assets", Description: "The discovered-asset feed of a discovery run: one item per finding in event order (asset_discovered events). Incremental: page with since_seq → last_seq; total ordering is stable. Items are 'type value' strings — the agent-friendly way to watch the asset graph grow."},
+		func(ctx context.Context, req *mcp.CallToolRequest, in discoveredAssetsIn) (*mcp.CallToolResult, any, error) {
+			if in.Limit <= 0 || in.Limit > 1000 {
+				in.Limit = 100
+			}
+			// Dense cursor: the store filters by event type so sparse feeds
+			// (asset_discovered among scheduler events) page correctly.
+			events, err := scans.EventsByType(ctx, in.DiscoveryID, in.SinceSeq, "asset_discovered", in.Limit)
+			if err != nil {
+				return toolOut(nil, err)
+			}
+			items := make([]any, 0, len(events))
+			// The cursor follows the EVENT stream (not the filtered items):
+			// a page without matches still advances so sparse type filters
+			// keep paging to the matching tail.
+			last := in.SinceSeq
+			if len(events) > 0 {
+				last = events[len(events)-1].Seq
+			}
+			for _, ev := range events {
+				t, _ := ev.Payload["asset_type"].(string)
+				if in.Type != "" && t != in.Type {
+					continue
+				}
+				v, _ := ev.Payload["value"].(string)
+				items = append(items, t+" "+v)
+			}
+			return toolOut(map[string]any{
+				"items":    items,
+				"last_seq": last,
+				"limit":    in.Limit,
+			}, nil)
+		})
+
+	type watchDiscoveryIn struct {
+		DiscoveryID string `json:"discovery_id"`
+		TimeoutSec  int    `json:"timeout_seconds,omitempty" jsonschema:"max seconds to wait for completion (default 60, max 300); returns the current state on timeout"`
+	}
+	mcp.AddTool(s, &mcp.Tool{Name: "watch_discovery", Description: "Block until a discovery run reaches a terminal state (completed/failed/cancelled) or the timeout expires; then return the run state + asset counts. Agent-friendly: one call instead of polling."},
+		func(ctx context.Context, req *mcp.CallToolRequest, in watchDiscoveryIn) (*mcp.CallToolResult, any, error) {
+			timeout := time.Duration(in.TimeoutSec) * time.Second
+			if timeout <= 0 {
+				timeout = 60 * time.Second
+			}
+			if timeout > 300*time.Second {
+				timeout = 300 * time.Second
+			}
+			deadline := time.Now().Add(timeout)
+			for {
+				sc, err := scans.Get(ctx, in.DiscoveryID)
+				if err != nil {
+					return toolOut(nil, err)
+				}
+				if sc.Status.Terminal() {
+					sum, err := scans.Summary(ctx, in.DiscoveryID)
+					if err != nil {
+						sum = nil
+					}
+					return toolOut(discoveryOut(sc, sum), nil)
+				}
+				if time.Now().After(deadline) {
+					sum, _ := scans.Summary(ctx, in.DiscoveryID)
+					out := discoveryOut(sc, sum)
+					out.(map[string]any)["timeout"] = true
+					return toolOut(out, nil)
+				}
+				select {
+				case <-ctx.Done():
+					return toolOut(nil, ctx.Err())
+				case <-time.After(2 * time.Second):
+				}
+			}
+		})
 }
