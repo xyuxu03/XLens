@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net/netip"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/xyuxu/xlens/internal/capability"
@@ -38,7 +39,10 @@ type ScanService struct {
 	// proxyURL is the platform-wide outbound proxy (ADR 0008); applied to a
 	// scan only when the project opts in via egress_policy.use_proxy.
 	proxyURL string
-	log      *slog.Logger
+	// pipelines (optional) resolves user-defined pipelines (ADR 0010) when
+	// Pipeline names one instead of a built-in template.
+	pipelines *PipelineService
+	log       *slog.Logger
 }
 
 // NewScanService builds a ScanService. proxyURL is the platform outbound
@@ -47,6 +51,9 @@ func NewScanService(store emitStore, projects asset.ProjectStore, queries asset.
 	pl *planner.Planner, sch *scheduler.Scheduler, asn capability.ASNResolver, proxyURL string, log *slog.Logger) *ScanService {
 	return &ScanService{store: store, projects: projects, queries: queries, planner: pl, sch: sch, asn: asn, proxyURL: proxyURL, log: log}
 }
+
+// WithPipelines attaches the pipeline service (ADR 0010 custom pipelines).
+func (s *ScanService) WithPipelines(p *PipelineService) *ScanService { s.pipelines = p; return s }
 
 // CreateScanRequest is the payload for scan creation. Either Pipeline (a
 // built-in template) or Strategy (a discovery strategy, ADR 0009) selects the
@@ -227,6 +234,26 @@ func (s *ScanService) plan(ctx context.Context, req CreateScanRequest) (*planner
 			}
 		}
 	}
+	// Custom pipeline (ADR 0010): a Pipeline name matching neither a built-in
+	// template nor a discovery strategy resolves to a stored user spec; the
+	// spec snapshot rides onto the scan for replay/review.
+	var specSnapshot json.RawMessage
+	if req.Strategy == "" && req.Pipeline != "" {
+		if _, builtin := pipeline.TemplateByName(req.Pipeline); !builtin && s.pipelines != nil {
+			cp, err := s.pipelines.Resolve(ctx, req.Pipeline)
+			if err != nil {
+				return nil, nil, err
+			}
+			res := s.pipelines.Compile(cp)
+			if !res.OK() {
+				return nil, nil, errValidation("pipeline " + strconv.Quote(cp.Name) + " does not compile: " + firstDiagnostic(res))
+			}
+			tmpl := res.Template
+			tmplPtr = &tmpl
+			specSnapshot = cp.Spec
+			origin = "pipeline"
+		}
+	}
 	// Strict override decode: unknown/misspelled keys fail the request
 	// instead of being silently swallowed (audit P1-4).
 	var override *policy.ScanPolicy
@@ -244,6 +271,7 @@ func (s *ScanService) plan(ctx context.Context, req CreateScanRequest) (*planner
 		Preset:      req.Preset,
 		Pipeline:    req.Pipeline,
 		Template:    tmplPtr,
+		Spec:        specSnapshot,
 		Override:    override,
 		Confirm:     req.Confirm,
 		Origin:      origin,
@@ -662,10 +690,18 @@ func ListPolicies() []string {
 
 // CapabilityInfo describes a registered capability for the meta surface.
 type CapabilityInfo struct {
-	Name   string `json:"name"`
-	Input  string `json:"input"`
-	Output string `json:"output,omitempty"`
-	Phase  int    `json:"phase"`
+	Name    string       `json:"name"`
+	Input   string       `json:"input"`
+	Output  string       `json:"output,omitempty"`
+	Phase   int          `json:"phase"`
+	Options []OptionInfo `json:"options,omitempty"`
+}
+
+// OptionInfo is one overridable capability option (pipeline spec whitelist).
+type OptionInfo struct {
+	Name string `json:"name"`
+	Kind string `json:"kind"`
+	Desc string `json:"desc,omitempty"`
 }
 
 // ListCapabilities returns the capability registry (meta info).
@@ -675,12 +711,37 @@ func ListCapabilities() []CapabilityInfo {
 	out := make([]CapabilityInfo, 0, len(names))
 	for _, n := range names {
 		info, _ := pipeline.Capability(n)
-		out = append(out, CapabilityInfo{
+		ci := CapabilityInfo{
 			Name:   n,
 			Input:  string(info.Contract.Input),
 			Output: string(info.Contract.Output),
 			Phase:  info.Phase,
-		})
+		}
+		schema := pipeline.OptionSchema(n)
+		for _, on := range pipeline.OptionNames(n) {
+			of := schema[on]
+			ci.Options = append(ci.Options, OptionInfo{Name: on, Kind: of.Kind, Desc: of.Desc})
+		}
+		out = append(out, ci)
+	}
+	return out
+}
+
+// ConverterInfo describes a registered stage-edge converter.
+type ConverterInfo struct {
+	Name string `json:"name"`
+	From string `json:"from"`
+	To   string `json:"to"`
+}
+
+// ListConverters returns the converter registry (valid pipeline edges).
+func ListConverters() []ConverterInfo {
+	names := pipeline.ConverterNames()
+	sort.Strings(names)
+	out := make([]ConverterInfo, 0, len(names))
+	for _, n := range names {
+		cv, _ := pipeline.ConverterByName(n)
+		out = append(out, ConverterInfo{Name: n, From: string(cv.From), To: string(cv.To)})
 	}
 	return out
 }

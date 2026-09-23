@@ -22,9 +22,9 @@ func (r *ScanRepo) CreateScan(ctx context.Context, s *model.Scan) error {
 	// seq is assigned atomically from the table max (INSERT…SELECT on the
 	// same table is single-statement-atomic under the SQLite single writer).
 	res, err := r.db.ExecContext(ctx, `
-INSERT INTO scan (id, seq, project_id, target_set_id, pipeline, policy_snapshot, status, progress, stats, error, created_at, started_at, finished_at)
-SELECT ?, COALESCE(MAX(seq), 0) + 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? FROM scan`,
-		s.ID, s.ProjectID, s.TargetSetID, s.Pipeline, rawJSON(s.Policy), string(s.Status),
+INSERT INTO scan (id, seq, project_id, target_set_id, pipeline, policy_snapshot, spec_snapshot, status, progress, stats, error, created_at, started_at, finished_at)
+SELECT ?, COALESCE(MAX(seq), 0) + 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? FROM scan`,
+		s.ID, s.ProjectID, s.TargetSetID, s.Pipeline, rawJSON(s.Policy), rawJSON(s.Spec), string(s.Status),
 		progress, stats, s.Error, formatTime(s.CreatedAt), nullableTime(s.StartedAt), nullableTime(s.FinishedAt))
 	if err != nil {
 		return err
@@ -37,17 +37,20 @@ SELECT ?, COALESCE(MAX(seq), 0) + 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? FROM scan`,
 	return nil
 }
 
-const scanSelect = `SELECT id, seq, project_id, target_set_id, pipeline, policy_snapshot, status, progress, error, created_at, started_at, finished_at FROM scan`
+const scanSelect = `SELECT id, seq, project_id, target_set_id, pipeline, policy_snapshot, spec_snapshot, status, progress, error, created_at, started_at, finished_at FROM scan`
 
 func scanScan(row *sql.Rows) (*model.Scan, error) {
 	var s model.Scan
-	var policyRaw, progressRaw, createdRaw []byte
+	var policyRaw, specRaw, progressRaw, createdRaw []byte
 	var started, finished sql.NullString
-	if err := row.Scan(&s.ID, &s.Seq, &s.ProjectID, &s.TargetSetID, &s.Pipeline, &policyRaw, &s.Status,
+	if err := row.Scan(&s.ID, &s.Seq, &s.ProjectID, &s.TargetSetID, &s.Pipeline, &policyRaw, &specRaw, &s.Status,
 		&progressRaw, &s.Error, &createdRaw, &started, &finished); err != nil {
 		return nil, err
 	}
 	s.Policy = json.RawMessage(policyRaw)
+	if len(specRaw) > 0 {
+		s.Spec = json.RawMessage(specRaw)
+	}
 	if err := json.Unmarshal(progressRaw, &s.Progress); err != nil {
 		return nil, err
 	}
@@ -191,16 +194,16 @@ func (r *ScanRepo) CreateStage(ctx context.Context, st *model.Stage) error {
 		inputs = []model.StageInput{}
 	}
 	_, err := r.db.ExecContext(ctx, `
-INSERT INTO scan_stage (id, scan_id, name, capability, status, round, deps, inputs, feedback, optional, batch, policy_snapshot,
+INSERT INTO scan_stage (id, scan_id, name, capability, status, round, deps, inputs, feedback, optional, on_failure, batch, policy_snapshot,
     total_jobs, done_jobs, failed_jobs, findings, budget_used, error, created_at, started_at, finished_at)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		st.ID, st.ScanID, st.Name, st.Capability, string(st.Status), st.Round, mustJSON(deps), mustJSON(inputs),
-		nullableJSON(st.Feedback), st.Optional, st.Batch, rawJSON(st.Policy), st.TotalJobs, st.DoneJobs, st.FailedJobs,
+		nullableJSON(st.Feedback), st.Optional, st.OnFailure, st.Batch, rawJSON(st.Policy), st.TotalJobs, st.DoneJobs, st.FailedJobs,
 		st.Findings, st.BudgetUsed, st.Error, formatTime(st.CreatedAt), nullableTime(st.StartedAt), nullableTime(st.FinishedAt))
 	return err
 }
 
-const stageSelect = `SELECT id, scan_id, name, capability, status, round, deps, inputs, feedback, optional, batch, policy_snapshot,
+const stageSelect = `SELECT id, scan_id, name, capability, status, round, deps, inputs, feedback, optional, on_failure, batch, policy_snapshot,
     total_jobs, done_jobs, failed_jobs, findings, budget_used, error, created_at, started_at, finished_at FROM scan_stage`
 
 func scanStage(row *sql.Rows) (*model.Stage, error) {
@@ -208,7 +211,7 @@ func scanStage(row *sql.Rows) (*model.Stage, error) {
 	var depsRaw, inputsRaw, feedbackRaw, policyRaw, createdRaw []byte
 	var started, finished sql.NullString
 	if err := row.Scan(&st.ID, &st.ScanID, &st.Name, &st.Capability, &st.Status, &st.Round, &depsRaw, &inputsRaw,
-		&feedbackRaw, &st.Optional, &st.Batch, &policyRaw, &st.TotalJobs, &st.DoneJobs, &st.FailedJobs,
+		&feedbackRaw, &st.Optional, &st.OnFailure, &st.Batch, &policyRaw, &st.TotalJobs, &st.DoneJobs, &st.FailedJobs,
 		&st.Findings, &st.BudgetUsed, &st.Error, &createdRaw, &started, &finished); err != nil {
 		return nil, err
 	}

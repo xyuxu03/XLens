@@ -38,6 +38,9 @@ type Store struct {
 	mcpTokens map[string]*user.MCPToken // by id
 	mcpByHash map[string]string         // token hash → id
 
+	pipelines      map[string]*model.Pipeline
+	pipelineByName map[string]string
+
 	outputs   map[string][]*model.StageOutput
 	outputSeq int64
 	cursors   map[string]int64
@@ -48,24 +51,26 @@ type Store struct {
 
 func New() *Store {
 	return &Store{
-		projects:     map[string]*asset.Project{},
-		assets:       map[string]*asset.Asset{},
-		assetKeys:    map[string]string{},
-		edges:        map[string]*asset.Edge{},
-		scans:        map[string]*model.Scan{},
-		stages:       map[string]*model.Stage{},
-		jobs:         map[string]*model.Job{},
-		targetSets:   map[string]*model.TargetSet{},
-		targets:      map[string][]*model.Target{},
-		observations: map[string]*model.Observation{},
-		endpoints:    map[string]*model.Endpoint{},
-		users:        map[string]*user.User{},
-		userByName:   map[string]string{},
-		mcpTokens:    map[string]*user.MCPToken{},
-		mcpByHash:    map[string]string{},
-		outputs:      map[string][]*model.StageOutput{},
-		cursors:      map[string]int64{},
-		events:       map[string][]*model.ScanEvent{},
+		projects:       map[string]*asset.Project{},
+		assets:         map[string]*asset.Asset{},
+		assetKeys:      map[string]string{},
+		edges:          map[string]*asset.Edge{},
+		scans:          map[string]*model.Scan{},
+		stages:         map[string]*model.Stage{},
+		jobs:           map[string]*model.Job{},
+		targetSets:     map[string]*model.TargetSet{},
+		targets:        map[string][]*model.Target{},
+		observations:   map[string]*model.Observation{},
+		endpoints:      map[string]*model.Endpoint{},
+		users:          map[string]*user.User{},
+		userByName:     map[string]string{},
+		mcpTokens:      map[string]*user.MCPToken{},
+		mcpByHash:      map[string]string{},
+		pipelines:      map[string]*model.Pipeline{},
+		pipelineByName: map[string]string{},
+		outputs:        map[string][]*model.StageOutput{},
+		cursors:        map[string]int64{},
+		events:         map[string][]*model.ScanEvent{},
 	}
 }
 

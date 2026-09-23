@@ -152,12 +152,15 @@ type Scan struct {
 	TargetSetID string          `json:"target_set_id"`
 	Pipeline    string          `json:"pipeline"`
 	Policy      json.RawMessage `json:"policy_snapshot,omitempty"`
-	Status      ScanStatus      `json:"status"`
-	Progress    ScanProgress    `json:"progress"`
-	Error       string          `json:"error,omitempty"`
-	CreatedAt   time.Time       `json:"created_at"`
-	StartedAt   *time.Time      `json:"started_at,omitempty"`
-	FinishedAt  *time.Time      `json:"finished_at,omitempty"`
+	// Spec is the resolved pipeline spec snapshot for custom pipelines (ADR
+	// 0010): replay/clone/review without re-resolving a mutable definition.
+	Spec       json.RawMessage `json:"spec_snapshot,omitempty"`
+	Status     ScanStatus      `json:"status"`
+	Progress   ScanProgress    `json:"progress"`
+	Error      string          `json:"error,omitempty"`
+	CreatedAt  time.Time       `json:"created_at"`
+	StartedAt  *time.Time      `json:"started_at,omitempty"`
+	FinishedAt *time.Time      `json:"finished_at,omitempty"`
 }
 
 func (s *Scan) ProgressMap() map[string]any {
@@ -195,16 +198,19 @@ type StageFeedback struct {
 // names of stages this stage depends on; a stage becomes runnable when all of
 // its dependencies are terminal.
 type Stage struct {
-	ID         string          `json:"id"`
-	ScanID     string          `json:"scan_id"`
-	Name       string          `json:"name"`
-	Capability string          `json:"capability"`
-	Status     StageStatus     `json:"status"`
-	Round      int             `json:"round"`
-	Deps       []string        `json:"deps,omitempty"`
-	Inputs     []StageInput    `json:"inputs,omitempty"`
-	Feedback   *StageFeedback  `json:"feedback,omitempty"`
-	Optional   bool            `json:"optional,omitempty"`
+	ID         string         `json:"id"`
+	ScanID     string         `json:"scan_id"`
+	Name       string         `json:"name"`
+	Capability string         `json:"capability"`
+	Status     StageStatus    `json:"status"`
+	Round      int            `json:"round"`
+	Deps       []string       `json:"deps,omitempty"`
+	Inputs     []StageInput   `json:"inputs,omitempty"`
+	Feedback   *StageFeedback `json:"feedback,omitempty"`
+	Optional   bool           `json:"optional,omitempty"`
+	// OnFailure: "abort" (default) cancels dependents when this stage fails;
+	// "continue" lets dependents run with whatever outputs exist (ADR 0010).
+	OnFailure  string          `json:"on_failure,omitempty"`
 	Batch      int             `json:"batch,omitempty"`
 	Policy     json.RawMessage `json:"policy_snapshot,omitempty"`
 	TotalJobs  int             `json:"total_jobs"`

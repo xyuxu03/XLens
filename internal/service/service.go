@@ -33,6 +33,9 @@ type Services struct {
 	Queries  *QueryService
 	Profiles *ProfileService
 	OOB      *OOBService
+	// Pipelines manages user-defined pipeline specs (ADR 0010). Nil when the
+	// store does not implement model.PipelineStore (e.g. minimal test stores).
+	Pipelines *PipelineService
 	// ProxyConfigured reports whether a platform outbound proxy is set
 	// (ADR 0008); surfaced through /api/v1/capabilities so the console can
 	// present the per-project "scan via proxy" switch sensibly.
@@ -54,12 +57,19 @@ func New(store emitStore, projects asset.ProjectStore, queries asset.QueryStore,
 	if oob == nil {
 		oob = NewOOBService(nil, log)
 	}
+	scans := NewScanService(store, projects, queries, pl, sch, asn, proxyURL, log)
+	var pipelines *PipelineService
+	if ps, ok := store.(model.PipelineStore); ok {
+		pipelines = NewPipelineService(ps, projects, log)
+		scans.WithPipelines(pipelines)
+	}
 	return &Services{
 		Projects:        NewProjectService(projects),
-		Scans:           NewScanService(store, projects, queries, pl, sch, asn, proxyURL, log),
+		Scans:           scans,
 		Queries:         NewQueryService(queries, store),
 		Profiles:        NewProfileService(queries),
 		OOB:             oob,
+		Pipelines:       pipelines,
 		ProxyConfigured: proxyURL != "",
 	}
 }

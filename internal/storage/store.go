@@ -22,6 +22,7 @@ type Store struct {
 	*OutputRepo
 	*UserRepo
 	*MCPTokenRepo
+	*PipelineRepo
 }
 
 // NewStore builds the composed store over a shared database handle.
@@ -38,16 +39,18 @@ func NewStore(db *sql.DB) *Store {
 		OutputRepo:      NewOutputRepo(db),
 		UserRepo:        NewUserRepo(db),
 		MCPTokenRepo:    NewMCPTokenRepo(db),
+		PipelineRepo:    NewPipelineRepo(db),
 	}
 }
 
 // Compile-time interface conformance checks.
 var (
-	_ asset.Store        = (*Store)(nil)
-	_ asset.ProjectStore = (*Store)(nil)
-	_ asset.QueryStore   = (*Store)(nil)
-	_ model.Store        = (*Store)(nil)
-	_ model.OutputStore  = (*Store)(nil)
-	_ model.CursorStore  = (*Store)(nil)
-	_ user.MCPTokenStore = (*Store)(nil)
+	_ asset.Store         = (*Store)(nil)
+	_ asset.ProjectStore  = (*Store)(nil)
+	_ asset.QueryStore    = (*Store)(nil)
+	_ model.Store         = (*Store)(nil)
+	_ model.OutputStore   = (*Store)(nil)
+	_ model.CursorStore   = (*Store)(nil)
+	_ model.PipelineStore = (*Store)(nil)
+	_ user.MCPTokenStore  = (*Store)(nil)
 )

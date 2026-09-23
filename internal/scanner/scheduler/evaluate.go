@@ -159,11 +159,25 @@ func (s *Scheduler) checkFeedback(ctx context.Context, sc *model.Scan, stages []
 			if err != nil {
 				return false, err
 			}
-			records, _, err := s.readSource(ctx, sc, edge.From, lastSeq, byName)
+			records, newSeq, err := s.readSource(ctx, sc, edge.From, lastSeq, byName)
 			if err != nil {
 				return false, err
 			}
 			if len(records) == 0 {
+				continue
+			}
+			// Net-new check (ADR 0009 修订二 known-limitation fix): raw records
+			// that convert to zero inputs (e.g. non-TLS probes filtered out)
+			// must not burn a feedback round. Advance the cursor past them so
+			// the batch is never re-evaluated.
+			converted, err := convertRecords(edge.Convert, records)
+			if err != nil {
+				return false, err
+			}
+			if len(converted) == 0 {
+				if err := s.store.SetStageCursor(ctx, st.ID, key, newSeq); err != nil {
+					return false, err
+				}
 				continue
 			}
 			if err := s.store.UpdateStageStatus(ctx, st.ID, model.StagePending, "feedback"); err != nil {
@@ -282,7 +296,10 @@ func depsSettled(st *model.Stage, byName map[string]*model.Stage) bool {
 	return true
 }
 
-// depsFailed reports whether any dependency failed or was cancelled.
+// depsFailed reports whether any dependency failed or was cancelled in a way
+// that must cancel this stage. Optional deps (best-effort) and deps with
+// on_failure=continue are tolerated: the dependent runs with whatever outputs
+// exist (ADR 0010).
 func depsFailed(st *model.Stage, byName map[string]*model.Stage) bool {
 	for _, d := range st.Deps {
 		dep, ok := byName[d]
@@ -290,10 +307,19 @@ func depsFailed(st *model.Stage, byName map[string]*model.Stage) bool {
 			continue
 		}
 		if dep.Status == model.StageFailed || dep.Status == model.StageCancelled {
+			if depTolerated(dep) {
+				continue
+			}
 			return true
 		}
 	}
 	return false
+}
+
+// depTolerated reports whether a failed/cancelled dependency must not cancel
+// the dependent stage.
+func depTolerated(dep *model.Stage) bool {
+	return dep.Optional || dep.OnFailure == "continue"
 }
 
 func (s *Scheduler) cancelStage(ctx context.Context, st *model.Stage, reason string) error {

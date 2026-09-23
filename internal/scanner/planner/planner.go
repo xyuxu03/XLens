@@ -29,7 +29,10 @@ type Request struct {
 	// Template is an explicit pipeline template (ADR 0009 discovery
 	// strategies). When set it takes precedence over Pipeline; the scan's
 	// pipeline field records the template name either way.
-	Template    *pipeline.Template
+	Template *pipeline.Template
+	// Spec is the resolved pipeline spec snapshot (ADR 0010): stamped onto
+	// the scan for replay/clone/review.
+	Spec        json.RawMessage
 	Override    *policy.ScanPolicy
 	Confirm     bool
 	TargetSetID string
@@ -165,8 +168,9 @@ func (p *Planner) Plan(req Request) (*Plan, error) {
 			Inputs:     inputsOf(st),
 			Feedback:   fb,
 			Optional:   st.Optional,
-			Batch:      batchFor(pol, st.Capability),
-			Policy:     stagePolicySnapshot(pol, st.Capability),
+			OnFailure:  st.OnFailure,
+			Batch:      batchFor(pol, st),
+			Policy:     stagePolicySnapshot(pol, st),
 			CreatedAt:  now,
 		})
 	}
@@ -190,6 +194,7 @@ func (p *Planner) Plan(req Request) (*Plan, error) {
 		TargetSetID: targetSetID,
 		Pipeline:    tmpl.Name,
 		Policy:      snapshot,
+		Spec:        req.Spec,
 		Status:      model.ScanPending,
 		CreatedAt:   now,
 	}
@@ -278,8 +283,13 @@ func inputsOf(st pipeline.StageTemplate) []model.StageInput {
 	return out
 }
 
-func batchFor(pol *policy.ScanPolicy, capability string) int {
-	if e, ok := pol.Execution[capability]; ok && e.BatchSize > 0 {
+// batchFor resolves a stage's job batch size: an explicit per-stage Batch
+// wins, then the capability's execution batch, then the platform default.
+func batchFor(pol *policy.ScanPolicy, st pipeline.StageTemplate) int {
+	if st.Batch > 0 {
+		return st.Batch
+	}
+	if e, ok := pol.Execution[st.Capability]; ok && e.BatchSize > 0 {
 		return e.BatchSize
 	}
 	return DefaultBatchSize
@@ -294,20 +304,70 @@ type stageSnapshot struct {
 	Enforcement *policy.Enforcement `json:"enforcement,omitempty"`
 }
 
-func stagePolicySnapshot(pol *policy.ScanPolicy, capability string) json.RawMessage {
+func stagePolicySnapshot(pol *policy.ScanPolicy, st pipeline.StageTemplate) json.RawMessage {
 	snap := stageSnapshot{Enforcement: pol.Enforcement}
-	if e, ok := pol.Execution[capability]; ok {
+	if e, ok := pol.Execution[st.Capability]; ok {
 		snap.ExecutionPolicy = e
 	}
+	applyExecutionOverride(&snap.ExecutionPolicy, st.Execution)
 	// The proxy is scan-level; every job snapshot carries it so executors can
 	// wire the engine per-job (ADR 0008).
 	snap.ProxyURL = pol.ProxyURL
-	if cs, err := pol.CapabilitySnapshot(capability); err == nil && len(cs) > 2 {
-		snap.Capability = cs
+	if cs, err := pol.CapabilitySnapshot(st.Capability); err == nil {
+		if len(st.Options) > 0 {
+			cs = mergeJSON(cs, st.Options)
+		}
+		if len(cs) > 2 {
+			snap.Capability = cs
+		}
 	}
 	b, err := json.Marshal(snap)
 	if err != nil {
 		return nil
+	}
+	return b
+}
+
+// applyExecutionOverride layers a stage's execution overrides onto the
+// capability's execution policy (ADR 0010). Zero values keep the base.
+func applyExecutionOverride(e *policy.ExecutionPolicy, ov *pipeline.ExecutionOverride) {
+	if ov == nil {
+		return
+	}
+	if ov.Concurrency > 0 {
+		e.Concurrency = ov.Concurrency
+	}
+	if ov.QPS > 0 {
+		e.QPS = ov.QPS
+	}
+	if ov.PPS > 0 {
+		e.PPS = ov.PPS
+	}
+	if ov.Retry > 0 {
+		e.Retry = ov.Retry
+	}
+	if ov.BatchSize > 0 {
+		e.BatchSize = ov.BatchSize
+	}
+	if ov.Timeout != "" {
+		if d, err := time.ParseDuration(ov.Timeout); err == nil {
+			e.Timeout = d
+		}
+	}
+}
+
+// mergeJSON overlays stage option values onto a capability option snapshot.
+func mergeJSON(base json.RawMessage, overlay map[string]any) json.RawMessage {
+	m := map[string]any{}
+	if len(base) > 2 {
+		_ = json.Unmarshal(base, &m)
+	}
+	for k, v := range overlay {
+		m[k] = v
+	}
+	b, err := json.Marshal(m)
+	if err != nil {
+		return base
 	}
 	return b
 }

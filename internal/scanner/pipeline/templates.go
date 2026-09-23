@@ -7,9 +7,9 @@ const TargetSetSource = "target_set"
 
 // FeedbackPolicy controls an optional feedback loop on a stage.
 type FeedbackPolicy struct {
-	Enabled   bool
-	MaxRounds int
-	Budget    int
+	Enabled   bool `json:"enabled" yaml:"enabled"`
+	MaxRounds int  `json:"max_rounds,omitempty" yaml:"max_rounds,omitempty"`
+	Budget    int  `json:"budget,omitempty" yaml:"budget,omitempty"`
 }
 
 // InputEdge connects a stage input to a source (the target set or an upstream
@@ -20,25 +20,46 @@ type FeedbackPolicy struct {
 // resolve ← tls SANs): it is only consumed on feedback re-opens, never gates
 // the first materialization, and is excluded from stage Deps.
 type InputEdge struct {
-	From     string
-	Convert  string
-	Feedback bool
+	From     string `json:"from" yaml:"from"`
+	Convert  string `json:"convert,omitempty" yaml:"convert,omitempty"`
+	Feedback bool   `json:"feedback,omitempty" yaml:"feedback,omitempty"`
 }
 
 // StageTemplate is one node of a pipeline template.
 type StageTemplate struct {
-	Name       string
-	Capability string
-	Inputs     []InputEdge
-	Batch      int
-	Optional   bool
-	Feedback   *FeedbackPolicy
+	Name       string          `json:"name" yaml:"name"`
+	Capability string          `json:"capability" yaml:"capability"`
+	Inputs     []InputEdge     `json:"inputs" yaml:"inputs"`
+	Batch      int             `json:"batch,omitempty" yaml:"batch,omitempty"`
+	Optional   bool            `json:"optional,omitempty" yaml:"optional,omitempty"`
+	Feedback   *FeedbackPolicy `json:"feedback,omitempty" yaml:"feedback,omitempty"`
+	// OnFailure: "abort" (default, deps fail → downstream cancelled) or
+	// "continue" (deps may fail without cancelling this stage's dependents).
+	OnFailure string `json:"on_failure,omitempty" yaml:"on_failure,omitempty"`
+	// Options are per-stage capability option overrides, validated against
+	// the capability's option whitelist at compile time (ADR 0010).
+	Options map[string]any `json:"options,omitempty" yaml:"options,omitempty"`
+	// Execution overrides per-stage scheduling semantics (concurrency/
+	// timeout/retry/batch), layered over the capability's execution policy.
+	Execution *ExecutionOverride `json:"execution,omitempty" yaml:"execution,omitempty"`
+}
+
+// ExecutionOverride carries per-stage scheduling/velocity overrides.
+type ExecutionOverride struct {
+	Concurrency int     `json:"concurrency,omitempty" yaml:"concurrency,omitempty"`
+	QPS         float64 `json:"qps,omitempty" yaml:"qps,omitempty"`
+	PPS         int     `json:"pps,omitempty" yaml:"pps,omitempty"`
+	Timeout     string  `json:"timeout,omitempty" yaml:"timeout,omitempty"` // duration, e.g. "5m"
+	Retry       int     `json:"retry,omitempty" yaml:"retry,omitempty"`
+	BatchSize   int     `json:"batch_size,omitempty" yaml:"batch_size,omitempty"`
 }
 
 // Template is a named initial stage set for a scan.
 type Template struct {
-	Name   string
-	Stages []StageTemplate
+	Name        string          `json:"name" yaml:"name"`
+	Title       string          `json:"title,omitempty" yaml:"title,omitempty"`
+	Description string          `json:"description,omitempty" yaml:"description,omitempty"`
+	Stages      []StageTemplate `json:"stages" yaml:"stages"`
 }
 
 var templates = map[string]Template{

@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"strconv"
 	"strings"
@@ -73,6 +74,17 @@ func (r *Router) Mount(e *gin.Engine) {
 	api.GET("/pipelines", r.listPipelines)
 	api.GET("/capabilities", r.listCapabilities)
 	api.GET("/strategies", r.listStrategies)
+	// Custom pipelines (ADR 0010): write ops are admin/master (viewers are
+	// blocked from non-GET by the auth middleware).
+	api.GET("/converters", r.listConverters)
+	api.GET("/pipelines/custom", r.listCustomPipelines)
+	api.POST("/pipelines/custom", r.createCustomPipeline)
+	api.GET("/pipelines/custom/:ref", r.getCustomPipeline)
+	api.PUT("/pipelines/custom/:ref", r.updateCustomPipeline)
+	api.DELETE("/pipelines/custom/:ref", r.deleteCustomPipeline)
+	api.GET("/pipelines/custom/:ref/export", r.exportCustomPipeline)
+	api.POST("/pipelines/validate", r.validatePipeline)
+	api.POST("/pipelines/import", r.importPipeline)
 	// Discovery runs (ADR 0009): strategy-driven event-driven graph
 	// expansion; reuses the scan machinery end to end.
 	api.POST("/discoveries", r.createDiscovery)
@@ -80,6 +92,7 @@ func (r *Router) Mount(e *gin.Engine) {
 	api.GET("/discoveries/:id", r.getScan)
 	// Scans.
 	api.POST("/scans", r.createScan)
+	api.POST("/scans/estimate", r.estimateScan) // canonical; /scans/:id/estimate is a legacy alias
 	api.GET("/scans", r.listScans)
 	api.GET("/scans/:id", r.getScan)
 	api.GET("/scans/:id/summary", r.scanSummary)
@@ -527,6 +540,116 @@ func (r *Router) listCapabilities(c *gin.Context) {
 
 func (r *Router) listStrategies(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"strategies": service.ListStrategies()})
+}
+
+// ---------------------------------------------------------------------------
+// Custom pipelines (ADR 0010)
+// ---------------------------------------------------------------------------
+
+func (r *Router) listConverters(c *gin.Context) {
+	c.JSON(http.StatusOK, gin.H{"converters": service.ListConverters()})
+}
+
+// pipelineStoreReady guards endpoints that require the pipeline persistence.
+func (r *Router) pipelineStoreReady(c *gin.Context) bool {
+	if r.svc.Pipelines == nil {
+		c.JSON(http.StatusNotImplemented, gin.H{"error": "pipeline store not configured"})
+		return false
+	}
+	return true
+}
+
+func (r *Router) listCustomPipelines(c *gin.Context) {
+	if !r.pipelineStoreReady(c) {
+		return
+	}
+	list, err := r.svc.Pipelines.List(c.Request.Context(), c.Query("project_id"))
+	response(c, list, err, http.StatusOK)
+}
+
+func (r *Router) getCustomPipeline(c *gin.Context) {
+	if !r.pipelineStoreReady(c) {
+		return
+	}
+	d, err := r.svc.Pipelines.Get(c.Request.Context(), c.Param("ref"))
+	response(c, d, err, http.StatusOK)
+}
+
+func (r *Router) createCustomPipeline(c *gin.Context) {
+	if !r.pipelineStoreReady(c) {
+		return
+	}
+	var req service.PipelineRequest
+	if !bind(c, &req) {
+		return
+	}
+	d, err := r.svc.Pipelines.Create(c.Request.Context(), req)
+	response(c, d, err, http.StatusCreated)
+}
+
+func (r *Router) updateCustomPipeline(c *gin.Context) {
+	if !r.pipelineStoreReady(c) {
+		return
+	}
+	var req service.PipelineRequest
+	if !bind(c, &req) {
+		return
+	}
+	d, err := r.svc.Pipelines.Update(c.Request.Context(), c.Param("ref"), req)
+	response(c, d, err, http.StatusOK)
+}
+
+func (r *Router) deleteCustomPipeline(c *gin.Context) {
+	if !r.pipelineStoreReady(c) {
+		return
+	}
+	err := r.svc.Pipelines.Delete(c.Request.Context(), c.Param("ref"))
+	response(c, gin.H{"deleted": true}, err, http.StatusOK)
+}
+
+// validatePipeline dry-compiles a spec (no persistence) for console/agent
+// preview: diagnostics carry candidate names for self-correction.
+func (r *Router) validatePipeline(c *gin.Context) {
+	if r.svc.Pipelines == nil {
+		c.JSON(http.StatusNotImplemented, gin.H{"error": "pipeline store not configured"})
+		return
+	}
+	var req service.PipelineRequest
+	if !bind(c, &req) {
+		return
+	}
+	res, err := r.svc.Pipelines.ValidateSpec(req.Spec)
+	if err != nil {
+		mapError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, res)
+}
+
+// importPipeline accepts a raw YAML spec body and persists it.
+func (r *Router) importPipeline(c *gin.Context) {
+	if !r.pipelineStoreReady(c) {
+		return
+	}
+	body, err := io.ReadAll(io.LimitReader(c.Request.Body, 1<<20))
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "read body: " + err.Error()})
+		return
+	}
+	d, err := r.svc.Pipelines.ImportYAML(c.Request.Context(), body)
+	response(c, d, err, http.StatusCreated)
+}
+
+func (r *Router) exportCustomPipeline(c *gin.Context) {
+	if !r.pipelineStoreReady(c) {
+		return
+	}
+	b, err := r.svc.Pipelines.ExportYAML(c.Request.Context(), c.Param("ref"))
+	if err != nil {
+		mapError(c, err)
+		return
+	}
+	c.Data(http.StatusOK, "application/yaml; charset=utf-8", b)
 }
 
 // createDiscovery starts a discovery run (ADR 0009): targets + strategy →
