@@ -4,6 +4,7 @@ import { useRoute, useRouter } from 'vue-router';
 import AssetTypeList from '@/components/custom/asset-type-list/index.vue';
 import { fetchGetProject } from '@/service/api';
 import { formatFromNow } from '@/utils/format';
+import { copyToClipboard } from '@/utils/clipboard';
 
 const route = useRoute();
 const router = useRouter();
@@ -13,10 +14,11 @@ const loading = ref(false);
 const project = ref<Api.Project.Project | null>(null);
 
 /** Copy the raw UUID id (API/script addressing) without occupying the visual field. */
-function copyRawId() {
-  if (project.value?.id && navigator.clipboard) {
-    navigator.clipboard.writeText(project.value.id);
-  }
+async function copyRawId() {
+  if (!project.value?.id) return;
+  const ok = await copyToClipboard(project.value.id);
+  if (ok) window.$message?.success('原始 ID 已复制');
+  else window.$message?.error('复制失败，请手动选择复制');
 }
 
 async function load() {

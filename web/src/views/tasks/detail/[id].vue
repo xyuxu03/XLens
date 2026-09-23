@@ -14,6 +14,7 @@ import {
   fetchListStrategies
 } from '@/service/api';
 import { scanStatusMeta, stageStatusMeta, formatDuration, formatFromNow } from '@/utils/format';
+import { copyToClipboard } from '@/utils/clipboard';
 
 const route = useRoute();
 const router = useRouter();
@@ -23,10 +24,11 @@ const loading = ref(false);
 const detail = ref<Api.Scan.ScanDetail | null>(null);
 
 /** Copy the raw UUID id (API/script addressing) without occupying the visual field. */
-function copyRawId() {
-  if (detail.value?.id && navigator.clipboard) {
-    navigator.clipboard.writeText(detail.value.id);
-  }
+async function copyRawId() {
+  if (!detail.value?.id) return;
+  const ok = await copyToClipboard(detail.value.id);
+  if (ok) window.$message?.success('原始 ID 已复制');
+  else window.$message?.error('复制失败，请手动选择复制');
 }
 
 const results = ref<Api.Scan.ScanResults | null>(null);

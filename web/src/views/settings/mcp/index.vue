@@ -10,6 +10,7 @@ import {
   fetchDeleteMCPToken
 } from '@/service/api';
 import { formatFromNow } from '@/utils/format';
+import { copyToClipboard } from '@/utils/clipboard';
 
 const message = useMessage();
 
@@ -76,12 +77,9 @@ async function submitCreate() {
 }
 
 async function copyText(text: string, what: string) {
-  try {
-    await navigator.clipboard.writeText(text);
-    message.success(`${what}已复制`);
-  } catch {
-    message.error('复制失败，请手动选择复制');
-  }
+  const ok = await copyToClipboard(text);
+  if (ok) message.success(`${what}已复制`);
+  else message.error('复制失败，请手动选择复制');
 }
 
 async function revoke(row: Api.MCP.TokenRow) {
