@@ -8,3 +8,4 @@ export * from './endpoint';
 export * from './meta';
 export * from './event';
 export * from './user';
+export * from './mcp';

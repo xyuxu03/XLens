@@ -35,6 +35,9 @@ type Store struct {
 	users      map[string]*user.User
 	userByName map[string]string
 
+	mcpTokens map[string]*user.MCPToken // by id
+	mcpByHash map[string]string         // token hash → id
+
 	outputs   map[string][]*model.StageOutput
 	outputSeq int64
 	cursors   map[string]int64
@@ -58,6 +61,8 @@ func New() *Store {
 		endpoints:    map[string]*model.Endpoint{},
 		users:        map[string]*user.User{},
 		userByName:   map[string]string{},
+		mcpTokens:    map[string]*user.MCPToken{},
+		mcpByHash:    map[string]string{},
 		outputs:      map[string][]*model.StageOutput{},
 		cursors:      map[string]int64{},
 		events:       map[string][]*model.ScanEvent{},
@@ -1477,6 +1482,86 @@ func (s *Store) CountUsers(_ context.Context) (int, error) {
 	return len(s.users), nil
 }
 
+// ---------------------------------------------------------------------------
+// MCP agent tokens
+// ---------------------------------------------------------------------------
+
+func cloneMCPToken(t *user.MCPToken) *user.MCPToken { cp := *t; return &cp }
+
+func (s *Store) CreateMCPToken(_ context.Context, id, name, tokenHash string, createdAt time.Time) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, ok := s.mcpTokens[id]; ok {
+		return user.ErrConflict
+	}
+	if _, ok := s.mcpByHash[tokenHash]; ok {
+		return user.ErrConflict
+	}
+	s.mcpTokens[id] = &user.MCPToken{ID: id, Name: name, CreatedAt: createdAt}
+	s.mcpByHash[tokenHash] = id
+	return nil
+}
+
+func (s *Store) ListMCPTokens(_ context.Context) ([]*user.MCPToken, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	out := make([]*user.MCPToken, 0, len(s.mcpTokens))
+	for _, t := range s.mcpTokens {
+		out = append(out, cloneMCPToken(t))
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if !out[i].CreatedAt.Equal(out[j].CreatedAt) {
+			return out[i].CreatedAt.After(out[j].CreatedAt)
+		}
+		return out[i].ID > out[j].ID
+	})
+	return out, nil
+}
+
+func (s *Store) DeleteMCPToken(_ context.Context, id string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, ok := s.mcpTokens[id]; !ok {
+		return user.ErrMCPTokenNotFound
+	}
+	delete(s.mcpTokens, id)
+	for h, tid := range s.mcpByHash {
+		if tid == id {
+			delete(s.mcpByHash, h)
+		}
+	}
+	return nil
+}
+
+func (s *Store) TouchMCPToken(_ context.Context, tokenHash string, at time.Time) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	id, ok := s.mcpByHash[tokenHash]
+	if !ok {
+		return nil
+	}
+	t := at
+	s.mcpTokens[id].LastUsedAt = &t
+	return nil
+}
+
+func (s *Store) CountMCPTokens(_ context.Context) (int, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return len(s.mcpTokens), nil
+}
+
+// ValidateMCPToken resolves a plaintext token's hash to its row.
+func (s *Store) ValidateMCPToken(_ context.Context, tokenHash string) (*user.MCPToken, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	id, ok := s.mcpByHash[tokenHash]
+	if !ok {
+		return nil, user.ErrMCPTokenNotFound
+	}
+	return cloneMCPToken(s.mcpTokens[id]), nil
+}
+
 // Compile-time interface conformance checks.
 var (
 	_ asset.Store        = (*Store)(nil)
@@ -1486,4 +1571,5 @@ var (
 	_ model.OutputStore  = (*Store)(nil)
 	_ model.CursorStore  = (*Store)(nil)
 	_ user.Store         = (*Store)(nil)
+	_ user.MCPTokenStore = (*Store)(nil)
 )

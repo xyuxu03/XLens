@@ -470,6 +470,133 @@ func TestAuthRegisterBootstrap(t *testing.T) {
 	require.Equal(t, http.StatusOK, code)
 }
 
+// TestMCPTokenConsoleFlow drives the console MCP flow end to end: an admin
+// issues a token, the token authenticates /mcp, revoking it kills access, and
+// the service on/off switch short-circuits the endpoint.
+func TestMCPTokenConsoleFlow(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), "mcptok.db")
+	ctx := context.Background()
+	require.NoError(t, storage.Migrate(ctx, dbPath))
+	db, err := storage.Connect(ctx, dbPath)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = db.Close() })
+	store := storage.NewStore(db)
+
+	tm, err := auth.NewTokenManager([]byte("e2e-secret-0123456789abcdef0123456789"), time.Hour, 24*time.Hour)
+	require.NoError(t, err)
+	authSvc := auth.NewService(store, tm, nil)
+	mcpTokens := auth.NewMCPTokenService(store)
+	svc := service.New(store, store, store, planner.New(mapcidr.New()), nil, nil, nil, "", nil)
+
+	gin.SetMode(gin.TestMode)
+	router := gin.New()
+	router.Use(gin.Recovery())
+	api.New(svc, authSvc, "master-token").WithMCPTokens(mcpTokens).Mount(router)
+	mcpHandler := xlmcp.HTTPHandler(svc, "test")
+	router.Any("/mcp", func(gc *gin.Context) {
+		if !mcpTokens.Enabled() {
+			gc.AbortWithStatusJSON(http.StatusServiceUnavailable, gin.H{"error": "MCP service is disabled"})
+			return
+		}
+		if !auth.MCPAuthorized(gc.GetHeader("Authorization"), "master-token", authSvc, mcpTokens) {
+			gc.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+			return
+		}
+		mcpHandler.ServeHTTP(gc.Writer, gc.Request)
+	})
+	srv := httptest.NewServer(router)
+	t.Cleanup(srv.Close)
+
+	do := func(method, path, body, token string) (int, string) {
+		t.Helper()
+		var rd io.Reader
+		if body != "" {
+			rd = stringReader(body)
+		}
+		req, err := http.NewRequest(method, srv.URL+path, rd)
+		require.NoError(t, err)
+		req.Header.Set("Content-Type", "application/json")
+		if token != "" {
+			req.Header.Set("Authorization", "Bearer "+token)
+		}
+		resp, err := srv.Client().Do(req)
+		require.NoError(t, err)
+		defer resp.Body.Close()
+		b, err := io.ReadAll(resp.Body)
+		require.NoError(t, err)
+		return resp.StatusCode, string(b)
+	}
+
+	// Bootstrap the system_admin and log in.
+	code, body := do("POST", "/api/v1/auth/register", `{"userName":"root","password":"Passw0rd.123"}`, "")
+	require.Equal(t, http.StatusOK, code, body)
+	var sess struct {
+		Token string `json:"token"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(body), &sess))
+
+	// Config: enabled by default, token store wired.
+	code, body = do("GET", "/api/v1/mcp/config", "", sess.Token)
+	require.Equal(t, http.StatusOK, code, body)
+	require.Contains(t, body, `"enabled":true`)
+	require.Contains(t, body, `"token_store":true`)
+
+	// Issue a token; the plaintext is returned exactly once.
+	code, body = do("POST", "/api/v1/mcp/token", `{"name":"opencode"}`, sess.Token)
+	require.Equal(t, http.StatusCreated, code, body)
+	var created struct {
+		Token          string `json:"token"`
+		URL            string `json:"url"`
+		OpencodeConfig string `json:"opencode_config"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(body), &created))
+	require.NotEmpty(t, created.Token)
+	require.True(t, strings.HasPrefix(created.Token, "xlens_"))
+	require.Contains(t, created.OpencodeConfig, created.Token)
+
+	// Listing never leaks the plaintext.
+	code, body = do("GET", "/api/v1/mcp/tokens", "", sess.Token)
+	require.Equal(t, http.StatusOK, code, body)
+	require.Contains(t, body, "opencode")
+	require.NotContains(t, body, created.Token)
+
+	// The issued token authenticates /mcp (initialize handshake).
+	code, _ = do("POST", "/mcp", `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}`, created.Token)
+	require.NotEqual(t, http.StatusUnauthorized, code, "console token must pass the gate")
+
+	// A garbage token does not.
+	code, _ = do("POST", "/mcp", `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}`, "xlens_deadbeef")
+	require.Equal(t, http.StatusUnauthorized, code)
+
+	// Revoke → the token stops working.
+	var list []struct {
+		ID string `json:"id"`
+	}
+	_, body = do("GET", "/api/v1/mcp/tokens", "", sess.Token)
+	require.NoError(t, json.Unmarshal([]byte(body), &list))
+	require.Len(t, list, 1)
+	code, _ = do("DELETE", "/api/v1/mcp/token/"+list[0].ID, "", sess.Token)
+	require.Equal(t, http.StatusOK, code)
+	code, _ = do("POST", "/mcp", `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}`, created.Token)
+	require.Equal(t, http.StatusUnauthorized, code)
+
+	// Disable the service entirely → even the master token is refused.
+	code, _ = do("POST", "/api/v1/mcp/config", `{"enabled":false}`, sess.Token)
+	require.Equal(t, http.StatusOK, code)
+	code, _ = do("POST", "/mcp", `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}`, "master-token")
+	require.Equal(t, http.StatusServiceUnavailable, code)
+
+	// Non-admin (viewer) cannot issue tokens.
+	do("POST", "/api/v1/users", `{"username":"alice","password":"Passw0rd.123","role":"viewer"}`, sess.Token)
+	_, body = do("POST", "/api/v1/auth/login", `{"userName":"alice","password":"Passw0rd.123"}`, "")
+	var aliceSess struct {
+		Token string `json:"token"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(body), &aliceSess))
+	code, _ = do("POST", "/api/v1/mcp/token", `{"name":"x"}`, aliceSess.Token)
+	require.Equal(t, http.StatusForbidden, code)
+}
+
 // ---------------------------------------------------------------------------
 // Discovery strategies (ADR 0009)
 // ---------------------------------------------------------------------------

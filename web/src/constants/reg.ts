@@ -7,9 +7,11 @@ export const REG_PHONE =
 /**
  * Password reg
  *
- * 6-18 characters, including letters, numbers, and underscores
+ * 6-32 printable ASCII characters (no whitespace), aligned with the backend
+ * rule (length 8-128, any characters). `\w` was too strict: it rejected `.`
+ * and every other symbol.
  */
-export const REG_PWD = /^\w{6,18}$/;
+export const REG_PWD = /^[\x21-\x7e]{6,32}$/;
 
 /** Email reg */
 export const REG_EMAIL = /^\w+([-+.]\w+)*@\w+([-.]\w+)*\.\w+([-.]\w+)*$/;

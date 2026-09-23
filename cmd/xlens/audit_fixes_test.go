@@ -118,7 +118,7 @@ func TestMCPTokenAndJWTAuthSQLite(t *testing.T) {
 	api.New(svc, authSvc, "master-token").Mount(router)
 	mcpHandler := xlmcp.HTTPHandler(svc, "test")
 	router.Any("/mcp", func(gc *gin.Context) {
-		if !auth.MCPAuthorized(gc.GetHeader("Authorization"), "master-token", authSvc) {
+		if !auth.MCPAuthorized(gc.GetHeader("Authorization"), "master-token", authSvc, nil) {
 			gc.Header("WWW-Authenticate", "Bearer")
 			gc.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
 			return

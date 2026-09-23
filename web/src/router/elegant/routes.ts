@@ -284,7 +284,7 @@ export const generatedRoutes: GeneratedRoute[] = [
           title: 'settings_users',
           i18nKey: 'route.settings_users',
           icon: 'mdi:account-key-outline',
-          order: 0
+          order: 3
         }
       }
     ]

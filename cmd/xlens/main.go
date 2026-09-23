@@ -357,16 +357,17 @@ func runUser(args []string) {
 // plane + worker plane in one binary, architecture §2). Shared by serve
 // (REST/SSE + streamable-HTTP MCP) and the stdio MCP subcommand.
 type runtime struct {
-	store    *storage.Store
-	svc      *service.Services
-	authSvc  *auth.Service
-	sch      *scheduler.Scheduler
-	wpool    *worker.Pool
-	execs    map[string]model.Executor
-	rateCtl  *rate.Controller
-	oob      *service.OOBService
-	workers  chan struct{} // closed when the worker pool drains
-	closeFns []func()
+	store     *storage.Store
+	svc       *service.Services
+	authSvc   *auth.Service
+	mcpTokens *auth.MCPTokenService
+	sch       *scheduler.Scheduler
+	wpool     *worker.Pool
+	execs     map[string]model.Executor
+	rateCtl   *rate.Controller
+	oob       *service.OOBService
+	workers   chan struct{} // closed when the worker pool drains
+	closeFns  []func()
 }
 
 // buildRuntime wires storage, rate, planner, queue, executors (real PD
@@ -453,6 +454,8 @@ func buildRuntime(ctx context.Context, c *config.Config, layout *dirs.Layout, lo
 	svc := service.New(store, store, store, pl, sch, asnResolver, oob, c.Proxy.URL, log)
 	svc.SubfinderConfigured = subfinder.ProvidersConfigured(c.Adapters.Subfinder.ProviderConfig)
 
+	mcpTokens := auth.NewMCPTokenService(store)
+
 	go func() {
 		if err := sch.Run(ctx); err != nil && !errors.Is(err, context.Canceled) {
 			log.Error("scheduler stopped", "err", err)
@@ -469,16 +472,17 @@ func buildRuntime(ctx context.Context, c *config.Config, layout *dirs.Layout, lo
 	}()
 
 	return &runtime{
-		store:    store,
-		svc:      svc,
-		authSvc:  authSvc,
-		sch:      sch,
-		wpool:    wpool,
-		execs:    execs,
-		rateCtl:  rateCtl,
-		oob:      oob,
-		workers:  workers,
-		closeFns: append([]func(){func() { _ = db.Close() }}, closers...),
+		store:     store,
+		svc:       svc,
+		authSvc:   authSvc,
+		mcpTokens: mcpTokens,
+		sch:       sch,
+		wpool:     wpool,
+		execs:     execs,
+		rateCtl:   rateCtl,
+		oob:       oob,
+		workers:   workers,
+		closeFns:  append([]func(){func() { _ = db.Close() }}, closers...),
 	}, nil
 }
 
@@ -541,7 +545,7 @@ func runServe(args []string) {
 
 	router := gin.New()
 	router.Use(gin.Recovery())
-	api.New(rt.svc, rt.authSvc, c.Token).Mount(router)
+	api.New(rt.svc, rt.authSvc, c.Token).WithMCPTokens(rt.mcpTokens).Mount(router)
 	// Embedded Vue console (same-origin; `make release` bakes the real build).
 	if webui.Placeholder() {
 		log.Info("web console not embedded in this build", "hint", "make release")
@@ -559,7 +563,11 @@ func runServe(args []string) {
 	// console JWT (audit P1-3).
 	mcpHandler := xlmcp.HTTPHandler(rt.svc, version.Version)
 	router.Any("/mcp", func(gc *gin.Context) {
-		if !auth.MCPAuthorized(gc.GetHeader("Authorization"), c.Token, rt.authSvc) {
+		if !rt.mcpTokens.Enabled() {
+			gc.AbortWithStatusJSON(http.StatusServiceUnavailable, gin.H{"error": "MCP service is disabled"})
+			return
+		}
+		if !auth.MCPAuthorized(gc.GetHeader("Authorization"), c.Token, rt.authSvc, rt.mcpTokens) {
 			gc.Header("WWW-Authenticate", "Bearer")
 			gc.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
 			return

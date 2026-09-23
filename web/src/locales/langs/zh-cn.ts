@@ -349,7 +349,7 @@ const local: App.I18n.Schema = {
     },
     pwd: {
       required: '请输入密码',
-      invalid: '密码格式不正确，6-18位字符，包含字母、数字、下划线'
+      invalid: '密码格式不正确：6-32 位可打印字符（不含空格），支持字母、数字和 . ! @ # $ 等符号'
     },
     confirmPwd: {
       required: '请输入确认密码',

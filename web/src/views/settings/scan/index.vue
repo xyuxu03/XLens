@@ -1,14 +1,22 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue';
-import { fetchListPolicies } from '@/service/api';
+import { computed, onMounted, ref } from 'vue';
+import { fetchListPolicies, fetchListPipelines, fetchGetCapabilities } from '@/service/api';
 
 const loading = ref(false);
 const presets = ref<string[]>([]);
+const pipelines = ref<Api.Meta.PipelineInfo[]>([]);
+const capabilities = ref<Api.Meta.CapabilityInfo[]>([]);
 
 async function load() {
   loading.value = true;
-  const polRes = await fetchListPolicies();
+  const [polRes, pipeRes, capRes] = await Promise.all([
+    fetchListPolicies(),
+    fetchListPipelines(),
+    fetchGetCapabilities()
+  ]);
   if (!polRes.error && polRes.data) presets.value = polRes.data.presets;
+  if (!pipeRes.error && pipeRes.data) pipelines.value = pipeRes.data.pipelines;
+  if (!capRes.error && capRes.data) capabilities.value = capRes.data.capabilities;
   loading.value = false;
 }
 
@@ -24,28 +32,90 @@ const presetMeta: Record<string, { desc: string; icon: string; color: string; ex
 function pmeta(name: string) {
   return presetMeta[name] || { desc: '自定义预设', icon: 'mdi:cog', color: '#64748b', exec: '—' };
 }
+
+/** capability name → registry entry (input/output/phase) for the pipeline tooltips */
+const capByName = computed(() => new Map(capabilities.value.map(c => [c.name, c])));
+
+function capOf(name: string) {
+  return capByName.value.get(name);
+}
 </script>
 
 <template>
-  <div class="h-full p-4">
-    <NCard :bordered="false" class="card-wrapper">
-      <template #header>策略 Preset</template>
-      <div class="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-4">
-        <NCard v-for="p in presets" :key="p" :bordered="false" class="card-wrapper" size="small">
-          <div class="flex items-center gap-3">
-            <div class="flex h-10 w-10 items-center justify-center rounded-lg" :style="{ background: `${pmeta(p).color}14`, color: pmeta(p).color }">
-              <SvgIcon :icon="pmeta(p).icon" class="text-xl" />
+  <div class="h-full overflow-y-auto p-4">
+    <NSpace vertical :size="16">
+      <!-- 策略 Preset -->
+      <NCard :bordered="false" class="card-wrapper">
+        <template #header>策略 Preset</template>
+        <div class="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-4">
+          <NCard v-for="p in presets" :key="p" :bordered="false" class="card-wrapper" size="small">
+            <div class="flex items-center gap-3">
+              <div
+                class="flex h-10 w-10 items-center justify-center rounded-lg"
+                :style="{ background: `${pmeta(p).color}14`, color: pmeta(p).color }"
+              >
+                <SvgIcon :icon="pmeta(p).icon" class="text-xl" />
+              </div>
+              <div>
+                <div class="font-mono font-medium">{{ p }}</div>
+                <div class="text-xs text-gray-400">{{ pmeta(p).exec }}</div>
+              </div>
             </div>
-            <div>
-              <div class="font-mono font-medium">{{ p }}</div>
-              <div class="text-xs text-gray-400">{{ pmeta(p).exec }}</div>
+            <p class="mt-3 text-sm text-gray-600">{{ pmeta(p).desc }}</p>
+          </NCard>
+        </div>
+        <NEmpty v-if="!presets.length && !loading" description="暂无策略预设" />
+      </NCard>
+
+      <!-- Pipeline 模板（只读） -->
+      <NCard :bordered="false" class="card-wrapper">
+        <template #header>
+          <div class="flex items-center gap-2">
+            <span>Pipeline 模板</span>
+            <NTag size="small" :bordered="false" type="default">只读</NTag>
+          </div>
+        </template>
+        <template #header-extra>
+          <span class="text-xs text-gray-400">编辑能力后续版本开放</span>
+        </template>
+        <NEmpty v-if="!pipelines.length && !loading" description="暂无 Pipeline 模板" />
+        <NSpace v-else vertical :size="12">
+          <div v-for="pl in pipelines" :key="pl.name" class="rounded-lg border border-gray-100 p-3">
+            <div class="mb-3 flex items-center gap-2">
+              <SvgIcon icon="mdi:sitemap-outline" class="text-base text-primary" />
+              <span class="font-mono text-sm font-medium">{{ pl.name }}</span>
+              <span class="text-xs text-gray-400">{{ pl.stages.length }} 阶段</span>
+            </div>
+            <div class="flex flex-wrap items-center gap-1">
+              <template v-for="(st, i) in pl.stages" :key="st.name">
+                <NTooltip v-if="capOf(st.capability)" trigger="hover">
+                  <template #trigger>
+                    <div
+                      class="flex items-center gap-1.5 rounded border px-2 py-1 text-xs"
+                      :class="st.optional ? 'border-dashed border-gray-300 text-gray-500' : 'border-gray-200 text-gray-700'"
+                    >
+                      <span class="font-mono">{{ st.capability }}</span>
+                      <NTag v-if="st.feedback" size="tiny" :bordered="false" type="info">反馈</NTag>
+                      <NTag v-if="st.optional" size="tiny" :bordered="false">可选</NTag>
+                    </div>
+                  </template>
+                  <div class="text-xs">
+                    <div class="font-mono font-medium">{{ st.capability }}</div>
+                    <div class="mt-1 text-gray-300">输入：{{ capOf(st.capability)?.input || '—' }}</div>
+                    <div class="text-gray-300">输出：{{ capOf(st.capability)?.output || '—' }}</div>
+                    <div class="text-gray-300">阶段：phase {{ capOf(st.capability)?.phase }}</div>
+                  </div>
+                </NTooltip>
+                <div v-else class="rounded border border-gray-200 px-2 py-1 font-mono text-xs text-gray-700">
+                  {{ st.capability }}
+                </div>
+                <SvgIcon v-if="i < pl.stages.length - 1" icon="mdi:chevron-right" class="text-sm text-gray-300" />
+              </template>
             </div>
           </div>
-          <p class="mt-3 text-sm text-gray-600">{{ pmeta(p).desc }}</p>
-        </NCard>
-      </div>
-      <NEmpty v-if="!presets.length && !loading" description="暂无策略预设" />
-    </NCard>
+        </NSpace>
+      </NCard>
+    </NSpace>
   </div>
 </template>
 

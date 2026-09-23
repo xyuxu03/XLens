@@ -25,15 +25,24 @@ import (
 
 // Router mounts the REST API on a gin engine.
 type Router struct {
-	svc     *service.Services
-	authSvc *auth.Service
-	token   string
+	svc       *service.Services
+	authSvc   *auth.Service
+	mcpTokens *auth.MCPTokenService
+	token     string
 }
 
 // New builds the Router. A non-empty token is the static master/agent
 // credential; user JWT sessions are accepted alongside it when auth is set.
 func New(svc *service.Services, authSvc *auth.Service, token string) *Router {
 	return &Router{svc: svc, authSvc: authSvc, token: token}
+}
+
+// WithMCPTokens wires the MCP agent-token service (issuance/revocation and
+// the service on/off switch). Optional — nil keeps the legacy static-token
+// behaviour and hides the console token endpoints behind 503.
+func (r *Router) WithMCPTokens(m *auth.MCPTokenService) *Router {
+	r.mcpTokens = m
+	return r
 }
 
 const principalKey = "xlens.principal"
@@ -110,6 +119,13 @@ func (r *Router) Mount(e *gin.Engine) {
 	userAdmin.GET("/users", r.listUsers)
 	userAdmin.POST("/users", r.createUser)
 	userAdmin.PATCH("/users/:id", r.patchUser)
+	// MCP agent credentials: issuance/revocation is an admin operation, so
+	// it shares the system_admin gate (agents cannot mint agents).
+	userAdmin.GET("/mcp/config", r.mcpConfig)
+	userAdmin.POST("/mcp/config", r.mcpSetConfig)
+	userAdmin.GET("/mcp/tokens", r.mcpListTokens)
+	userAdmin.POST("/mcp/token", r.mcpCreateToken)
+	userAdmin.DELETE("/mcp/token/:id", r.mcpDeleteToken)
 }
 
 // auth accepts either the static master token (agent credential, full admin)
@@ -332,6 +348,101 @@ func (r *Router) patchUser(c *gin.Context) {
 	default:
 		c.JSON(http.StatusBadRequest, gin.H{"error": "nothing to update"})
 	}
+}
+
+// ---------------------------------------------------------------------------
+// MCP agent credentials
+// ---------------------------------------------------------------------------
+
+func (r *Router) mcpConfig(c *gin.Context) {
+	c.JSON(http.StatusOK, gin.H{
+		"enabled":      r.mcpTokens.Enabled(),
+		"mcp_path":     "/mcp",
+		"token_store":  r.mcpTokens.Available(),
+		"master_token": r.token != "",
+	})
+}
+
+func (r *Router) mcpSetConfig(c *gin.Context) {
+	var req struct {
+		Enabled *bool `json:"enabled"`
+	}
+	if !bind(c, &req) {
+		return
+	}
+	if req.Enabled == nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "enabled is required"})
+		return
+	}
+	r.mcpTokens.SetEnabled(*req.Enabled)
+	c.JSON(http.StatusOK, gin.H{"success": true, "enabled": *req.Enabled})
+}
+
+func (r *Router) mcpListTokens(c *gin.Context) {
+	tokens, err := r.mcpTokens.List(c.Request.Context())
+	response(c, tokens, err, http.StatusOK)
+}
+
+func (r *Router) mcpCreateToken(c *gin.Context) {
+	var req struct {
+		Name string `json:"name"`
+	}
+	if !bind(c, &req) {
+		return
+	}
+	issued, err := r.mcpTokens.Issue(c.Request.Context(), strings.TrimSpace(req.Name))
+	if err != nil {
+		mapError(c, err)
+		return
+	}
+	base := requestBase(c)
+	url := base + "/mcp"
+	c.JSON(http.StatusCreated, gin.H{
+		"success":         true,
+		"name":            issued.Name,
+		"token":           issued.Plaintext,
+		"url":             url,
+		"opencode_config": opencodeSnippet(url, issued.Plaintext),
+		"hint":            "Token 明文仅此一次可见，请立即保存；关闭后无法再次查看。",
+	})
+}
+
+func (r *Router) mcpDeleteToken(c *gin.Context) {
+	if err := r.mcpTokens.Revoke(c.Request.Context(), c.Param("id")); err != nil {
+		mapError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"success": true})
+}
+
+// requestBase reconstructs the external base URL (scheme://host) honouring a
+// reverse proxy's X-Forwarded-* headers, falling back to the request Host.
+func requestBase(c *gin.Context) string {
+	scheme := "http"
+	if c.Request.TLS != nil {
+		scheme = "https"
+	}
+	if p := c.GetHeader("X-Forwarded-Proto"); p != "" {
+		scheme = p
+	}
+	host := c.Request.Host
+	if p := c.GetHeader("X-Forwarded-Host"); p != "" {
+		host = p
+	}
+	return scheme + "://" + host
+}
+
+// opencodeSnippet renders a ready-to-paste opencode MCP server block.
+func opencodeSnippet(url, token string) string {
+	return "{\n" +
+		"  \"mcp\": {\n" +
+		"    \"xlens\": {\n" +
+		"      \"type\": \"remote\",\n" +
+		"      \"url\": \"" + url + "\",\n" +
+		"      \"headers\": { \"Authorization\": \"Bearer " + token + "\" }\n" +
+		"    }\n" +
+		"  }\n" +
+		"}"
 }
 
 // ---------------------------------------------------------------------------
@@ -761,6 +872,8 @@ func mapError(c *gin.Context, err error) {
 		c.JSON(http.StatusNotFound, gin.H{"error": "not found"})
 	case errors.Is(err, user.ErrNotFound):
 		c.JSON(http.StatusNotFound, gin.H{"error": "user not found"})
+	case errors.Is(err, user.ErrMCPTokenNotFound):
+		c.JSON(http.StatusNotFound, gin.H{"error": "mcp token not found"})
 	case errors.Is(err, model.ErrConflict), errors.Is(err, user.ErrConflict):
 		c.JSON(http.StatusConflict, gin.H{"error": "conflict"})
 	case errors.Is(err, model.ErrInvalidState):

@@ -98,7 +98,7 @@ const recentScansColumns = [
       <NGrid :x-gap="16" :y-gap="16" responsive="screen" item-responsive cols="1 m:2">
         <NGi>
           <NCard title="扫描状态分布" :bordered="false" class="card-wrapper">
-            <div class="flex h-56 flex-col gap-3 overflow-auto">
+            <div v-if="scanStatusCounts.length" class="grid h-56 grid-cols-2 gap-x-6 gap-y-2 overflow-auto">
               <div v-for="s in scanStatusCounts" :key="s.status" class="flex items-center justify-between text-sm">
                 <div class="flex items-center gap-2">
                   <span
@@ -109,19 +109,19 @@ const recentScansColumns = [
                 </div>
                 <span class="font-mono tabular-nums text-gray-800">{{ s.count }}</span>
               </div>
-              <NEmpty v-if="!scanStatusCounts.length" size="small" />
             </div>
+            <NEmpty v-else class="h-56 flex-col-center" size="small" />
           </NCard>
         </NGi>
         <NGi>
           <NCard title="资产分布" :bordered="false" class="card-wrapper">
-            <div class="grid h-56 grid-cols-2 gap-x-6 gap-y-2 overflow-auto">
+            <div v-if="assetTypeCounts.length" class="grid h-56 grid-cols-2 gap-x-6 gap-y-2 overflow-auto">
               <div v-for="item in assetTypeCounts" :key="item.type" class="flex items-center justify-between text-sm">
                 <span class="font-mono text-gray-600">{{ item.type }}</span>
                 <span class="tabular-nums text-gray-800">{{ item.count }}</span>
               </div>
             </div>
-            <NEmpty v-if="!assetTypeCounts.length" size="small" />
+            <NEmpty v-else class="h-56 flex-col-center" size="small" />
           </NCard>
         </NGi>
       </NGrid>

@@ -4,6 +4,7 @@ import (
 	"database/sql"
 
 	"github.com/xyuxu/xlens/internal/core/asset"
+	"github.com/xyuxu/xlens/internal/core/user"
 	"github.com/xyuxu/xlens/internal/scanner/model"
 )
 
@@ -20,6 +21,7 @@ type Store struct {
 	*EventRepo
 	*OutputRepo
 	*UserRepo
+	*MCPTokenRepo
 }
 
 // NewStore builds the composed store over a shared database handle.
@@ -35,6 +37,7 @@ func NewStore(db *sql.DB) *Store {
 		EventRepo:       NewEventRepo(db),
 		OutputRepo:      NewOutputRepo(db),
 		UserRepo:        NewUserRepo(db),
+		MCPTokenRepo:    NewMCPTokenRepo(db),
 	}
 }
 
@@ -46,4 +49,5 @@ var (
 	_ model.Store        = (*Store)(nil)
 	_ model.OutputStore  = (*Store)(nil)
 	_ model.CursorStore  = (*Store)(nil)
+	_ user.MCPTokenStore = (*Store)(nil)
 )

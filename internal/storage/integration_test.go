@@ -388,3 +388,48 @@ func TestUserRegisterAtomicRole(t *testing.T) {
 	dup := &user.User{ID: "usr-3", Username: "root", PasswordHash: "x", CreatedAt: now}
 	require.ErrorIs(t, st.RegisterUser(ctx, dup), user.ErrConflict)
 }
+
+// TestMCPTokenRoundtrip exercises the console-issued agent token store: only
+// the hash is persisted, lookups resolve by hash and revocation removes it.
+func TestMCPTokenRoundtrip(t *testing.T) {
+	st, ctx := newStore(t)
+	now := time.Now().UTC().Truncate(time.Microsecond)
+
+	plain, hash, err := user.NewMCPToken()
+	require.NoError(t, err)
+	require.NotEmpty(t, plain)
+	require.Equal(t, hash, user.HashMCPToken(plain))
+
+	require.NoError(t, st.CreateMCPToken(ctx, "mcptok_1", "opencode", hash, now))
+
+	got, err := st.ValidateMCPToken(ctx, hash)
+	require.NoError(t, err)
+	require.Equal(t, "opencode", got.Name)
+	require.Nil(t, got.LastUsedAt)
+
+	// Unknown hash → not found.
+	_, err = st.ValidateMCPToken(ctx, user.HashMCPToken("xlens_nope"))
+	require.ErrorIs(t, err, user.ErrMCPTokenNotFound)
+
+	// Touch records last-used.
+	used := now.Add(time.Minute)
+	require.NoError(t, st.TouchMCPToken(ctx, hash, used))
+	got, err = st.ValidateMCPToken(ctx, hash)
+	require.NoError(t, err)
+	require.NotNil(t, got.LastUsedAt)
+	require.WithinDuration(t, used, *got.LastUsedAt, time.Second)
+
+	list, err := st.ListMCPTokens(ctx)
+	require.NoError(t, err)
+	require.Len(t, list, 1)
+
+	n, err := st.CountMCPTokens(ctx)
+	require.NoError(t, err)
+	require.Equal(t, 1, n)
+
+	require.NoError(t, st.DeleteMCPToken(ctx, "mcptok_1"))
+	_, err = st.ValidateMCPToken(ctx, hash)
+	require.ErrorIs(t, err, user.ErrMCPTokenNotFound)
+	// Revoking again → not found.
+	require.ErrorIs(t, st.DeleteMCPToken(ctx, "mcptok_1"), user.ErrMCPTokenNotFound)
+}
