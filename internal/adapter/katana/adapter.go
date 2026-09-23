@@ -154,6 +154,12 @@ func (a *Adapter) Crawl(ctx context.Context, q capability.CrawlQuery, emit func(
 
 	done := make(chan error, 1)
 	go func() {
+		defer func() {
+			if r := recover(); r != nil {
+				a.log.Error("katana panic", "panic", r)
+				done <- fmt.Errorf("katana panic: %v", r)
+			}
+		}()
 		done <- crawler.Crawl(q.Root)
 	}()
 	select {

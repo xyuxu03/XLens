@@ -10,6 +10,7 @@ import (
 
 	"github.com/xyuxu/xlens/internal/capability"
 	"github.com/xyuxu/xlens/internal/extract"
+	"github.com/xyuxu/xlens/internal/netx"
 )
 
 type Config struct {
@@ -37,21 +38,48 @@ func New(cfg Config, log *slog.Logger) *Adapter {
 		log = slog.Default()
 	}
 	return &Adapter{
-		cfg: cfg,
-		client: &http.Client{
-			Timeout: cfg.Timeout,
-			CheckRedirect: func(req *http.Request, via []*http.Request) error {
-				if len(via) >= 5 {
-					return http.ErrUseLastResponse
-				}
-				return nil
-			},
-		},
-		log: log,
+		cfg:    cfg,
+		client: newClient(cfg.Timeout, nil),
+		log:    log,
 	}
 }
 
+// redirectPolicy bounds redirect hops (each hop is additionally guarded by
+// the job's guard proxy upstream, audit P0-2).
+func redirectPolicy(req *http.Request, via []*http.Request) error {
+	if len(via) >= 5 {
+		return http.ErrUseLastResponse
+	}
+	return nil
+}
+
+func newClient(timeout time.Duration, transport http.RoundTripper) *http.Client {
+	c := &http.Client{Timeout: timeout, CheckRedirect: redirectPolicy}
+	if transport != nil {
+		c.Transport = transport
+	}
+	return c
+}
+
+// clientFor returns the shared direct client, or a proxy-routed client when
+// the job carries a proxy URL (the exec layer points it at the guard proxy,
+// so per-hop scope/egress enforcement happens there).
+func (a *Adapter) clientFor(proxyURL string) (*http.Client, error) {
+	if proxyURL == "" {
+		return a.client, nil
+	}
+	tr, err := netx.Transport(proxyURL)
+	if err != nil {
+		return nil, err
+	}
+	return newClient(a.cfg.Timeout, tr), nil
+}
+
 func (a *Adapter) Extract(ctx context.Context, q capability.ExtractQuery, endpoints func(capability.ExtractCandidate) error, secrets func(capability.SecretResult) error) error {
+	client, err := a.clientFor(q.Proxy)
+	if err != nil {
+		return err
+	}
 	gates := extract.Gates{
 		OpenAPI:  q.OpenAPI,
 		GraphQL:  q.GraphQL,
@@ -66,13 +94,13 @@ func (a *Adapter) Extract(ctx context.Context, q capability.ExtractQuery, endpoi
 	for _, r := range q.Records {
 		req.Records = append(req.Records, extract.Record{URL: r.URL, Method: r.Method, StatusCode: r.StatusCode})
 	}
-	for _, c := range extract.Run(ctx, a.client, req, gates) {
+	for _, c := range extract.Run(ctx, client, req, gates) {
 		if err := endpoints(toCandidate(c)); err != nil {
 			return err
 		}
 	}
 	if q.Secrets {
-		for _, s := range extract.RunSecrets(ctx, a.client, req) {
+		for _, s := range extract.RunSecrets(ctx, client, req) {
 			if err := secrets(capability.SecretResult{Kind: s.Kind, Value: s.Value, From: s.From, Context: s.Context}); err != nil {
 				return err
 			}

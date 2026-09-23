@@ -81,6 +81,12 @@ func (a *Adapter) Fingerprint(ctx context.Context, q capability.FingerprintQuery
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
+			defer func() {
+				if r := recover(); r != nil {
+					a.log.Error("fingerprintx worker panic", "panic", r)
+					failure.Store(true)
+				}
+			}()
 			for t := range targets {
 				if ctx.Err() != nil {
 					failure.Store(true)

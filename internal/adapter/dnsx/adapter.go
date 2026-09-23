@@ -137,6 +137,16 @@ func (a *Adapter) Resolve(ctx context.Context, q capability.ResolveQuery, emit f
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
+			defer func() {
+				if r := recover(); r != nil {
+					a.log.Error("dnsx worker panic", "panic", r)
+					emitMu.Lock()
+					if emitErr == nil {
+						emitErr = fmt.Errorf("dnsx panic: %v", r)
+					}
+					emitMu.Unlock()
+				}
+			}()
 			for name := range jobs {
 				if ctx.Err() != nil {
 					return
@@ -211,6 +221,11 @@ func (a *Adapter) query(ctx context.Context, client *dnsxlib.DNSX, name string) 
 	}
 	ch := make(chan out, 1)
 	go func() {
+		defer func() {
+			if r := recover(); r != nil {
+				ch <- out{nil, fmt.Errorf("dnsx query panic: %v", r)}
+			}
+		}()
 		data, err := client.QueryMultiple(name)
 		ch <- out{data, err}
 	}()
@@ -237,6 +252,11 @@ func (a *Adapter) IsWildcard(ctx context.Context, domain string) (bool, error) {
 	probe := hex.EncodeToString(buf) + "." + domain
 	ch := make(chan []string, 1)
 	go func() {
+		defer func() {
+			if r := recover(); r != nil {
+				ch <- nil
+			}
+		}()
 		ips, err := a.base.Lookup(probe)
 		if err != nil {
 			ch <- nil

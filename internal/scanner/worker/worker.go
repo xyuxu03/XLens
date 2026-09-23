@@ -7,7 +7,9 @@ package worker
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
+	"runtime/debug"
 	"sync"
 	"time"
 
@@ -146,7 +148,7 @@ func (p *Pool) runJob(ctx context.Context, capName string, job *model.Job) {
 	stop := p.heartbeat(jobCtx, job)
 	defer close(stop)
 
-	err = exec.Execute(jobCtx, job, emit)
+	err = p.execJob(jobCtx, exec, job, emit)
 	if err != nil {
 		if jobCtx.Err() != nil {
 			// Interrupted by pause/cancel: requeue with partial results kept.
@@ -163,6 +165,19 @@ func (p *Pool) runJob(ctx context.Context, capName string, job *model.Job) {
 		}
 		p.log.Warn("complete failed", "job", job.ID, "err", cerr)
 	}
+}
+
+// execJob runs the executor behind a recover boundary: a panicking engine
+// (PD libraries are not panic-free) must fail this one job, never take the
+// whole process down (audit P1-1).
+func (p *Pool) execJob(ctx context.Context, exec model.Executor, job *model.Job, emit model.EmitFunc) (err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			p.log.Error("executor panic", "job", job.ID, "capability", job.Capability, "panic", fmt.Sprint(r), "stack", string(debug.Stack()))
+			err = fmt.Errorf("executor panic: %v", r)
+		}
+	}()
+	return exec.Execute(ctx, job, emit)
 }
 
 // heartbeat renews the lease until stop is closed; it cancels the job context

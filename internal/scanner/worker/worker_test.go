@@ -119,6 +119,41 @@ func TestPoolRetriesOnFailure(t *testing.T) {
 	require.NoError(t, <-done)
 }
 
+// A panicking executor must be recovered into a job failure (retried), never
+// crash the process (audit P1-1).
+func TestPoolRecoversExecutorPanic(t *testing.T) {
+	store := mem.New()
+	seedWorkerScan(t, store)
+	q := NewQ(t, store)
+	seed(t, q, "resolve", []any{model.ResolveName{Name: "a.example.com"}})
+
+	calls := atomic.Int32{}
+	emit, _ := collectEmit()
+	pool := New(q, map[string]model.Executor{
+		"resolve": &fakeExec{capability: "resolve", run: func(ctx context.Context, job *model.Job, emit model.EmitFunc) error {
+			if calls.Add(1) == 1 {
+				panic("boom")
+			}
+			return nil
+		}},
+	}, emit, Config{Owner: "w", PollInterval: 20 * time.Millisecond, LeaseTTL: time.Second}, nil)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- pool.Run(ctx) }()
+
+	require.Eventually(t, func() bool { return calls.Load() >= 2 }, 2*time.Second, 10*time.Millisecond)
+
+	jobs, err := store.ListJobsByStage(context.Background(), "st1")
+	require.NoError(t, err)
+	require.Len(t, jobs, 1)
+	require.Equal(t, model.JobDone, jobs[0].Status)
+	require.Equal(t, 2, jobs[0].Attempt)
+
+	cancel()
+	require.NoError(t, <-done)
+}
+
 // seedWorkerScan creates a running scan so jobs referencing it are leasable.
 func seedWorkerScan(t *testing.T, store *mem.Store) {
 	t.Helper()

@@ -121,6 +121,16 @@ func (a *Adapter) Inspect(ctx context.Context, q capability.TLSQuery, emit func(
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
+			defer func() {
+				if r := recover(); r != nil {
+					a.log.Error("tlsx worker panic", "panic", r)
+					emitMu.Lock()
+					if emitErr == nil {
+						emitErr = fmt.Errorf("tlsx panic: %v", r)
+					}
+					emitMu.Unlock()
+				}
+			}()
 			for hp := range jobs {
 				if ctx.Err() != nil {
 					return
@@ -169,6 +179,11 @@ func (a *Adapter) connect(ctx context.Context, svc *tlsx.Service, hp hostPort) (
 	}
 	ch := make(chan out, 1)
 	go func() {
+		defer func() {
+			if r := recover(); r != nil {
+				ch <- out{nil, fmt.Errorf("tlsx connect panic: %v", r)}
+			}
+		}()
 		resp, err := svc.ConnectWithOptions(hp.host, hp.ip, hp.port, clients.ConnectOptions{})
 		ch <- out{resp, err}
 	}()

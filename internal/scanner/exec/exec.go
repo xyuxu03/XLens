@@ -100,14 +100,17 @@ type jobPolicy struct {
 	Enforcement *policy.Enforcement `json:"enforcement,omitempty"`
 }
 
-// policyOf decodes the snapshot; absent/undecodable snapshots yield the zero
-// value (the startup base query stands).
-func policyOf(job *model.Job) jobPolicy {
+// policyOf decodes the snapshot. A corrupt snapshot is a hard error: silently
+// falling back to an empty policy would run the job with a relaxed enforcement
+// boundary (audit P0-4), so callers fail the job instead.
+func policyOf(job *model.Job) (jobPolicy, error) {
 	var jp jobPolicy
 	if len(job.Policy) > 0 {
-		_ = json.Unmarshal(job.Policy, &jp)
+		if err := json.Unmarshal(job.Policy, &jp); err != nil {
+			return jobPolicy{}, fmt.Errorf("decode job policy snapshot: %w", err)
+		}
 	}
-	return jp
+	return jp, nil
 }
 
 // JobTimeout returns the per-job wall-clock execution deadline derived from
@@ -116,7 +119,12 @@ func policyOf(job *model.Job) jobPolicy {
 // It bounds stuck executors — a hung engine call cannot hold its lease and
 // starve the stage forever (heartbeat renewal otherwise never stops).
 func JobTimeout(job *model.Job) time.Duration {
-	t := policyOf(job).Timeout
+	jp, err := policyOf(job)
+	if err != nil {
+		// Corrupt snapshot: the executor fails the job fast, no deadline needed.
+		return 0
+	}
+	t := jp.Timeout
 	if t <= 0 {
 		return 0
 	}
@@ -156,7 +164,10 @@ func Resolve(r capability.DomainResolver, base capability.ResolveQuery) *Executo
 				hosts = append(hosts, n.Name)
 			}
 		}
-		jp := policyOf(job)
+		jp, err := policyOf(job)
+		if err != nil {
+			return err
+		}
 		if o, oerr := capOpts[policy.DNSOptions](jp); oerr != nil {
 			return oerr
 		} else {
@@ -196,7 +207,10 @@ func Subdomain(en capability.SubdomainEnumerator, base capability.SubdomainQuery
 				hosts = append(hosts, t.Value)
 			}
 		}
-		jp := policyOf(job)
+		jp, err := policyOf(job)
+		if err != nil {
+			return err
+		}
 		if o, oerr := capOpts[policy.SubdomainOptions](jp); oerr != nil {
 			return oerr
 		} else {
@@ -241,7 +255,10 @@ func Port(s capability.PortScanner, base capability.PortScanQuery) *Executor {
 				hosts = append(hosts, t.Host)
 			}
 		}
-		jp := policyOf(job)
+		jp, err := policyOf(job)
+		if err != nil {
+			return err
+		}
 		if o, oerr := capOpts[policy.PortOptions](jp); oerr != nil {
 			return oerr
 		} else {
@@ -282,7 +299,10 @@ func HTTP(p capability.HTTPProber, base capability.ProbeQuery) *Executor {
 				hosts = append(hosts, t.URL)
 			}
 		}
-		jp := policyOf(job)
+		jp, err := policyOf(job)
+		if err != nil {
+			return err
+		}
 		if o, oerr := capOpts[policy.HTTPOptions](jp); oerr != nil {
 			return oerr
 		} else {
@@ -309,7 +329,11 @@ func HTTP(p capability.HTTPProber, base capability.ProbeQuery) *Executor {
 			return err
 		}
 		q := base
-		q.Proxy = jp.ProxyURL
+		gp, err := guardProxyURL(g, jp.ProxyURL)
+		if err != nil {
+			return err
+		}
+		q.Proxy = gp
 		q.Targets = q.Targets[:0]
 		for _, t := range allowed {
 			q.Targets = append(q.Targets, t.URL)
@@ -329,7 +353,10 @@ func Fingerprint(fp capability.ServiceFingerprinter, base capability.Fingerprint
 		if err != nil {
 			return err
 		}
-		jp := policyOf(job)
+		jp, err := policyOf(job)
+		if err != nil {
+			return err
+		}
 		g := guardOf(jp.Enforcement)
 		q := base
 		q.Targets = q.Targets[:0]
@@ -374,7 +401,10 @@ func TLS(ti capability.TLSInspector, base capability.TLSQuery) *Executor {
 		if err != nil {
 			return err
 		}
-		jp := policyOf(job)
+		jp, err := policyOf(job)
+		if err != nil {
+			return err
+		}
 		if o, oerr := capOpts[policy.TLSOptions](jp); oerr != nil {
 			return oerr
 		} else {
@@ -423,7 +453,10 @@ func Crawl(c capability.WebCrawler, base capability.CrawlQuery) *Executor {
 		if err != nil {
 			return err
 		}
-		jp := policyOf(job)
+		jp, err := policyOf(job)
+		if err != nil {
+			return err
+		}
 		if o, oerr := capOpts[policy.CrawlOptions](jp); oerr != nil {
 			return oerr
 		} else {
@@ -451,10 +484,14 @@ func Crawl(c capability.WebCrawler, base capability.CrawlQuery) *Executor {
 		if err != nil {
 			return err
 		}
+		gp, err := guardProxyURL(g, jp.ProxyURL)
+		if err != nil {
+			return err
+		}
 		for _, root := range allowed {
 			q := base
 			q.Root = root.URL
-			q.Proxy = jp.ProxyURL
+			q.Proxy = gp
 			if err := c.Crawl(ctx, q, func(res capability.CrawlResult) error { return em(res) }); err != nil {
 				return err
 			}
@@ -472,7 +509,10 @@ func VulnScan(s capability.VulnerabilityScanner, base capability.VulnScanQuery) 
 		if err != nil {
 			return err
 		}
-		jp := policyOf(job)
+		jp, err := policyOf(job)
+		if err != nil {
+			return err
+		}
 		if o, oerr := capOpts[policy.VulnOptions](jp); oerr != nil {
 			return oerr
 		} else {
@@ -503,7 +543,11 @@ func VulnScan(s capability.VulnerabilityScanner, base capability.VulnScanQuery) 
 		if err != nil {
 			return err
 		}
-		q.Proxy = jp.ProxyURL
+		gp, err := guardProxyURL(g, jp.ProxyURL)
+		if err != nil {
+			return err
+		}
+		q.Proxy = gp
 		return s.Scan(ctx, q, func(res capability.VulnResult) error { return em(res) })
 	}
 	return e
@@ -561,7 +605,10 @@ func Generate(g capability.SubdomainGenerator, base capability.GeneratorQuery) *
 		if err != nil {
 			return err
 		}
-		jp := policyOf(job)
+		jp, err := policyOf(job)
+		if err != nil {
+			return err
+		}
 		if o, oerr := capOpts[policy.BruteforceOptions](jp); oerr != nil {
 			return oerr
 		} else {
@@ -599,7 +646,10 @@ func APIExtract(x capability.APIExtractor, base capability.ExtractQuery) *Execut
 		if err != nil {
 			return err
 		}
-		jp := policyOf(job)
+		jp, err := policyOf(job)
+		if err != nil {
+			return err
+		}
 		if o, oerr := capOpts[policy.ExtractOptions](jp); oerr != nil {
 			return oerr
 		} else {
@@ -640,6 +690,11 @@ func APIExtract(x capability.APIExtractor, base capability.ExtractQuery) *Execut
 		if err != nil {
 			return err
 		}
+		gp, err := guardProxyURL(g, jp.ProxyURL)
+		if err != nil {
+			return err
+		}
+		q.Proxy = gp
 		return x.Extract(ctx, q, func(res capability.ExtractCandidate) error { return em(res) },
 			func(res capability.SecretResult) error { return emSecret(res) })
 	}

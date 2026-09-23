@@ -112,8 +112,18 @@ func (a *Adapter) Probe(ctx context.Context, q capability.ProbeQuery, emit func(
 
 	done := make(chan struct{})
 	go func() {
+		defer close(done)
+		defer func() {
+			if r := recover(); r != nil {
+				a.log.Error("httpx panic", "panic", r)
+				emitMu.Lock()
+				if emitErr == nil {
+					emitErr = fmt.Errorf("httpx panic: %v", r)
+				}
+				emitMu.Unlock()
+			}
+		}()
 		r.RunEnumeration()
-		close(done)
 	}()
 	select {
 	case <-done:

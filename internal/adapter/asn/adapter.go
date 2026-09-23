@@ -69,6 +69,11 @@ func New(cfg Config, log *slog.Logger) (*Adapter, error) {
 			}
 			ch := make(chan out, 1)
 			go func() {
+				defer func() {
+					if r := recover(); r != nil {
+						ch <- out{nil, fmt.Errorf("asn dns panic: %v", r)}
+					}
+				}()
 				data, err := client.QueryMultiple(name)
 				if err != nil {
 					ch <- out{nil, err}

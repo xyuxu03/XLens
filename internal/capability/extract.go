@@ -17,6 +17,10 @@ type ExtractQuery struct {
 	// Secrets additionally mines secret candidates (keys/tokens/internal
 	// URLs) from the fetched JS bodies.
 	Secrets bool
+	// Proxy is the effective outbound proxy URL for the job (ADR 0008). The
+	// exec layer points it at the per-policy guard proxy, so every fetch —
+	// including redirect hops — is scope/egress enforced (audit P0-2).
+	Proxy string
 }
 
 // ExtractRecord is one crawl observation handed to the extractor.

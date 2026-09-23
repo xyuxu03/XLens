@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"runtime/debug"
 	"strconv"
 	"strings"
 	"syscall"
@@ -457,6 +458,11 @@ func buildRuntime(ctx context.Context, c *config.Config, layout *dirs.Layout, lo
 	mcpTokens := auth.NewMCPTokenService(store)
 
 	go func() {
+		defer func() {
+			if r := recover(); r != nil {
+				log.Error("scheduler panic", "panic", r, "stack", string(debug.Stack()))
+			}
+		}()
 		if err := sch.Run(ctx); err != nil && !errors.Is(err, context.Canceled) {
 			log.Error("scheduler stopped", "err", err)
 		}
@@ -468,6 +474,11 @@ func buildRuntime(ctx context.Context, c *config.Config, layout *dirs.Layout, lo
 	workers := make(chan struct{})
 	go func() {
 		defer close(workers)
+		defer func() {
+			if r := recover(); r != nil {
+				log.Error("worker pool panic", "panic", r, "stack", string(debug.Stack()))
+			}
+		}()
 		_ = wpool.Run(ctx)
 	}()
 

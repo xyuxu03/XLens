@@ -185,9 +185,12 @@ func defaults() map[string]any {
 		"adapters.katana.known_files":         "all",
 		"adapters.katana.form_extraction":     true,
 		"adapters.katana.scrape_js_responses": true,
-		"auth.jwt_secret":                     "",
-		"auth.access_ttl":                     2 * time.Hour,
-		"auth.refresh_ttl":                    7 * 24 * time.Hour,
+		// nuclei templates must not reach private/loopback/link-local hosts by
+		// default (audit P1-7); explicit opt-out via yaml.
+		"adapters.nuclei.restrict_local_network": true,
+		"auth.jwt_secret":                        "",
+		"auth.access_ttl":                        2 * time.Hour,
+		"auth.refresh_ttl":                       7 * 24 * time.Hour,
 	}
 }
 

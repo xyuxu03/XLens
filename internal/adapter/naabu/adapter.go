@@ -141,6 +141,12 @@ func (a *Adapter) Scan(ctx context.Context, q capability.PortScanQuery, emit fun
 
 	done := make(chan error, 1)
 	go func() {
+		defer func() {
+			if r := recover(); r != nil {
+				a.log.Error("naabu panic", "panic", r)
+				done <- fmt.Errorf("naabu panic: %v", r)
+			}
+		}()
 		done <- r.RunEnumeration(ctx)
 	}()
 	select {

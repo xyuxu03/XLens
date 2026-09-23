@@ -11,7 +11,7 @@
 
 | 里程碑 | 内容 | 状态 |
 |---|---|---|
-| **M8 安全与正确性地基** | P0 四项 + recover + nuclei 默认 restrict | 进行中 |
+| **M8 安全与正确性地基** | P0 四项 + recover + nuclei 默认 restrict | **已完成**（ADR 0011 guard 代理，`make all` 绿，真网回归通过） |
 | **M9 Pipeline 核心（后端）** | Spec/编译/注册表/持久化/引擎增强/REST+Service | 未开始 |
 | **M10 AI 体验 + 前端 DAG 编排器** | MCP 工具 / vue-flow 编辑器 / tasks 接入 | 未开始 |
 | **M12 质量加固** | 测试 / CI / SQLite 批量写 / 审计日志 / 限流 / 安全头 / 清理 | 未开始 |

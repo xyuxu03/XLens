@@ -72,13 +72,30 @@ func (g guard) hostAllowed(target string) bool {
 		return false
 	}
 	if ip, err := netip.ParseAddr(h); err == nil {
-		return g.ipAllowed(ip)
+		if !g.ipAllowed(ip) {
+			return false
+		}
+		// Scope (audit P0-3): with scope CIDRs configured, a raw IP target must
+		// fall inside them. Mirrors merger.Scope semantics: when no CIDRs are
+		// configured, IPs derived from in-scope domains stay allowed (otherwise
+		// domain-scoped recon could never port-scan its own resolutions).
+		if g.scope != nil {
+			return g.scope.InScope(asset.TypeIP, ip.String())
+		}
+		return true
 	}
 	// CIDR targets (naabu expands them itself): denied when the prefix
 	// intersects any denied space — an unexpanded 10.0.0.0/8 must never reach
-	// the engine (audit P0-2).
+	// the engine (audit P0-2) — and, under a CIDR scope, must be fully
+	// contained in it (audit P0-3).
 	if p, err := netip.ParsePrefix(h); err == nil {
-		return g.prefixAllowed(p)
+		if !g.prefixAllowed(p) {
+			return false
+		}
+		if g.scope != nil {
+			return g.scope.ContainsPrefix(p)
+		}
+		return true
 	}
 	if g.scope != nil {
 		return g.scope.InScope(asset.TypeSubdomain, h)

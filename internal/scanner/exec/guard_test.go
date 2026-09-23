@@ -41,6 +41,21 @@ func TestGuardScanSide(t *testing.T) {
 	require.True(t, scoped.hostAllowed("api.ksyun.com:443"))
 	require.True(t, scoped.hostAllowed("203.0.113.9"))
 
+	// scope with CIDRs (audit P0-3): raw IP/CIDR targets must fall inside the
+	// configured scope CIDRs — a scoped project cannot be pointed at 8.8.8.8.
+	cidrScoped := guardOf(&policy.Enforcement{
+		ScopeDomains: []string{"ksyun.com"},
+		ScopeCIDRs:   []string{"203.0.113.0/24"},
+		Egress:       &policy.EgressRules{},
+	})
+	require.True(t, cidrScoped.hostAllowed("203.0.113.9"))
+	require.True(t, cidrScoped.hostAllowed("203.0.113.9:443"))
+	require.False(t, cidrScoped.hostAllowed("8.8.8.8"))
+	require.True(t, cidrScoped.hostAllowed("203.0.113.0/24"), "fully inside scope")
+	require.False(t, cidrScoped.hostAllowed("203.0.113.0/23"), "partially outside scope")
+	require.False(t, cidrScoped.hostAllowed("198.51.100.0/24"))
+	require.True(t, cidrScoped.hostAllowed("api.ksyun.com"), "domains still checked by name")
+
 	// URL forms and IPv6
 	require.True(t, permissive.hostAllowed("http://203.0.113.7:8080/path"))
 	require.True(t, permissive.hostAllowed("https://[2001:db8::1]:443/"))

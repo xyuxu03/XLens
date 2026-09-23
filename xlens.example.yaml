@@ -61,7 +61,7 @@ adapters:
     tags: []
     template_threads: 25
     host_threads: 10
-    restrict_local_network: false
+    restrict_local_network: true
   katana:
     depth: 3
     rate_limit: 150

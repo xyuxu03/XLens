@@ -3,6 +3,7 @@ package exec_test
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -30,8 +31,9 @@ func (c *captureCrawler) Crawl(_ context.Context, q capability.CrawlQuery, emit 
 	return emit(capability.CrawlResult{URL: q.Root, Method: "GET"})
 }
 
-// The executor must read the outbound proxy from the job's policy snapshot
-// and stamp it onto the capability query (ADR 0008).
+// The executor routes the engine through the per-policy loopback guard proxy
+// (audit P0-1): every hop (redirects included) is scope/egress enforced; the
+// job's real proxy is chained upstream of the guard.
 func TestProxyFromJobPolicySnapshot(t *testing.T) {
 	ctx := context.Background()
 
@@ -52,10 +54,13 @@ func TestProxyFromJobPolicySnapshot(t *testing.T) {
 		return nil
 	}))
 	require.NotEmpty(t, findings)
-	require.Equal(t, "socks5://127.0.0.1:1080", prober.q.Proxy, "proxy must flow from job policy to the query")
+	requireGuardProxy(t, prober.q.Proxy)
+	require.NotEqual(t, "socks5://127.0.0.1:1080", prober.q.Proxy, "engine must see the guard proxy, not the upstream")
 }
 
-func TestProxyAbsentWithoutPolicy(t *testing.T) {
+// Even without a policy payload the engine goes through the guard proxy: the
+// default egress (deny private/metadata) must hold on every hop.
+func TestGuardProxyAlwaysApplied(t *testing.T) {
 	ctx := context.Background()
 	inputs, err := json.Marshal([]model.ProbeTarget{{URL: "http://example.com"}})
 	require.NoError(t, err)
@@ -64,7 +69,7 @@ func TestProxyAbsentWithoutPolicy(t *testing.T) {
 	prober := &captureProber{}
 	e := exec.HTTP(prober, exec.HTTPQuery(policy.ExecutionPolicy{}, policy.HTTPOptions{}))
 	require.NoError(t, e.Execute(ctx, job, func(context.Context, asset.Finding) error { return nil }))
-	require.Empty(t, prober.q.Proxy)
+	requireGuardProxy(t, prober.q.Proxy)
 }
 
 func TestProxyCrawlQuery(t *testing.T) {
@@ -81,7 +86,14 @@ func TestProxyCrawlQuery(t *testing.T) {
 	crawler := &captureCrawler{}
 	e := exec.Crawl(crawler, exec.CrawlQuery(policy.ExecutionPolicy{}, policy.CrawlOptions{}))
 	require.NoError(t, e.Execute(ctx, job, func(context.Context, asset.Finding) error { return nil }))
-	require.Equal(t, "http://proxy.local:3128", crawler.q.Proxy)
+	requireGuardProxy(t, crawler.q.Proxy)
+}
+
+// requireGuardProxy asserts the engine receives the per-policy loopback guard
+// proxy URL (http://127.0.0.1:<port>), not a raw upstream.
+func requireGuardProxy(t *testing.T, proxy string) {
+	t.Helper()
+	require.True(t, strings.HasPrefix(proxy, "http://127.0.0.1:"), "engine must be pointed at the loopback guard proxy, got %q", proxy)
 }
 
 // Per-scan capability options ride the job snapshot and overlay the base

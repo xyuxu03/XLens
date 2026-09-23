@@ -57,6 +57,11 @@ func (s *OOBService) NewSession(ctx context.Context) (string, string, error) {
 	s.mu.Unlock()
 	// Buffer interactions so late polls still see them.
 	go func() {
+		defer func() {
+			if r := recover(); r != nil {
+				s.log.Error("oob buffer panic", "session", id, "panic", r)
+			}
+		}()
 		for {
 			select {
 			case ev, ok := <-sess.Interactions():

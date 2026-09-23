@@ -87,6 +87,26 @@ func (s *Scope) InScope(t asset.Type, value string) bool {
 	return true
 }
 
+// Domains returns the configured scope domains (guard-proxy pooling key).
+func (s *Scope) Domains() []string {
+	if s == nil {
+		return nil
+	}
+	return append([]string(nil), s.domains...)
+}
+
+// CIDRs returns the configured scope CIDRs (guard-proxy pooling key).
+func (s *Scope) CIDRs() []string {
+	if s == nil {
+		return nil
+	}
+	out := make([]string, 0, len(s.cidrs))
+	for _, c := range s.cidrs {
+		out = append(out, c.String())
+	}
+	return out
+}
+
 func (s *Scope) hostInScope(host string) bool {
 	if len(s.domains) == 0 {
 		return true
@@ -126,6 +146,24 @@ func (s *Scope) cidrInScope(raw string) bool {
 		return false
 	}
 	return s.ipInScope(p.Addr().String())
+}
+
+// ContainsPrefix reports whether a CIDR target is fully within the scope's
+// CIDRs. Used by the scan-side guard (audit P0-3): a submitted CIDR that only
+// partially overlaps the allowed space must not reach the engine. Mirrors
+// ipInScope: no configured CIDRs = unrestricted (IPs derived from in-scope
+// domains remain allowed).
+func (s *Scope) ContainsPrefix(p netip.Prefix) bool {
+	if s == nil || len(s.cidrs) == 0 {
+		return true
+	}
+	pm := p.Masked()
+	for _, c := range s.cidrs {
+		if c.Bits() <= pm.Bits() && c.Contains(pm.Addr()) {
+			return true
+		}
+	}
+	return false
 }
 
 func urlHostname(raw string) string {
