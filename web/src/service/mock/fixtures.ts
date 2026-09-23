@@ -11,6 +11,7 @@ const id = (p: string, n: number) => `${p}-${String(n).padStart(4, '0')}`;
 export const projects: Api.Project.Project[] = [
   {
     id: 'proj-0001',
+    seq: 1,
     name: 'Demo Corp Recon',
     scope_domains: ['demo.corp'],
     scope_cidrs: [],

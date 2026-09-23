@@ -21,6 +21,14 @@ const scanId = route.params.id as string;
 
 const loading = ref(false);
 const detail = ref<Api.Scan.ScanDetail | null>(null);
+
+/** Copy the raw UUID id (API/script addressing) without occupying the visual field. */
+function copyRawId() {
+  if (detail.value?.id && navigator.clipboard) {
+    navigator.clipboard.writeText(detail.value.id);
+  }
+}
+
 const results = ref<Api.Scan.ScanResults | null>(null);
 const events = ref<Api.Event.ScanEvent[]>([]);
 const activeTab = ref('overview');
@@ -187,10 +195,13 @@ function timelineText(e: Api.Event.ScanEvent) {
           <div>
             <div class="flex items-center gap-3">
               <a class="text-sm text-gray-400 hover:text-primary" @click="router.back()">← 返回</a>
-              <span v-if="scan" class="font-mono text-sm font-medium">#{{ scan.seq }}</span>
+              <span v-if="scan" class="font-mono text-sm font-medium">ID {{ scan.seq }}</span>
               <NTag v-if="scan" size="small" :type="scanStatusMeta(scan.status).color" :bordered="false">
                 {{ scanStatusMeta(scan.status).label }}
               </NTag>
+              <NButton v-if="scan" size="tiny" quaternary title="复制原始 ID" @click="copyRawId">
+                <span class="text-xs text-gray-400">⧉</span>
+              </NButton>
             </div>
             <div class="mt-2 text-lg font-medium">{{ strategyTitles[scan?.pipeline ?? ''] || scan?.pipeline || '—' }}</div>
             <div class="mt-1 text-xs text-gray-400">创建于 {{ formatFromNow(scan?.created_at) }}</div>

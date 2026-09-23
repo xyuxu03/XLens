@@ -59,6 +59,9 @@ func TestSchedulerFeedbackLoop(t *testing.T) {
 		"port_scan": exec.Port(&capability.FakePortScanner{Results: []capability.PortResult{
 			{IP: "203.0.113.10", Port: 443, Proto: "tcp", TLS: true},
 		}}, exec.PortQuery(policy.ExecutionPolicy{}, policy.PortOptions{})).WithOutputs(store),
+		"service_fingerprint": exec.Fingerprint(&capability.FakeServiceFingerprinter{Results: []capability.FingerprintResult{
+			{IP: "203.0.113.10", Port: 443, Protocol: "ssh", Transport: "tcp"},
+		}}, exec.FingerprintQuery(policy.ExecutionPolicy{})),
 		"http_probe": exec.HTTP(&capability.FakeHTTPProber{Results: []capability.ProbeResult{
 			{URL: "https://203.0.113.10", Host: "203.0.113.10", HostIP: "203.0.113.10", Port: "443", Scheme: "https", StatusCode: 200},
 		}}, exec.HTTPQuery(policy.ExecutionPolicy{}, policy.HTTPOptions{})).WithOutputs(store),
@@ -110,7 +113,7 @@ func TestSchedulerFeedbackLoop(t *testing.T) {
 
 	stages, err := store.ListStages(context.Background(), plan.Scan.ID)
 	require.NoError(t, err)
-	require.Len(t, stages, 7)
+	require.Len(t, stages, 8)
 	byName := map[string]*model.Stage{}
 	for _, st := range stages {
 		byName[st.Name] = st

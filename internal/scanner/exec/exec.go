@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net"
 	"net/url"
+	"strconv"
 	"time"
 
 	"github.com/xyuxu/xlens/internal/capability"
@@ -313,6 +315,53 @@ func HTTP(p capability.HTTPProber, base capability.ProbeQuery) *Executor {
 			q.Targets = append(q.Targets, t.URL)
 		}
 		return p.Probe(ctx, q, func(res capability.ProbeResult) error { return em(res) })
+	}
+	return e
+}
+
+// Fingerprint builds an Executor for the service_fingerprint capability:
+// open port records are fingerprinted into non-HTTP service assets. Terminal
+// capability — no stage output records (toRecords returns nil).
+func Fingerprint(fp capability.ServiceFingerprinter, base capability.FingerprintQuery) *Executor {
+	e := &Executor{capability: "service_fingerprint"}
+	e.run = func(ctx context.Context, job *model.Job, records []json.RawMessage, emit model.EmitFunc) error {
+		ports, err := decode[model.PortRecord](records)
+		if err != nil {
+			return err
+		}
+		jp := policyOf(job)
+		g := guardOf(jp.Enforcement)
+		q := base
+		q.Targets = q.Targets[:0]
+		hosts := make([]string, 0, len(ports))
+		for _, p := range ports {
+			if p.IP == "" || p.Port <= 0 {
+				continue
+			}
+			// The engine identifies TCP services (its UDP path is a separate
+			// entry point); non-TCP records are out of scope here.
+			if p.Proto != "" && p.Proto != "tcp" {
+				continue
+			}
+			target := net.JoinHostPort(p.IP, strconv.Itoa(p.Port))
+			if !g.hostAllowed(target) {
+				continue
+			}
+			q.Targets = append(q.Targets, target)
+			hosts = append(hosts, p.IP)
+		}
+		if len(q.Targets) == 0 {
+			return nil
+		}
+		if err := e.throttle(ctx, job, hosts); err != nil {
+			return err
+		}
+		em, err := e.sink(ctx, job, "service_fingerprint", emit)
+		if err != nil {
+			return err
+		}
+		q.Proxy = jp.ProxyURL
+		return fp.Fingerprint(ctx, q, func(res capability.FingerprintResult) error { return em(res) })
 	}
 	return e
 }

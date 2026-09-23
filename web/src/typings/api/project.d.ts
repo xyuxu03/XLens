@@ -18,6 +18,8 @@ declare namespace Api {
 
     interface Project {
       id: string;
+      /** public ID sequence (1, 2, …): shown in the UI and accepted by APIs/MCP */
+      seq: number;
       name: string;
       scope_domains: string[];
       scope_cidrs: string[];

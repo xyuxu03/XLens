@@ -27,13 +27,18 @@ func New() *Registry {
 
 func key(scanID, jobID string) string { return scanID + "\x00" + jobID }
 
-// Add registers a cancel func and returns an unregister function.
+// Add registers a cancel func and returns an unregister function. A
+// registration racing another Add with the same key supersedes it: the
+// superseded cancel func is invoked immediately — dropping it silently would
+// leave that registration interruptible-never (the cancel wave can only see
+// the value currently stored under the key).
 func (r *Registry) Add(scanID, jobID string, cancel context.CancelFunc) func() {
 	if r == nil {
 		return func() {}
 	}
 	k := key(scanID, jobID)
 	r.mu.Lock()
+	old := r.byKey[k]
 	r.byKey[k] = cancel
 	if r.byScan[scanID] == nil {
 		r.byScan[scanID] = map[string]struct{}{}
@@ -43,6 +48,9 @@ func (r *Registry) Add(scanID, jobID string, cancel context.CancelFunc) func() {
 	r.mu.Unlock()
 	if late {
 		cancel()
+	}
+	if old != nil {
+		old()
 	}
 	return func() {
 		r.mu.Lock()

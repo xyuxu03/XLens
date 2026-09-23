@@ -43,11 +43,12 @@ async function submitCreate() {
 }
 
 const columns = [
+  { title: 'ID', key: 'seq', width: 70, render: (row: Api.Project.Project) => h('span', { class: 'font-mono font-medium tabular-nums' }, `${row.seq}`) },
   {
     title: '名称',
     key: 'name',
     render: (row: Api.Project.Project) =>
-      h('a', { class: 'font-medium text-primary hover:underline', onClick: () => router.push(`/project-detail/${row.id}`) }, row.name)
+      h('a', { class: 'font-medium text-primary hover:underline', onClick: () => router.push(`/project-detail/${row.seq}`) }, row.name)
   },
   {
     title: '经代理扫描',
@@ -63,7 +64,7 @@ const columns = [
     width: 180,
     render: (row: Api.Project.Project) =>
       h('div', { class: 'flex gap-2' }, [
-        h(NButton, { size: 'tiny', quaternary: true, onClick: () => router.push(`/project-detail/${row.id}`) }, { default: () => '详情' }),
+        h(NButton, { size: 'tiny', quaternary: true, onClick: () => router.push(`/project-detail/${row.seq}`) }, { default: () => '详情' }),
         h(
           NButton,
           { size: 'tiny', quaternary: true, type: 'primary', onClick: () => router.push({ path: '/tasks/new', query: { project_id: row.id } }) },

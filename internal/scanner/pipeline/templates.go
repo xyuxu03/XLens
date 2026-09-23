@@ -77,6 +77,7 @@ var templates = map[string]Template{
 		Name: "service_scan",
 		Stages: []StageTemplate{
 			{Name: "port", Capability: CapPortScan, Inputs: []InputEdge{{From: TargetSetSource, Convert: "targets_to_port_targets"}}},
+			{Name: "fingerprint", Capability: CapServiceFP, Inputs: []InputEdge{{From: "port"}}},
 			{Name: "http", Capability: CapHTTPProbe, Inputs: []InputEdge{{From: "port", Convert: "port_records_to_probe_targets"}}},
 			{Name: "tls", Capability: CapTLSInspect, Inputs: []InputEdge{{From: "port", Convert: "port_records_to_tls_hosts"}}},
 		},
@@ -115,6 +116,7 @@ var templates = map[string]Template{
 				},
 				Feedback: &FeedbackPolicy{Enabled: true, MaxRounds: 2, Budget: 5000}},
 			{Name: "port", Capability: CapPortScan, Inputs: []InputEdge{{From: "resolve", Convert: "resolve_records_to_port_targets"}}},
+			{Name: "fingerprint", Capability: CapServiceFP, Inputs: []InputEdge{{From: "port"}}},
 			{Name: "http", Capability: CapHTTPProbe, Inputs: []InputEdge{{From: "port", Convert: "port_records_to_probe_targets"}}},
 			{Name: "tls", Capability: CapTLSInspect, Inputs: []InputEdge{{From: "port", Convert: "port_records_to_tls_hosts"}}},
 			{Name: "crawl", Capability: CapCrawl, Optional: true, Inputs: []InputEdge{{From: "http", Convert: "probe_records_to_crawl_roots"}}},

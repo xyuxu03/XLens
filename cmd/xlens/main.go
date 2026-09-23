@@ -7,10 +7,12 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -21,6 +23,7 @@ import (
 	"github.com/xyuxu/xlens/internal/adapter/apiextract"
 	"github.com/xyuxu/xlens/internal/adapter/asn"
 	"github.com/xyuxu/xlens/internal/adapter/dnsx"
+	"github.com/xyuxu/xlens/internal/adapter/fingerprintx"
 	"github.com/xyuxu/xlens/internal/adapter/httpx"
 	"github.com/xyuxu/xlens/internal/adapter/interactsh"
 	"github.com/xyuxu/xlens/internal/adapter/katana"
@@ -56,21 +59,26 @@ import (
 )
 
 func main() {
-	if len(os.Args) < 2 {
-		usage()
-		os.Exit(2)
-	}
-	switch os.Args[1] {
-	case "web", "serve": // serve is the legacy alias
+	// Web-only product (P4): a bare invocation serves the web console —
+	// no subcommand dance. Explicit subcommands stay for the auxiliary
+	// modes (mcp stdio, user management, migration).
+	switch {
+	case len(os.Args) < 2:
+		runServe(nil)
+		return
+	case os.Args[1] == "web" || os.Args[1] == "serve": // serve is the legacy alias
 		runServe(os.Args[2:])
-	case "mcp":
+	case os.Args[1] == "mcp":
 		runMCP(os.Args[2:])
-	case "migrate":
+	case os.Args[1] == "migrate":
 		runMigrate(os.Args[2:])
-	case "user":
+	case os.Args[1] == "user":
 		runUser(os.Args[2:])
-	case "version":
+	case os.Args[1] == "version":
 		fmt.Println("xlens", version.Version)
+	case strings.HasPrefix(os.Args[1], "-"):
+		// Flags without a subcommand: web mode (e.g. xlens --data-dir /x).
+		runServe(os.Args[1:])
 	default:
 		usage()
 		os.Exit(2)
@@ -78,18 +86,26 @@ func main() {
 }
 
 func usage() {
-	fmt.Fprintln(os.Stderr, "usage: xlens <web|mcp|migrate|user|version> [flags]")
-	fmt.Fprintln(os.Stderr, "  web      browser mode: REST + SSE + MCP + embedded console (alias: serve)")
+	fmt.Fprintln(os.Stderr, "usage: xlens [flags]           # bare/flags-only: run the web console")
+	fmt.Fprintln(os.Stderr, "       xlens <sub> [flags]      # subcommand modes")
+	fmt.Fprintln(os.Stderr, "  web      browser mode: REST + SSE + MCP + embedded console (alias: serve; the default)")
+	fmt.Fprintln(os.Stderr, "  mcp      serve MCP over stdio (local agent usage)")
+	fmt.Fprintln(os.Stderr, "  migrate  apply database migrations and exit")
 	fmt.Fprintln(os.Stderr, "  user     account management: add|list|passwd|role|disable")
+	fmt.Fprintln(os.Stderr, "  version  print the version")
+	fmt.Fprintln(os.Stderr, "web flags: --port N (listen port)  --host H (bind host, e.g. 0.0.0.0)")
+	fmt.Fprintln(os.Stderr, "           --data-dir DIR (writable data root; config at DIR/config/xlens.yaml)")
+	fmt.Fprintln(os.Stderr, "           --config FILE (explicit config file)")
 }
 
 // boot assembles the runtime environment per ADR 0007: resolve the directory
 // layout (explicit root > portable > platform standard), locate or generate
-// the config, and start dual-writer (stderr + rotating file) logging.
-func boot(fs *flag.FlagSet) (*config.Config, *dirs.Layout, *slog.Logger, func()) {
+// the config, and start dual-writer (stderr + rotating file) logging. args is
+// the flag slice of the running mode (may be nil for the bare web run).
+func boot(fs *flag.FlagSet, args []string) (*config.Config, *dirs.Layout, *slog.Logger, func()) {
 	cfgFlag := fs.String("config", "", "config file (default: <config dir>/xlens.yaml, then ./xlens.yaml)")
 	dataDirFlag := fs.String("data-dir", "", "root for config/data/logs/cache (overrides portable/platform layout)")
-	_ = fs.Parse(os.Args[2:])
+	_ = fs.Parse(args)
 
 	explicit := *dataDirFlag
 	if explicit == "" {
@@ -98,6 +114,8 @@ func boot(fs *flag.FlagSet) (*config.Config, *dirs.Layout, *slog.Logger, func())
 	layout, err := dirs.Resolve(explicit)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "dirs error:", err)
+		fmt.Fprintln(os.Stderr, "hint: no root needed — point the data root at a writable directory,")
+		fmt.Fprintln(os.Stderr, "      e.g.  xlens --data-dir /www/xlens   (or XLEN_DATA_DIR=/www/xlens)")
 		os.Exit(1)
 	}
 
@@ -121,18 +139,38 @@ func boot(fs *flag.FlagSet) (*config.Config, *dirs.Layout, *slog.Logger, func())
 		}
 		c = loaded
 	} else {
-		// First run: generate a config with a fresh master token. Console
-		// output only — the token must not land in the log file.
-		if token, err := config.WriteDefault(layout.ConfigPath()); err == nil {
-			fmt.Printf("xlens: 首次启动，已生成配置 %s\nxlens: master token: %s\n", layout.ConfigPath(), token)
-			loaded, lerr := config.Load(layout.ConfigPath())
+		// First run with no config anywhere: release the yaml beside the
+		// binary (portable, Spring-Boot-style project directory) when that
+		// directory is writable — config/, data/, logs/, cache/ all live
+		// there from then on. Otherwise fall back to the resolved layout
+		// (XDG or --data-dir), whose failure carries the writable-root hint.
+		target := layout.ConfigPath()
+		if !layout.Portable && explicit == "" {
+			if binDir, berr := dirs.ExecDir(); berr == nil {
+				cfgDir := filepath.Join(binDir, "config")
+				if err := os.MkdirAll(cfgDir, 0o750); err == nil {
+					if probe, perr := os.CreateTemp(cfgDir, ".write-probe*"); perr == nil {
+						name := probe.Name()
+						_ = probe.Close()
+						_ = os.Remove(name)
+						layout = dirs.LayoutUnder(binDir, true)
+						target = layout.ConfigPath()
+					}
+				}
+			}
+		}
+		// Console output only — the token must not land in the log file.
+		if token, err := config.WriteDefault(target); err == nil {
+			fmt.Printf("xlens: 首次启动，已生成配置 %s\nxlens: master token: %s\n", target, token)
+			loaded, lerr := config.Load(target)
 			if lerr != nil {
 				fmt.Fprintln(os.Stderr, "config error:", lerr)
 				os.Exit(1)
 			}
 			c = loaded
 		} else {
-			fmt.Fprintf(os.Stderr, "xlens: 配置生成失败（%v），使用内置默认值\n", err)
+			fmt.Fprintf(os.Stderr, "xlens: 配置生成失败（%v），使用内置默认值（本次运行无 yaml 文件）\n", err)
+			fmt.Fprintf(os.Stderr, "hint: 数据根目录不可写 —— 用可写目录重跑： xlens --data-dir /www/xlens/data\n")
 			loaded, lerr := config.Load("")
 			if lerr != nil {
 				fmt.Fprintln(os.Stderr, "config error:", lerr)
@@ -151,6 +189,8 @@ func boot(fs *flag.FlagSet) (*config.Config, *dirs.Layout, *slog.Logger, func())
 	}
 	if err := layout.Ensure(); err != nil {
 		fmt.Fprintln(os.Stderr, "dirs error:", err)
+		fmt.Fprintln(os.Stderr, "hint: no root needed — point the data root at a writable directory,")
+		fmt.Fprintln(os.Stderr, "      e.g.  xlens --data-dir /www/xlens   (or XLEN_DATA_DIR=/www/xlens)")
 		os.Exit(1)
 	}
 
@@ -206,7 +246,7 @@ func setupLog(c *config.Config, layout *dirs.Layout) (*slog.Logger, func()) {
 
 func runMigrate(args []string) {
 	fs := flag.NewFlagSet("migrate", flag.ExitOnError)
-	c, layout, log, closeLog := boot(fs)
+	c, layout, log, closeLog := boot(fs, args)
 	defer closeLog()
 	ctx := context.Background()
 	if err := storage.Migrate(ctx, dbPath(c, layout)); err != nil {
@@ -232,7 +272,7 @@ func runUser(args []string) {
 	if err := fs.Parse(args[1:]); err != nil {
 		os.Exit(2)
 	}
-	c, layout, log, closeLog := boot(fs)
+	c, layout, log, closeLog := boot(fs, args)
 	defer closeLog()
 	ctx := context.Background()
 
@@ -457,8 +497,38 @@ func (rt *runtime) close(log *slog.Logger) {
 // on one port with one Bearer token (M4 + M5).
 func runServe(args []string) {
 	fs := flag.NewFlagSet("web", flag.ExitOnError)
-	c, layout, log, closeLog := boot(fs)
+	// Spring-Boot-style boot overrides, parsed together with --config /
+	// --data-dir (registered before boot parses the shared slice).
+	portFlag := fs.Int("port", 0, "listen port override (bind host stays from the listen config)")
+	hostFlag := fs.String("host", "", "listen host override (e.g. 0.0.0.0 for direct access)")
+	c, layout, log, closeLog := boot(fs, args)
 	defer closeLog()
+	// The effective layout (Spring-Boot-style visibility): where the config
+	// file and data live for this boot.
+	log.Info("xlens boot", "config", layout.ConfigPath(), "data_dir", layout.Data, "logs", layout.Logs)
+	if *portFlag != 0 || *hostFlag != "" {
+		if *portFlag < 1 || *portFlag > 65535 {
+			fmt.Fprintln(os.Stderr, "invalid --port (1-65535):", *portFlag)
+			os.Exit(2)
+		}
+		host, port, err := net.SplitHostPort(c.Listen)
+		if err != nil { // malformed listen config: fall back to sane parts
+			host, port = "127.0.0.1", "8080"
+		}
+		if *hostFlag != "" {
+			host = *hostFlag
+		}
+		if *portFlag != 0 {
+			port = strconv.Itoa(*portFlag)
+		}
+		c.Listen = net.JoinHostPort(host, port)
+		log.Info("listen override", "addr", c.Listen)
+	}
+	// Production binary: gin stays quiet (release mode) unless explicitly
+	// asked to be verbose (GIN_MODE=debug or log.level=debug silences nothing).
+	if os.Getenv("GIN_MODE") == "" && !strings.EqualFold(c.Log.Level, "debug") {
+		gin.SetMode(gin.ReleaseMode)
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
@@ -528,7 +598,7 @@ func runServe(args []string) {
 // authentication per architecture §15.5).
 func runMCP(args []string) {
 	fs := flag.NewFlagSet("mcp", flag.ExitOnError)
-	c, layout, log, closeLog := boot(fs)
+	c, layout, log, closeLog := boot(fs, args)
 	defer closeLog()
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
@@ -578,6 +648,7 @@ func buildExecutors(c *config.Config, layout *dirs.Layout, outputs exec.OutputSt
 		Retries:  c.Adapters.Naabu.Retries,
 		Timeout:  c.Adapters.Naabu.Timeout,
 	}, log)
+	fpAd := fingerprintx.New(fingerprintx.Config{}, log)
 	crawlAd := katana.New(katana.Config{
 		DefaultDepth:      c.Adapters.Katana.Depth,
 		Concurrency:       c.Adapters.Katana.Concurrency,
@@ -654,6 +725,10 @@ func buildExecutors(c *config.Config, layout *dirs.Layout, outputs exec.OutputSt
 			Timeout:     c.Engine.DefaultTimeout,
 		}, policy.TLSOptions{})).
 			WithOutputs(outputs).WithRate(rateCtl, rate.ClassQPS),
+		"service_fingerprint": exec.Fingerprint(fpAd, exec.FingerprintQuery(policy.ExecutionPolicy{
+			Concurrency: c.Engine.For("service_fingerprint").Concurrency,
+			Timeout:     c.Engine.DefaultTimeout,
+		})).WithRate(rateCtl, rate.ClassQPS),
 		"crawl": exec.Crawl(crawlAd, exec.CrawlQuery(policy.ExecutionPolicy{
 			Timeout: c.Adapters.Katana.Timeout,
 		}, policy.CrawlOptions{

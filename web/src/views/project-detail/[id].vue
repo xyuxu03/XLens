@@ -12,6 +12,13 @@ const projectId = route.params.id as string;
 const loading = ref(false);
 const project = ref<Api.Project.Project | null>(null);
 
+/** Copy the raw UUID id (API/script addressing) without occupying the visual field. */
+function copyRawId() {
+  if (project.value?.id && navigator.clipboard) {
+    navigator.clipboard.writeText(project.value.id);
+  }
+}
+
 async function load() {
   loading.value = true;
   const { data, error } = await fetchGetProject(projectId);
@@ -42,9 +49,15 @@ const activeTab = ref('root');
       <NCard :bordered="false" class="card-wrapper">
         <div class="flex items-start justify-between">
           <div>
-            <div class="text-lg font-medium">{{ project?.name || (loading ? '…' : '—') }}</div>
+            <div class="flex items-center gap-3">
+              <div class="text-lg font-medium">{{ project?.name || (loading ? '…' : '—') }}</div>
+              <span v-if="project" class="font-mono text-sm font-medium">ID {{ project.seq }}</span>
+              <NButton v-if="project" size="tiny" quaternary title="复制原始 ID" @click="copyRawId">
+                <span class="text-xs text-gray-400">⧉</span>
+              </NButton>
+            </div>
             <div class="mt-1 font-mono text-xs text-gray-400">
-              {{ projectId }} · 创建于 {{ formatFromNow(project?.created_at) }} ·
+              创建于 {{ formatFromNow(project?.created_at) }} ·
               {{ project?.egress_policy?.use_proxy ? '经代理扫描' : '直连扫描' }}
             </div>
           </div>

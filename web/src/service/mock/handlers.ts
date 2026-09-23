@@ -36,6 +36,7 @@ function projectHandlers(): HttpHandler[] {
       if (!body.name) return HttpResponse.json({ error: 'project name is required' }, { status: 422 });
       const p: Api.Project.Project = {
         id: `proj_${Date.now()}`,
+        seq: fx.projects.length + 1,
         name: body.name,
         scope_domains: body.scope_domains || [],
         scope_cidrs: body.scope_cidrs || [],

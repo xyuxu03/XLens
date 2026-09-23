@@ -57,11 +57,12 @@ func TestPlanBatchDomainsFullRecon(t *testing.T) {
 	require.Equal(t, "full_recon", plan.Scan.Pipeline)
 	require.NotEmpty(t, plan.Scan.Policy)
 	require.Equal(t, 10000, plan.TargetSet.Count)
-	require.Len(t, plan.Stages, 7)
+	require.Len(t, plan.Stages, 8)
 
 	sm := stageMap(plan.Stages)
 	require.Equal(t, []string{"subdomain"}, sm["resolve"].Deps)
 	require.Equal(t, []string{"resolve"}, sm["port"].Deps)
+	require.Equal(t, []string{"port"}, sm["fingerprint"].Deps)
 	require.Equal(t, []string{"port"}, sm["http"].Deps)
 	require.Equal(t, []string{"port"}, sm["tls"].Deps)
 	require.Equal(t, []string{"http"}, sm["crawl"].Deps)
@@ -85,11 +86,12 @@ func TestPlanCIDRServiceScan(t *testing.T) {
 	require.False(t, plan.RequiresConfirmation)
 	require.Equal(t, int64(256), plan.Estimate.Addresses)
 	require.Equal(t, 1, plan.Estimate.Targets)
-	require.Len(t, plan.Stages, 3)
+	require.Len(t, plan.Stages, 4)
 	require.Equal(t, 1, plan.TargetSet.Count)
 	require.Equal(t, "192.168.1.0/24", plan.Targets[0].Value)
 
 	sm := stageMap(plan.Stages)
+	require.Equal(t, []string{"port"}, sm["fingerprint"].Deps)
 	require.Equal(t, []string{"port"}, sm["http"].Deps)
 	require.Equal(t, []string{"port"}, sm["tls"].Deps)
 }

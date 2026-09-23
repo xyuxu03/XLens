@@ -23,20 +23,30 @@ func (r *ProjectRepo) CreateProject(ctx context.Context, p *asset.Project) error
 	if cidrs == nil {
 		cidrs = []string{}
 	}
-	_, err := r.db.ExecContext(ctx, `
-INSERT INTO project (id, name, scope_domains, scope_cidrs, egress_policy, config, created_at)
-VALUES (?, ?, ?, ?, ?, ?, ?)
-ON CONFLICT (id) DO NOTHING`,
+	// seq is assigned atomically from the table max (INSERT…SELECT on the
+	// same table is single-statement-atomic under the SQLite single writer;
+	// same pattern as scans, migration 0005).
+	res, err := r.db.ExecContext(ctx, `
+INSERT INTO project (seq, id, name, scope_domains, scope_cidrs, egress_policy, config, created_at)
+SELECT COALESCE(MAX(seq), 0) + 1, ?, ?, ?, ?, ?, ?, ? FROM project`,
 		p.ID, p.Name, mustJSON(domains), mustJSON(cidrs), mustJSON(p.EgressPolicy), mustJSON(p.Config), formatTime(p.CreatedAt))
-	return err
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return nil // duplicate id: idempotent create
+	}
+	// Read back the assigned seq for the caller/UI.
+	_ = r.db.QueryRowContext(ctx, `SELECT seq FROM project WHERE id = ?`, p.ID).Scan(&p.Seq)
+	return nil
 }
 
-const projectSelect = `SELECT id, name, scope_domains, scope_cidrs, egress_policy, config, created_at FROM project`
+const projectSelect = `SELECT id, seq, name, scope_domains, scope_cidrs, egress_policy, config, created_at FROM project`
 
 func scanProject(row *sql.Rows) (*asset.Project, error) {
 	var p asset.Project
 	var domainsRaw, cidrsRaw, egressRaw, configRaw, createdRaw []byte
-	if err := row.Scan(&p.ID, &p.Name, &domainsRaw, &cidrsRaw, &egressRaw, &configRaw, &createdRaw); err != nil {
+	if err := row.Scan(&p.ID, &p.Seq, &p.Name, &domainsRaw, &cidrsRaw, &egressRaw, &configRaw, &createdRaw); err != nil {
 		return nil, err
 	}
 	p.ScopeDomains = stringSlice(domainsRaw)
@@ -49,6 +59,21 @@ func scanProject(row *sql.Rows) (*asset.Project, error) {
 
 func (r *ProjectRepo) GetProject(ctx context.Context, id string) (*asset.Project, error) {
 	rows, err := r.db.QueryContext(ctx, projectSelect+" WHERE id = ?", id)
+	if err != nil {
+		return nil, err
+	}
+	projects, err := collect(rows, scanProject)
+	if err != nil {
+		return nil, err
+	}
+	if len(projects) == 0 {
+		return nil, model.ErrNotFound
+	}
+	return projects[0], nil
+}
+
+func (r *ProjectRepo) GetProjectBySeq(ctx context.Context, seq int) (*asset.Project, error) {
+	rows, err := r.db.QueryContext(ctx, projectSelect+" WHERE seq = ?", seq)
 	if err != nil {
 		return nil, err
 	}

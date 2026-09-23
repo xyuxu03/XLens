@@ -11,6 +11,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/netip"
+	"strconv"
 	"time"
 
 	"github.com/google/uuid"
@@ -108,9 +109,51 @@ func (s *ProjectService) Create(ctx context.Context, req CreateProjectRequest) (
 	return p, nil
 }
 
-// Get returns a project.
+// resolveProjectRef accepts the full proj_<uuid> id or a plain integer seq
+// (the public ID shown in the UI) and resolves the project. Unknown shapes
+// fall through to the id lookup so ErrNotFound propagates.
+func resolveProjectRef(ctx context.Context, projects asset.ProjectStore, idOrSeq string) (*asset.Project, error) {
+	if seq, ok := refSeq(idOrSeq); ok {
+		return projects.GetProjectBySeq(ctx, seq)
+	}
+	return projects.GetProject(ctx, idOrSeq)
+}
+
+// refSeq reports whether ref is a plain positive integer — the public seq
+// addressing form ("1", "42").
+func refSeq(ref string) (int, bool) {
+	if ref == "" || len(ref) > 18 {
+		return 0, false
+	}
+	for i := 0; i < len(ref); i++ {
+		if ref[i] < '0' || ref[i] > '9' {
+			return 0, false
+		}
+	}
+	n, err := strconv.Atoi(ref)
+	if err != nil || n <= 0 {
+		return 0, false
+	}
+	return n, true
+}
+
+// Get returns a project by full id or seq.
 func (s *ProjectService) Get(ctx context.Context, id string) (*asset.Project, error) {
-	return s.projects.GetProject(ctx, id)
+	return resolveProjectRef(ctx, s.projects, id)
+}
+
+// ResolveID maps the public addressing form (plain seq "1" or the full id)
+// onto the internal project id — for plumbing that filters by the raw id
+// (asset queries, MCP filters). An empty ref resolves to the empty id.
+func (s *ProjectService) ResolveID(ctx context.Context, idOrSeq string) (string, error) {
+	if idOrSeq == "" {
+		return "", nil
+	}
+	p, err := resolveProjectRef(ctx, s.projects, idOrSeq)
+	if err != nil {
+		return "", err
+	}
+	return p.ID, nil
 }
 
 // List returns all projects.
@@ -123,10 +166,14 @@ func (s *ProjectService) UpdateScope(ctx context.Context, id string, domains, ci
 	if _, err := merger.NewScope(domains, cidrs); err != nil {
 		return nil, errValidation(err.Error())
 	}
-	if err := s.projects.UpdateProjectScope(ctx, id, domains, cidrs); err != nil {
+	p, err := resolveProjectRef(ctx, s.projects, id)
+	if err != nil {
 		return nil, err
 	}
-	return s.projects.GetProject(ctx, id)
+	if err := s.projects.UpdateProjectScope(ctx, p.ID, domains, cidrs); err != nil {
+		return nil, err
+	}
+	return s.projects.GetProject(ctx, p.ID)
 }
 
 // UpdateEgress replaces a project's egress policy (deny_private /
@@ -135,10 +182,14 @@ func (s *ProjectService) UpdateEgress(ctx context.Context, id string, egress map
 	if err := validateEgress(egress); err != nil {
 		return nil, err
 	}
-	if err := s.projects.UpdateProjectEgress(ctx, id, egress); err != nil {
+	p, err := resolveProjectRef(ctx, s.projects, id)
+	if err != nil {
 		return nil, err
 	}
-	return s.projects.GetProject(ctx, id)
+	if err := s.projects.UpdateProjectEgress(ctx, p.ID, egress); err != nil {
+		return nil, err
+	}
+	return s.projects.GetProject(ctx, p.ID)
 }
 
 // validateEgress checks the known keys and that CIDR lists parse.

@@ -140,11 +140,11 @@ var strategies = map[string]Strategy{
 		},
 	},
 	// Network asset discovery: targets (ip/cidr/domain) → DNS → port scan →
-	// service/http/tls on open ports.
+	// service fingerprint + http/tls on open ports.
 	"network": {
 		Name:        "network",
 		Title:       "网络资产发现",
-		Description: "IP/CIDR/域名 → DNS 解析 → 端口扫描 → 开放端口上的 HTTP/TLS 服务识别",
+		Description: "IP/CIDR/域名 → DNS 解析 → 端口扫描 → 开放端口协议指纹（SSH/数据库/中间件等非 HTTP 服务）+ HTTP/TLS 识别",
 		Defaults:    Params{MaxRounds: 2, MaxJobsPerStage: 1000},
 		build: func(p Params) pipeline.Template {
 			d := Params{MaxRounds: 2, MaxJobsPerStage: 1000}
@@ -158,6 +158,9 @@ var strategies = map[string]Strategy{
 						{From: pipeline.TargetSetSource, Convert: "targets_to_port_targets"},
 						fb("resolve", "resolve_records_to_port_targets"),
 					}},
+					{Name: "fingerprint", Capability: pipeline.CapServiceFP, Feedback: pol(p, d), Inputs: []pipeline.InputEdge{
+						fb("port", ""),
+					}},
 					{Name: "http", Capability: pipeline.CapHTTPProbe, Feedback: pol(p, d), Inputs: []pipeline.InputEdge{
 						fb("port", "port_records_to_probe_targets"),
 					}},
@@ -169,11 +172,12 @@ var strategies = map[string]Strategy{
 		},
 	},
 	// Full discovery: everything above chained (subdomain → dns → port →
-	// http/tls → crawl → api) with SAN feedback and optional ASN expansion.
+	// fingerprint/http/tls → crawl → api) with SAN feedback and optional ASN
+	// expansion.
 	"full": {
 		Name:        "full",
 		Title:       "全面资产发现",
-		Description: "子域名枚举 + 主动子域爆破 → DNS → 端口 → HTTP/TLS → 爬取/Endpoint/API/JS 秘密 + 证书 SAN 反哺 + ASN 扩展（可选）",
+		Description: "子域名枚举 + 主动子域爆破 → DNS → 端口 → 协议指纹 + HTTP/TLS → 爬取/Endpoint/API/JS 秘密 + 证书 SAN 反哺 + ASN 扩展（可选）",
 		Defaults:    Params{MaxRounds: 4, MaxJobsPerStage: 2000},
 		build: func(p Params) pipeline.Template {
 			d := Params{MaxRounds: 4, MaxJobsPerStage: 2000}
@@ -193,6 +197,9 @@ var strategies = map[string]Strategy{
 					{Name: "port", Capability: pipeline.CapPortScan, Feedback: pol(p, d), Inputs: []pipeline.InputEdge{
 						{From: pipeline.TargetSetSource, Convert: "targets_to_port_targets"},
 						fb("resolve", "resolve_records_to_port_targets"),
+					}},
+					{Name: "fingerprint", Capability: pipeline.CapServiceFP, Feedback: pol(p, d), Inputs: []pipeline.InputEdge{
+						fb("port", ""),
 					}},
 					{Name: "http", Capability: pipeline.CapHTTPProbe, Feedback: pol(p, d), Inputs: []pipeline.InputEdge{
 						fb("port", "port_records_to_probe_targets"),

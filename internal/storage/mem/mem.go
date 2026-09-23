@@ -152,6 +152,14 @@ func (s *Store) CreateProject(_ context.Context, p *asset.Project) error {
 	if _, ok := s.projects[p.ID]; ok {
 		return nil
 	}
+	// Assign the display sequence (max+1 under the store lock).
+	max := 0
+	for _, other := range s.projects {
+		if other.Seq > max {
+			max = other.Seq
+		}
+	}
+	p.Seq = max + 1
 	s.projects[p.ID] = cloneProject(p)
 	return nil
 }
@@ -164,6 +172,17 @@ func (s *Store) GetProject(_ context.Context, id string) (*asset.Project, error)
 		return nil, model.ErrNotFound
 	}
 	return cloneProject(p), nil
+}
+
+func (s *Store) GetProjectBySeq(_ context.Context, seq int) (*asset.Project, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	for _, p := range s.projects {
+		if p.Seq == seq {
+			return cloneProject(p), nil
+		}
+	}
+	return nil, model.ErrNotFound
 }
 
 func (s *Store) UpdateProjectScope(_ context.Context, id string, domains, cidrs []string) error {
@@ -445,6 +464,17 @@ func (s *Store) GetScan(_ context.Context, id string) (*model.Scan, error) {
 		return nil, model.ErrNotFound
 	}
 	return cloneScan(sc), nil
+}
+
+func (s *Store) GetScanBySeq(_ context.Context, seq int) (*model.Scan, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	for _, sc := range s.scans {
+		if sc.Seq == seq {
+			return cloneScan(sc), nil
+		}
+	}
+	return nil, model.ErrNotFound
 }
 
 func (s *Store) ListScans(_ context.Context, q model.ScanQuery) ([]*model.Scan, error) {

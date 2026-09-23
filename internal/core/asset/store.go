@@ -21,6 +21,8 @@ type Store interface {
 type ProjectStore interface {
 	CreateProject(ctx context.Context, p *Project) error
 	GetProject(ctx context.Context, id string) (*Project, error)
+	// GetProjectBySeq resolves the public integer ID (dual addressing).
+	GetProjectBySeq(ctx context.Context, seq int) (*Project, error)
 	UpdateProjectScope(ctx context.Context, id string, domains, cidrs []string) error
 	UpdateProjectEgress(ctx context.Context, id string, egress map[string]any) error
 	ListProjects(ctx context.Context) ([]*Project, error)

@@ -2,6 +2,7 @@ package asset
 
 import (
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -76,8 +77,28 @@ func TestNormalizePortAndService(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "10.0.0.1/443/https", s)
 
-	_, err = Normalize(TypeService, "10.0.0.1/443/ftp")
-	require.Error(t, err)
+	// Non-HTTP services identified by the service_fingerprint capability.
+	s, err = Normalize(TypeService, "10.0.0.1/22/ssh")
+	require.NoError(t, err)
+	require.Equal(t, "10.0.0.1/22/ssh", s)
+	s, err = Normalize(TypeService, "10.0.0.1/3306/mysql")
+	require.NoError(t, err)
+	require.Equal(t, "10.0.0.1/3306/mysql", s)
+	s, err = Normalize(TypeService, "10.0.0.1/443/FTP")
+	require.NoError(t, err)
+	require.Equal(t, "10.0.0.1/443/ftp", s)
+	_, err = Normalize(TypeService, "10.0.0.1/6379/redis-tls")
+	require.NoError(t, err)
+
+	for _, raw := range []string{
+		"10.0.0.1/443/",
+		"10.0.0.1/443/1ftp",  // must start with a letter
+		"10.0.0.1/443/ftp x", // no spaces
+		"10.0.0.1/443/" + strings.Repeat("a", 17),
+	} {
+		_, err := Normalize(TypeService, raw)
+		require.Error(t, err, raw)
+	}
 }
 
 func TestNormalizeURL(t *testing.T) {

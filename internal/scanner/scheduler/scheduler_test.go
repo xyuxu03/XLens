@@ -65,6 +65,9 @@ func TestSchedulerServiceScanEndToEnd(t *testing.T) {
 		"port_scan": exec.Port(&capability.FakePortScanner{Results: []capability.PortResult{
 			{IP: "203.0.113.1", Port: 443, Proto: "tcp", TLS: true},
 		}}, exec.PortQuery(policy.ExecutionPolicy{}, policy.PortOptions{})).WithOutputs(store),
+		"service_fingerprint": exec.Fingerprint(&capability.FakeServiceFingerprinter{Results: []capability.FingerprintResult{
+			{IP: "203.0.113.1", Port: 443, Protocol: "ssh", Transport: "tcp", Version: "OpenSSH_8.4", Banner: "SSH-2.0-OpenSSH_8.4"},
+		}}, exec.FingerprintQuery(policy.ExecutionPolicy{})),
 		"http_probe": exec.HTTP(&capability.FakeHTTPProber{Results: []capability.ProbeResult{
 			{URL: "https://203.0.113.1", HostIP: "203.0.113.1", Port: "443", Scheme: "https", StatusCode: 200, Technologies: []string{"nginx"}},
 		}}, exec.HTTPQuery(policy.ExecutionPolicy{}, policy.HTTPOptions{})).WithOutputs(store),
@@ -99,7 +102,7 @@ func TestSchedulerServiceScanEndToEnd(t *testing.T) {
 	require.Equal(t, model.ScanCompleted, sc.Status)
 	stages, err := store.ListStages(context.Background(), plan.Scan.ID)
 	require.NoError(t, err)
-	require.Len(t, stages, 3)
+	require.Len(t, stages, 4)
 	for _, st := range stages {
 		require.Equal(t, model.StageDone, st.Status, "stage %s", st.Name)
 		require.GreaterOrEqual(t, st.TotalJobs, 1, "stage %s has jobs", st.Name)
@@ -110,8 +113,12 @@ func TestSchedulerServiceScanEndToEnd(t *testing.T) {
 	kinds := map[asset.Type]bool{}
 	for _, a := range assets {
 		kinds[a.Type] = true
+		if a.Type == asset.TypeService && a.Value == "203.0.113.1/443/ssh" {
+			require.Equal(t, "OpenSSH_8.4", a.Attrs["version"], "fingerprint attrs land on the asset")
+		}
 	}
 	require.True(t, kinds[asset.TypePort], "port asset")
+	require.True(t, kinds[asset.TypeService], "service asset (fingerprint)")
 	require.True(t, kinds[asset.TypeURL], "url asset")
 	require.True(t, kinds[asset.TypeWebApp], "webapp asset")
 	require.True(t, kinds[asset.TypeCertificate], "certificate asset")

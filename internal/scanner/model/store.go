@@ -100,6 +100,8 @@ type Store interface {
 type ScanStore interface {
 	CreateScan(ctx context.Context, s *Scan) error
 	GetScan(ctx context.Context, id string) (*Scan, error)
+	// GetScanBySeq resolves the public integer ID (dual addressing).
+	GetScanBySeq(ctx context.Context, seq int) (*Scan, error)
 	ListScans(ctx context.Context, q ScanQuery) ([]*Scan, error)
 	ListActiveScans(ctx context.Context) ([]*Scan, error)
 	UpdateScanStatus(ctx context.Context, id string, status ScanStatus, errMsg string) error

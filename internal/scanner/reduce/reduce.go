@@ -33,6 +33,7 @@ func init() {
 	Register("port_scan", func(a any) []asset.Finding { return Port(a.(capability.PortResult)) })
 	Register("http_probe", func(a any) []asset.Finding { return HTTP(a.(capability.ProbeResult)) })
 	Register("tls_inspect", func(a any) []asset.Finding { return TLS(a.(capability.TLSResult)) })
+	Register("service_fingerprint", func(a any) []asset.Finding { return Fingerprint(a.(capability.FingerprintResult)) })
 }
 
 // Subdomain reduces a subdomain enumeration result.
@@ -275,4 +276,44 @@ func firstNonEmpty(a, b string) string {
 		return a
 	}
 	return b
+}
+
+// Fingerprint reduces a service fingerprint result to a non-HTTP service
+// asset. HTTP-family protocols are dropped: http_probe + wappalyzergo own the
+// web-service identity (ip/port/{http,https} assets, Technology findings) and
+// the two engines must not race on conclusions.
+func Fingerprint(r capability.FingerprintResult) []asset.Finding {
+	if r.IP == "" || r.Port <= 0 {
+		return nil
+	}
+	proto := strings.ToLower(strings.TrimSpace(r.Protocol))
+	switch proto {
+	case "", "http", "https", "http2":
+		return nil
+	}
+	attrs := map[string]any{}
+	if r.Version != "" {
+		attrs["version"] = r.Version
+	}
+	if r.Banner != "" {
+		attrs["banner"] = r.Banner
+	}
+	if r.Transport != "" {
+		attrs["transport"] = r.Transport
+	}
+	if r.TLS {
+		attrs["tls"] = true
+	}
+	f := asset.Finding{
+		Type:   asset.TypeService,
+		Value:  fmt.Sprintf("%s/%d/%s", r.IP, r.Port, proto),
+		Attrs:  attrs,
+		Source: "service_fingerprint",
+		Relations: []asset.FindingRelation{{
+			Relation: asset.RelListensOn,
+			Target:   asset.Ref{Type: asset.TypeIP, Value: r.IP},
+			Reversed: true, // edge: ip listens_on service
+		}},
+	}
+	return []asset.Finding{f}
 }

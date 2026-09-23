@@ -65,6 +65,16 @@ func TLSQuery(e policy.ExecutionPolicy, o policy.TLSOptions) capability.TLSQuery
 	}
 }
 
+// FingerprintQuery builds the service_fingerprint capability query. The
+// capability has no per-scan options yet; velocity flows from the execution
+// policy.
+func FingerprintQuery(e policy.ExecutionPolicy) capability.FingerprintQuery {
+	return capability.FingerprintQuery{
+		Timeout:     e.Timeout,
+		Concurrency: e.Concurrency,
+	}
+}
+
 // CrawlQuery builds the crawl capability query.
 func CrawlQuery(e policy.ExecutionPolicy, o policy.CrawlOptions) capability.CrawlQuery {
 	q := capability.CrawlQuery{

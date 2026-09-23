@@ -61,7 +61,7 @@ async function doAction(scan: Api.Scan.Scan, action: LifecycleAction) {
 }
 
 const columns = [
-  { title: '#', key: 'seq', width: 60, render: (row: Api.Scan.Scan) => h('span', { class: 'font-mono font-medium tabular-nums' }, `#${row.seq}`) },
+  { title: 'ID', key: 'seq', width: 70, render: (row: Api.Scan.Scan) => h('span', { class: 'font-mono font-medium tabular-nums' }, `${row.seq}`) },
   { title: '策略', key: 'pipeline', width: 140, render: (row: Api.Scan.Scan) => h('span', {}, strategyTitles.value[row.pipeline] || row.pipeline) },
   {
     title: '状态',
@@ -98,7 +98,7 @@ const columns = [
     fixed: 'right' as const,
     render: (row: Api.Scan.Scan) => {
       const btns = [];
-      btns.push(h(NButton, { size: 'tiny', quaternary: true, onClick: () => router.push(`/tasks/detail/${row.id}`) }, { default: () => '详情' }));
+      btns.push(h(NButton, { size: 'tiny', quaternary: true, onClick: () => router.push(`/tasks/detail/${row.seq}`) }, { default: () => '详情' }));
       if (row.status === 'running') {
         btns.push(h(NButton, { size: 'tiny', quaternary: true, type: 'warning', onClick: () => doAction(row, 'pause') }, { default: () => '暂停' }));
       }

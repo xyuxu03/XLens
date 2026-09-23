@@ -82,8 +82,38 @@ func TestTLS(t *testing.T) {
 	require.Empty(t, TLS(capability.TLSResult{Host: "a.example.com"})) // no fingerprint
 }
 
+func TestFingerprint(t *testing.T) {
+	out := Fingerprint(capability.FingerprintResult{
+		IP: "10.1.2.3", Port: 22, Protocol: "ssh", Transport: "tcp",
+		Version: "OpenSSH_8.4", Banner: "SSH-2.0-OpenSSH_8.4p1",
+	})
+	require.Len(t, out, 1)
+	f := out[0]
+	require.Equal(t, asset.TypeService, f.Type)
+	require.Equal(t, "10.1.2.3/22/ssh", f.Value)
+	require.Equal(t, "service_fingerprint", f.Source)
+	require.Equal(t, "OpenSSH_8.4", f.Attrs["version"])
+	require.Equal(t, "SSH-2.0-OpenSSH_8.4p1", f.Attrs["banner"])
+	require.Equal(t, "tcp", f.Attrs["transport"])
+	require.Len(t, f.Relations, 1)
+	require.True(t, f.Relations[0].Reversed, "edge points ip -> service")
+
+	// TLS services carry the flag.
+	out = Fingerprint(capability.FingerprintResult{IP: "10.1.2.3", Port: 636, Protocol: "ldaps", Transport: "tcp", TLS: true})
+	require.Len(t, out, 1)
+	require.Equal(t, true, out[0].Attrs["tls"])
+	require.NotContains(t, out[0].Attrs, "version")
+
+	// HTTP-family results are dropped: http_probe + wappalyzergo own web
+	// identity (no double engines, no racing conclusions).
+	for _, proto := range []string{"http", "https", "http2", "HTTP", ""} {
+		require.Empty(t, Fingerprint(capability.FingerprintResult{IP: "10.1.2.3", Port: 443, Protocol: proto}), proto)
+	}
+	require.Empty(t, Fingerprint(capability.FingerprintResult{IP: "10.1.2.3", Port: 0, Protocol: "ssh"}))
+}
+
 func TestRegistry(t *testing.T) {
-	for _, name := range []string{"subdomain", "resolve", "port_scan", "http_probe", "tls_inspect"} {
+	for _, name := range []string{"subdomain", "resolve", "port_scan", "http_probe", "tls_inspect", "service_fingerprint"} {
 		_, ok := For(name)
 		require.True(t, ok, name)
 	}

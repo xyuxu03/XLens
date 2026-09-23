@@ -19,6 +19,7 @@ const (
 	CapCIDRExpand = "cidr_expand"
 	CapAPIExtract = "api_extract"
 	CapOOB        = "oob"
+	CapServiceFP  = "service_fingerprint"
 
 	// Phase 2 reserved capability names (ADR 0006). Registered now so the
 	// policy schema does not change when they land.
@@ -84,6 +85,12 @@ var capabilities = map[string]CapabilityInfo{
 		Input: InputCrawlRecords, Output: "", Assets: []asset.Type{asset.TypeEndpoint}}},
 	CapVulnScan: {Name: CapVulnScan, Phase: 1, Contract: Contract{
 		Input: InputVulnTargets, Output: "", Assets: []asset.Type{asset.TypeVulnerability}}},
+	CapServiceFP: {Name: CapServiceFP, Phase: 1, Contract: Contract{
+		// Terminal consumer like vuln_scan: identified services reduce
+		// straight to findings (ip/port/protocol + version attrs); no stage
+		// output records. HTTP-family results are dropped in the reducer —
+		// http_probe + wappalyzergo own web identity.
+		Input: InputPortRecords, Output: "", Assets: []asset.Type{asset.TypeService}}},
 	CapOOB: {Name: CapOOB, Phase: 1, Contract: Contract{
 		Input: "", Output: ""}},
 

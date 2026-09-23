@@ -111,23 +111,39 @@ func compactProfile(v any, verbose bool) any {
 // registerQueryTools registers the query / profile / meta / OOB tools.
 func registerQueryTools(s *mcp.Server, svc *service.Services) {
 	queries := svc.Queries
+	// The public ID (plain seq like "1") resolves wherever the full id is
+	// accepted — agents address entities by what the UI shows.
+	resolveProject := func(ctx context.Context, id string) (string, error) {
+		return svc.Projects.ResolveID(ctx, id)
+	}
+	resolveScan := func(ctx context.Context, id string) (string, error) {
+		return svc.Scans.ResolveID(ctx, id)
+	}
 
 	// ----- Assets ------------------------------------------------------------
 
 	type listAssetsIn struct {
-		ProjectID string `json:"project_id,omitempty"`
+		ProjectID string `json:"project_id,omitempty" jsonschema:"full id (proj_<uuid>) or its public seq number (e.g. \"1\")"`
 		Type      string `json:"type,omitempty" jsonschema:"domain|subdomain|ip|cidr|port|service|url|webapp|endpoint|technology|certificate|asn|cdn|waf|vulnerability"`
 		Search    string `json:"search,omitempty"`
 		Tag       string `json:"tag,omitempty"`
-		ScanID    string `json:"scan_id,omitempty"`
+		ScanID    string `json:"scan_id,omitempty" jsonschema:"full id (scan_<uuid>) or its public seq number (e.g. \"1\")"`
 		Limit     int    `json:"limit,omitempty" jsonschema:"page size (default 100, max 1000)"`
 		Offset    int    `json:"offset,omitempty" jsonschema:"page cursor: pass offset+limit to page through (has_more tells you when to stop)"`
 		Verbose   bool   `json:"verbose,omitempty" jsonschema:"true = full asset records instead of value strings"`
 	}
 	mcp.AddTool(s, &mcp.Tool{Name: "list_assets", Description: "List assets (paginated envelope {items, total, offset, has_more}; items are value strings by default — verbose=true for full records). Filter by type/search/tag/scan."},
 		func(ctx context.Context, req *mcp.CallToolRequest, in listAssetsIn) (*mcp.CallToolResult, any, error) {
+			pid, err := resolveProject(ctx, in.ProjectID)
+			if err != nil {
+				return toolOut(nil, err)
+			}
+			sid, err := resolveScan(ctx, in.ScanID)
+			if err != nil {
+				return toolOut(nil, err)
+			}
 			q := asset.AssetQuery{
-				ProjectID: in.ProjectID, Search: in.Search, Tag: in.Tag, ScanID: in.ScanID, Limit: in.Limit, Offset: in.Offset,
+				ProjectID: pid, Search: in.Search, Tag: in.Tag, ScanID: sid, Limit: in.Limit, Offset: in.Offset,
 			}
 			if in.Type != "" && asset.Type(in.Type).Valid() {
 				q.Types = []asset.Type{asset.Type(in.Type)}
@@ -148,8 +164,12 @@ func registerQueryTools(s *mcp.Server, svc *service.Services) {
 	}
 	mcp.AddTool(s, &mcp.Tool{Name: "search_assets", Description: "Search asset values by substring (paginated envelope; value strings by default)."},
 		func(ctx context.Context, req *mcp.CallToolRequest, in searchAssetsIn) (*mcp.CallToolResult, any, error) {
+			pid, err := resolveProject(ctx, in.ProjectID)
+			if err != nil {
+				return toolOut(nil, err)
+			}
 			p, err := queries.ListAssetsPage(ctx, asset.AssetQuery{
-				ProjectID: in.ProjectID, Search: in.Query, Limit: in.Limit, Offset: in.Offset,
+				ProjectID: pid, Search: in.Query, Limit: in.Limit, Offset: in.Offset,
 			})
 			if err != nil {
 				return toolOut(nil, err)
@@ -177,8 +197,12 @@ func registerQueryTools(s *mcp.Server, svc *service.Services) {
 	}
 	mcp.AddTool(s, &mcp.Tool{Name: "list_urls", Description: "List URL assets of a project (paginated envelope; 'url [status]' strings by default)."},
 		func(ctx context.Context, req *mcp.CallToolRequest, in listURLsIn) (*mcp.CallToolResult, any, error) {
+			pid, err := resolveProject(ctx, in.ProjectID)
+			if err != nil {
+				return toolOut(nil, err)
+			}
 			p, err := queries.ListAssetsPage(ctx, asset.AssetQuery{
-				ProjectID: in.ProjectID, Types: []asset.Type{asset.TypeURL}, Limit: in.Limit, Offset: in.Offset,
+				ProjectID: pid, Types: []asset.Type{asset.TypeURL}, Limit: in.Limit, Offset: in.Offset,
 			})
 			if err != nil {
 				return toolOut(nil, err)
@@ -199,8 +223,12 @@ func registerQueryTools(s *mcp.Server, svc *service.Services) {
 	}
 	mcp.AddTool(s, &mcp.Tool{Name: "list_endpoints", Description: "List discovered endpoints (paginated envelope; 'METHOD URL' strings by default)."},
 		func(ctx context.Context, req *mcp.CallToolRequest, in listEndpointsIn) (*mcp.CallToolResult, any, error) {
+			pid, err := resolveProject(ctx, in.ProjectID)
+			if err != nil {
+				return toolOut(nil, err)
+			}
 			p, err := queries.ListEndpointsPage(ctx, model.EndpointQuery{
-				ProjectID: in.ProjectID, Method: in.Method, Search: in.Search, Source: in.Source, Limit: in.Limit, Offset: in.Offset,
+				ProjectID: pid, Method: in.Method, Search: in.Search, Source: in.Source, Limit: in.Limit, Offset: in.Offset,
 			})
 			if err != nil {
 				return toolOut(nil, err)
@@ -239,7 +267,11 @@ func registerQueryTools(s *mcp.Server, svc *service.Services) {
 			if in.Limit <= 0 || in.Limit > 1000 {
 				in.Limit = 100
 			}
-			eps, err := queries.ListAPIs(ctx, in.ProjectID, in.Limit)
+			pid, err := resolveProject(ctx, in.ProjectID)
+			if err != nil {
+				return toolOut(nil, err)
+			}
+			eps, err := queries.ListAPIs(ctx, pid, in.Limit)
 			if err != nil {
 				return toolOut(nil, err)
 			}
@@ -257,7 +289,11 @@ func registerQueryTools(s *mcp.Server, svc *service.Services) {
 			if in.Limit <= 0 || in.Limit > 1000 {
 				in.Limit = 100
 			}
-			eps, err := queries.WebAppAPIs(ctx, in.ProjectID, in.Origin, in.Limit)
+			pid, err := resolveProject(ctx, in.ProjectID)
+			if err != nil {
+				return toolOut(nil, err)
+			}
+			eps, err := queries.WebAppAPIs(ctx, pid, in.Origin, in.Limit)
 			if err != nil {
 				return toolOut(nil, err)
 			}
@@ -279,7 +315,11 @@ func registerQueryTools(s *mcp.Server, svc *service.Services) {
 			if in.Limit <= 0 || in.Limit > 500 {
 				in.Limit = 50
 			}
-			prof, err := svc.Profiles.DomainProfile(ctx, in.ProjectID, in.Root, in.Limit)
+			pid, err := resolveProject(ctx, in.ProjectID)
+			if err != nil {
+				return toolOut(nil, err)
+			}
+			prof, err := svc.Profiles.DomainProfile(ctx, pid, in.Root, in.Limit)
 			if err != nil {
 				return toolOut(nil, err)
 			}
@@ -297,7 +337,11 @@ func registerQueryTools(s *mcp.Server, svc *service.Services) {
 			if in.Limit <= 0 || in.Limit > 500 {
 				in.Limit = 50
 			}
-			prof, err := svc.Profiles.IPProfile(ctx, in.ProjectID, in.IP, in.Limit)
+			pid, err := resolveProject(ctx, in.ProjectID)
+			if err != nil {
+				return toolOut(nil, err)
+			}
+			prof, err := svc.Profiles.IPProfile(ctx, pid, in.IP, in.Limit)
 			if err != nil {
 				return toolOut(nil, err)
 			}
@@ -315,7 +359,11 @@ func registerQueryTools(s *mcp.Server, svc *service.Services) {
 			if in.Limit <= 0 || in.Limit > 500 {
 				in.Limit = 50
 			}
-			prof, err := svc.Profiles.CIDRProfile(ctx, in.ProjectID, in.CIDR, in.Limit)
+			pid, err := resolveProject(ctx, in.ProjectID)
+			if err != nil {
+				return toolOut(nil, err)
+			}
+			prof, err := svc.Profiles.CIDRProfile(ctx, pid, in.CIDR, in.Limit)
 			if err != nil {
 				return toolOut(nil, err)
 			}
@@ -333,7 +381,11 @@ func registerQueryTools(s *mcp.Server, svc *service.Services) {
 			if in.Limit <= 0 || in.Limit > 500 {
 				in.Limit = 50
 			}
-			prof, err := svc.Profiles.WebAppProfile(ctx, in.ProjectID, in.Origin, in.Limit)
+			pid, err := resolveProject(ctx, in.ProjectID)
+			if err != nil {
+				return toolOut(nil, err)
+			}
+			prof, err := svc.Profiles.WebAppProfile(ctx, pid, in.Origin, in.Limit)
 			if err != nil {
 				return toolOut(nil, err)
 			}
@@ -351,7 +403,11 @@ func registerQueryTools(s *mcp.Server, svc *service.Services) {
 			if in.Limit <= 0 || in.Limit > 500 {
 				in.Limit = 50
 			}
-			prof, err := svc.Profiles.ServiceProfile(ctx, in.ProjectID, in.Service, in.Limit)
+			pid, err := resolveProject(ctx, in.ProjectID)
+			if err != nil {
+				return toolOut(nil, err)
+			}
+			prof, err := svc.Profiles.ServiceProfile(ctx, pid, in.Service, in.Limit)
 			if err != nil {
 				return toolOut(nil, err)
 			}

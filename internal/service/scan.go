@@ -156,10 +156,11 @@ func (s *ScanService) plan(ctx context.Context, req CreateScanRequest) (*planner
 	if req.ProjectID == "" {
 		return nil, nil, errValidation("project_id is required")
 	}
-	proj, err := s.projects.GetProject(ctx, req.ProjectID)
+	proj, err := resolveProjectRef(ctx, s.projects, req.ProjectID)
 	if err != nil {
 		return nil, nil, err
 	}
+	req.ProjectID = proj.ID // the plan stores the resolved full id
 	origin := "inline"
 	if req.Pipeline == "" && req.Strategy == "" {
 		req.Pipeline = "dns"
@@ -396,7 +397,31 @@ type ScanDetail struct {
 }
 
 // Get returns a scan with stages.
+// scanRef resolves the full scan_ id from the public addressing form: a
+// plain integer seq ("1") or the full id itself.
+func (s *ScanService) scanRef(ctx context.Context, idOrSeq string) (string, error) {
+	if seq, ok := refSeq(idOrSeq); ok {
+		sc, err := s.store.GetScanBySeq(ctx, seq)
+		if err != nil {
+			return "", err
+		}
+		return sc.ID, nil
+	}
+	return idOrSeq, nil
+}
+
+// ResolveID exposes the public addressing form (seq "1" or full id) to
+// plumbing that filters by the raw id (asset queries, MCP filters).
+func (s *ScanService) ResolveID(ctx context.Context, idOrSeq string) (string, error) {
+	return s.scanRef(ctx, idOrSeq)
+}
+
+// Get returns one scan (full id or public seq) with stages and progress.
 func (s *ScanService) Get(ctx context.Context, id string) (*ScanDetail, error) {
+	id, err := s.scanRef(ctx, id)
+	if err != nil {
+		return nil, err
+	}
 	sc, err := s.store.GetScan(ctx, id)
 	if err != nil {
 		return nil, err
@@ -415,22 +440,38 @@ func (s *ScanService) List(ctx context.Context, q model.ScanQuery) ([]*model.Sca
 
 // Pause requests a pause (drain or graceful).
 func (s *ScanService) Pause(ctx context.Context, scanID, mode string) error {
-	return s.sch.Pause(ctx, scanID, mode)
+	id, err := s.scanRef(ctx, scanID)
+	if err != nil {
+		return err
+	}
+	return s.sch.Pause(ctx, id, mode)
 }
 
 // Resume continues a paused scan.
 func (s *ScanService) Resume(ctx context.Context, scanID string) error {
-	return s.sch.Resume(ctx, scanID)
+	id, err := s.scanRef(ctx, scanID)
+	if err != nil {
+		return err
+	}
+	return s.sch.Resume(ctx, id)
 }
 
 // Cancel aborts a scan.
 func (s *ScanService) Cancel(ctx context.Context, scanID string) error {
-	return s.sch.Cancel(ctx, scanID)
+	id, err := s.scanRef(ctx, scanID)
+	if err != nil {
+		return err
+	}
+	return s.sch.Cancel(ctx, id)
 }
 
 // Retry re-queues a scan's failed jobs.
 func (s *ScanService) Retry(ctx context.Context, scanID string) error {
-	return s.sch.Retry(ctx, scanID)
+	id, err := s.scanRef(ctx, scanID)
+	if err != nil {
+		return err
+	}
+	return s.sch.Retry(ctx, id)
 }
 
 // AppendStage appends a stage to a scan (mutable DAG).
@@ -450,13 +491,17 @@ type ScanResults struct {
 // Results returns the assets and observations produced by a scan. A non-empty
 // assetType filters the asset list server-side (frontend tab pagination).
 func (s *ScanService) Results(ctx context.Context, scanID, assetType string, limit int) (*ScanResults, error) {
-	if _, err := s.store.GetScan(ctx, scanID); err != nil {
+	id, err := s.scanRef(ctx, scanID)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := s.store.GetScan(ctx, id); err != nil {
 		return nil, err
 	}
 	if limit <= 0 || limit > 1000 {
 		limit = 500
 	}
-	q := asset.AssetQuery{ScanID: scanID, Limit: limit}
+	q := asset.AssetQuery{ScanID: id, Limit: limit}
 	if assetType != "" {
 		if !asset.Type(assetType).Valid() {
 			return nil, errValidation("unknown asset type " + assetType)
@@ -467,11 +512,11 @@ func (s *ScanService) Results(ctx context.Context, scanID, assetType string, lim
 	if err != nil {
 		return nil, err
 	}
-	obs, err := s.store.ListObservations(ctx, model.ObservationQuery{ScanID: scanID, Limit: limit})
+	obs, err := s.store.ListObservations(ctx, model.ObservationQuery{ScanID: id, Limit: limit})
 	if err != nil {
 		return nil, err
 	}
-	return &ScanResults{ScanID: scanID, Assets: assets, Observations: obs, AssetType: assetType}, nil
+	return &ScanResults{ScanID: id, Assets: assets, Observations: obs, AssetType: assetType}, nil
 }
 
 // ScanSummary is the overview aggregate of a scan: per-type distinct asset
@@ -485,15 +530,19 @@ type ScanSummary struct {
 
 // Summary returns the scan overview counts.
 func (s *ScanService) Summary(ctx context.Context, scanID string) (*ScanSummary, error) {
-	sc, err := s.store.GetScan(ctx, scanID)
+	id, err := s.scanRef(ctx, scanID)
 	if err != nil {
 		return nil, err
 	}
-	counts, err := s.store.CountObservationsByType(ctx, scanID)
+	sc, err := s.store.GetScan(ctx, id)
 	if err != nil {
 		return nil, err
 	}
-	out := &ScanSummary{ScanID: scanID, AssetCounts: make(map[string]int, len(counts)), Progress: sc.Progress}
+	counts, err := s.store.CountObservationsByType(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	out := &ScanSummary{ScanID: id, AssetCounts: make(map[string]int, len(counts)), Progress: sc.Progress}
 	for t, n := range counts {
 		out.AssetCounts[string(t)] = n
 	}
@@ -511,7 +560,11 @@ type TargetSetView struct {
 
 // Targets returns the target set of a scan with one page of targets.
 func (s *ScanService) Targets(ctx context.Context, scanID string, fromSeq, limit int) (*TargetSetView, error) {
-	sc, err := s.store.GetScan(ctx, scanID)
+	id, err := s.scanRef(ctx, scanID)
+	if err != nil {
+		return nil, err
+	}
+	sc, err := s.store.GetScan(ctx, id)
 	if err != nil {
 		return nil, err
 	}
@@ -538,25 +591,33 @@ func (s *ScanService) Targets(ctx context.Context, scanID string, fromSeq, limit
 
 // Events returns scan events after sinceSeq (SSE replay source).
 func (s *ScanService) Events(ctx context.Context, scanID string, sinceSeq int64, limit int) ([]*model.ScanEvent, error) {
-	if _, err := s.store.GetScan(ctx, scanID); err != nil {
+	id, err := s.scanRef(ctx, scanID)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := s.store.GetScan(ctx, id); err != nil {
 		return nil, err
 	}
 	if limit <= 0 || limit > 1000 {
 		limit = 200
 	}
-	return s.store.ListEvents(ctx, scanID, sinceSeq, limit)
+	return s.store.ListEvents(ctx, id, sinceSeq, limit)
 }
 
 // EventsByType returns scan events of one type after sinceSeq — the dense
 // cursor for sparse agent feeds (asset_discovered, M5.1).
 func (s *ScanService) EventsByType(ctx context.Context, scanID string, sinceSeq int64, evType string, limit int) ([]*model.ScanEvent, error) {
-	if _, err := s.store.GetScan(ctx, scanID); err != nil {
+	id, err := s.scanRef(ctx, scanID)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := s.store.GetScan(ctx, id); err != nil {
 		return nil, err
 	}
 	if limit <= 0 || limit > 1000 {
 		limit = 200
 	}
-	return s.store.ListEventsByType(ctx, scanID, sinceSeq, evType, limit)
+	return s.store.ListEventsByType(ctx, id, sinceSeq, evType, limit)
 }
 
 // ListPipelines returns the built-in pipeline templates with their stages.

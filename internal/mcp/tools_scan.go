@@ -45,9 +45,9 @@ func registerScanTools(s *mcp.Server, svc *service.Services) {
 		})
 
 	type getProjectIn struct {
-		ProjectID string `json:"project_id" jsonschema:"project ID"`
+		ProjectID string `json:"project_id" jsonschema:"full id (proj_<uuid>) or its public seq number (e.g. \"1\")"`
 	}
-	mcp.AddTool(s, &mcp.Tool{Name: "get_project", Description: "Get a project by ID."},
+	mcp.AddTool(s, &mcp.Tool{Name: "get_project", Description: "Get a project by ID (full id or public seq)."},
 		func(ctx context.Context, req *mcp.CallToolRequest, in getProjectIn) (*mcp.CallToolResult, any, error) {
 			return toolOut(svc.Projects.Get(ctx, in.ProjectID))
 		})
@@ -58,7 +58,7 @@ func registerScanTools(s *mcp.Server, svc *service.Services) {
 	// should prefer this over hand-picking pipeline templates.
 
 	type discoverAssetsIn struct {
-		ProjectID string                   `json:"project_id"`
+		ProjectID string                   `json:"project_id" jsonschema:"full id (proj_<uuid>) or its public seq number (e.g. \"1\")"`
 		Targets   []string                 `json:"targets" jsonschema:"raw targets (domains, subdomains, IPs, CIDRs, ranges, URLs)"`
 		Strategy  string                   `json:"strategy" jsonschema:"subdomain|web|network|full|tls|vuln"`
 		Name      string                   `json:"name,omitempty"`
@@ -89,17 +89,21 @@ func registerScanTools(s *mcp.Server, svc *service.Services) {
 		})
 
 	type listDiscoveriesIn struct {
-		ProjectID string `json:"project_id,omitempty"`
+		ProjectID string `json:"project_id,omitempty" jsonschema:"full id (proj_<uuid>) or its public seq number (e.g. \"1\")"`
 	}
 	mcp.AddTool(s, &mcp.Tool{Name: "list_discoveries", Description: "List discovery runs (strategy-driven scans), newest first."},
 		func(ctx context.Context, req *mcp.CallToolRequest, in listDiscoveriesIn) (*mcp.CallToolResult, any, error) {
-			return toolOut(scans.ListDiscoveries(ctx, in.ProjectID, 100))
+			pid, err := svc.Projects.ResolveID(ctx, in.ProjectID)
+			if err != nil {
+				return toolOut(nil, err)
+			}
+			return toolOut(scans.ListDiscoveries(ctx, pid, 100))
 		})
 
 	// ----- Scan creation ----------------------------------------------------
 
 	type createScanIn struct {
-		ProjectID string          `json:"project_id"`
+		ProjectID string          `json:"project_id" jsonschema:"full id (proj_<uuid>) or its public seq number (e.g. \"1\")"`
 		Targets   []string        `json:"targets" jsonschema:"raw targets (domains, subdomains, IPs, CIDRs, ranges, ASN, URLs)"`
 		Pipeline  string          `json:"pipeline,omitempty" jsonschema:"pipeline template name"`
 		Preset    string          `json:"preset,omitempty" jsonschema:"stealth|normal|aggressive|custom"`
@@ -116,7 +120,7 @@ func registerScanTools(s *mcp.Server, svc *service.Services) {
 		})
 
 	type estimateScanIn struct {
-		ProjectID string          `json:"project_id"`
+		ProjectID string          `json:"project_id" jsonschema:"full id (proj_<uuid>) or its public seq number (e.g. \"1\")"`
 		Targets   []string        `json:"targets"`
 		Pipeline  string          `json:"pipeline,omitempty"`
 		Preset    string          `json:"preset,omitempty"`
@@ -162,7 +166,7 @@ func registerScanTools(s *mcp.Server, svc *service.Services) {
 	}
 
 	type scanBatchIn struct {
-		ProjectID string   `json:"project_id"`
+		ProjectID string   `json:"project_id" jsonschema:"full id (proj_<uuid>) or its public seq number (e.g. \"1\")"`
 		Targets   []string `json:"targets"`
 		Pipeline  string   `json:"pipeline" jsonschema:"pipeline template for the batch"`
 		Preset    string   `json:"preset,omitempty"`
@@ -178,7 +182,7 @@ func registerScanTools(s *mcp.Server, svc *service.Services) {
 
 	// Single-capability runs: one stage, same execution path (§5.4).
 	type singleCapIn struct {
-		ProjectID string   `json:"project_id"`
+		ProjectID string   `json:"project_id" jsonschema:"full id (proj_<uuid>) or its public seq number (e.g. \"1\")"`
 		Targets   []string `json:"targets"`
 		Preset    string   `json:"preset,omitempty"`
 	}
@@ -207,7 +211,7 @@ func registerScanTools(s *mcp.Server, svc *service.Services) {
 	// ----- Scan lifecycle & read --------------------------------------------
 
 	type scanIDIn struct {
-		ScanID string `json:"scan_id"`
+		ScanID string `json:"scan_id" jsonschema:"full id (scan_<uuid>) or its public seq number (e.g. \"1\")"`
 	}
 	mcp.AddTool(s, &mcp.Tool{Name: "get_scan", Description: "Get one scan with its stages and progress."},
 		func(ctx context.Context, req *mcp.CallToolRequest, in scanIDIn) (*mcp.CallToolResult, any, error) {
@@ -215,13 +219,17 @@ func registerScanTools(s *mcp.Server, svc *service.Services) {
 		})
 
 	type listScansIn struct {
-		ProjectID string `json:"project_id,omitempty"`
+		ProjectID string `json:"project_id,omitempty" jsonschema:"full id (proj_<uuid>) or its public seq number (e.g. \"1\")"`
 		Status    string `json:"status,omitempty" jsonschema:"pending|running|pausing|paused|cancelling|completed|failed|cancelled"`
 		Limit     int    `json:"limit,omitempty"`
 	}
 	mcp.AddTool(s, &mcp.Tool{Name: "list_scans", Description: "List scans, newest first."},
 		func(ctx context.Context, req *mcp.CallToolRequest, in listScansIn) (*mcp.CallToolResult, any, error) {
-			q := model.ScanQuery{ProjectID: in.ProjectID, Limit: in.Limit}
+			pid, err := svc.Projects.ResolveID(ctx, in.ProjectID)
+			if err != nil {
+				return toolOut(nil, err)
+			}
+			q := model.ScanQuery{ProjectID: pid, Limit: in.Limit}
 			if in.Status != "" && model.ScanStatus(in.Status).Valid() {
 				q.Statuses = []model.ScanStatus{model.ScanStatus(in.Status)}
 			}
@@ -274,7 +282,11 @@ func registerScanTools(s *mcp.Server, svc *service.Services) {
 	}
 	mcp.AddTool(s, &mcp.Tool{Name: "get_scan_results", Description: "Get the assets a scan produced (paginated envelope {items, total, offset, has_more}; value strings by default). Observations are excluded — use get_asset for details."},
 		func(ctx context.Context, req *mcp.CallToolRequest, in resultsIn) (*mcp.CallToolResult, any, error) {
-			q := asset.AssetQuery{ScanID: in.ScanID, Limit: in.Limit, Offset: in.Offset}
+			id, err := scans.ResolveID(ctx, in.ScanID)
+			if err != nil {
+				return toolOut(nil, err)
+			}
+			q := asset.AssetQuery{ScanID: id, Limit: in.Limit, Offset: in.Offset}
 			if in.Type != "" && asset.Type(in.Type).Valid() {
 				q.Types = []asset.Type{asset.Type(in.Type)}
 			}

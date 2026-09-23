@@ -533,7 +533,7 @@ github.com/buger/jsonparser
 # github.com/bytedance/gopkg v0.1.3
 ## explicit; go 1.18
 github.com/bytedance/gopkg/lang/dirtmake
-# github.com/bytedance/sonic v1.15.0
+# github.com/bytedance/sonic v1.15.4
 ## explicit; go 1.18
 github.com/bytedance/sonic
 github.com/bytedance/sonic/ast
@@ -568,7 +568,7 @@ github.com/bytedance/sonic/internal/utils
 github.com/bytedance/sonic/option
 github.com/bytedance/sonic/unquote
 github.com/bytedance/sonic/utf8
-# github.com/bytedance/sonic/loader v0.5.0
+# github.com/bytedance/sonic/loader v0.5.2
 ## explicit; go 1.16
 github.com/bytedance/sonic/loader
 github.com/bytedance/sonic/loader/internal/abi
@@ -1692,16 +1692,44 @@ github.com/power-devops/perfstat
 ## explicit; go 1.21
 github.com/praetorian-inc/fingerprintx/pkg/plugins
 github.com/praetorian-inc/fingerprintx/pkg/plugins/pluginutils
+github.com/praetorian-inc/fingerprintx/pkg/plugins/services/dhcp
+github.com/praetorian-inc/fingerprintx/pkg/plugins/services/dns
+github.com/praetorian-inc/fingerprintx/pkg/plugins/services/echo
+github.com/praetorian-inc/fingerprintx/pkg/plugins/services/ftp
+github.com/praetorian-inc/fingerprintx/pkg/plugins/services/http
+github.com/praetorian-inc/fingerprintx/pkg/plugins/services/imap
+github.com/praetorian-inc/fingerprintx/pkg/plugins/services/ipmi
+github.com/praetorian-inc/fingerprintx/pkg/plugins/services/ipsec
+github.com/praetorian-inc/fingerprintx/pkg/plugins/services/jdwp
+github.com/praetorian-inc/fingerprintx/pkg/plugins/services/kafka/kafkaNew
+github.com/praetorian-inc/fingerprintx/pkg/plugins/services/kafka/kafkaOld
+github.com/praetorian-inc/fingerprintx/pkg/plugins/services/ldap
+github.com/praetorian-inc/fingerprintx/pkg/plugins/services/linuxrpc
+github.com/praetorian-inc/fingerprintx/pkg/plugins/services/modbus
+github.com/praetorian-inc/fingerprintx/pkg/plugins/services/mqtt/mqtt3
+github.com/praetorian-inc/fingerprintx/pkg/plugins/services/mqtt/mqtt5
+github.com/praetorian-inc/fingerprintx/pkg/plugins/services/mssql
+github.com/praetorian-inc/fingerprintx/pkg/plugins/services/mysql
+github.com/praetorian-inc/fingerprintx/pkg/plugins/services/netbios
+github.com/praetorian-inc/fingerprintx/pkg/plugins/services/ntp
+github.com/praetorian-inc/fingerprintx/pkg/plugins/services/openvpn
 github.com/praetorian-inc/fingerprintx/pkg/plugins/services/oracledb
 github.com/praetorian-inc/fingerprintx/pkg/plugins/services/pop3
 github.com/praetorian-inc/fingerprintx/pkg/plugins/services/postgresql
 github.com/praetorian-inc/fingerprintx/pkg/plugins/services/rdp
 github.com/praetorian-inc/fingerprintx/pkg/plugins/services/redis
 github.com/praetorian-inc/fingerprintx/pkg/plugins/services/rsync
+github.com/praetorian-inc/fingerprintx/pkg/plugins/services/rtsp
 github.com/praetorian-inc/fingerprintx/pkg/plugins/services/smb
 github.com/praetorian-inc/fingerprintx/pkg/plugins/services/smtp
+github.com/praetorian-inc/fingerprintx/pkg/plugins/services/snmp
+github.com/praetorian-inc/fingerprintx/pkg/plugins/services/ssh
+github.com/praetorian-inc/fingerprintx/pkg/plugins/services/stun
 github.com/praetorian-inc/fingerprintx/pkg/plugins/services/telnet
 github.com/praetorian-inc/fingerprintx/pkg/plugins/services/vnc
+github.com/praetorian-inc/fingerprintx/pkg/scan
+github.com/praetorian-inc/fingerprintx/third_party/cryptolib/ssh
+github.com/praetorian-inc/fingerprintx/third_party/cryptolib/ssh/internal/bcrypt_pbkdf
 # github.com/praetorian-inc/titus v1.2.0
 ## explicit; go 1.25.3
 github.com/praetorian-inc/titus
@@ -2857,6 +2885,7 @@ golang.org/x/crypto/openpgp/s2k
 golang.org/x/crypto/pbkdf2
 golang.org/x/crypto/pkcs12
 golang.org/x/crypto/pkcs12/internal/rc2
+golang.org/x/crypto/poly1305
 golang.org/x/crypto/ripemd160
 golang.org/x/crypto/scrypt
 golang.org/x/crypto/sha3

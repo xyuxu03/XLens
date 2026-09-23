@@ -56,7 +56,12 @@ func Resolve(explicitRoot string) (*Layout, error) {
 }
 
 // layoutUnder builds the explicit/portable layout under root.
-func layoutUnder(root string, portable bool) *Layout {
+func layoutUnder(root string, portable bool) *Layout { return LayoutUnder(root, portable) }
+
+// LayoutUnder builds a portable layout under root: config/, data/, logs/,
+// cache/ all live directly beneath it (the Spring-Boot-style project
+// directory used by --data-dir and the first-boot binary-side bootstrap).
+func LayoutUnder(root string, portable bool) *Layout {
 	return &Layout{
 		Root:     root,
 		Config:   filepath.Join(root, "config"),
@@ -65,6 +70,15 @@ func layoutUnder(root string, portable bool) *Layout {
 		Cache:    filepath.Join(root, "cache"),
 		Portable: portable,
 	}
+}
+
+// ExecDir returns the directory containing the running executable.
+func ExecDir() (string, error) {
+	exe, err := os.Executable()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Dir(exe), nil
 }
 
 // portableRoot reports whether the executable directory contains a config/

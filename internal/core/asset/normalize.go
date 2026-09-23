@@ -266,7 +266,7 @@ func NormalizePort(raw string) (string, error) {
 func NormalizeService(raw string) (string, error) {
 	parts := strings.Split(strings.TrimSpace(raw), "/")
 	if len(parts) != 3 {
-		return "", fmt.Errorf("want ip/port/scheme")
+		return "", fmt.Errorf("want ip/port/protocol")
 	}
 	ip, err := NormalizeIP(parts[0])
 	if err != nil {
@@ -276,11 +276,34 @@ func NormalizeService(raw string) (string, error) {
 	if err != nil || port < 1 || port > 65535 {
 		return "", fmt.Errorf("bad port %q", parts[1])
 	}
+	// The protocol segment covers http/https (from http_probe) and the
+	// non-HTTP services identified by the service_fingerprint capability
+	// (ssh, mysql, redis, ...). Lowercase letters, digits and separators,
+	// bounded like a scheme name.
 	scheme := strings.ToLower(parts[2])
-	if scheme != "http" && scheme != "https" {
-		return "", fmt.Errorf("bad scheme %q", scheme)
+	if !isProtocolName(scheme) {
+		return "", fmt.Errorf("bad protocol %q", parts[2])
 	}
 	return fmt.Sprintf("%s/%d/%s", ip.String(), port, scheme), nil
+}
+
+// isProtocolName accepts lowercase protocol identifiers (http, https, ssh,
+// mysql, smtps, ...): a leading letter, then letters/digits/+.- up to 16.
+func isProtocolName(s string) bool {
+	if s == "" || len(s) > 16 {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		switch {
+		case c >= 'a' && c <= 'z':
+		case c >= '0' && c <= '9' && i > 0:
+		case (c == '+' || c == '.' || c == '-') && i > 0:
+		default:
+			return false
+		}
+	}
+	return true
 }
 
 func NormalizeURL(raw string) (string, error) {

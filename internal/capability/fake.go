@@ -117,6 +117,26 @@ func (f *FakeHTTPProber) Probe(ctx context.Context, q ProbeQuery, emit func(Prob
 	return nil
 }
 
+type FakeServiceFingerprinter struct {
+	Results []FingerprintResult
+	Err     error
+}
+
+func (f *FakeServiceFingerprinter) Fingerprint(ctx context.Context, q FingerprintQuery, emit func(FingerprintResult) error) error {
+	if f.Err != nil {
+		return f.Err
+	}
+	for _, r := range f.Results {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if err := emit(r); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 type FakeTLSInspector struct {
 	Results []TLSResult
 	Err     error

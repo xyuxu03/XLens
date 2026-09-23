@@ -72,6 +72,21 @@ func (r *ScanRepo) GetScan(ctx context.Context, id string) (*model.Scan, error) 
 	return scans[0], nil
 }
 
+func (r *ScanRepo) GetScanBySeq(ctx context.Context, seq int) (*model.Scan, error) {
+	rows, err := r.db.QueryContext(ctx, scanSelect+" WHERE seq = ?", seq)
+	if err != nil {
+		return nil, err
+	}
+	scans, err := collect(rows, scanScan)
+	if err != nil {
+		return nil, err
+	}
+	if len(scans) == 0 {
+		return nil, model.ErrNotFound
+	}
+	return scans[0], nil
+}
+
 func (r *ScanRepo) ListScans(ctx context.Context, q model.ScanQuery) ([]*model.Scan, error) {
 	var where []string
 	var args []any

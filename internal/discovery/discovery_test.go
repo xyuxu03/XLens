@@ -186,3 +186,34 @@ func TestLoadBruteWords(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, []string{"custom1", "custom2"}, words)
 }
+
+// TestNetworkFullStrategiesFingerprint: the network and full strategies carry
+// the service fingerprint stage consuming port records via a feedback edge —
+// new ports from later feedback rounds are fingerprinted too.
+func TestNetworkFullStrategiesFingerprint(t *testing.T) {
+	for _, name := range []string{"network", "full"} {
+		t.Run(name, func(t *testing.T) {
+			tmpl, err := Template(name, Params{})
+			require.NoError(t, err)
+			var fp *pipeline.StageTemplate
+			var port *pipeline.StageTemplate
+			for i, st := range tmpl.Stages {
+				if st.Capability == pipeline.CapServiceFP {
+					fp = &tmpl.Stages[i]
+				}
+				if st.Capability == pipeline.CapPortScan {
+					port = &tmpl.Stages[i]
+				}
+			}
+			require.NotNil(t, fp, "fingerprint stage present")
+			require.NotNil(t, port, "port stage present")
+			// Single feedback edge from the port stage, no converter: the
+			// terminal capability consumes port records directly.
+			require.Len(t, fp.Inputs, 1)
+			require.Equal(t, "port", fp.Inputs[0].From)
+			require.Empty(t, fp.Inputs[0].Convert, "port_records kind is consumed as-is")
+			require.True(t, fp.Inputs[0].Feedback)
+			require.True(t, fp.Feedback.Enabled, "feedback policy paired with the edge")
+		})
+	}
+}

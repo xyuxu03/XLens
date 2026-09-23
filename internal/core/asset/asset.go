@@ -16,8 +16,12 @@ type Asset struct {
 }
 
 type Project struct {
-	ID           string   `json:"id"`
-	Name         string   `json:"name"`
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	// Seq is the human-friendly display/addressing sequence (1, 2, …): the
+	// UI shows it as the ID and public APIs/MCP accept it wherever the full
+	// id is accepted (dual addressing); the UUID id remains the stable key.
+	Seq          int      `json:"seq"`
 	ScopeDomains []string `json:"scope_domains"`
 	ScopeCIDRs   []string `json:"scope_cidrs"`
 	// EgressPolicy constrains outbound traffic of scans in this project

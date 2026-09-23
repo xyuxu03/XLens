@@ -68,6 +68,36 @@ type HTTPProber interface {
 	Probe(ctx context.Context, q ProbeQuery, emit func(ProbeResult) error) error
 }
 
+// FingerprintQuery asks the service fingerprinter to identify the protocol
+// running on already-discovered open ports. Targets are "host:port" strings
+// (host is an IP literal; IPv6 uses the bracketed form).
+type FingerprintQuery struct {
+	Targets     []string
+	Timeout     time.Duration
+	Concurrency int
+	// Proxy is stamped from the scan policy (ADR 0008). The fingerprint
+	// engine has no dialer hook: non-empty proxy is honored as a warning and
+	// connections go direct (naabu non-socks5 precedent).
+	Proxy string
+}
+
+// FingerprintResult is one identified service. Protocol is the lowercase
+// protocol name (ssh, mysql, redis, ...). HTTP-family protocols flow through
+// the http_probe capability instead and are dropped downstream.
+type FingerprintResult struct {
+	IP        string
+	Port      int
+	Protocol  string
+	Transport string // tcp / udp
+	TLS       bool
+	Version   string
+	Banner    string
+}
+
+type ServiceFingerprinter interface {
+	Fingerprint(ctx context.Context, q FingerprintQuery, emit func(FingerprintResult) error) error
+}
+
 type TLSQuery struct {
 	Hosts       []string
 	Mode        string
