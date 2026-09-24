@@ -114,6 +114,7 @@ func (r *Router) Mount(e *gin.Engine) {
 	api.POST("/scans/:id/retry", r.retryScan)
 	api.POST("/scans/:id/append_stage", r.appendStage)
 	api.GET("/scans/:id/results", r.scanResults)
+	api.GET("/scans/:id/diff", r.scanDiff)
 	api.GET("/scans/:id/events", r.scanEvents)
 	api.GET("/scans/:id/stream", r.scanStream)
 	// Assets / endpoints.
@@ -816,6 +817,12 @@ func (r *Router) getScan(c *gin.Context) {
 	response(c, sc, err, http.StatusOK)
 }
 
+// scanDiff returns the new assets a scan discovered (M11 new-asset diff).
+func (r *Router) scanDiff(c *gin.Context) {
+	diff, err := r.svc.Scans.Diff(c.Request.Context(), c.Param("id"))
+	response(c, diff, err, http.StatusOK)
+}
+
 // scanSummary returns per-type asset counts + aggregate progress for the
 // scan overview tab (exact counts, independent of result pagination).
 func (r *Router) scanSummary(c *gin.Context) {
@@ -930,6 +937,7 @@ func (r *Router) listAssets(c *gin.Context) {
 		Search:    c.Query("search"),
 		Tag:       c.Query("tag"),
 		ScanID:    c.Query("scan_id"),
+		Since:     timeQuery(c, "since"),
 		Limit:     intQuery(c, "limit", 200),
 		Offset:    intQuery(c, "offset", 0),
 	}
@@ -1102,6 +1110,29 @@ func mapError(c *gin.Context, err error) {
 	default:
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 	}
+}
+
+// timeQuery parses an optional time parameter: an absolute RFC3339 timestamp
+// or a relative duration (e.g. 24h, 7d). Nil when absent/invalid.
+func timeQuery(c *gin.Context, name string) *time.Time {
+	raw := strings.TrimSpace(c.Query(name))
+	if raw == "" {
+		return nil
+	}
+	if t, err := time.Parse(time.RFC3339, raw); err == nil {
+		return &t
+	}
+	if strings.HasSuffix(raw, "d") {
+		if n, err := strconv.Atoi(strings.TrimSuffix(raw, "d")); err == nil && n > 0 {
+			t := time.Now().Add(-time.Duration(n) * 24 * time.Hour)
+			return &t
+		}
+	}
+	if d, err := time.ParseDuration(raw); err == nil && d > 0 {
+		t := time.Now().Add(-d)
+		return &t
+	}
+	return nil
 }
 
 func intQuery(c *gin.Context, name string, def int) int {

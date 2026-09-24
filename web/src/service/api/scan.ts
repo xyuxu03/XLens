@@ -10,6 +10,11 @@ export function fetchGetScan(id: string) {
   return request<Api.Scan.ScanDetail>({ url: `/scans/${id}` });
 }
 
+/** new-asset diff of a scan (GET /scans/:id/diff → service.ScanDiff) */
+export function fetchScanDiff(id: string) {
+  return request<Api.Scan.ScanDiff>({ url: `/scans/${id}/diff` });
+}
+
 /** create scan (POST /scans → CreateScanResult; 202 when confirmation required) */
 export function fetchCreateScan(data: Api.Scan.CreateScanRequest) {
   return request<Api.Scan.CreateScanResult>({ url: '/scans', method: 'post', data });

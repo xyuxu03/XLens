@@ -44,6 +44,15 @@ declare namespace Api {
       finished_at?: string;
     }
 
+    /** service.ScanDiff (new assets discovered by a scan, M11) */
+    interface ScanDiff {
+      scan_id: string;
+      since: string;
+      total: number;
+      by_type: Record<string, number>;
+      assets: Asset.Asset[];
+    }
+
     interface StageInput {
       from: string;
       convert?: string;

@@ -174,6 +174,9 @@ func (r *AssetRepo) CountAssets(ctx context.Context, q asset.AssetQuery) (int, e
 	if q.Search != "" {
 		add("value LIKE ?", "%"+q.Search+"%")
 	}
+	if q.Since != nil {
+		add("first_seen >= ?", formatTime(*q.Since))
+	}
 	sqlStr := "SELECT count(*) FROM asset"
 	if len(where) > 0 {
 		sqlStr += " WHERE " + strings.Join(where, " AND ")
@@ -237,6 +240,9 @@ func (r *AssetRepo) ListAssets(ctx context.Context, q asset.AssetQuery) ([]*asse
 	}
 	if q.Search != "" {
 		add("value LIKE ?", "%"+q.Search+"%")
+	}
+	if q.Since != nil {
+		add("first_seen >= ?", formatTime(*q.Since))
 	}
 	sqlStr := assetSelect
 	if len(where) > 0 {

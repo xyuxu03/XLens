@@ -380,6 +380,9 @@ func (s *Store) assetMatches(q asset.AssetQuery, a *asset.Asset) bool {
 	if q.Search != "" && !strings.Contains(a.Value, q.Search) {
 		return false
 	}
+	if q.Since != nil && a.FirstSeen.Before(*q.Since) {
+		return false
+	}
 	return true
 }
 

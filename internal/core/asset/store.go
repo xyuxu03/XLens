@@ -3,6 +3,7 @@ package asset
 import (
 	"context"
 	"net/url"
+	"time"
 )
 
 func urlHost(raw string) (string, bool) {
@@ -46,6 +47,9 @@ type AssetQuery struct {
 	// ScanID filters assets observed by a given scan (via observation table).
 	ScanID string
 	Search string
+	// Since filters to assets first seen at or after the given time (new-asset
+	// diff, M11).
+	Since  *time.Time
 	Limit  int
 	Offset int
 }

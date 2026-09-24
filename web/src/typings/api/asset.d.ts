@@ -70,6 +70,8 @@ declare namespace Api {
       type?: string;
       tag?: string;
       scan_id?: string;
+      /** 仅返回 first_seen >= since 的资产（如 "24h"、"7d" 或 RFC3339） */
+      since?: string;
       search?: string;
     }
 

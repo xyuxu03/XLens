@@ -13,6 +13,7 @@ const page = ref(1);
 const total = ref(0);
 const PAGE = 100;
 const typeFilter = ref<Api.Asset.AssetType | ''>('');
+const sinceRange = ref<'' | '24h' | '7d' | '30d'>('');
 const search = ref('');
 
 const typeIcon: Record<Api.Asset.AssetType, string> = {
@@ -57,6 +58,7 @@ async function load() {
     limit: PAGE,
     offset: (page.value - 1) * PAGE,
     type: typeFilter.value || undefined,
+    since: sinceRange.value || undefined,
     search: search.value || undefined
   });
   if (!error && data) {
@@ -142,6 +144,19 @@ const columns = [
           <NSpace :size="12" align="center">
             <NInput v-model:value="search" placeholder="搜索资产值…" size="small" clearable style="width: 200px" @update:value="onFilter" />
             <NSelect v-model:value="typeFilter" :options="typeOptions" size="small" placeholder="类型" style="width: 160px" @update:value="onFilter" />
+            <NSelect
+              v-model:value="sinceRange"
+              size="small"
+              placeholder="全部时间"
+              style="width: 150px"
+              clearable
+              :options="[
+                { label: '近 24 小时新增', value: '24h' },
+                { label: '近 7 天新增', value: '7d' },
+                { label: '近 30 天新增', value: '30d' }
+              ]"
+              @update:value="onFilter"
+            />
             <NButton size="small" @click="load">
               <template #icon><SvgIcon icon="mdi:refresh" /></template>
               刷新

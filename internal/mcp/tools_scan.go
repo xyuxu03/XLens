@@ -297,6 +297,21 @@ func registerScanTools(s *mcp.Server, svc *service.Services) {
 			return toolOut(assetPageOut(p, in.Verbose), nil)
 		})
 
+	mcp.AddTool(s, &mcp.Tool{Name: "scan_diff", Description: "New-asset diff of a scan (M11): assets first observed at/after the scan started, with per-type counts. Use after a scan or schedule run to see what was newly discovered."},
+		func(ctx context.Context, req *mcp.CallToolRequest, in resultsIn) (*mcp.CallToolResult, any, error) {
+			diff, err := scans.Diff(ctx, in.ScanID)
+			if err != nil {
+				return toolOut(nil, err)
+			}
+			if !in.Verbose {
+				return toolOut(map[string]any{
+					"scan_id": diff.ScanID, "since": diff.Since, "total": diff.Total, "by_type": diff.ByType,
+					"assets": diff.AssetValues(),
+				}, nil)
+			}
+			return toolOut(diff, nil)
+		})
+
 	type eventsIn struct {
 		ScanID   string `json:"scan_id"`
 		SinceSeq int64  `json:"since_seq,omitempty" jsonschema:"return only events with seq greater than this (incremental polling)"`

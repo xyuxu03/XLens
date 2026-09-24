@@ -11,6 +11,7 @@ import {
   fetchPauseScan,
   fetchResumeScan,
   fetchRetryScan,
+  fetchScanDiff,
   fetchListStrategies
 } from '@/service/api';
 import { scanStatusMeta, stageStatusMeta, formatDuration, formatFromNow } from '@/utils/format';
@@ -32,6 +33,7 @@ async function copyRawId() {
 }
 
 const results = ref<Api.Scan.ScanResults | null>(null);
+const diff = ref<Api.Scan.ScanDiff | null>(null);
 const events = ref<Api.Event.ScanEvent[]>([]);
 const activeTab = ref('overview');
 let poll: ReturnType<typeof setInterval> | null = null;
@@ -41,13 +43,15 @@ const strategyTitles = ref<Record<string, string>>({});
 
 async function load() {
   loading.value = true;
-  const [scanRes, resRes, evRes] = await Promise.all([
+  const [scanRes, resRes, evRes, diffRes] = await Promise.all([
     fetchGetScan(scanId),
     fetchScanResults(scanId),
-    fetchScanEvents(scanId, 0, 300)
+    fetchScanEvents(scanId, 0, 300),
+    fetchScanDiff(scanId)
   ]);
   if (!scanRes.error && scanRes.data) detail.value = scanRes.data;
   if (!resRes.error && resRes.data) results.value = resRes.data;
+  if (!diffRes.error && diffRes.data) diff.value = diffRes.data;
   if (!evRes.error && evRes.data) {
     // newest last for the timeline; cap the display list
     events.value = evRes.data.slice(-300);
@@ -302,6 +306,22 @@ function timelineText(e: Api.Event.ScanEvent) {
                   <SvgIcon v-if="i < scan.spec_snapshot.stages.length - 1" icon="mdi:chevron-right" class="text-sm text-gray-300" />
                 </template>
               </div>
+            </NCard>
+
+            <NCard v-if="diff" title="本次新增资产" :bordered="false" class="card-wrapper mt-4" size="small">
+              <template #header-extra>
+                <span class="text-xs text-gray-400">共 {{ diff.total }} 项（本次扫描首次发现）</span>
+              </template>
+              <NEmpty v-if="!diff.total" size="small" description="本次未发现新资产" />
+              <template v-else>
+                <div class="mb-2 flex flex-wrap gap-2">
+                  <NTag v-for="(n, t) in diff.by_type" :key="t" size="small" :bordered="false">{{ t }} · {{ n }}</NTag>
+                </div>
+                <div class="max-h-40 overflow-auto font-mono text-xs text-gray-600">
+                  <div v-for="a in diff.assets.slice(0, 100)" :key="a.id">{{ a.type }} {{ a.value }}</div>
+                  <div v-if="diff.assets.length > 100" class="text-gray-400">…共 {{ diff.assets.length }} 项</div>
+                </div>
+              </template>
             </NCard>
 
             <NCard title="Stage" :bordered="false" class="card-wrapper mt-4" size="small">
