@@ -301,7 +301,9 @@ export const generatedRoutes: GeneratedRoute[] = [
         component: 'view.settings_users',
         meta: {
           title: 'settings_users',
-          i18nKey: 'route.settings_users'
+          i18nKey: 'route.settings_users',
+          icon: 'mdi:account-key-outline',
+          order: 4
         }
       }
     ]

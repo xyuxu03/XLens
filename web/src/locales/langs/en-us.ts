@@ -252,7 +252,7 @@ const local: App.I18n.Schema = {
     profile: 'Asset Profile',
     settings: 'Settings',
     settings_scan: 'Scan Settings',
-    settings_pipelines: 'Pipelines',
+    settings_pipelines: 'Orchestration',
     'pipeline-editor': 'Edit Pipeline',
     settings_users: 'Users',
     settings_mcp: 'MCP',

@@ -248,7 +248,7 @@ const local: App.I18n.Schema = {
     profile: '资产画像',
     settings: '设置',
     settings_scan: '扫描设置',
-    settings_pipelines: 'Pipeline编排',
+    settings_pipelines: '扫描编排',
     'pipeline-editor': '编辑Pipeline',
     settings_users: '账号管理',
     settings_mcp: 'MCP设置',
