@@ -36,6 +36,8 @@ type Services struct {
 	// Pipelines manages user-defined pipeline specs (ADR 0010). Nil when the
 	// store does not implement model.PipelineStore (e.g. minimal test stores).
 	Pipelines *PipelineService
+	// Schedules manages periodic scans (M11). Nil when unsupported.
+	Schedules *ScheduleService
 	// ProxyConfigured reports whether a platform outbound proxy is set
 	// (ADR 0008); surfaced through /api/v1/capabilities so the console can
 	// present the per-project "scan via proxy" switch sensibly.
@@ -63,6 +65,10 @@ func New(store emitStore, projects asset.ProjectStore, queries asset.QueryStore,
 		pipelines = NewPipelineService(ps, projects, log)
 		scans.WithPipelines(pipelines)
 	}
+	var schedules *ScheduleService
+	if ss, ok := store.(model.ScheduleStore); ok {
+		schedules = NewScheduleService(ss, projects, log).WithScans(scans)
+	}
 	return &Services{
 		Projects:        NewProjectService(projects),
 		Scans:           scans,
@@ -70,6 +76,7 @@ func New(store emitStore, projects asset.ProjectStore, queries asset.QueryStore,
 		Profiles:        NewProfileService(queries),
 		OOB:             oob,
 		Pipelines:       pipelines,
+		Schedules:       schedules,
 		ProxyConfigured: proxyURL != "",
 	}
 }

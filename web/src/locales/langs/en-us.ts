@@ -234,6 +234,7 @@ const local: App.I18n.Schema = {
     'project-detail': 'Project Detail',
     tasks: 'Tasks',
     tasks_new: 'New Scan',
+    tasks_schedules: 'Schedules',
     tasks_scans: 'Scans',
     tasks_detail: 'Scan Detail',
     assets: 'Assets',

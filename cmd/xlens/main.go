@@ -457,6 +457,9 @@ func buildRuntime(ctx context.Context, c *config.Config, layout *dirs.Layout, lo
 
 	svc := service.New(store, store, store, pl, sch, asnResolver, oob, c.Proxy.URL, log)
 	svc.SubfinderConfigured = subfinder.ProvidersConfigured(c.Adapters.Subfinder.ProviderConfig)
+	if svc.Schedules != nil {
+		go runSchedules(ctx, svc.Schedules, log)
+	}
 
 	mcpTokens := auth.NewMCPTokenService(store)
 
@@ -816,6 +819,43 @@ func sweepRateBuckets(ctx context.Context, ctl *rate.Controller, log *slog.Logge
 			if n := ctl.Sweep(rate.DefaultIdleTTL); n > 0 && log != nil {
 				log.Debug("rate buckets swept", "count", n)
 			}
+		}
+	}
+}
+
+// runSchedules fires due schedules (M11). It ticks twice a minute; Fire
+// advances next_run_at so a schedule never double-fires within its minute.
+// Schedules due while the server was down are caught up on boot.
+func runSchedules(ctx context.Context, sched *service.ScheduleService, log *slog.Logger) {
+	defer func() {
+		if r := recover(); r != nil {
+			log.Error("schedule runner panic", "panic", r, "stack", string(debug.Stack()))
+		}
+	}()
+	tick := func() {
+		now := time.Now()
+		due, err := sched.ListDue(ctx, now)
+		if err != nil {
+			log.Warn("schedule list failed", "err", err)
+			return
+		}
+		for _, sc := range due {
+			if err := sched.Fire(ctx, sc); err != nil {
+				log.Warn("schedule fire failed", "schedule", sc.ID, "err", err)
+			} else {
+				log.Info("schedule fired", "schedule", sc.ID, "name", sc.Name)
+			}
+		}
+	}
+	tick()
+	t := time.NewTicker(30 * time.Second)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			tick()
 		}
 	}
 }

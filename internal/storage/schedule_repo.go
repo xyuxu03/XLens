@@ -1,0 +1,157 @@
+package storage
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"time"
+
+	"github.com/xyuxu/xlens/internal/scanner/model"
+)
+
+// ErrScheduleNotFound is returned when a schedule does not exist.
+var ErrScheduleNotFound = errors.New("schedule not found")
+
+// ScheduleRepo persists periodic scan schedules in SQLite.
+type ScheduleRepo struct {
+	db *sql.DB
+}
+
+func NewScheduleRepo(db *sql.DB) *ScheduleRepo { return &ScheduleRepo{db: db} }
+
+const scheduleSelect = `SELECT id, seq, name, project_id, strategy, pipeline, preset, targets, cron, enabled,
+    created_by, created_at, updated_at, last_run_at, next_run_at, last_scan_id, run_count, last_error FROM scan_schedule`
+
+func scanSchedule(row *sql.Rows) (*model.Schedule, error) {
+	var s model.Schedule
+	var targetsRaw, createdRaw, updatedRaw []byte
+	var lastRun, nextRun sql.NullString
+	if err := row.Scan(&s.ID, &s.Seq, &s.Name, &s.ProjectID, &s.Strategy, &s.Pipeline, &s.Preset, &targetsRaw,
+		&s.Cron, &s.Enabled, &s.CreatedBy, &createdRaw, &updatedRaw, &lastRun, &nextRun, &s.LastScanID,
+		&s.RunCount, &s.LastError); err != nil {
+		return nil, err
+	}
+	if len(targetsRaw) > 0 {
+		_ = json.Unmarshal(targetsRaw, &s.Targets)
+	}
+	s.CreatedAt = parseTime(createdRaw)
+	s.UpdatedAt = parseTime(updatedRaw)
+	s.LastRunAt = scanTimePtr(lastRun)
+	s.NextRunAt = scanTimePtr(nextRun)
+	return &s, nil
+}
+
+func (r *ScheduleRepo) CreateSchedule(ctx context.Context, s *model.Schedule) error {
+	targets, _ := json.Marshal(s.Targets)
+	_, err := r.db.ExecContext(ctx, `
+INSERT INTO scan_schedule (id, seq, name, project_id, strategy, pipeline, preset, targets, cron, enabled,
+    created_by, created_at, updated_at, last_run_at, next_run_at, last_scan_id, run_count, last_error)
+SELECT ?, COALESCE(MAX(seq), 0) + 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? FROM scan_schedule`,
+		s.ID, s.Name, s.ProjectID, s.Strategy, s.Pipeline, s.Preset, string(targets), s.Cron, s.Enabled,
+		s.CreatedBy, formatTime(s.CreatedAt), formatTime(s.UpdatedAt),
+		nullableTime(s.LastRunAt), nullableTime(s.NextRunAt), s.LastScanID, s.RunCount, s.LastError)
+	if err != nil {
+		return err
+	}
+	return r.db.QueryRowContext(ctx, `SELECT seq FROM scan_schedule WHERE id = ?`, s.ID).Scan(&s.Seq)
+}
+
+func (r *ScheduleRepo) GetSchedule(ctx context.Context, id string) (*model.Schedule, error) {
+	rows, err := r.db.QueryContext(ctx, scheduleSelect+` WHERE id = ?`, id)
+	if err != nil {
+		return nil, err
+	}
+	return collectOne(rows, scanSchedule, ErrScheduleNotFound)
+}
+
+func (r *ScheduleRepo) GetScheduleBySeq(ctx context.Context, seq int) (*model.Schedule, error) {
+	rows, err := r.db.QueryContext(ctx, scheduleSelect+` WHERE seq = ?`, seq)
+	if err != nil {
+		return nil, err
+	}
+	return collectOne(rows, scanSchedule, ErrScheduleNotFound)
+}
+
+func (r *ScheduleRepo) ListSchedules(ctx context.Context, projectID string) ([]*model.Schedule, error) {
+	q := scheduleSelect
+	args := []any{}
+	if projectID != "" {
+		q += ` WHERE project_id = ?`
+		args = append(args, projectID)
+	}
+	q += ` ORDER BY seq`
+	rows, err := r.db.QueryContext(ctx, q, args...)
+	if err != nil {
+		return nil, err
+	}
+	return collect(rows, scanSchedule)
+}
+
+func (r *ScheduleRepo) ListDueSchedules(ctx context.Context, now time.Time) ([]*model.Schedule, error) {
+	rows, err := r.db.QueryContext(ctx, scheduleSelect+` WHERE enabled = 1 AND next_run_at IS NOT NULL AND next_run_at <= ? ORDER BY next_run_at`, formatTime(now))
+	if err != nil {
+		return nil, err
+	}
+	return collect(rows, scanSchedule)
+}
+
+func (r *ScheduleRepo) UpdateSchedule(ctx context.Context, s *model.Schedule) error {
+	targets, _ := json.Marshal(s.Targets)
+	res, err := r.db.ExecContext(ctx, `
+UPDATE scan_schedule SET name = ?, project_id = ?, strategy = ?, pipeline = ?, preset = ?, targets = ?,
+    cron = ?, enabled = ?, updated_at = ?, next_run_at = ?
+WHERE id = ?`,
+		s.Name, s.ProjectID, s.Strategy, s.Pipeline, s.Preset, string(targets), s.Cron, s.Enabled,
+		formatTime(s.UpdatedAt), nullableTime(s.NextRunAt), s.ID)
+	if err != nil {
+		return err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n == 0 {
+		return ErrScheduleNotFound
+	}
+	return nil
+}
+
+func (r *ScheduleRepo) RecordRun(ctx context.Context, id string, lastRun time.Time, nextRun *time.Time, scanID, errMsg string) error {
+	_, err := r.db.ExecContext(ctx, `
+UPDATE scan_schedule SET last_run_at = ?, next_run_at = ?, last_scan_id = ?, last_error = ?,
+    run_count = run_count + 1, updated_at = ? WHERE id = ?`,
+		formatTime(lastRun), nullableTime(nextRun), scanID, errMsg, formatTime(nowUTC()), id)
+	return err
+}
+
+func (r *ScheduleRepo) SetScheduleEnabled(ctx context.Context, id string, enabled bool, nextRun *time.Time) error {
+	res, err := r.db.ExecContext(ctx, `UPDATE scan_schedule SET enabled = ?, next_run_at = ?, updated_at = ? WHERE id = ?`,
+		enabled, nullableTime(nextRun), formatTime(nowUTC()), id)
+	if err != nil {
+		return err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n == 0 {
+		return ErrScheduleNotFound
+	}
+	return nil
+}
+
+func (r *ScheduleRepo) DeleteSchedule(ctx context.Context, id string) error {
+	res, err := r.db.ExecContext(ctx, `DELETE FROM scan_schedule WHERE id = ?`, id)
+	if err != nil {
+		return err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n == 0 {
+		return ErrScheduleNotFound
+	}
+	return nil
+}

@@ -86,6 +86,15 @@ func (r *Router) Mount(e *gin.Engine) {
 	api.GET("/pipelines/custom/:ref/export", r.exportCustomPipeline)
 	api.POST("/pipelines/validate", r.validatePipeline)
 	api.POST("/pipelines/import", r.importPipeline)
+	// Periodic schedules (M11).
+	api.GET("/schedules", r.listSchedules)
+	api.POST("/schedules", r.createSchedule)
+	api.GET("/schedules/:ref", r.getSchedule)
+	api.PUT("/schedules/:ref", r.updateSchedule)
+	api.DELETE("/schedules/:ref", r.deleteSchedule)
+	api.POST("/schedules/:ref/enable", r.enableSchedule)
+	api.POST("/schedules/:ref/disable", r.disableSchedule)
+	api.POST("/schedules/:ref/run", r.runSchedule)
 	// Discovery runs (ADR 0009): strategy-driven event-driven graph
 	// expansion; reuses the scan machinery end to end.
 	api.POST("/discoveries", r.createDiscovery)
@@ -651,6 +660,90 @@ func (r *Router) exportCustomPipeline(c *gin.Context) {
 		return
 	}
 	c.Data(http.StatusOK, "application/yaml; charset=utf-8", b)
+}
+
+// ---------------------------------------------------------------------------
+// Periodic schedules (M11)
+// ---------------------------------------------------------------------------
+
+func (r *Router) scheduleStoreReady(c *gin.Context) bool {
+	if r.svc.Schedules == nil {
+		c.JSON(http.StatusNotImplemented, gin.H{"error": "schedule store not configured"})
+		return false
+	}
+	return true
+}
+
+func (r *Router) listSchedules(c *gin.Context) {
+	if !r.scheduleStoreReady(c) {
+		return
+	}
+	list, err := r.svc.Schedules.List(c.Request.Context(), c.Query("project_id"))
+	response(c, list, err, http.StatusOK)
+}
+
+func (r *Router) getSchedule(c *gin.Context) {
+	if !r.scheduleStoreReady(c) {
+		return
+	}
+	sc, err := r.svc.Schedules.Get(c.Request.Context(), c.Param("ref"))
+	response(c, sc, err, http.StatusOK)
+}
+
+func (r *Router) createSchedule(c *gin.Context) {
+	if !r.scheduleStoreReady(c) {
+		return
+	}
+	var req service.CreateScheduleRequest
+	if !bind(c, &req) {
+		return
+	}
+	sc, err := r.svc.Schedules.Create(c.Request.Context(), req)
+	response(c, sc, err, http.StatusCreated)
+}
+
+func (r *Router) updateSchedule(c *gin.Context) {
+	if !r.scheduleStoreReady(c) {
+		return
+	}
+	var req service.CreateScheduleRequest
+	if !bind(c, &req) {
+		return
+	}
+	sc, err := r.svc.Schedules.Update(c.Request.Context(), c.Param("ref"), req)
+	response(c, sc, err, http.StatusOK)
+}
+
+func (r *Router) deleteSchedule(c *gin.Context) {
+	if !r.scheduleStoreReady(c) {
+		return
+	}
+	err := r.svc.Schedules.Delete(c.Request.Context(), c.Param("ref"))
+	response(c, gin.H{"deleted": true}, err, http.StatusOK)
+}
+
+func (r *Router) enableSchedule(c *gin.Context) {
+	r.setScheduleEnabled(c, true)
+}
+
+func (r *Router) disableSchedule(c *gin.Context) {
+	r.setScheduleEnabled(c, false)
+}
+
+func (r *Router) setScheduleEnabled(c *gin.Context, enabled bool) {
+	if !r.scheduleStoreReady(c) {
+		return
+	}
+	sc, err := r.svc.Schedules.SetEnabled(c.Request.Context(), c.Param("ref"), enabled)
+	response(c, sc, err, http.StatusOK)
+}
+
+func (r *Router) runSchedule(c *gin.Context) {
+	if !r.scheduleStoreReady(c) {
+		return
+	}
+	sc, err := r.svc.Schedules.RunNow(c.Request.Context(), c.Param("ref"))
+	response(c, sc, err, http.StatusOK)
 }
 
 // createDiscovery starts a discovery run (ADR 0009): targets + strategy →

@@ -25,6 +25,7 @@ func NewServer(svc *service.Services, version string) *mcp.Server {
 	registerScanTools(s, svc)
 	registerDiscoveryTools(s, svc)
 	registerPipelineTools(s, svc)
+	registerScheduleTools(s, svc)
 	registerQueryTools(s, svc)
 	registerMetaTools(s, svc)
 	return s

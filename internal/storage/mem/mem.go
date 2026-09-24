@@ -41,6 +41,8 @@ type Store struct {
 	pipelines      map[string]*model.Pipeline
 	pipelineByName map[string]string
 
+	schedules map[string]*model.Schedule
+
 	outputs   map[string][]*model.StageOutput
 	outputSeq int64
 	cursors   map[string]int64
@@ -68,6 +70,7 @@ func New() *Store {
 		mcpByHash:      map[string]string{},
 		pipelines:      map[string]*model.Pipeline{},
 		pipelineByName: map[string]string{},
+		schedules:      map[string]*model.Schedule{},
 		outputs:        map[string][]*model.StageOutput{},
 		cursors:        map[string]int64{},
 		events:         map[string][]*model.ScanEvent{},

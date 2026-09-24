@@ -349,6 +349,17 @@ export const generatedRoutes: GeneratedRoute[] = [
           icon: 'mdi:clipboard-list-outline',
           order: 2
         }
+      },
+      {
+        name: 'tasks_schedules',
+        path: '/tasks/schedules',
+        component: 'view.tasks_schedules',
+        meta: {
+          title: 'tasks_schedules',
+          i18nKey: 'route.tasks_schedules',
+          icon: 'mdi:calendar-clock-outline',
+          order: 3
+        }
       }
     ]
   }

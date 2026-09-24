@@ -193,7 +193,8 @@ const routeMap: RouteMap = {
   "tasks": "/tasks",
   "tasks_detail": "/tasks/detail/:id",
   "tasks_new": "/tasks/new",
-  "tasks_scans": "/tasks/scans"
+  "tasks_scans": "/tasks/scans",
+  "tasks_schedules": "/tasks/schedules"
 };
 
 /**

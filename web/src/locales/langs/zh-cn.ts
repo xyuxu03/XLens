@@ -230,6 +230,7 @@ const local: App.I18n.Schema = {
     'project-detail': '项目详情',
     tasks: '任务管理',
     tasks_new: '新建扫描',
+    tasks_schedules: '定时调度',
     tasks_scans: '扫描任务',
     tasks_detail: '扫描详情',
     assets: '资产管理',

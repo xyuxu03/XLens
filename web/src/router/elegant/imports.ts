@@ -43,4 +43,5 @@ export const views: Record<LastLevelRouteKey, RouteComponent | (() => Promise<Ro
   tasks_detail: () => import("@/views/tasks/detail/[id].vue"),
   tasks_new: () => import("@/views/tasks/new/index.vue"),
   tasks_scans: () => import("@/views/tasks/scans/index.vue"),
+  tasks_schedules: () => import("@/views/tasks/schedules/index.vue"),
 };

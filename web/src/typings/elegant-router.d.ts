@@ -48,6 +48,7 @@ declare module "@elegant-router/types" {
     "tasks_detail": "/tasks/detail/:id";
     "tasks_new": "/tasks/new";
     "tasks_scans": "/tasks/scans";
+    "tasks_schedules": "/tasks/schedules";
   };
 
   /**
@@ -136,6 +137,7 @@ declare module "@elegant-router/types" {
     | "tasks_detail"
     | "tasks_new"
     | "tasks_scans"
+    | "tasks_schedules"
   >;
 
   /**
