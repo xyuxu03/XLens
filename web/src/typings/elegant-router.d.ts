@@ -35,11 +35,13 @@ declare module "@elegant-router/types" {
     "dashboard": "/dashboard";
     "iframe-page": "/iframe-page/:url";
     "login": "/login/:module(pwd-login|code-login|register|reset-pwd|bind-wechat)?";
+    "pipeline-editor": "/pipeline-editor/:id";
     "profile": "/profile";
     "project-detail": "/project-detail/:id";
     "projects": "/projects";
     "settings": "/settings";
     "settings_mcp": "/settings/mcp";
+    "settings_pipelines": "/settings/pipelines";
     "settings_scan": "/settings/scan";
     "settings_users": "/settings/users";
     "tasks": "/tasks";
@@ -84,6 +86,7 @@ declare module "@elegant-router/types" {
     | "dashboard"
     | "iframe-page"
     | "login"
+    | "pipeline-editor"
     | "profile"
     | "project-detail"
     | "projects"
@@ -122,10 +125,12 @@ declare module "@elegant-router/types" {
     | "assets_technologies"
     | "assets_webapps"
     | "dashboard"
+    | "pipeline-editor"
     | "profile"
     | "project-detail"
     | "projects"
     | "settings_mcp"
+    | "settings_pipelines"
     | "settings_scan"
     | "settings_users"
     | "tasks_detail"

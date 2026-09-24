@@ -54,12 +54,20 @@ declare namespace Api {
       presets: string[];
     }
 
+    /** 可被 pipeline spec 覆盖的选项白名单条目 */
+    interface OptionInfo {
+      name: string;
+      kind: string;
+      desc?: string;
+    }
+
     /** service.CapabilityInfo (one capability registry entry) */
     interface CapabilityInfo {
       name: string;
       input: string;
       output?: string;
       phase: number;
+      options?: OptionInfo[];
     }
 
     /** GET /capabilities response */

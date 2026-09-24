@@ -247,6 +247,8 @@ const local: App.I18n.Schema = {
     profile: '资产画像',
     settings: '设置',
     settings_scan: '扫描设置',
+    settings_pipelines: 'Pipeline编排',
+    'pipeline-editor': '编辑Pipeline',
     settings_users: '账号管理',
     settings_mcp: 'MCP设置',
   },
@@ -349,7 +351,7 @@ const local: App.I18n.Schema = {
     },
     pwd: {
       required: '请输入密码',
-      invalid: '密码格式不正确：6-32 位可打印字符（不含空格），支持字母、数字和 . ! @ # $ 等符号'
+      invalid: '密码格式不正确：6-32 位可打印字符（不含空格），支持字母、数字和 . ! \\@ # $ 等符号'
     },
     confirmPwd: {
       required: '请输入确认密码',

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
-import { fetchListProjects, fetchListPolicies, fetchListStrategies, fetchCreateDiscovery } from '@/service/api';
+import { fetchListProjects, fetchListPolicies, fetchListStrategies, fetchCreateDiscovery, fetchListCustomPipelines, fetchCreateScan } from '@/service/api';
 import { formatCount, formatNsDuration } from '@/utils/format';
 
 const route = useRoute();
@@ -10,12 +10,16 @@ const router = useRouter();
 const projects = ref<Api.Project.Project[]>([]);
 const strategies = ref<Api.Meta.StrategyInfo[]>([]);
 const presets = ref<string[]>([]);
+const customPipelines = ref<Api.Pipeline.Detail[]>([]);
 
 const form = reactive({
   project_id: '',
   name: '',
   targetsText: '',
+  /** source: 发现策略（默认）或自定义 Pipeline（ADR 0010） */
+  source: 'strategy' as 'strategy' | 'pipeline',
   strategy: 'web',
+  pipeline: '',
   preset: 'normal' as string
 });
 
@@ -50,6 +54,10 @@ function smeta(name: string) {
   return strategyMeta[name] || { icon: 'mdi:radar', color: '#64748b' };
 }
 
+const customPipelineOptions = computed(() =>
+  customPipelines.value.map(p => ({ label: p.pipeline.title || p.pipeline.name, value: p.pipeline.name }))
+);
+
 const targets = computed(() => form.targetsText.split('\n').map(s => s.trim()).filter(Boolean));
 
 /** apply project_id from query (project detail → new discovery) */
@@ -59,10 +67,11 @@ function applyQueryProject() {
 }
 
 onMounted(async () => {
-  const [projRes, stratRes, polRes] = await Promise.all([
+  const [projRes, stratRes, polRes, pipeRes] = await Promise.all([
     fetchListProjects(),
     fetchListStrategies(),
-    fetchListPolicies()
+    fetchListPolicies(),
+    fetchListCustomPipelines()
   ]);
   if (!projRes.error && projRes.data) {
     projects.value = projRes.data;
@@ -76,6 +85,10 @@ onMounted(async () => {
     }
   }
   if (!polRes.error && polRes.data) presets.value = polRes.data.presets;
+  if (!pipeRes.error && pipeRes.data) {
+    customPipelines.value = pipeRes.data;
+    if (pipeRes.data.length) form.pipeline = pipeRes.data[0].pipeline.name;
+  }
 });
 
 watch(() => route.query.project_id, applyQueryProject);
@@ -104,15 +117,18 @@ function buildParams(): Api.Meta.DiscoveryParams {
 
 async function createDiscovery(confirm: boolean) {
   creating.value = true;
-  const { data, error } = await fetchCreateDiscovery({
+  const base = {
     project_id: form.project_id,
     name: form.name,
     targets: targets.value,
     preset: form.preset as Api.Policy.PolicyPreset,
-    strategy: form.strategy,
-    params: buildParams(),
     confirm
-  });
+  };
+  // 自定义 Pipeline（ADR 0010）走 create_scan；发现策略走 discoveries。
+  const { data, error } =
+    form.source === 'pipeline'
+      ? await fetchCreateScan({ ...base, pipeline: form.pipeline })
+      : await fetchCreateDiscovery({ ...base, strategy: form.strategy, params: buildParams() });
   creating.value = false;
   if (error) return;
   if (data?.requires_confirmation && !confirm) {
@@ -121,7 +137,7 @@ async function createDiscovery(confirm: boolean) {
     return;
   }
   if (data?.scan?.id) {
-    window.$message?.success('发现任务已启动');
+    window.$message?.success('任务已启动');
     router.push(`/tasks/detail/${data.scan.id}`);
   }
 }
@@ -154,8 +170,29 @@ function confirmAndCreate() {
               />
             </NFormItem>
 
-            <!-- discovery strategy picker (ADR 0009): the only product concept -->
-            <NFormItem label="发现策略">
+            <!-- discovery strategy picker (ADR 0009) or custom pipeline (ADR 0010) -->
+            <NFormItem label="来源">
+              <NRadioGroup v-model:value="form.source" size="small">
+                <NRadioButton value="strategy">发现策略</NRadioButton>
+                <NRadioButton value="pipeline" :disabled="!customPipelines.length">自定义 Pipeline</NRadioButton>
+              </NRadioGroup>
+              <NButton
+                v-if="form.source === 'pipeline'"
+                text
+                type="primary"
+                size="tiny"
+                class="ml-2"
+                @click="router.push('/settings/pipelines')"
+              >
+                管理 Pipeline
+              </NButton>
+            </NFormItem>
+
+            <NFormItem v-if="form.source === 'pipeline'" label="Pipeline">
+              <NSelect v-model:value="form.pipeline" :options="customPipelineOptions" placeholder="选择自定义 Pipeline" />
+            </NFormItem>
+
+            <NFormItem v-else label="发现策略">
               <div class="grid w-full grid-cols-2 gap-2 md:grid-cols-3">
                 <div
                   v-for="s in strategies"
@@ -177,7 +214,7 @@ function confirmAndCreate() {
             </NFormItem>
 
             <!-- advanced (collapsed by default): depth / budget / vuln tags -->
-            <NCollapse>
+            <NCollapse v-if="form.source === 'strategy'">
               <NCollapseItem title="高级设置" name="advanced">
                 <NGrid :x-gap="12" cols="2">
                   <NGi>
@@ -226,8 +263,8 @@ function confirmAndCreate() {
               </NCollapseItem>
             </NCollapse>
 
-            <NButton type="primary" :loading="creating" :disabled="!targets.length || !form.project_id" @click="createDiscovery(false)">
-              开始发现
+            <NButton type="primary" :loading="creating" :disabled="!targets.length || !form.project_id || (form.source === 'pipeline' && !form.pipeline)" @click="createDiscovery(false)">
+              开始
             </NButton>
           </NSpace>
         </NCard>

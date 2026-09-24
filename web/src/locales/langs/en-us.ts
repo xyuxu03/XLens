@@ -251,6 +251,8 @@ const local: App.I18n.Schema = {
     profile: 'Asset Profile',
     settings: 'Settings',
     settings_scan: 'Scan Settings',
+    settings_pipelines: 'Pipelines',
+    'pipeline-editor': 'Edit Pipeline',
     settings_users: 'Users',
     settings_mcp: 'MCP',
   },
@@ -353,7 +355,7 @@ const local: App.I18n.Schema = {
     },
     pwd: {
       required: 'Please enter password',
-      invalid: '6-32 printable characters (no spaces): letters, digits and symbols like . ! @ # $'
+      invalid: '6-32 printable characters (no spaces): letters, digits and symbols like . ! \\@ # $'
     },
     confirmPwd: {
       required: 'Please enter password again',

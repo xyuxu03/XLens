@@ -34,6 +34,8 @@ declare namespace Api {
       target_set_id: string;
       pipeline: string;
       policy_snapshot?: Record<string, unknown>;
+      /** resolved pipeline spec snapshot (ADR 0010 custom pipelines) */
+      spec_snapshot?: Api.Pipeline.Spec;
       status: ScanStatus;
       progress: ScanProgress;
       error?: string;

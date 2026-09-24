@@ -31,7 +31,8 @@ export function setupElegantRouter() {
         tasks_detail: 'tasks_scans',
         'project-detail': 'projects',
         profile: 'assets_overview',
-        'iframe-page': 'dashboard'
+        'iframe-page': 'dashboard',
+        'pipeline-editor': 'settings_pipelines'
       };
 
       const iconMap: Partial<Record<RouteKey, string>> = {
@@ -55,6 +56,7 @@ export function setupElegantRouter() {
         assets_secrets: 'mdi:key-outline',
         settings: 'mdi:cog-outline',
         settings_scan: 'mdi:tune-vertical',
+        settings_pipelines: 'mdi:sitemap-outline',
         settings_mcp: 'mdi:console-network-outline'
       };
 
@@ -67,7 +69,8 @@ export function setupElegantRouter() {
         tasks_new: 1,
         tasks_scans: 2,
         settings_scan: 1,
-        settings_mcp: 2,
+        settings_pipelines: 2,
+        settings_mcp: 3,
         // asset menu order: overview first, then the recon-pipeline order
         assets_overview: 1,
         assets_domains: 2,

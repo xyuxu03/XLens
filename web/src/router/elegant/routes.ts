@@ -9,34 +9,31 @@ export const generatedRoutes: GeneratedRoute[] = [
   {
     name: '403',
     path: '/403',
-    component: 'layout.blank$view.403',
+    component: 'layout.base$view.403',
     meta: {
       title: '403',
       i18nKey: 'route.403',
-      constant: true,
-      hideInMenu: true
+      constant: true
     }
   },
   {
     name: '404',
     path: '/404',
-    component: 'layout.blank$view.404',
+    component: 'layout.base$view.404',
     meta: {
       title: '404',
       i18nKey: 'route.404',
-      constant: true,
-      hideInMenu: true
+      constant: true
     }
   },
   {
     name: '500',
     path: '/500',
-    component: 'layout.blank$view.500',
+    component: 'layout.base$view.500',
     meta: {
       title: '500',
       i18nKey: 'route.500',
-      constant: true,
-      hideInMenu: true
+      constant: true
     }
   },
   {
@@ -199,13 +196,24 @@ export const generatedRoutes: GeneratedRoute[] = [
   {
     name: 'login',
     path: '/login/:module(pwd-login|code-login|register|reset-pwd|bind-wechat)?',
-    component: 'layout.blank$view.login',
+    component: 'layout.base$view.login',
     props: true,
     meta: {
       title: 'login',
       i18nKey: 'route.login',
-      constant: true,
-      hideInMenu: true
+      constant: true
+    }
+  },
+  {
+    name: 'pipeline-editor',
+    path: '/pipeline-editor/:id',
+    component: 'layout.base$view.pipeline-editor',
+    props: true,
+    meta: {
+      title: 'pipeline-editor',
+      i18nKey: 'route.pipeline-editor',
+      hideInMenu: true,
+      activeMenu: 'settings_pipelines'
     }
   },
   {
@@ -262,6 +270,17 @@ export const generatedRoutes: GeneratedRoute[] = [
           title: 'settings_mcp',
           i18nKey: 'route.settings_mcp',
           icon: 'mdi:console-network-outline',
+          order: 3
+        }
+      },
+      {
+        name: 'settings_pipelines',
+        path: '/settings/pipelines',
+        component: 'view.settings_pipelines',
+        meta: {
+          title: 'settings_pipelines',
+          i18nKey: 'route.settings_pipelines',
+          icon: 'mdi:sitemap-outline',
           order: 2
         }
       },
@@ -282,9 +301,7 @@ export const generatedRoutes: GeneratedRoute[] = [
         component: 'view.settings_users',
         meta: {
           title: 'settings_users',
-          i18nKey: 'route.settings_users',
-          icon: 'mdi:account-key-outline',
-          order: 3
+          i18nKey: 'route.settings_users'
         }
       }
     ]

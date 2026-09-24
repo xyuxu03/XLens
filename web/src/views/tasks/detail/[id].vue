@@ -284,6 +284,26 @@ function timelineText(e: Api.Event.ScanEvent) {
               </div>
             </NCard>
 
+            <NCard v-if="scan?.spec_snapshot" title="自定义 Pipeline（Spec 快照）" :bordered="false" class="card-wrapper mt-4" size="small">
+              <div class="mb-2 flex items-center gap-2">
+                <span class="font-mono text-sm font-medium">{{ scan.spec_snapshot.name }}</span>
+                <NTag size="tiny" :bordered="false">v{{ scan.spec_snapshot.schema_version || 1 }}</NTag>
+              </div>
+              <div class="flex flex-wrap items-center gap-1">
+                <template v-for="(st, i) in scan.spec_snapshot.stages" :key="st.name">
+                  <div
+                    class="flex items-center gap-1 rounded border px-2 py-1 text-xs"
+                    :class="st.optional ? 'border-dashed border-gray-300 text-gray-500' : 'border-gray-200 text-gray-700'"
+                  >
+                    <span class="font-mono">{{ st.name }}</span>
+                    <span class="text-gray-400">· {{ st.capability }}</span>
+                    <NTag v-if="st.feedback?.enabled" size="tiny" :bordered="false" type="info">反馈</NTag>
+                  </div>
+                  <SvgIcon v-if="i < scan.spec_snapshot.stages.length - 1" icon="mdi:chevron-right" class="text-sm text-gray-300" />
+                </template>
+              </div>
+            </NCard>
+
             <NCard title="Stage" :bordered="false" class="card-wrapper mt-4" size="small">
               <NDataTable :columns="stageColumns" :data="stages" :loading="loading" :bordered="false" size="small" :single-line="false" />
             </NCard>
