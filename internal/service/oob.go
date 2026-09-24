@@ -23,11 +23,12 @@ type OOBService struct {
 }
 
 type oobSession struct {
-	id     string
-	url    string
-	sess   capability.OOBSession
-	events []capability.OOBInteraction
-	done   chan struct{}
+	id        string
+	url       string
+	sess      capability.OOBSession
+	events    []capability.OOBInteraction
+	done      chan struct{}
+	createdAt time.Time
 }
 
 // NewOOBService builds an OOB session manager. A nil detector disables OOB.
@@ -51,7 +52,7 @@ func (s *OOBService) NewSession(ctx context.Context) (string, string, error) {
 		return "", "", fmt.Errorf("start oob session: %w", err)
 	}
 	id := "oob_" + uuid.NewString()
-	entry := &oobSession{id: id, url: sess.URL(), sess: sess, done: make(chan struct{})}
+	entry := &oobSession{id: id, url: sess.URL(), sess: sess, done: make(chan struct{}), createdAt: time.Now()}
 	s.mu.Lock()
 	s.sessions[id] = entry
 	s.mu.Unlock()
@@ -105,7 +106,9 @@ func (s *OOBService) Close() {
 	}
 }
 
-// Trim stops sessions idle for longer than ttl (retention).
+// Trim stops sessions idle for longer than ttl (retention). A session with no
+// interactions is aged from its creation time so empty sessions are reclaimed
+// too (audit P2-5).
 func (s *OOBService) Trim(ttl time.Duration) {
 	if ttl <= 0 {
 		ttl = time.Hour
@@ -113,10 +116,12 @@ func (s *OOBService) Trim(ttl time.Duration) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for id, sess := range s.sessions {
-		if len(sess.events) == 0 {
-			continue
+		last := sess.createdAt
+		if len(sess.events) > 0 {
+			if ts := sess.events[len(sess.events)-1].Timestamp; !ts.IsZero() {
+				last = ts
+			}
 		}
-		last := sess.events[len(sess.events)-1].Timestamp
 		if time.Since(last) < ttl {
 			continue
 		}

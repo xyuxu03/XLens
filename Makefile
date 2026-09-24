@@ -13,9 +13,19 @@ TMPL_SRC ?= $(HOME)/workspace/参考/优秀项目/scan/nuclei-templates-main
 
 export PATH := $(HOME)/tools/go/bin:$(HOME)/go/bin:$(PATH)
 
-.PHONY: all build release release-web release-templates lint vet test run clean tidy build-syn
+.PHONY: all build release release-web release-templates lint vet test run clean tidy build-syn ci
 
 all: lint test build
+
+## ci: full local gate — backend lint/test/build + console typecheck/lint/test/build.
+## The repo's GitHub Actions are unavailable on the current plan, so this target
+## is the equivalent gate to run locally or on a self-hosted runner (ADR 0010
+## M12): it is a superset of `all`, extended with the frontend checks.
+ci: lint test build
+	cd web && $(PNPM) typecheck
+	cd web && $(PNPM) lint
+	cd web && $(PNPM) test
+	cd web && $(PNPM) build
 
 ## build: backend-only binary (embedded webui serves a placeholder page).
 build:

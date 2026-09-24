@@ -428,6 +428,9 @@ func buildRuntime(ctx context.Context, c *config.Config, layout *dirs.Layout, lo
 	} else {
 		oob = service.NewOOBService(nil, log)
 	}
+	if oob.Enabled() {
+		go trimOOB(ctx, oob, c.OOB.SessionTTL, log)
+	}
 
 	emit := service.NewEmitFactory(store, store, findings, log)
 
@@ -555,7 +558,7 @@ func runServe(args []string) {
 	defer rt.close(log)
 
 	router := gin.New()
-	router.Use(gin.Recovery())
+	router.Use(gin.Recovery(), api.SecurityHeaders())
 	api.New(rt.svc, rt.authSvc, c.Token).WithMCPTokens(rt.mcpTokens).Mount(router)
 	// Embedded Vue console (same-origin; `make release` bakes the real build).
 	if webui.Placeholder() {
@@ -813,6 +816,28 @@ func sweepRateBuckets(ctx context.Context, ctl *rate.Controller, log *slog.Logge
 			if n := ctl.Sweep(rate.DefaultIdleTTL); n > 0 && log != nil {
 				log.Debug("rate buckets swept", "count", n)
 			}
+		}
+	}
+}
+
+// trimOOB periodically reclaims OOB sessions idle past their TTL (audit P2-5).
+func trimOOB(ctx context.Context, oob *service.OOBService, ttl time.Duration, log *slog.Logger) {
+	defer func() {
+		if r := recover(); r != nil {
+			log.Error("oob trim panic", "panic", r)
+		}
+	}()
+	if ttl <= 0 {
+		ttl = time.Hour
+	}
+	t := time.NewTicker(10 * time.Minute)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			oob.Trim(ttl)
 		}
 	}
 }

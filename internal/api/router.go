@@ -53,6 +53,7 @@ func (r *Router) Mount(e *gin.Engine) {
 	// Open group: login, registration and token refresh carry their own
 	// credentials.
 	open := e.Group("/api/v1")
+	open.Use(LoginRateLimit())
 	open.POST("/auth/login", r.authLogin)
 	open.POST("/auth/register", r.authRegister)
 	open.POST("/auth/refreshToken", r.authRefresh)
