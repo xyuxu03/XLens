@@ -785,6 +785,17 @@ func (s *Store) LeaseJob(_ context.Context, capability, owner string, ttl time.D
 	return cloneJob(best), nil
 }
 
+func (s *Store) MarkJobRunning(_ context.Context, jobID, owner string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	j, ok := s.jobs[jobID]
+	if !ok || j.LeaseOwner != owner || j.Status != model.JobLeased {
+		return model.ErrLeaseLost
+	}
+	j.Status = model.JobRunning
+	return nil
+}
+
 func (s *Store) Heartbeat(_ context.Context, jobID, owner string, ttl time.Duration) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()

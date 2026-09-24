@@ -77,22 +77,15 @@ func (a *Adapter) Close() {
 	}
 }
 
-// engineFor returns a pooled ThreadSafeNucleiEngine for the template set and
-// proxy pair (both are engine-scoped, ADR 0008: WithProxy must be applied at
-// engine creation).
-func (a *Adapter) engineFor(dirs []string, proxyURL string) (*nucleilib.ThreadSafeNucleiEngine, error) {
-	key := dirsKey(dirs) + "|proxy:" + proxyURL
-	a.mu.Lock()
-	if e, ok := a.engs[key]; ok {
-		a.mu.Unlock()
-		return e, nil
-	}
-	a.mu.Unlock()
-
+// sharedOpts builds the option set both engine modes accept. Sandbox and
+// proxy are deliberately NOT here: the thread-safe engine rejects
+// WithSandboxOptions and WithProxy outright (ErrOptionsNotSupported), which
+// used to fail every vuln_scan job — those options are added by singleEngine
+// only.
+func (a *Adapter) sharedOpts(dirs []string, filters *nucleilib.TemplateFilters) []nucleilib.NucleiSDKOptions {
 	opts := []nucleilib.NucleiSDKOptions{
 		nucleilib.WithTemplatesOrWorkflows(nucleilib.TemplateSources{Templates: dirs}),
 		nucleilib.DisableUpdateCheck(),
-		nucleilib.WithSandboxOptions(false, a.cfg.RestrictLocalNetwork),
 		nucleilib.WithConcurrency(nucleilib.Concurrency{
 			TemplateConcurrency:           a.cfg.TemplateThreads,
 			HostConcurrency:               a.cfg.HostThreads,
@@ -103,34 +96,54 @@ func (a *Adapter) engineFor(dirs []string, proxyURL string) (*nucleilib.ThreadSa
 			ProbeConcurrency:              5,
 		}),
 	}
-	// Outbound proxy (ADR 0008): nuclei honors http(s) and socks5 proxy URLs;
-	// internal requests (e.g. interactsh polling) are routed through it too.
-	if proxyURL != "" {
-		opts = append(opts, nucleilib.WithProxy([]string{proxyURL}, true))
+	if filters != nil {
+		opts = append(opts, nucleilib.WithTemplateFilters(*filters))
 	}
+	// WithInteractshOptions is accepted by the thread-safe engine at creation
+	// time only (a second call after initialization is rejected), so it is set
+	// exactly once per engine.
+	opts = append(opts, a.interactshOpt())
+	return opts
+}
+
+// interactshOpt wires OOB (interactsh) when configured, else disables it so
+// templates that need a callback URL fail fast instead of hanging.
+func (a *Adapter) interactshOpt() nucleilib.NucleiSDKOptions {
 	if a.cfg.OOBEnabled && a.cfg.OOBServerURL != "" {
-		opts = append(opts, nucleilib.WithInteractshOptions(nucleilib.InteractshOpts{
+		return nucleilib.WithInteractshOptions(nucleilib.InteractshOpts{
 			ServerURL:      a.cfg.OOBServerURL,
 			Authorization:  a.cfg.OOBToken,
 			CacheSize:      5000,
 			Eviction:       60 * time.Second,
 			CooldownPeriod: 5 * time.Second,
 			PollDuration:   5 * time.Second,
-		}))
-	} else {
-		opts = append(opts, nucleilib.WithInteractshOptions(nucleilib.InteractshOpts{
-			NoInteractsh:   true,
-			CacheSize:      5000,
-			Eviction:       60 * time.Second,
-			CooldownPeriod: 5 * time.Second,
-			PollDuration:   5 * time.Second,
-		}))
+		})
 	}
+	return nucleilib.WithInteractshOptions(nucleilib.InteractshOpts{
+		NoInteractsh:   true,
+		CacheSize:      5000,
+		Eviction:       60 * time.Second,
+		CooldownPeriod: 5 * time.Second,
+		PollDuration:   5 * time.Second,
+	})
+}
+
+// engineFor returns a pooled ThreadSafeNucleiEngine for the template set — the
+// fast path (templates load once, concurrent jobs share one engine). It cannot
+// carry a proxy or sandbox options; use singleEngine for those (ADR 0008).
+func (a *Adapter) engineFor(dirs []string) (*nucleilib.ThreadSafeNucleiEngine, error) {
+	key := dirsKey(dirs)
+	a.mu.Lock()
+	if e, ok := a.engs[key]; ok {
+		a.mu.Unlock()
+		return e, nil
+	}
+	a.mu.Unlock()
 
 	// The engine is process-scoped, not job-scoped: bound to Background so a
 	// finished job does not tear it down. Per-job context is passed to
 	// ExecuteNucleiWithOptsCtx below.
-	e, err := nucleilib.NewThreadSafeNucleiEngineCtx(context.Background(), opts...)
+	e, err := nucleilib.NewThreadSafeNucleiEngineCtx(context.Background(), a.sharedOpts(dirs, nil)...)
 	if err != nil {
 		return nil, fmt.Errorf("create nuclei engine: %w", err)
 	}
@@ -147,6 +160,28 @@ func (a *Adapter) engineFor(dirs []string, proxyURL string) (*nucleilib.ThreadSa
 		return existing, nil
 	}
 	a.engs[key] = e
+	return e, nil
+}
+
+// singleEngine builds a job-scoped single-instance engine: the only mode that
+// honors WithProxy and WithSandboxOptions. Proxied / local-network-restricted
+// scans therefore trade pooling for correctness — the caller owns Close().
+func (a *Adapter) singleEngine(ctx context.Context, dirs []string, proxyURL string, filters *nucleilib.TemplateFilters) (*nucleilib.NucleiEngine, error) {
+	opts := append(a.sharedOpts(dirs, filters),
+		nucleilib.WithSandboxOptions(false, a.cfg.RestrictLocalNetwork))
+	if proxyURL != "" {
+		// Outbound proxy (ADR 0008): nuclei honors http(s) and socks5 URLs;
+		// internal requests (e.g. interactsh polling) are routed through it too.
+		opts = append(opts, nucleilib.WithProxy([]string{proxyURL}, true))
+	}
+	e, err := nucleilib.NewNucleiEngineCtx(ctx, opts...)
+	if err != nil {
+		return nil, fmt.Errorf("create nuclei engine: %w", err)
+	}
+	if err := e.LoadAllTemplates(); err != nil {
+		e.Close()
+		return nil, fmt.Errorf("load templates: %w", err)
+	}
 	return e, nil
 }
 
@@ -174,11 +209,6 @@ func (a *Adapter) Scan(ctx context.Context, q capability.VulnScanQuery, emit fun
 		filters.Tags = tags
 	}
 
-	engine, err := a.engineFor(dirs, q.Proxy)
-	if err != nil {
-		return err
-	}
-
 	var emitMu sync.Mutex
 	var emitErr error
 	cb := func(event *output.ResultEvent) {
@@ -193,6 +223,32 @@ func (a *Adapter) Scan(ctx context.Context, q capability.VulnScanQuery, emit fun
 		if err := emit(toVulnResult(event)); err != nil {
 			emitErr = err
 		}
+	}
+
+	// Engine mode: the thread-safe engine is the fast pooled path but rejects
+	// proxy/sandbox options, so proxied or local-network-restricted scans use a
+	// job-scoped single-instance engine that honors them (ADR 0008).
+	if q.Proxy != "" || a.cfg.RestrictLocalNetwork {
+		eng, err := a.singleEngine(ctx, dirs, q.Proxy, &filters)
+		if err != nil {
+			return err
+		}
+		defer eng.Close()
+		eng.LoadTargets(q.Targets, false)
+		if err := eng.ExecuteCallbackWithCtx(ctx, cb); err != nil {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			return fmt.Errorf("nuclei execute: %w", err)
+		}
+		emitMu.Lock()
+		defer emitMu.Unlock()
+		return emitErr
+	}
+
+	engine, err := a.engineFor(dirs)
+	if err != nil {
+		return err
 	}
 
 	if err := engine.ExecuteNucleiWithOptsCtx(ctx, q.Targets,

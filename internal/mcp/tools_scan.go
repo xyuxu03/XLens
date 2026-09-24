@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"reflect"
 	"time"
 
 	mcp "github.com/modelcontextprotocol/go-sdk/mcp"
@@ -41,7 +42,7 @@ func registerScanTools(s *mcp.Server, svc *service.Services) {
 	mcp.AddTool(s, &mcp.Tool{Name: "list_projects", Description: "List all projects."},
 		func(ctx context.Context, req *mcp.CallToolRequest, _ listProjectsIn) (*mcp.CallToolResult, any, error) {
 			ps, err := svc.Projects.List(ctx)
-			return toolOut(ps, err)
+			return toolOut(listOut("projects", ps), err)
 		})
 
 	type getProjectIn struct {
@@ -85,7 +86,7 @@ func registerScanTools(s *mcp.Server, svc *service.Services) {
 	type listStrategiesIn struct{}
 	mcp.AddTool(s, &mcp.Tool{Name: "list_strategies", Description: "List the discovery strategies (titles, descriptions, default budgets) with their stage chains."},
 		func(ctx context.Context, req *mcp.CallToolRequest, _ listStrategiesIn) (*mcp.CallToolResult, any, error) {
-			return toolOut(service.ListStrategies(), nil)
+			return toolOut(listOut("strategies", service.ListStrategies()), nil)
 		})
 
 	type listDiscoveriesIn struct {
@@ -97,7 +98,8 @@ func registerScanTools(s *mcp.Server, svc *service.Services) {
 			if err != nil {
 				return toolOut(nil, err)
 			}
-			return toolOut(scans.ListDiscoveries(ctx, pid, 100))
+			ds, err := scans.ListDiscoveries(ctx, pid, 100)
+			return toolOut(listOut("discoveries", ds), err)
 		})
 
 	// ----- Scan creation ----------------------------------------------------
@@ -233,7 +235,8 @@ func registerScanTools(s *mcp.Server, svc *service.Services) {
 			if in.Status != "" && model.ScanStatus(in.Status).Valid() {
 				q.Statuses = []model.ScanStatus{model.ScanStatus(in.Status)}
 			}
-			return toolOut(scans.List(ctx, q))
+			lst, err := scans.List(ctx, q)
+			return toolOut(listOut("scans", lst), err)
 		})
 
 	mcp.AddTool(s, &mcp.Tool{Name: "cancel_scan", Description: "Cancel a scan (interrupt in-flight jobs, cancel queued)."},
@@ -317,9 +320,17 @@ func registerScanTools(s *mcp.Server, svc *service.Services) {
 		SinceSeq int64  `json:"since_seq,omitempty" jsonschema:"return only events with seq greater than this (incremental polling)"`
 		Limit    int    `json:"limit,omitempty"`
 	}
-	mcp.AddTool(s, &mcp.Tool{Name: "get_scan_events", Description: "Get scan events (stage transitions, job enqueues). Poll with since_seq for increments."},
+	mcp.AddTool(s, &mcp.Tool{Name: "get_scan_events", Description: "Get scan events (stage transitions, job enqueues). Poll with since_seq for increments; the response carries last_seq to pass back next time."},
 		func(ctx context.Context, req *mcp.CallToolRequest, in eventsIn) (*mcp.CallToolResult, any, error) {
-			return toolOut(scans.Events(ctx, in.ScanID, in.SinceSeq, in.Limit))
+			evs, err := scans.Events(ctx, in.ScanID, in.SinceSeq, in.Limit)
+			if err != nil {
+				return toolOut(nil, err)
+			}
+			var lastSeq int64
+			if n := len(evs); n > 0 {
+				lastSeq = evs[n-1].Seq
+			}
+			return toolOut(map[string]any{"events": evs, "last_seq": lastSeq}, nil)
 		})
 }
 
@@ -334,6 +345,18 @@ func toolOut(v any, err error) (*mcp.CallToolResult, any, error) {
 		return nil, nil, err
 	}
 	return nil, v, nil
+}
+
+// listOut wraps a list result in an object so the tool's structuredContent is
+// always a record (the MCP spec requires an object; strict clients such as
+// opencode reject a bare JSON array). Empty lists are emitted as [] rather
+// than null.
+func listOut(key string, v any) any {
+	rv := reflect.ValueOf(v)
+	if v == nil || (rv.Kind() == reflect.Slice && rv.IsNil()) {
+		return map[string]any{key: []any{}}
+	}
+	return map[string]any{key: v}
 }
 
 // ---------------------------------------------------------------------------

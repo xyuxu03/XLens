@@ -117,8 +117,8 @@ func TestCapabilityOptionsOverlay(t *testing.T) {
 	require.True(t, prober.q.FollowRedirects)
 }
 
-// The guard drops denied targets and the job becomes a no-op (audit P0-2):
-// a private-IP port job under the default egress never reaches the scanner.
+// A private-IP port job under an explicit deny_private egress never reaches the
+// scanner (audit P0-2).
 func TestGuardBlocksPrivateTargets(t *testing.T) {
 	ctx := context.Background()
 	inputs, err := json.Marshal([]model.PortTarget{{Host: "10.0.0.7"}, {Host: "203.0.113.5"}})
@@ -127,7 +127,7 @@ func TestGuardBlocksPrivateTargets(t *testing.T) {
 		Capability: "port_scan",
 		InputKind:  "port_targets",
 		Inputs:     inputs,
-		Policy:     json.RawMessage(`{}`), // no enforcement payload → safe default egress
+		Policy:     json.RawMessage(`{"enforcement":{"egress":{"deny_private":true,"deny_metadata":true,"allow_cidrs":[],"deny_cidrs":[]}}}`),
 	}
 
 	calls := 0
@@ -141,12 +141,12 @@ func TestGuardBlocksPrivateTargets(t *testing.T) {
 	require.Equal(t, 1, calls)
 }
 
-// All targets denied → no engine call at all.
+// All targets denied by an explicit deny_private egress → no engine call at all.
 func TestGuardBlocksAllTargets(t *testing.T) {
 	ctx := context.Background()
 	inputs, err := json.Marshal([]model.PortTarget{{Host: "10.0.0.7"}})
 	require.NoError(t, err)
-	job := &model.Job{Capability: "port_scan", InputKind: "port_targets", Inputs: inputs, Policy: json.RawMessage(`{}`)}
+	job := &model.Job{Capability: "port_scan", InputKind: "port_targets", Inputs: inputs, Policy: json.RawMessage(`{"enforcement":{"egress":{"deny_private":true,"deny_metadata":true,"allow_cidrs":[],"deny_cidrs":[]}}}`)}
 
 	calls := 0
 	scanner := portScannerFunc(func(ctx context.Context, q capability.PortScanQuery, emit func(capability.PortResult) error) error {

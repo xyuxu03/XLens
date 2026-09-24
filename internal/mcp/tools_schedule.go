@@ -28,7 +28,8 @@ func registerScheduleTools(s *mcp.Server, svc *service.Services) {
 			if err != nil {
 				return toolOut(nil, err)
 			}
-			return toolOut(ss.List(ctx, in.ProjectID))
+			lst, err := ss.List(ctx, in.ProjectID)
+			return toolOut(listOut("schedules", lst), err)
 		})
 
 	type scheduleRefIn struct {

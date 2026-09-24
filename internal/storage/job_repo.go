@@ -231,6 +231,19 @@ WHERE id = ?`,
 	return claimed, nil
 }
 
+func (r *JobRepo) MarkJobRunning(ctx context.Context, jobID, owner string) error {
+	res, err := r.db.ExecContext(ctx, `
+UPDATE job SET status = 'running' WHERE id = ? AND lease_owner = ? AND status = 'leased'`,
+		jobID, owner)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return model.ErrLeaseLost
+	}
+	return nil
+}
+
 func (r *JobRepo) Heartbeat(ctx context.Context, jobID, owner string, ttl time.Duration) error {
 	now := nowUTC()
 	res, err := r.db.ExecContext(ctx, `

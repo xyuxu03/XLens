@@ -94,6 +94,9 @@ export function setupElegantRouter() {
 
       if (constantRoutes.includes(key)) {
         meta.constant = true;
+        // constant routes (login, error pages) never belong in the menu and
+        // render in the blank layout — enforced again in createStaticRoutes.
+        meta.hideInMenu = true;
       }
 
       if (hiddenRoutes[key]) {

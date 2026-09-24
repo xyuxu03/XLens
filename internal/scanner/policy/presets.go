@@ -85,6 +85,15 @@ func PresetNames() []string {
 	return []string{PresetStealth, PresetNormal, PresetAggressive, PresetCustom}
 }
 
+// DefaultExecution is the platform fallback execution policy applied to a
+// capability the selected preset does not define (the custom preset, or a
+// capability the curated presets do not cover — e.g. api_extract, asn_resolve,
+// cidr_expand). It keeps every job bounded: a timeout is always present, and a
+// batch size keeps stages from enqueueing one giant job.
+func DefaultExecution() ExecutionPolicy {
+	return ExecutionPolicy{Concurrency: 10, Timeout: 5 * time.Minute, Retry: 1, BatchSize: 100}
+}
+
 func cloneExecution(in map[string]ExecutionPolicy) map[string]ExecutionPolicy {
 	if in == nil {
 		return nil

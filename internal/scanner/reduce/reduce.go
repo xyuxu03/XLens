@@ -61,15 +61,27 @@ func Subdomain(r capability.Subdomain) []asset.Finding {
 // Wildcard DNS hits are dropped: a name that only resolves because its
 // parent zone answers everything (checked via a random label probe) is not
 // a real subdomain — standard bruteforce hygiene, else a wildcarded domain
-// turns a 200-word dictionary into hundreds of fake assets.
+// turns a 200-word dictionary into hundreds of fake assets. A name with NO
+// answer (NXDOMAIN / empty response) is dropped for the same reason: the
+// wordlist generates mostly non-existent names.
 func Resolve(r capability.ResolveResult) []asset.Finding {
 	name := strings.ToLower(strings.TrimSpace(r.Name))
 	if name == "" || r.Wildcard {
 		return nil
 	}
+	cname := strings.ToLower(strings.TrimSpace(r.CNAME))
+	ips := make([]string, 0, len(r.IPs))
+	for _, ip := range r.IPs {
+		if ip = strings.TrimSpace(ip); ip != "" {
+			ips = append(ips, ip)
+		}
+	}
+	if len(ips) == 0 && cname == "" {
+		return nil
+	}
 	attrs := map[string]any{}
-	if r.CNAME != "" {
-		attrs["cname"] = r.CNAME
+	if cname != "" {
+		attrs["cname"] = cname
 	}
 	if r.IsCDN {
 		attrs["cdn"] = r.CDNName
@@ -80,19 +92,16 @@ func Resolve(r capability.ResolveResult) []asset.Finding {
 		Attrs:  attrs,
 		Source: "resolve",
 	}
-	for _, ip := range r.IPs {
-		if ip == "" {
-			continue
-		}
+	for _, ip := range ips {
 		f.Relations = append(f.Relations, asset.FindingRelation{
 			Relation: asset.RelResolvesTo,
 			Target:   asset.Ref{Type: asset.TypeIP, Value: ip},
 		})
 	}
-	if r.CNAME != "" {
+	if cname != "" {
 		f.Relations = append(f.Relations, asset.FindingRelation{
 			Relation: asset.RelCnamesTo,
-			Target:   asset.Ref{Type: asset.TypeSubdomain, Value: strings.ToLower(r.CNAME)},
+			Target:   asset.Ref{Type: asset.TypeSubdomain, Value: cname},
 		})
 	}
 	if r.IsCDN && r.CDNName != "" {
@@ -103,10 +112,7 @@ func Resolve(r capability.ResolveResult) []asset.Finding {
 		})
 	}
 	out := []asset.Finding{f}
-	for _, ip := range r.IPs {
-		if ip == "" {
-			continue
-		}
+	for _, ip := range ips {
 		out = append(out, asset.Finding{Type: asset.TypeIP, Value: ip, Source: "resolve"})
 	}
 	return out

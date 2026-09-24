@@ -100,8 +100,10 @@ func TestMCPClientFullLoop(t *testing.T) {
 	require.Greater(t, toFloat(progress["findings"]), 0.0, "findings backfilled")
 
 	// 6. Events (incremental) and results.
-	evList, ok := call("get_scan_events", map[string]any{"scan_id": scanID}).([]any)
+	evObj := obj(call("get_scan_events", map[string]any{"scan_id": scanID}))
+	evList, ok := evObj["events"].([]any)
 	require.True(t, ok && len(evList) > 0, "scan events")
+	require.Contains(t, evObj, "last_seq", "events envelope carries last_seq")
 	results := obj(call("get_scan_results", map[string]any{"scan_id": scanID, "limit": 50}))
 	require.NotEmpty(t, results["items"], "paginated items")
 	require.Greater(t, toFloat(results["total"]), 0.0, "total in the envelope")
@@ -140,6 +142,42 @@ func TestMCPClientFullLoop(t *testing.T) {
 	})
 	require.NoError(t, err)
 	require.True(t, res.IsError, "resume on completed scan must be a tool error")
+}
+
+// TestMCPListToolsReturnObjects is the regression guard for the MCP wire
+// contract: every list/meta tool's structuredContent must be a JSON object —
+// the MCP spec requires a record, and strict clients (opencode) reject a bare
+// array with "expected record, received array".
+func TestMCPListToolsReturnObjects(t *testing.T) {
+	rt := newRuntime(t, "", mcpScanExecs())
+
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+
+	client := mcp.NewClient(&mcp.Implementation{Name: "xlens-shape", Version: "test"}, nil)
+	session, err := client.Connect(ctx, &mcp.StreamableClientTransport{Endpoint: rt.srv.URL + "/mcp"}, nil)
+	require.NoError(t, err)
+	defer session.Close() //nolint:errcheck
+
+	// One project so the list/lookup tools have data to return.
+	res, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "create_project", Arguments: map[string]any{
+		"name": "shape-it", "scope_domains": []string{"example.com"},
+	}})
+	require.NoError(t, err)
+	require.False(t, res.IsError)
+
+	tools := []string{
+		"list_projects", "list_scans", "list_discoveries", "list_strategies",
+		"list_pipelines", "list_policies", "list_capabilities", "list_converters",
+		"list_custom_pipelines", "list_schedules",
+	}
+	for _, name := range tools {
+		res, err := session.CallTool(ctx, &mcp.CallToolParams{Name: name, Arguments: map[string]any{}})
+		require.NoError(t, err, name)
+		require.False(t, res.IsError, "tool %s errored", name)
+		_, isObj := res.StructuredContent.(map[string]any)
+		require.True(t, isObj, "tool %s structuredContent must be an object, got %T", name, res.StructuredContent)
+	}
 }
 
 func mcpScanExecs() map[string]model.Executor {

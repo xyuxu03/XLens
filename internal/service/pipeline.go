@@ -60,13 +60,17 @@ func (s *PipelineService) Create(ctx context.Context, req PipelineRequest) (*Pip
 		return nil, err
 	}
 	now := time.Now()
+	pid, err := s.resolveProjectID(ctx, req.ProjectID)
+	if err != nil {
+		return nil, err
+	}
 	p := &model.Pipeline{
 		ID:            "pl_" + uuid.NewString(),
 		Name:          spec.Name,
 		Title:         spec.Title,
 		Description:   spec.Description,
 		Scope:         specScope(req),
-		ProjectID:     strings.TrimSpace(req.ProjectID),
+		ProjectID:     pid,
 		Spec:          raw,
 		SchemaVersion: spec.SchemaVersion,
 		Version:       1,
@@ -95,11 +99,15 @@ func (s *PipelineService) Update(ctx context.Context, ref string, req PipelineRe
 	if err != nil {
 		return nil, err
 	}
+	pid, err := s.resolveProjectID(ctx, req.ProjectID)
+	if err != nil {
+		return nil, err
+	}
 	p.Name = spec.Name
 	p.Title = spec.Title
 	p.Description = spec.Description
 	p.Scope = specScope(req)
-	p.ProjectID = strings.TrimSpace(req.ProjectID)
+	p.ProjectID = pid
 	p.Spec = raw
 	p.SchemaVersion = spec.SchemaVersion
 	if p.SchemaVersion == 0 {
@@ -127,7 +135,11 @@ func (s *PipelineService) Get(ctx context.Context, ref string) (*PipelineDetail,
 
 // List returns global pipelines plus the project's own.
 func (s *PipelineService) List(ctx context.Context, projectID string) ([]*PipelineDetail, error) {
-	list, err := s.store.ListPipelines(ctx, projectID)
+	pid, err := s.resolveProjectID(ctx, projectID)
+	if err != nil {
+		return nil, err
+	}
+	list, err := s.store.ListPipelines(ctx, pid)
 	if err != nil {
 		return nil, err
 	}
@@ -263,6 +275,21 @@ func (s *PipelineService) normalize(ctx context.Context, req PipelineRequest) (p
 		return pipeline.Spec{}, nil, err
 	}
 	return spec, raw, nil
+}
+
+// resolveProjectID maps the public addressing form (plain seq "1" or the full
+// proj_<uuid>) onto the internal project id. Empty stays empty (global scope).
+// Unknown refs fail the request instead of storing a dangling FK.
+func (s *PipelineService) resolveProjectID(ctx context.Context, ref string) (string, error) {
+	ref = strings.TrimSpace(ref)
+	if ref == "" || s.projects == nil {
+		return ref, nil
+	}
+	p, err := resolveProjectRef(ctx, s.projects, ref)
+	if err != nil {
+		return "", err
+	}
+	return p.ID, nil
 }
 
 func specScope(req PipelineRequest) string {

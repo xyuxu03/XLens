@@ -42,6 +42,15 @@ func TestResolve(t *testing.T) {
 	require.NotNil(t, find(out, asset.TypeIP, "1.1.1.2"))
 
 	require.Empty(t, Resolve(capability.ResolveResult{}))
+
+	// A name with no answer (NXDOMAIN / empty response) must NOT become an
+	// asset: the bruteforce wordlist produces mostly non-existent names.
+	require.Empty(t, Resolve(capability.ResolveResult{Name: "nope.example.com"}))
+	require.Empty(t, Resolve(capability.ResolveResult{Name: "nope.example.com", IPs: []string{"", "  "}}))
+
+	// A CNAME-only answer is still a real asset.
+	cnameOnly := Resolve(capability.ResolveResult{Name: "alias.example.com", CNAME: "target.example.net"})
+	require.NotNil(t, find(cnameOnly, asset.TypeSubdomain, "alias.example.com"))
 }
 
 func TestPort(t *testing.T) {

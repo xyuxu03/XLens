@@ -12,7 +12,10 @@ import (
 // the enforcement payload before dispatching to engines.
 func TestGuardScanSide(t *testing.T) {
 	permissive := guardOf(&policy.Enforcement{Egress: &policy.EgressRules{}})
-	defaultEn := guardOf(nil)
+	// Explicit private-space deny: the default egress is permissive for
+	// private targets (internal/authenticated scanning is the primary use
+	// case), so the safety net is exercised by opting in.
+	defaultEn := guardOf(&policy.Enforcement{Egress: &policy.EgressRules{DenyPrivate: true, DenyMetadata: true}})
 	scoped := guardOf(&policy.Enforcement{
 		ScopeDomains: []string{"ksyun.com"},
 		Egress:       &policy.EgressRules{},
@@ -28,8 +31,8 @@ func TestGuardScanSide(t *testing.T) {
 	require.True(t, permissive.hostAllowed("127.0.0.1"))
 	require.True(t, permissive.hostAllowed("anything.example"))
 
-	// default (missing payload): safe egress — private/metadata denied,
-	// public allowed, names unrestricted
+	// explicit deny_private: private/metadata denied, public allowed, names
+	// unrestricted (the safety net, opt-in).
 	require.False(t, defaultEn.hostAllowed("10.0.0.5:80"))
 	require.False(t, defaultEn.hostAllowed("169.254.169.254"))
 	require.True(t, defaultEn.hostAllowed("203.0.113.1:443"))
@@ -90,7 +93,11 @@ func TestGuardScanHost(t *testing.T) {
 // Unexpanded CIDR targets are checked as prefixes (audit P0-2: a bare
 // 10.0.0.0/29 must never reach the engine).
 func TestGuardCIDRTargets(t *testing.T) {
-	defaultEn := guardOf(nil)
+	// The default egress is permissive for private space (internal scanning is
+	// the primary use case); the deny net is opt-in.
+	require.True(t, guardOf(nil).hostAllowed("10.0.0.0/29"))
+
+	defaultEn := guardOf(&policy.Enforcement{Egress: &policy.EgressRules{DenyPrivate: true, DenyMetadata: true}})
 	require.False(t, defaultEn.hostAllowed("10.0.0.0/29"))
 	require.False(t, defaultEn.hostAllowed("10.0.0.0/8"))
 	require.False(t, defaultEn.hostAllowed("192.168.0.0/16"))

@@ -428,11 +428,11 @@ func registerMetaTools(s *mcp.Server, svc *service.Services) {
 		})
 	mcp.AddTool(s, &mcp.Tool{Name: "list_pipelines", Description: "List the built-in pipeline templates with their stages."},
 		func(ctx context.Context, req *mcp.CallToolRequest, _ noneIn) (*mcp.CallToolResult, any, error) {
-			return toolOut(service.ListPipelines(), nil)
+			return toolOut(listOut("pipelines", service.ListPipelines()), nil)
 		})
 	mcp.AddTool(s, &mcp.Tool{Name: "list_policies", Description: "List the built-in scan policy presets."},
 		func(ctx context.Context, req *mcp.CallToolRequest, _ noneIn) (*mcp.CallToolResult, any, error) {
-			return toolOut(service.ListPolicies(), nil)
+			return toolOut(listOut("presets", service.ListPolicies()), nil)
 		})
 
 	mcp.AddTool(s, &mcp.Tool{Name: "oob_new_session", Description: "Start an out-of-band interaction session (interactsh) and get its callback URL. Requires oob.enabled."},
@@ -449,19 +449,26 @@ func registerMetaTools(s *mcp.Server, svc *service.Services) {
 	}
 	mcp.AddTool(s, &mcp.Tool{Name: "oob_get_interactions", Description: "Get the interactions observed by an OOB session so far."},
 		func(ctx context.Context, req *mcp.CallToolRequest, in oobInteractionsIn) (*mcp.CallToolResult, any, error) {
-			return toolOut(svc.OOB.Interactions(in.SessionID))
+			ix, err := svc.OOB.Interactions(in.SessionID)
+			if err != nil {
+				return toolOut(nil, err)
+			}
+			return toolOut(listOut("interactions", ix), nil)
 		})
 }
 
-// endpointSliceOut renders a bare endpoint slice compactly (M5.1):
-// "METHOD URL" strings by default, full records when verbose.
+// endpointSliceOut renders an endpoint slice compactly (M5.1) inside an object
+// envelope: "METHOD URL" strings by default, full records when verbose. The
+// object wrapper keeps structuredContent a record (MCP requires an object;
+// strict clients reject a bare array).
 func endpointSliceOut(eps []*model.Endpoint, verbose bool) any {
-	if verbose {
-		return eps
-	}
 	items := make([]any, 0, len(eps))
 	for _, e := range eps {
+		if verbose {
+			items = append(items, e)
+			continue
+		}
 		items = append(items, e.Method+" "+e.URL)
 	}
-	return items
+	return map[string]any{"items": items, "count": len(items)}
 }

@@ -2,9 +2,7 @@ package merger
 
 import "net/netip"
 
-// EgressPolicy constrains which IPs a scan may touch. The default denies
-// private, loopback, link-local, multicast and unspecified addresses (which
-// also covers cloud metadata such as 169.254.169.254).
+// EgressPolicy constrains which IPs a scan may touch.
 type EgressPolicy struct {
 	DenyPrivate  bool
 	DenyMetadata bool
@@ -12,9 +10,16 @@ type EgressPolicy struct {
 	DenyCIDRs    []netip.Prefix
 }
 
-// DefaultEgress returns the safe default policy.
+// DefaultEgress returns the default policy. Metadata (169.254.169.254) is
+// always denied — it is never a legitimate scan target. Private/loopback space
+// is ALLOWED by default: XLens is an authorized-testing platform whose primary
+// target is internal/authenticated systems (a scoped private host that the
+// operator explicitly declared is intentional, not an accident), and strict
+// scope enforcement is the real boundary that keeps packets inside the
+// declared targets. Set `egress.deny_private: true` on a project to opt back
+// into the private-space safety net.
 func DefaultEgress() *EgressPolicy {
-	return &EgressPolicy{DenyPrivate: true, DenyMetadata: true}
+	return &EgressPolicy{DenyPrivate: false, DenyMetadata: true}
 }
 
 var metadataAddr = netip.MustParseAddr("169.254.169.254")

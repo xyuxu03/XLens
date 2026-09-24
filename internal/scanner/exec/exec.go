@@ -118,6 +118,13 @@ func policyOf(job *model.Job) (jobPolicy, error) {
 // with headroom for a full batch, floored at 2 minutes and capped at 1 hour.
 // It bounds stuck executors — a hung engine call cannot hold its lease and
 // starve the stage forever (heartbeat renewal otherwise never stops).
+// DefaultJobTimeout is the fallback per-job wall-clock deadline when the
+// policy snapshot carries no capability timeout (the capability is absent from
+// the curated preset, or the scan uses the custom preset). Without it the
+// worker ran the job with a plain WithCancel and the heartbeat renewed the
+// lease forever, so a hung executor stalled its stage permanently.
+const DefaultJobTimeout = 15 * time.Minute
+
 func JobTimeout(job *model.Job) time.Duration {
 	jp, err := policyOf(job)
 	if err != nil {
@@ -126,7 +133,7 @@ func JobTimeout(job *model.Job) time.Duration {
 	}
 	t := jp.Timeout
 	if t <= 0 {
-		return 0
+		t = DefaultJobTimeout
 	}
 	d := 4 * t
 	if d < 2*time.Minute {
@@ -172,6 +179,7 @@ func Resolve(r capability.DomainResolver, base capability.ResolveQuery) *Executo
 			return oerr
 		} else {
 			base = overlayDNSOptions(base, o)
+			applyResolveExecution(&base, jp.ExecutionPolicy)
 		}
 		g := guardOf(jp.Enforcement)
 		hosts = g.filterHosts(hosts)
@@ -215,6 +223,7 @@ func Subdomain(en capability.SubdomainEnumerator, base capability.SubdomainQuery
 			return oerr
 		} else {
 			base = overlaySubdomainOptions(base, o)
+			applySubdomainExecution(&base, jp.ExecutionPolicy)
 		}
 		g := guardOf(jp.Enforcement)
 		hosts = g.filterHosts(hosts)
@@ -263,6 +272,7 @@ func Port(s capability.PortScanner, base capability.PortScanQuery) *Executor {
 			return oerr
 		} else {
 			base = overlayPortOptions(base, o)
+			applyPortExecution(&base, jp.ExecutionPolicy)
 		}
 		g := guardOf(jp.Enforcement)
 		hosts = g.filterHosts(hosts)
@@ -307,6 +317,7 @@ func HTTP(p capability.HTTPProber, base capability.ProbeQuery) *Executor {
 			return oerr
 		} else {
 			base = overlayHTTPOptions(base, o)
+			applyHTTPExecution(&base, jp.ExecutionPolicy)
 		}
 		g := guardOf(jp.Enforcement)
 		allowed := make([]model.ProbeTarget, 0, len(targets))
@@ -357,6 +368,9 @@ func Fingerprint(fp capability.ServiceFingerprinter, base capability.Fingerprint
 		if err != nil {
 			return err
 		}
+		// The capability has no per-scan option object yet; velocity and
+		// timeouts still come from the execution policy (see exec_overlay.go).
+		applyFingerprintExecution(&base, jp.ExecutionPolicy)
 		g := guardOf(jp.Enforcement)
 		q := base
 		q.Targets = q.Targets[:0]
@@ -409,6 +423,7 @@ func TLS(ti capability.TLSInspector, base capability.TLSQuery) *Executor {
 			return oerr
 		} else {
 			base = overlayTLSOptions(base, o)
+			applyTLSExecution(&base, jp.ExecutionPolicy)
 		}
 		g := guardOf(jp.Enforcement)
 		q := base
@@ -461,6 +476,7 @@ func Crawl(c capability.WebCrawler, base capability.CrawlQuery) *Executor {
 			return oerr
 		} else {
 			base = overlayCrawlOptions(base, o)
+			applyCrawlExecution(&base, jp.ExecutionPolicy)
 		}
 		g := guardOf(jp.Enforcement)
 		hosts := make([]string, 0, len(roots))
@@ -517,6 +533,7 @@ func VulnScan(s capability.VulnerabilityScanner, base capability.VulnScanQuery) 
 			return oerr
 		} else {
 			base = overlayVulnOptions(base, o)
+			applyVulnExecution(&base, jp.ExecutionPolicy)
 		}
 		g := guardOf(jp.Enforcement)
 		hosts := make([]string, 0, len(targets))
@@ -613,6 +630,7 @@ func Generate(g capability.SubdomainGenerator, base capability.GeneratorQuery) *
 			return oerr
 		} else {
 			base = overlayGeneratorOptions(base, o)
+			applyGenerateExecution(&base, jp.ExecutionPolicy)
 		}
 		hosts := make([]string, 0, len(names))
 		q := base
