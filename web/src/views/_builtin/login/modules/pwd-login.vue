@@ -72,11 +72,20 @@ const accounts = computed<Account[]>(() => [
 
 <template>
   <div>
-    <NForm ref="formRef" size="large" :model="model" :rules="rules" @keyup.enter="handleSubmit">
-      <NFormItem name="userName">
+    <NForm
+      ref="formRef"
+      size="large"
+      :model="model"
+      :rules="rules"
+      :show-label="false"
+      :show-feedback="false"
+      class="login-form"
+      @keyup.enter="handleSubmit"
+    >
+      <NFormItem path="userName">
         <NInput v-model:value="model.userName" :placeholder="$t('page.login.common.userNamePlaceholder')" />
       </NFormItem>
-      <NFormItem name="password">
+      <NFormItem path="password">
         <NInput
           v-model:value="model.password"
           type="password"
@@ -85,9 +94,11 @@ const accounts = computed<Account[]>(() => [
         />
       </NFormItem>
     </NForm>
-    <NButton type="primary" size="large" round block :loading="authStore.loginLoading" @click="handleSubmit">
-      {{ $t('common.confirm') }}
-    </NButton>
+    <div class="mt-14px">
+      <NButton type="primary" size="large" round block :loading="authStore.loginLoading" @click="handleSubmit">
+        {{ $t('common.confirm') }}
+      </NButton>
+    </div>
   </div>
 
   <!-- demo accounts are only meaningful in mock mode -->
@@ -109,4 +120,8 @@ const accounts = computed<Account[]>(() => [
   </div>
 </template>
 
-<style scoped></style>
+<style scoped>
+.login-form :deep(.n-form-item) {
+  margin-bottom: 12px;
+}
+</style>

@@ -81,6 +81,19 @@ export function iconifyOfflinePlugin(): Plugin {
       scanDir(path.join(root, 'src'), used);
       scanDir(path.join(root, 'build'), used);
 
+      // The default menu icon comes from an env var (VITE_MENU_ICON), not a
+      // source literal, so the scanner misses it. Fold it in explicitly so any
+      // icon-less route/breadcrumb fallback stays offline too.
+      const env = config.env as Record<string, string | undefined>;
+      const menuIcon = env.VITE_MENU_ICON;
+      if (menuIcon) {
+        const [p, n] = menuIcon.split(':');
+        if (p && n && COLLECTIONS.includes(p as (typeof COLLECTIONS)[number])) {
+          if (!used.has(p)) used.set(p, new Set());
+          used.get(p)!.add(n);
+        }
+      }
+
       const subsets: IconifyJSON[] = [];
       const missing: string[] = [];
       for (const prefix of COLLECTIONS) {

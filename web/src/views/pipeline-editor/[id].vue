@@ -53,6 +53,26 @@ function capInfo(name: string) {
   return capabilities.value.find(c => c.name === name);
 }
 
+/** capability → accent color + glyph (Dify-style node badge) */
+const CAP_STYLE: Record<string, { color: string; icon: string }> = {
+  target_set: { color: '#10b981', icon: 'mdi:target' },
+  subdomain: { color: '#06b6d4', icon: 'mdi:web' },
+  asn_resolve: { color: '#8b5cf6', icon: 'mdi:earth' },
+  resolve: { color: '#3b82f6', icon: 'mdi:dns' },
+  port_scan: { color: '#2563eb', icon: 'mdi:lan' },
+  http_probe: { color: '#6366f1', icon: 'mdi:link-variant' },
+  tls_inspect: { color: '#7c3aed', icon: 'mdi:lock-check' },
+  crawl: { color: '#4f46e5', icon: 'mdi:spider-web' },
+  api_extract: { color: '#0891b2', icon: 'mdi:api' },
+  generate: { color: '#f59e0b', icon: 'mdi:creation' },
+  service_fingerprint: { color: '#22c55e', icon: 'mdi:fingerprint' },
+  vuln_scan: { color: '#ef4444', icon: 'mdi:bug-check-outline' }
+};
+
+function capStyle(name: string) {
+  return CAP_STYLE[name] || { color: '#94a3b8', icon: 'mdi:cog' };
+}
+
 /** record kind a source produces (for converter filtering) */
 function sourceKind(from: string): string {
   if (from === B) return 'targets';
@@ -114,7 +134,7 @@ function layout() {
   const g = new dagre.graphlib.Graph();
   g.setDefaultEdgeLabel(() => ({}));
   g.setGraph({ rankdir: 'LR', nodesep: 32, ranksep: 90, marginx: 20, marginy: 20 });
-  for (const n of nodes.value) g.setNode(n.id, { width: 190, height: 60 });
+  for (const n of nodes.value) g.setNode(n.id, { width: 190, height: 66 });
   for (const e of edges.value) g.setEdge(e.source, e.target);
   dagre.layout(g);
   const laid: Node[] = [];
@@ -125,7 +145,7 @@ function layout() {
       id: n.id,
       type: n.type,
       data: n.data,
-      position: { x: p.x - 95, y: p.y - 30 },
+      position: { x: p.x - 95, y: p.y - 33 },
       label: n.label,
       class: n.class,
       style: n.style
@@ -394,21 +414,29 @@ const errorList = computed(() => diagnostics.value.filter(d => d.severity === 'e
 
     <div class="min-h-0 flex flex-1">
       <!-- capability palette -->
-      <div class="w-52 shrink-0 overflow-y-auto border-r border-gray-100 p-2">
+      <div class="w-52 shrink-0 overflow-y-auto border-r border-gray-100 bg-gray-50/70 p-2">
         <div class="mb-2 px-1 text-xs font-medium text-gray-400">能力（点击添加）</div>
         <div
           v-for="c in capabilities"
           :key="c.name"
-          class="mb-1 cursor-pointer rounded border border-gray-100 px-2 py-1.5 hover:border-primary hover:bg-primary/5"
+          class="mb-1 cursor-pointer rounded-lg border border-transparent bg-white px-2 py-1.5 shadow-xs transition-all hover:-translate-y-px hover:border-primary/40 hover:shadow-sm"
           @click="addStage(c.name)"
         >
-          <div class="font-mono text-xs font-medium">{{ c.name }}</div>
-          <div class="text-[10px] text-gray-400">{{ c.input }} → {{ c.output || '终' }}</div>
+          <div class="flex items-center gap-1.5">
+            <span
+              class="flex h-5 w-5 shrink-0 items-center justify-center rounded"
+              :style="{ background: `${capStyle(c.name).color}1a`, color: capStyle(c.name).color }"
+            >
+              <SvgIcon :icon="capStyle(c.name).icon" class="text-11px" />
+            </span>
+            <span class="truncate font-mono text-xs font-medium">{{ c.name }}</span>
+          </div>
+          <div class="mt-0.5 pl-6 text-[10px] text-gray-400">{{ c.input }} → {{ c.output || '终' }}</div>
         </div>
       </div>
 
       <!-- flow canvas -->
-      <div class="relative min-w-0 flex-1">
+      <div class="relative min-w-0 flex-1 bg-[#f2f4f9]">
         <VueFlow
           :nodes="nodes"
           :edges="edges"
@@ -419,37 +447,54 @@ const errorList = computed(() => diagnostics.value.filter(d => d.severity === 'e
         >
           <template #node-stage="{ data }">
             <div
-              class="rounded-lg border-2 bg-white px-3 py-2 shadow-sm"
+              class="group rounded-xl border-2 bg-white pb-2.5 shadow-sm transition-all hover:shadow-md"
               :class="[
-                data.kind === 'target' ? 'border-emerald-300' : selected === data.stage?.name ? 'border-primary' : 'border-gray-200',
+                data.kind === 'target' ? 'border-emerald-300' : selected === data.stage?.name ? 'border-primary shadow-md ring-2 ring-primary/15' : 'border-gray-200',
                 data.error ? '!border-red-400' : ''
               ]"
               style="width: 184px"
             >
               <template v-if="data.kind === 'target'">
-                <div class="font-mono text-xs font-medium text-emerald-600">target_set</div>
-                <div class="text-[10px] text-gray-400">扫描目标集</div>
+                <div class="flex items-center gap-1.5 px-2.5 pt-2.5">
+                  <span class="flex h-6 w-6 items-center justify-center rounded-md text-white" style="background: #10b981">
+                    <SvgIcon icon="mdi:target" class="text-sm" />
+                  </span>
+                  <div class="min-w-0">
+                    <div class="truncate font-mono text-xs font-medium text-emerald-700">target_set</div>
+                    <div class="text-[10px] text-gray-400">扫描目标集</div>
+                  </div>
+                </div>
               </template>
               <template v-else>
-                <div class="flex items-center justify-between">
-                  <span class="font-mono text-xs font-medium">{{ data.stage.name }}</span>
-                  <NTag v-if="data.stage.optional" size="tiny" :bordered="false">可选</NTag>
+                <div class="flex items-center gap-1.5 px-2.5 pt-2.5">
+                  <span
+                    class="flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-white"
+                    :style="{ background: capStyle(data.stage.capability).color }"
+                  >
+                    <SvgIcon :icon="capStyle(data.stage.capability).icon" class="text-sm" />
+                  </span>
+                  <div class="min-w-0 flex-1">
+                    <div class="flex items-center justify-between gap-1">
+                      <span class="truncate font-mono text-xs font-medium">{{ data.stage.name }}</span>
+                      <NTag v-if="data.stage.optional" size="tiny" :bordered="false">可选</NTag>
+                    </div>
+                    <div class="truncate text-[10px] text-gray-500">{{ data.stage.capability }}</div>
+                  </div>
                 </div>
-                <div class="text-[10px] text-gray-500">{{ data.stage.capability }}</div>
-                <div v-if="data.stage.feedback?.enabled" class="text-[10px] text-blue-500">
+                <div v-if="data.stage.feedback?.enabled" class="px-2.5 text-[10px] text-blue-500">
                   反馈 ×{{ data.stage.feedback.max_rounds || '∞' }}
                 </div>
-                <div v-if="data.error" class="mt-0.5 truncate text-[10px] text-red-500" :title="data.error">{{ data.error }}</div>
+                <div v-if="data.error" class="truncate px-2.5 pt-0.5 text-[10px] text-red-500" :title="data.error">{{ data.error }}</div>
               </template>
             </div>
           </template>
-          <Background />
+          <Background :gap="[14, 14]" :size="1.6" pattern-color="#d5dbe7" />
           <Controls />
         </VueFlow>
       </div>
 
       <!-- property panel -->
-      <div class="w-80 shrink-0 overflow-y-auto border-l border-gray-100 p-3">
+      <div class="w-80 shrink-0 overflow-y-auto border-l border-gray-100 bg-gray-50/70 p-3">
         <NEmpty v-if="!selectedStage" size="small" description="点击节点编辑属性" />
         <template v-else>
           <div class="mb-2 flex items-center justify-between">

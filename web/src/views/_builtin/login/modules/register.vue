@@ -58,7 +58,16 @@ async function handleSubmit() {
 </script>
 
 <template>
-  <NForm ref="formRef" :model="model" :rules="rules" size="large" :show-label="false" @keyup.enter="handleSubmit">
+  <NForm
+    ref="formRef"
+    :model="model"
+    :rules="rules"
+    size="large"
+    :show-label="false"
+    :show-feedback="false"
+    class="login-form"
+    @keyup.enter="handleSubmit"
+  >
     <NAlert v-if="firstUser" type="info" :show-icon="false" class="mb-18px">
       {{ $t('page.login.register.firstUserHint') }}
     </NAlert>
@@ -92,4 +101,8 @@ async function handleSubmit() {
   </NForm>
 </template>
 
-<style scoped></style>
+<style scoped>
+.login-form :deep(.n-form-item) {
+  margin-bottom: 12px;
+}
+</style>
