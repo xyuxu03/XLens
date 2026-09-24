@@ -30,7 +30,7 @@ func registerPipelineTools(s *mcp.Server, svc *service.Services) {
 	type noneIn struct{}
 	mcp.AddTool(s, &mcp.Tool{Name: "list_converters", Description: "List the registered stage-edge converters (name, from-kind, to-kind). Use these to connect pipeline stages of differing record kinds."},
 		func(ctx context.Context, req *mcp.CallToolRequest, _ noneIn) (*mcp.CallToolResult, any, error) {
-			return toolOut(service.ListConverters(), nil)
+			return toolOut(listOut("converters", service.ListConverters()), nil)
 		})
 
 	type listPipelinesIn struct {
@@ -42,7 +42,8 @@ func registerPipelineTools(s *mcp.Server, svc *service.Services) {
 			if err != nil {
 				return toolOut(nil, err)
 			}
-			return toolOut(ps.List(ctx, in.ProjectID))
+			lst, err := ps.List(ctx, in.ProjectID)
+			return toolOut(listOut("pipelines", lst), err)
 		})
 
 	type pipelineRefIn struct {
