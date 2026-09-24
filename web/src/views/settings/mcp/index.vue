@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, h, onMounted, reactive, ref } from 'vue';
+import { useRoute } from 'vue-router';
 import { NAlert, NButton, NForm, NFormItem, NInput, NInputGroup, NModal, NPopconfirm, NTag, useMessage } from 'naive-ui';
 
 import {
@@ -12,6 +13,7 @@ import {
 import { formatFromNow } from '@/utils/format';
 import { copyToClipboard } from '@/utils/clipboard';
 
+const route = useRoute();
 const message = useMessage();
 
 const loading = ref(false);
@@ -133,75 +135,58 @@ const origin = computed(() => window.location.origin.replace(/\/$/, ''));
 
 <template>
   <div class="h-full overflow-y-auto p-4">
-    <NSpace vertical :size="16">
-      <!-- 服务状态 -->
-      <NCard :bordered="false" class="card-wrapper">
-        <template #header>
-          <div class="flex items-center gap-2">
-            <span class="text-base font-medium">MCP 服务</span>
-            <NTag size="small" :type="config.enabled ? 'success' : 'default'" :bordered="false">
-              {{ config.enabled ? '已启用' : '已停用' }}
-            </NTag>
-          </div>
-        </template>
-        <template #header-extra>
-          <div class="flex items-center gap-2">
-            <span class="text-xs text-gray-400">{{ config.enabled ? '停用' : '启用' }}</span>
-            <NSwitch :value="config.enabled" :loading="switching" @update:value="toggleEnabled" />
-          </div>
-        </template>
-        <div class="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-4">
-          <div class="rounded-lg border border-gray-100 p-4">
-            <div class="mb-1 text-sm font-medium">Streamable HTTP</div>
-            <div class="text-xs text-gray-400">与 REST 同端口、同 Bearer 鉴权</div>
-            <div class="mt-2 rounded bg-gray-50 p-2 font-mono text-xs">{{ origin }}{{ config.mcp_path }}</div>
-          </div>
-          <div class="rounded-lg border border-gray-100 p-4">
-            <div class="mb-1 text-sm font-medium">Stdio（本地，免鉴权）</div>
-            <div class="text-xs text-gray-400">子命令运行</div>
-            <div class="mt-2 rounded bg-gray-50 p-2 font-mono text-xs">xlens mcp</div>
-          </div>
-          <div class="rounded-lg border border-gray-100 p-4">
-            <div class="mb-1 text-sm font-medium">已签发 Token</div>
-            <div class="mt-2 font-mono text-2xl tabular-nums">{{ tokens.length }}</div>
-            <div class="mt-1 text-xs text-gray-400">
-              {{ config.token_store ? '控制台签发' : '当前构建未启用签发' }}
-            </div>
-          </div>
-          <div class="rounded-lg border border-gray-100 p-4">
-            <div class="mb-1 text-sm font-medium">主 Token</div>
-            <div class="text-xs text-gray-400">静态 master token（xlens.yaml）</div>
-            <div class="mt-2">
-              <NTag size="small" :type="config.master_token ? 'info' : 'default'" :bordered="false">
-                {{ config.master_token ? '已配置' : '未配置' }}
-              </NTag>
-            </div>
-          </div>
+    <!-- 单 Card：服务状态 + 凭证管理（Xshell 范式） -->
+    <NCard :bordered="false" class="card-wrapper">
+      <template #header>
+        <div class="flex items-center gap-2">
+          <SvgIcon :icon="route.meta.icon" :local-icon="route.meta.localIcon" class="text-xl" />
+          <span class="text-base font-medium">MCP 服务与凭证</span>
+          <NTag size="small" :type="config.enabled ? 'success' : 'default'" :bordered="false">
+            {{ config.enabled ? '已启用' : '已停用' }}
+          </NTag>
         </div>
-      </NCard>
+      </template>
+      <template #header-extra>
+        <NSpace :wrap="false" align="center" :size="8">
+          <NButton v-if="checkedKeys.length" size="small" @click="revokeSelected">
+            吊销选中 ({{ checkedKeys.length }})
+          </NButton>
+          <NButton type="primary" size="small" :disabled="!config.token_store" @click="openCreate">签发 Token</NButton>
+          <div class="flex items-center gap-2">
+            <span class="text-xs text-gray-400">{{ config.enabled ? '启用' : '停用' }}</span>
+            <NSwitch :value="config.enabled" :loading="switching" size="small" @update:value="toggleEnabled" />
+          </div>
+        </NSpace>
+      </template>
 
-      <!-- Token 管理 -->
-      <NCard :bordered="false" class="card-wrapper">
-        <template #header>Agent Token</template>
-        <template #header-extra>
-          <NSpace :wrap="false">
-            <NButton v-if="checkedKeys.length" size="small" @click="revokeSelected">
-              吊销选中 ({{ checkedKeys.length }})
-            </NButton>
-            <NButton type="primary" size="small" :disabled="!config.token_store" @click="openCreate">签发 Token</NButton>
-          </NSpace>
-        </template>
-        <NDataTable
-          v-model:checked-row-keys="checkedKeys"
-          :columns="columns"
-          :data="tokens"
-          :loading="loading"
-          :row-key="(row: Api.MCP.TokenRow) => row.id"
-        >
-          <template #empty><NEmpty description="暂无 Token，点击「签发 Token」为 Agent 创建凭证" /></template>
-        </NDataTable>
-      </NCard>
-    </NSpace>
+      <!-- endpoint / 鉴权 / 计数 一行速览 -->
+      <div class="mb-4 flex flex-wrap items-center gap-x-6 gap-y-2 text-xs">
+        <div class="flex items-center gap-2">
+          <span class="text-gray-400">Streamable HTTP</span>
+          <code class="rounded bg-gray-50 px-2 py-1 font-mono">{{ origin }}{{ config.mcp_path }}</code>
+          <NButton size="tiny" quaternary @click="copyText(origin + config.mcp_path, 'URL')">复制</NButton>
+        </div>
+        <div class="flex items-center gap-2">
+          <span class="text-gray-400">鉴权</span>
+          <NTag size="tiny" :bordered="false">Bearer</NTag>
+          <span class="text-gray-400">主 Token {{ config.master_token ? '已配置' : '未配置' }}</span>
+        </div>
+        <div class="flex items-center gap-2">
+          <span class="text-gray-400">已签发 Token</span>
+          <span class="font-mono tabular-nums">{{ tokens.length }}</span>
+        </div>
+      </div>
+
+      <NDataTable
+        v-model:checked-row-keys="checkedKeys"
+        :columns="columns"
+        :data="tokens"
+        :loading="loading"
+        :row-key="(row: Api.MCP.TokenRow) => row.id"
+      >
+        <template #empty><NEmpty description="暂无 Token，点击「签发 Token」为 Agent 创建凭证" /></template>
+      </NDataTable>
+    </NCard>
 
     <!-- 签发对话框 -->
     <NModal v-model:show="createOpen" preset="card" title="签发 Token" class="w-420px" :mask-closable="false">

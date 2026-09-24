@@ -483,6 +483,11 @@ func (s *ScanService) List(ctx context.Context, q model.ScanQuery) ([]*model.Sca
 	return s.store.ListScans(ctx, q)
 }
 
+// Count returns the total matching a scan query (server-driven UI paging).
+func (s *ScanService) Count(ctx context.Context, q model.ScanQuery) (int, error) {
+	return s.store.CountScans(ctx, q)
+}
+
 // Pause requests a pause (drain or graceful).
 func (s *ScanService) Pause(ctx context.Context, scanID, mode string) error {
 	id, err := s.scanRef(ctx, scanID)

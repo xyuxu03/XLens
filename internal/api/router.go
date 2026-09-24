@@ -823,6 +823,23 @@ func (r *Router) listScans(c *gin.Context) {
 	if st := c.Query("status"); st != "" && model.ScanStatus(st).Valid() {
 		q.Statuses = []model.ScanStatus{model.ScanStatus(st)}
 	}
+	if c.Query("with_total") == "1" {
+		total, err := r.svc.Scans.Count(c.Request.Context(), q)
+		if err != nil {
+			response(c, nil, err, http.StatusOK)
+			return
+		}
+		scans, err := r.svc.Scans.List(c.Request.Context(), q)
+		if err != nil {
+			response(c, nil, err, http.StatusOK)
+			return
+		}
+		if scans == nil {
+			scans = []*model.Scan{}
+		}
+		c.JSON(http.StatusOK, gin.H{"items": scans, "total": total, "offset": q.Offset, "limit": q.Limit})
+		return
+	}
 	scans, err := r.svc.Scans.List(c.Request.Context(), q)
 	response(c, scans, err, http.StatusOK)
 }

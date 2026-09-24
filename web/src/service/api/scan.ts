@@ -5,6 +5,14 @@ export function fetchListScans(params?: Api.Scan.ListScansParams) {
   return request<Api.Scan.Scan[]>({ url: '/scans', params });
 }
 
+/** list scans with a total envelope (GET /scans?with_total=1) for server-driven paging */
+export function fetchListScansPaged(params?: Api.Scan.ListScansParams) {
+  return request<{ items: Api.Scan.Scan[]; total: number; offset: number; limit: number }>({
+    url: '/scans',
+    params: { ...params, with_total: '1' }
+  });
+}
+
 /** get scan detail with stages (GET /scans/:id → service.ScanDetail) */
 export function fetchGetScan(id: string) {
   return request<Api.Scan.ScanDetail>({ url: `/scans/${id}` });

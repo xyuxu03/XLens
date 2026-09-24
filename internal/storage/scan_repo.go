@@ -90,7 +90,8 @@ func (r *ScanRepo) GetScanBySeq(ctx context.Context, seq int) (*model.Scan, erro
 	return scans[0], nil
 }
 
-func (r *ScanRepo) ListScans(ctx context.Context, q model.ScanQuery) ([]*model.Scan, error) {
+// scanWhere builds the WHERE clause + args shared by ListScans and CountScans.
+func scanWhere(q model.ScanQuery) (string, []any) {
 	var where []string
 	var args []any
 	if q.ProjectID != "" {
@@ -113,11 +114,25 @@ func (r *ScanRepo) ListScans(ctx context.Context, q model.ScanQuery) ([]*model.S
 		}
 		where = append(where, "pipeline IN ("+strings.Join(ph, ",")+")")
 	}
-	sqlStr := scanSelect
 	if len(where) > 0 {
-		sqlStr += " WHERE " + strings.Join(where, " AND ")
+		return " WHERE " + strings.Join(where, " AND "), args
 	}
-	sqlStr += " ORDER BY created_at DESC"
+	return "", args
+}
+
+// CountScans returns the total matching a query (server-driven UI paging).
+func (r *ScanRepo) CountScans(ctx context.Context, q model.ScanQuery) (int, error) {
+	w, args := scanWhere(q)
+	var n int
+	//nolint:gosec // w is built only from fixed column names and ? placeholders
+	err := r.db.QueryRowContext(ctx, `SELECT count(*) FROM scan`+w, args...).Scan(&n)
+	return n, err
+}
+
+func (r *ScanRepo) ListScans(ctx context.Context, q model.ScanQuery) ([]*model.Scan, error) {
+	w, args := scanWhere(q)
+	//nolint:gosec // w is built only from fixed column names and ? placeholders
+	sqlStr := scanSelect + w + " ORDER BY created_at DESC"
 	if q.Limit > 0 {
 		args = append(args, q.Limit)
 		sqlStr += " LIMIT ?"

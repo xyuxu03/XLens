@@ -103,6 +103,8 @@ type ScanStore interface {
 	// GetScanBySeq resolves the public integer ID (dual addressing).
 	GetScanBySeq(ctx context.Context, seq int) (*Scan, error)
 	ListScans(ctx context.Context, q ScanQuery) ([]*Scan, error)
+	// CountScans returns the total matching a scan query (server-driven paging).
+	CountScans(ctx context.Context, q ScanQuery) (int, error)
 	ListActiveScans(ctx context.Context) ([]*Scan, error)
 	UpdateScanStatus(ctx context.Context, id string, status ScanStatus, errMsg string) error
 	UpdateScanProgress(ctx context.Context, id string, p ScanProgress) error

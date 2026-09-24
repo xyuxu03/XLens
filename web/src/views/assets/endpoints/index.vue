@@ -1,9 +1,11 @@
 <script setup lang="ts">
 import { h, onMounted, ref } from 'vue';
+import { useRoute } from 'vue-router';
 import { NTag } from 'naive-ui';
 import { fetchListEndpointsPaged } from '@/service/api';
 import { formatFromNow } from '@/utils/format';
 
+const route = useRoute();
 const loading = ref(false);
 const endpoints = ref<Api.Endpoint.Endpoint[]>([]);
 const page = ref(1);
@@ -85,7 +87,10 @@ const columns = [
   <div class="h-full p-4">
     <NCard :bordered="false" class="card-wrapper">
       <template #header>
-        <span class="text-base font-medium">端点 / API</span>
+        <div class="flex items-center gap-2">
+          <SvgIcon :icon="route.meta.icon" :local-icon="route.meta.localIcon" class="text-xl" />
+          <span class="text-base font-medium">端点 / API</span>
+        </div>
       </template>
       <template #header-extra>
         <NButton size="small" @click="load">

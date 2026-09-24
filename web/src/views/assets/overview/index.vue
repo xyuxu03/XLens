@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import { computed, h, onMounted, ref, watch } from 'vue';
-import { useRouter } from 'vue-router';
+import { useRoute, useRouter } from 'vue-router';
 import SvgIcon from '@/components/custom/svg-icon.vue';
 import { fetchAssetTypeCounts, fetchListAssetsPaged, fetchListProjects } from '@/service/api';
 import { formatFromNow, profileKindForAssetType } from '@/utils/format';
 
+const route = useRoute();
 const router = useRouter();
 const loading = ref(false);
 const assets = ref<Api.Asset.Asset[]>([]);
@@ -138,7 +139,10 @@ const columns = [
 
       <NCard :bordered="false" class="card-wrapper">
         <template #header>
-          <span class="text-base font-medium">资产列表</span>
+          <div class="flex items-center gap-2">
+            <SvgIcon :icon="route.meta.icon" :local-icon="route.meta.localIcon" class="text-xl" />
+            <span class="text-base font-medium">资产列表</span>
+          </div>
         </template>
         <template #header-extra>
           <NSpace :size="12" align="center">
