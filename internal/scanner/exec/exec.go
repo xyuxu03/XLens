@@ -98,6 +98,7 @@ type jobPolicy struct {
 	policy.ExecutionPolicy
 	Capability  json.RawMessage     `json:"capability,omitempty"`
 	Enforcement *policy.Enforcement `json:"enforcement,omitempty"`
+	Auth        *policy.AuthOptions `json:"auth,omitempty"`
 }
 
 // policyOf decodes the snapshot. A corrupt snapshot is a hard error: silently
@@ -345,6 +346,9 @@ func HTTP(p capability.HTTPProber, base capability.ProbeQuery) *Executor {
 			return err
 		}
 		q.Proxy = gp
+		if h := authHeaders(jp); h != nil {
+			q.Headers = h // project/scan auth wins over capability-level headers
+		}
 		q.Targets = q.Targets[:0]
 		for _, t := range allowed {
 			q.Targets = append(q.Targets, t.URL)
@@ -504,10 +508,12 @@ func Crawl(c capability.WebCrawler, base capability.CrawlQuery) *Executor {
 		if err != nil {
 			return err
 		}
+		ah := authHeaders(jp)
 		for _, root := range allowed {
 			q := base
 			q.Root = root.URL
 			q.Proxy = gp
+			q.Headers = ah
 			if err := c.Crawl(ctx, q, func(res capability.CrawlResult) error { return em(res) }); err != nil {
 				return err
 			}
@@ -565,6 +571,7 @@ func VulnScan(s capability.VulnerabilityScanner, base capability.VulnScanQuery) 
 			return err
 		}
 		q.Proxy = gp
+		q.Headers = authHeaders(jp)
 		return s.Scan(ctx, q, func(res capability.VulnResult) error { return em(res) })
 	}
 	return e

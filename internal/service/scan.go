@@ -219,6 +219,12 @@ func (s *ScanService) plan(ctx context.Context, req CreateScanRequest) (*planner
 			if len(tags) == 0 {
 				tags = discovery.DefaultVulnTags
 			}
+			// DAST appends the fuzzing template set to whatever tag list is
+			// in play (curated or user-provided), so deep injection checks run
+			// alongside the exposure surface.
+			if dp.Dast {
+				tags = appendTag(tags, "dast")
+			}
 			var ov policy.ScanPolicy
 			if len(req.Override) > 0 && !bytes.Equal(bytes.TrimSpace(req.Override), []byte("null")) {
 				if err := json.Unmarshal(req.Override, &ov); err != nil {
@@ -277,11 +283,22 @@ func (s *ScanService) plan(ctx context.Context, req CreateScanRequest) (*planner
 		Origin:      origin,
 		ProxyURL:    s.proxyFor(proj),
 		Enforcement: enforcementFor(proj),
+		Auth:        authFromProject(proj),
 	})
 	if err != nil {
 		return nil, nil, err
 	}
 	return plan, skipped, nil
+}
+
+// appendTag adds tag to list unless already present (case-insensitive).
+func appendTag(list []string, tag string) []string {
+	for _, t := range list {
+		if strings.EqualFold(t, tag) {
+			return list
+		}
+	}
+	return append(list, tag)
 }
 
 // enforcementFor resolves the project's scope + egress into the serializable

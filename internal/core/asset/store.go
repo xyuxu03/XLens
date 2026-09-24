@@ -26,6 +26,9 @@ type ProjectStore interface {
 	GetProjectBySeq(ctx context.Context, seq int) (*Project, error)
 	UpdateProjectScope(ctx context.Context, id string, domains, cidrs []string) error
 	UpdateProjectEgress(ctx context.Context, id string, egress map[string]any) error
+	// UpdateProjectConfig replaces the project's free-form config blob (auth
+	// material and future per-project settings).
+	UpdateProjectConfig(ctx context.Context, id string, config map[string]any) error
 	ListProjects(ctx context.Context) ([]*Project, error)
 }
 

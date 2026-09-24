@@ -12,6 +12,7 @@ import (
 	"log/slog"
 	"net/netip"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -99,6 +100,9 @@ type CreateProjectRequest struct {
 	ScopeDomains []string       `json:"scope_domains"`
 	ScopeCIDRs   []string       `json:"scope_cidrs"`
 	EgressPolicy map[string]any `json:"egress_policy"`
+	// Auth is the optional HTTP auth material (headers/cookies) applied to
+	// web-facing scans of this project.
+	Auth map[string]any `json:"auth,omitempty"`
 }
 
 // Create makes a new project.
@@ -119,6 +123,11 @@ func (s *ProjectService) Create(ctx context.Context, req CreateProjectRequest) (
 		ScopeCIDRs:   req.ScopeCIDRs,
 		EgressPolicy: req.EgressPolicy,
 		CreatedAt:    time.Now().UTC(),
+	}
+	if auth, err := validateAuth(req.Auth); err != nil {
+		return nil, err
+	} else if auth != nil {
+		p.Config = map[string]any{"auth": auth}
 	}
 	if err := s.projects.CreateProject(ctx, p); err != nil {
 		return nil, err
@@ -207,6 +216,82 @@ func (s *ProjectService) UpdateEgress(ctx context.Context, id string, egress map
 		return nil, err
 	}
 	return s.projects.GetProject(ctx, p.ID)
+}
+
+// UpdateAuth replaces the project's HTTP auth material (headers + cookies)
+// applied to web-facing scans (http_probe / crawl / vuln_scan). An empty or nil
+// auth clears the block.
+func (s *ProjectService) UpdateAuth(ctx context.Context, id string, auth map[string]any) (*asset.Project, error) {
+	clean, err := validateAuth(auth)
+	if err != nil {
+		return nil, err
+	}
+	p, err := resolveProjectRef(ctx, s.projects, id)
+	if err != nil {
+		return nil, err
+	}
+	cfg := make(map[string]any, len(p.Config))
+	for k, v := range p.Config {
+		cfg[k] = v
+	}
+	if clean == nil {
+		delete(cfg, "auth")
+	} else {
+		cfg["auth"] = clean
+	}
+	if err := s.projects.UpdateProjectConfig(ctx, p.ID, cfg); err != nil {
+		return nil, err
+	}
+	return s.projects.GetProject(ctx, p.ID)
+}
+
+// validateAuth checks the auth payload shape and returns a normalized copy:
+// an optional `headers` object (string→string, keys trimmed, empties dropped)
+// and an optional `cookies` string (a raw Cookie header value).
+func validateAuth(auth map[string]any) (map[string]any, error) {
+	if auth == nil {
+		return nil, nil
+	}
+	out := map[string]any{}
+	for k, v := range auth {
+		switch k {
+		case "headers":
+			m, ok := v.(map[string]any)
+			if !ok {
+				return nil, errValidation("auth.headers must be an object of string values")
+			}
+			headers := map[string]any{}
+			for hk, hv := range m {
+				sv, ok := hv.(string)
+				if !ok {
+					return nil, errValidation("auth.headers." + strings.TrimSpace(hk) + " must be a string")
+				}
+				hk = strings.TrimSpace(hk)
+				sv = strings.TrimSpace(sv)
+				if hk == "" || sv == "" {
+					continue
+				}
+				headers[hk] = sv
+			}
+			if len(headers) > 0 {
+				out["headers"] = headers
+			}
+		case "cookies":
+			sv, ok := v.(string)
+			if !ok {
+				return nil, errValidation("auth.cookies must be a string")
+			}
+			if sv = strings.TrimSpace(sv); sv != "" {
+				out["cookies"] = sv
+			}
+		default:
+			return nil, errValidation("auth: unknown key " + k)
+		}
+	}
+	if len(out) == 0 {
+		return nil, nil
+	}
+	return out, nil
 }
 
 // validateEgress checks the known keys and that CIDR lists parse.

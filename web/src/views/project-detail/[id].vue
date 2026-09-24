@@ -1,8 +1,8 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue';
+import { computed, onMounted, ref } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import AssetTypeList from '@/components/custom/asset-type-list/index.vue';
-import { fetchGetProject } from '@/service/api';
+import { fetchGetProject, fetchUpdateProjectAuth } from '@/service/api';
 import { formatFromNow } from '@/utils/format';
 import { copyToClipboard } from '@/utils/clipboard';
 
@@ -24,11 +24,69 @@ async function copyRawId() {
 async function load() {
   loading.value = true;
   const { data, error } = await fetchGetProject(projectId);
-  if (!error && data) project.value = data;
+  if (!error && data) {
+    project.value = data;
+    syncAuthForm();
+  }
   loading.value = false;
 }
 
 onMounted(load);
+
+// ---------------------------------------------------------------------------
+// Auth material (project-level headers/cookies applied to web-facing scans)
+// ---------------------------------------------------------------------------
+
+const authCookies = ref('');
+const authHeadersText = ref('');
+const authSaving = ref(false);
+const hasAuth = computed(() => Boolean(project.value?.config?.auth));
+
+function headersToText(h?: Record<string, string>) {
+  if (!h) return '';
+  return Object.entries(h)
+    .map(([k, v]) => `${k}: ${v}`)
+    .join('\n');
+}
+
+/** parse "Key: Value" lines (one per header) into a map */
+function textToHeaders(text: string): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const line of text.split('\n')) {
+    const l = line.trim();
+    if (!l) continue;
+    const i = l.indexOf(':');
+    if (i <= 0) continue;
+    const k = l.slice(0, i).trim();
+    const v = l.slice(i + 1).trim();
+    if (k && v) out[k] = v;
+  }
+  return out;
+}
+
+function syncAuthForm() {
+  const a = (project.value?.config?.auth || {}) as Api.Project.Auth;
+  authCookies.value = a.cookies || '';
+  authHeadersText.value = headersToText(a.headers);
+}
+
+async function saveAuth() {
+  authSaving.value = true;
+  const auth: Api.Project.Auth = {};
+  const headers = textToHeaders(authHeadersText.value);
+  if (Object.keys(headers).length) auth.headers = headers;
+  if (authCookies.value.trim()) auth.cookies = authCookies.value.trim();
+  const { data, error } = await fetchUpdateProjectAuth(projectId, {
+    auth: Object.keys(auth).length ? auth : null
+  });
+  authSaving.value = false;
+  if (error) return;
+  if (data) {
+    project.value = data;
+    syncAuthForm();
+  }
+  window.$message?.success(Object.keys(auth).length ? '认证配置已保存' : '已清除认证配置');
+}
 
 /** recon-phase tabs → asset type groups (mirrors the scan detail mapping) */
 const tabs: { name: string; label: string; types: Api.Asset.AssetType[] }[] = [
@@ -73,6 +131,34 @@ const activeTab = ref('root');
               新建扫描
             </NButton>
           </NSpace>
+        </div>
+      </NCard>
+
+      <!-- auth material: reach behind-login assets -->
+      <NCard :bordered="false" class="card-wrapper">
+        <template #header>
+          <div class="flex items-center gap-2">
+            <span>认证配置</span>
+            <NTag size="small" :bordered="false" :type="hasAuth ? 'success' : 'default'">
+              {{ hasAuth ? '已启用' : '未配置' }}
+            </NTag>
+          </div>
+        </template>
+        <template #header-extra>
+          <span class="text-xs text-gray-400">作用于 http_probe / crawl / vuln_scan，让登录态资产可被扫到</span>
+        </template>
+        <div class="grid grid-cols-1 gap-4 md:grid-cols-2">
+          <div>
+            <div class="mb-1 text-xs text-gray-500">Cookie（原始 Cookie 头）</div>
+            <NInput v-model:value="authCookies" type="textarea" :rows="3" placeholder="session=abc; token=xyz" />
+          </div>
+          <div>
+            <div class="mb-1 text-xs text-gray-500">请求头（每行一个 Key: Value）</div>
+            <NInput v-model:value="authHeadersText" type="textarea" :rows="3" placeholder="Authorization: Bearer xxx" />
+          </div>
+        </div>
+        <div class="mt-3 flex justify-end">
+          <NButton size="small" type="primary" :loading="authSaving" @click="saveAuth">保存认证配置</NButton>
         </div>
       </NCard>
 

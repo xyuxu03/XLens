@@ -10,6 +10,8 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"sort"
+	"strings"
 	"time"
 )
 
@@ -39,10 +41,49 @@ type ScanPolicy struct {
 	Name        string                     `json:"name"`
 	ProxyURL    string                     `json:"proxy_url,omitempty"`   // scan-level outbound proxy (ADR 0008)
 	Enforcement *Enforcement               `json:"enforcement,omitempty"` // platform-stamped scope+egress (not user-settable)
+	Auth        AuthOptions                `json:"auth,omitempty"`        // project auth material (headers/cookies)
 	Execution   map[string]ExecutionPolicy `json:"execution,omitempty"`
 	Capability  CapabilityOptions          `json:"capability"`
 	Target      TargetPolicy               `json:"target"`
 	Pipeline    PipelineOptions            `json:"pipeline"`
+}
+
+// AuthOptions is the HTTP authentication material applied to every web-facing
+// capability (http_probe, crawl, vuln_scan, api_extract). It lets scans reach
+// authenticated/behind-login assets — without it a session-protected SPA looks
+// like an empty shell. Headers are extra request headers (e.g. X-API-Key);
+// Cookies is a raw Cookie header value ("a=1; b=2"). Both are stamped into the
+// job policy snapshot by the planner and honored by the adapters.
+type AuthOptions struct {
+	Headers map[string]string `json:"headers,omitempty"`
+	Cookies string            `json:"cookies,omitempty"`
+}
+
+// Empty reports whether there is nothing to apply.
+func (a AuthOptions) Empty() bool { return len(a.Headers) == 0 && strings.TrimSpace(a.Cookies) == "" }
+
+// HeaderPairs renders the auth material as "Key: Value" strings for engines
+// that take a header list (katana/httpx/nuclei -H). Keys are sorted for
+// deterministic snapshots/tests; the Cookie value is emitted last.
+func (a AuthOptions) HeaderPairs() []string {
+	if a.Empty() {
+		return nil
+	}
+	keys := make([]string, 0, len(a.Headers))
+	for k := range a.Headers {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	out := make([]string, 0, len(keys)+1)
+	for _, k := range keys {
+		if v := strings.TrimSpace(a.Headers[k]); v != "" {
+			out = append(out, k+": "+v)
+		}
+	}
+	if c := strings.TrimSpace(a.Cookies); c != "" {
+		out = append(out, "Cookie: "+c)
+	}
+	return out
 }
 
 // ExecutionPolicy carries scheduling/velocity semantics only, per capability.

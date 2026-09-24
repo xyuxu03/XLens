@@ -129,10 +129,11 @@ func (a *Adapter) interactshOpt() nucleilib.NucleiSDKOptions {
 }
 
 // engineFor returns a pooled ThreadSafeNucleiEngine for the template set — the
-// fast path (templates load once, concurrent jobs share one engine). It cannot
-// carry a proxy or sandbox options; use singleEngine for those (ADR 0008).
-func (a *Adapter) engineFor(dirs []string) (*nucleilib.ThreadSafeNucleiEngine, error) {
-	key := dirsKey(dirs)
+// fast path (templates load once, concurrent jobs share one engine). Headers
+// are engine-scoped, so the pool key includes them (one engine per distinct
+// auth config). Proxied / restricted scans use singleEngine instead (ADR 0008).
+func (a *Adapter) engineFor(dirs []string, headers []string) (*nucleilib.ThreadSafeNucleiEngine, error) {
+	key := dirsKey(dirs) + "|auth:" + strings.Join(headers, "\x01")
 	a.mu.Lock()
 	if e, ok := a.engs[key]; ok {
 		a.mu.Unlock()
@@ -142,8 +143,13 @@ func (a *Adapter) engineFor(dirs []string) (*nucleilib.ThreadSafeNucleiEngine, e
 
 	// The engine is process-scoped, not job-scoped: bound to Background so a
 	// finished job does not tear it down. Per-job context is passed to
-	// ExecuteNucleiWithOptsCtx below.
-	e, err := nucleilib.NewThreadSafeNucleiEngineCtx(context.Background(), a.sharedOpts(dirs, nil)...)
+	// ExecuteNucleiWithOptsCtx below. WithHeaders is engine-scoped and
+	// thread-safe-compatible, unlike WithProxy/WithSandboxOptions.
+	opts := a.sharedOpts(dirs, nil)
+	if len(headers) > 0 {
+		opts = append(opts, nucleilib.WithHeaders(headers))
+	}
+	e, err := nucleilib.NewThreadSafeNucleiEngineCtx(context.Background(), opts...)
 	if err != nil {
 		return nil, fmt.Errorf("create nuclei engine: %w", err)
 	}
@@ -166,13 +172,16 @@ func (a *Adapter) engineFor(dirs []string) (*nucleilib.ThreadSafeNucleiEngine, e
 // singleEngine builds a job-scoped single-instance engine: the only mode that
 // honors WithProxy and WithSandboxOptions. Proxied / local-network-restricted
 // scans therefore trade pooling for correctness — the caller owns Close().
-func (a *Adapter) singleEngine(ctx context.Context, dirs []string, proxyURL string, filters *nucleilib.TemplateFilters) (*nucleilib.NucleiEngine, error) {
+func (a *Adapter) singleEngine(ctx context.Context, dirs []string, proxyURL string, filters *nucleilib.TemplateFilters, headers []string) (*nucleilib.NucleiEngine, error) {
 	opts := append(a.sharedOpts(dirs, filters),
 		nucleilib.WithSandboxOptions(false, a.cfg.RestrictLocalNetwork))
 	if proxyURL != "" {
 		// Outbound proxy (ADR 0008): nuclei honors http(s) and socks5 URLs;
 		// internal requests (e.g. interactsh polling) are routed through it too.
 		opts = append(opts, nucleilib.WithProxy([]string{proxyURL}, true))
+	}
+	if len(headers) > 0 {
+		opts = append(opts, nucleilib.WithHeaders(headers))
 	}
 	e, err := nucleilib.NewNucleiEngineCtx(ctx, opts...)
 	if err != nil {
@@ -229,7 +238,7 @@ func (a *Adapter) Scan(ctx context.Context, q capability.VulnScanQuery, emit fun
 	// proxy/sandbox options, so proxied or local-network-restricted scans use a
 	// job-scoped single-instance engine that honors them (ADR 0008).
 	if q.Proxy != "" || a.cfg.RestrictLocalNetwork {
-		eng, err := a.singleEngine(ctx, dirs, q.Proxy, &filters)
+		eng, err := a.singleEngine(ctx, dirs, q.Proxy, &filters, capability.HeaderPairs(q.Headers))
 		if err != nil {
 			return err
 		}
@@ -246,7 +255,7 @@ func (a *Adapter) Scan(ctx context.Context, q capability.VulnScanQuery, emit fun
 		return emitErr
 	}
 
-	engine, err := a.engineFor(dirs)
+	engine, err := a.engineFor(dirs, capability.HeaderPairs(q.Headers))
 	if err != nil {
 		return err
 	}

@@ -116,6 +116,17 @@ func (r *ProjectRepo) UpdateProjectEgress(ctx context.Context, id string, egress
 	return nil
 }
 
+func (r *ProjectRepo) UpdateProjectConfig(ctx context.Context, id string, config map[string]any) error {
+	res, err := r.db.ExecContext(ctx, `UPDATE project SET config = ? WHERE id = ?`, mustJSON(config), id)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return model.ErrNotFound
+	}
+	return nil
+}
+
 func (r *ProjectRepo) ListProjects(ctx context.Context) ([]*asset.Project, error) {
 	rows, err := r.db.QueryContext(ctx, projectSelect+" ORDER BY name")
 	if err != nil {

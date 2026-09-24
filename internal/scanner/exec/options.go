@@ -204,6 +204,9 @@ func overlayHTTPOptions(q capability.ProbeQuery, o policy.HTTPOptions) capabilit
 	if o.Proxy != "" {
 		q.Proxy = o.Proxy
 	}
+	if len(o.Headers) > 0 {
+		q.Headers = o.Headers
+	}
 	return q
 }
 

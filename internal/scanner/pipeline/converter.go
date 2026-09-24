@@ -104,6 +104,7 @@ func init() {
 	register(Converter{Name: "probe_records_to_tls_hosts", From: InputProbeRecords, To: InputTLSHosts, Fn: probeRecordsToTLSHosts})
 	register(Converter{Name: "probe_records_to_crawl_roots", From: InputProbeRecords, To: InputCrawlRoots, Fn: probeRecordsToCrawlRoots})
 	register(Converter{Name: "probe_records_to_vuln_targets", From: InputProbeRecords, To: InputVulnTargets, Fn: probeRecordsToVulnTargets})
+	register(Converter{Name: "crawl_records_to_vuln_targets", From: InputCrawlRecords, To: InputVulnTargets, Fn: crawlRecordsToVulnTargets})
 	register(Converter{Name: "tls_records_to_resolve_names", From: InputTLSRecords, To: InputResolveNames, Fn: tlsRecordsToResolveNames})
 	register(Converter{Name: "resolve_records_to_probe_targets", From: InputResolveRecords, To: InputProbeTargets, Fn: resolveRecordsToProbeTargets})
 	register(Converter{Name: "resolve_records_to_tls_hosts", From: InputResolveRecords, To: InputTLSHosts, Fn: resolveRecordsToTLSHosts})
@@ -335,6 +336,27 @@ func probeRecordsToVulnTargets(items []json.RawMessage) ([]json.RawMessage, erro
 		if r.URL != "" && r.StatusCode > 0 {
 			out = append(out, model.VulnTarget{Target: r.URL})
 		}
+	}
+	return encodeAll(out)
+}
+
+// crawlRecordsToVulnTargets feeds crawl-discovered URLs to the vulnerability
+// scan. These carry query parameters, so nuclei DAST/fuzzing templates have
+// something to fuzz — the parameterized input xray-style injection checks need
+// (probe roots alone rarely do). Live responses only (status > 0).
+func crawlRecordsToVulnTargets(items []json.RawMessage) ([]json.RawMessage, error) {
+	recs, err := decodeAll[model.CrawlRecord](items)
+	if err != nil {
+		return nil, err
+	}
+	var out []model.VulnTarget
+	seen := make(map[string]bool, len(recs))
+	for _, r := range recs {
+		if r.URL == "" || r.StatusCode <= 0 || seen[r.URL] {
+			continue
+		}
+		seen[r.URL] = true
+		out = append(out, model.VulnTarget{Target: r.URL})
 	}
 	return encodeAll(out)
 }

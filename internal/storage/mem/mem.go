@@ -221,6 +221,17 @@ func (s *Store) UpdateProjectEgress(_ context.Context, id string, egress map[str
 	return nil
 }
 
+func (s *Store) UpdateProjectConfig(_ context.Context, id string, config map[string]any) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	p, ok := s.projects[id]
+	if !ok {
+		return model.ErrNotFound
+	}
+	p.Config = cloneAttrs(config)
+	return nil
+}
+
 func (s *Store) ListProjects(_ context.Context) ([]*asset.Project, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()

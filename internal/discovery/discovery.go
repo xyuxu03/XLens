@@ -34,6 +34,12 @@ type Params struct {
 	// NoBrute skips the active subdomain bruteforce stage (it is on by
 	// default in the subdomain/web/full/vuln strategies).
 	NoBrute bool `json:"no_brute,omitempty"`
+	// Dast (vuln strategy only) appends the nuclei DAST/fuzzing template set
+	// (sqli/xss/ssrf/ssti/injection…) to the tag list and feeds crawl-
+	// discovered URLs (which carry query params) to the vuln stage, so deep
+	// injection checks actually have parameters to fuzz. Curated tags are
+	// kept; this is additive unless Tags is also set.
+	Dast bool `json:"dast,omitempty"`
 }
 
 // DefaultVulnTags are the curated nuclei tag presets for the vuln strategy:
@@ -250,35 +256,45 @@ var strategies = map[string]Strategy{
 	"vuln": {
 		Name:        "vuln",
 		Title:       "漏洞发现",
-		Description: "子域名枚举 + 主动子域爆破 → DNS → HTTP 直探 → 存活 Web 资产上运行 nuclei 精选模板（未授权/暴露面/默认口令，高级面板可自选 tag 与 severity）；证书 SAN 反哺扩展",
+		Description: "子域名枚举 + 主动子域爆破 → DNS → HTTP 直探 → 存活 Web 资产上运行 nuclei 精选模板（未授权/暴露面/默认口令，高级面板可自选 tag 与 severity；dast=true 追加 DAST/fuzzing 模板并用爬取到的带参 URL 做深度注入检测）；证书 SAN 反哺扩展",
 		Defaults:    Params{MaxRounds: 2, MaxJobsPerStage: 200},
 		build: func(p Params) pipeline.Template {
 			d := Params{MaxRounds: 2, MaxJobsPerStage: 200}
-			return pipeline.Template{
-				Name: "vuln",
-				Stages: []pipeline.StageTemplate{
-					{Name: "subdomain", Capability: pipeline.CapSubdomain, Inputs: []pipeline.InputEdge{{From: pipeline.TargetSetSource}}},
-					{Name: "brute", Capability: pipeline.CapGenerate, Optional: true, Inputs: []pipeline.InputEdge{
-						{From: pipeline.TargetSetSource, Convert: "targets_to_resolve_names"},
-						{From: "subdomain", Convert: "subdomain_records_to_resolve_names"},
-					}},
-					{Name: "resolve", Capability: pipeline.CapResolve, Feedback: pol(p, d), Inputs: []pipeline.InputEdge{
-						{From: "subdomain", Convert: "subdomain_records_to_resolve_names"},
-						{From: "brute", Convert: "subdomain_records_to_resolve_names"},
-						fb("tls", "tls_records_to_resolve_names"),
-					}},
-					{Name: "http", Capability: pipeline.CapHTTPProbe, Feedback: pol(p, d), Inputs: []pipeline.InputEdge{
-						{From: pipeline.TargetSetSource, Convert: "targets_to_probe_targets"},
-						fb("resolve", "resolve_records_to_probe_targets"),
-					}},
-					{Name: "tls", Capability: pipeline.CapTLSInspect, Feedback: pol(p, d), Inputs: []pipeline.InputEdge{
-						fb("http", "probe_records_to_tls_hosts"),
-					}},
-					{Name: "vuln", Capability: pipeline.CapVulnScan, Feedback: pol(p, d), Inputs: []pipeline.InputEdge{
-						fb("http", "probe_records_to_vuln_targets"),
-					}},
-				},
+			stages := []pipeline.StageTemplate{
+				{Name: "subdomain", Capability: pipeline.CapSubdomain, Inputs: []pipeline.InputEdge{{From: pipeline.TargetSetSource}}},
+				{Name: "brute", Capability: pipeline.CapGenerate, Optional: true, Inputs: []pipeline.InputEdge{
+					{From: pipeline.TargetSetSource, Convert: "targets_to_resolve_names"},
+					{From: "subdomain", Convert: "subdomain_records_to_resolve_names"},
+				}},
+				{Name: "resolve", Capability: pipeline.CapResolve, Feedback: pol(p, d), Inputs: []pipeline.InputEdge{
+					{From: "subdomain", Convert: "subdomain_records_to_resolve_names"},
+					{From: "brute", Convert: "subdomain_records_to_resolve_names"},
+					fb("tls", "tls_records_to_resolve_names"),
+				}},
+				{Name: "http", Capability: pipeline.CapHTTPProbe, Feedback: pol(p, d), Inputs: []pipeline.InputEdge{
+					{From: pipeline.TargetSetSource, Convert: "targets_to_probe_targets"},
+					fb("resolve", "resolve_records_to_probe_targets"),
+				}},
+				{Name: "tls", Capability: pipeline.CapTLSInspect, Feedback: pol(p, d), Inputs: []pipeline.InputEdge{
+					fb("http", "probe_records_to_tls_hosts"),
+				}},
 			}
+			// DAST: crawl first so the vuln stage gets parameterized URLs,
+			// not just the probed roots (fuzzing without params is weak).
+			vulnInputs := []pipeline.InputEdge{
+				fb("http", "probe_records_to_vuln_targets"),
+			}
+			if p.Dast {
+				stages = append(stages, pipeline.StageTemplate{
+					Name: "crawl", Capability: pipeline.CapCrawl, Optional: true, Feedback: pol(p, d),
+					Inputs: []pipeline.InputEdge{fb("http", "probe_records_to_crawl_roots")},
+				})
+				vulnInputs = append([]pipeline.InputEdge{fb("crawl", "crawl_records_to_vuln_targets")}, vulnInputs...)
+			}
+			stages = append(stages, pipeline.StageTemplate{
+				Name: "vuln", Capability: pipeline.CapVulnScan, Feedback: pol(p, d), Inputs: vulnInputs,
+			})
+			return pipeline.Template{Name: "vuln", Stages: stages}
 		},
 	},
 }

@@ -67,6 +67,7 @@ func (r *Router) Mount(e *gin.Engine) {
 	api.GET("/projects/:id", r.getProject)
 	api.PATCH("/projects/:id/scope", r.updateProjectScope)
 	api.PATCH("/projects/:id/egress", r.updateProjectEgress)
+	api.PATCH("/projects/:id/auth", r.updateProjectAuth)
 	// Targets: parse + normalization preview (no persistence; scans carry
 	// their targets inline).
 	api.POST("/targets/parse", r.parseTargets)
@@ -512,6 +513,20 @@ func (r *Router) updateProjectEgress(c *gin.Context) {
 		return
 	}
 	p, err := r.svc.Projects.UpdateEgress(c.Request.Context(), c.Param("id"), req.EgressPolicy)
+	response(c, p, err, http.StatusOK)
+}
+
+// updateProjectAuth stores the project's HTTP auth material (headers +
+// cookies) applied to web-facing scans: behind-login assets become reachable
+// by http_probe / crawl / vuln_scan.
+func (r *Router) updateProjectAuth(c *gin.Context) {
+	var req struct {
+		Auth map[string]any `json:"auth"`
+	}
+	if !bind(c, &req) {
+		return
+	}
+	p, err := r.svc.Projects.UpdateAuth(c.Request.Context(), c.Param("id"), req.Auth)
 	response(c, p, err, http.StatusOK)
 }
 

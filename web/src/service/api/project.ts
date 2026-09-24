@@ -19,3 +19,8 @@ export function fetchCreateProject(data: Api.Project.CreateProject) {
 export function fetchUpdateProjectScope(id: string, data: Api.Project.UpdateProjectScope) {
   return request<Api.Project.Project>({ url: `/projects/${id}/scope`, method: 'patch', data });
 }
+
+/** update project auth material (PATCH /projects/:id/auth) */
+export function fetchUpdateProjectAuth(id: string, data: Api.Project.UpdateProjectAuth) {
+  return request<Api.Project.Project>({ url: `/projects/${id}/auth`, method: 'patch', data });
+}

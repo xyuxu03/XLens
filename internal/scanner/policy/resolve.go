@@ -30,6 +30,9 @@ func merge(base, over *ScanPolicy) *ScanPolicy {
 	if over.Name != "" {
 		out.Name = over.Name
 	}
+	if !over.Auth.Empty() {
+		out.Auth = over.Auth
+	}
 	out.Execution = mergeExecution(base.Execution, over.Execution)
 	out.Capability = mergeCapability(base.Capability, over.Capability)
 	out.Target = mergeTarget(base.Target, over.Target)

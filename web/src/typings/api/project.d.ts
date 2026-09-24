@@ -16,6 +16,14 @@ declare namespace Api {
       [key: string]: unknown;
     };
 
+    /** project HTTP auth material applied to web-facing scans (config.auth) */
+    type Auth = {
+      /** extra request headers, e.g. { Authorization: 'Bearer …' } */
+      headers?: Record<string, string>;
+      /** raw Cookie header value, e.g. "session=abc; token=xyz" */
+      cookies?: string;
+    };
+
     interface Project {
       id: string;
       /** public ID sequence (1, 2, …): shown in the UI and accepted by APIs/MCP */
@@ -42,6 +50,10 @@ declare namespace Api {
 
     interface UpdateProjectEgress {
       egress_policy: EgressPolicy;
+    }
+
+    interface UpdateProjectAuth {
+      auth: Auth | null;
     }
   }
 }
