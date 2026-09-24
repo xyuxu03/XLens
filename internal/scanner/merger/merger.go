@@ -70,13 +70,25 @@ func (m *Merger) WithClock(now func() time.Time) *Merger { m.now = now; return m
 
 // Process ingests one finding. It returns false when the finding was dropped by
 // egress or strict scope enforcement. Endpoint findings additionally upsert
-// the canonical endpoint table (M6, architecture §9).
+// the canonical endpoint table (M6, architecture §9). An egress drop is
+// Warn-logged (not silent): "0 assets with no error" is the symptom operators
+// report, and the cause must be visible in the scan log.
 func (m *Merger) Process(ctx context.Context, f asset.Finding) (bool, error) {
-	if ip, ok := findingIP(f); ok && !m.cfg.Egress.Allowed(ip) {
-		m.log.Debug("finding dropped by egress policy", "type", f.Type, "value", f.Value, "ip", ip)
+	inScope := m.cfg.Scope.InScope(f.Type, f.Value)
+	// "Explicitly scoped": a non-empty scope that actually contains this
+	// subject. An empty scope is unrestricted, so it must NOT be treated as
+	// intent — otherwise it would bypass the egress safety net entirely.
+	explicitlyScoped := !m.cfg.Scope.Empty() && inScope
+	if ip, ok := findingIP(f); ok && !m.cfg.Egress.Allowed(ip) && !explicitlyScoped {
+		// Explicit operator intent wins over the safety net: a target the
+		// project scope declares is scanned on purpose, even when it resolves
+		// to a private address (the primary XLens use case). Out-of-scope
+		// private/metadata addresses stay blocked.
+		m.log.Warn("finding dropped by egress policy (set egress.deny_private=false or widen scope to allow it)",
+			"type", f.Type, "value", f.Value, "ip", ip)
 		return false, nil
 	}
-	if !m.cfg.Scope.InScope(f.Type, f.Value) {
+	if !inScope {
 		if m.cfg.Enforcement == Strict {
 			m.log.Debug("finding dropped out of scope", "type", f.Type, "value", f.Value)
 			return false, nil

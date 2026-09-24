@@ -21,6 +21,7 @@ type Store interface {
 	EnqueueJob(ctx context.Context, j *model.Job) (bool, error)
 	EnqueueJobs(ctx context.Context, jobs []*model.Job) (int, error)
 	LeaseJob(ctx context.Context, capability, owner string, ttl time.Duration) (*model.Job, error)
+	MarkJobRunning(ctx context.Context, jobID, owner string) error
 	Heartbeat(ctx context.Context, jobID, owner string, ttl time.Duration) error
 	CompleteJob(ctx context.Context, jobID, owner string) error
 	FailJob(ctx context.Context, jobID, owner, errMsg string, retry bool) error
@@ -119,13 +120,21 @@ func (q *Queue) Enqueue(ctx context.Context, spec JobSpec) (bool, error) {
 	})
 }
 
-// Lease claims the oldest queued job for a capability and stamps it running.
+// Lease claims the oldest queued job for a capability and stamps it leased
+// (claimed but not yet executing).
 func (q *Queue) Lease(ctx context.Context, capability, owner string) (*model.Job, error) {
 	j, err := q.store.LeaseJob(ctx, capability, owner, q.ttl)
 	if err != nil {
 		return nil, err
 	}
 	return j, nil
+}
+
+// MarkRunning moves a leased job to running once the worker actually starts
+// executing it. Without this the lease window showed as `leased=N, running=0`
+// for the whole job lifetime, which reads like a stalled stage.
+func (q *Queue) MarkRunning(ctx context.Context, jobID, owner string) error {
+	return q.store.MarkJobRunning(ctx, jobID, owner)
 }
 
 // Heartbeat renews a lease.

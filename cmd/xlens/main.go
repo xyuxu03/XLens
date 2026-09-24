@@ -658,6 +658,8 @@ func buildExecutors(c *config.Config, layout *dirs.Layout, outputs exec.OutputSt
 	dnsAd, err := dnsx.New(dnsx.Config{
 		Resolvers:   c.Adapters.DNSX.Resolvers,
 		Concurrency: c.Adapters.DNSX.Concurrency,
+		MaxRetries:  c.Adapters.DNSX.MaxRetries,
+		Timeout:     c.Adapters.DNSX.Timeout,
 	}, log)
 	if err != nil {
 		return nil, nil, err

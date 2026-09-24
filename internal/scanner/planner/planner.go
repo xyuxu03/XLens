@@ -107,6 +107,12 @@ func (p *Planner) Plan(req Request) (*Plan, error) {
 	if err := validateExecutionCapabilities(pol); err != nil {
 		return nil, err
 	}
+	// Fill execution defaults for every capability the template uses but the
+	// preset does not define: without a timeout the worker would run the job
+	// with no deadline, and without a batch size the stage would enqueue one
+	// giant job. This is what makes the custom preset (no Execution map at all)
+	// and uncovered capabilities safe.
+	fillExecutionDefaults(pol, tmpl)
 
 	est, err := Estimate(req.Targets, pol, p.cidr)
 	if err != nil {
@@ -379,4 +385,24 @@ func validateExecutionCapabilities(pol *policy.ScanPolicy) error {
 		}
 	}
 	return nil
+}
+
+// fillExecutionDefaults gives every capability the template uses an execution
+// policy when the resolved preset lacks one. The curated presets cover nine
+// capabilities; api_extract / asn_resolve / cidr_expand — and every capability
+// of a scan run under the custom preset — would otherwise carry Timeout=0 (no
+// job deadline) and BatchSize=0 (one giant job per stage).
+func fillExecutionDefaults(pol *policy.ScanPolicy, tmpl pipeline.Template) {
+	if pol == nil {
+		return
+	}
+	for _, st := range tmpl.Stages {
+		if _, ok := pol.Execution[st.Capability]; ok {
+			continue
+		}
+		if pol.Execution == nil {
+			pol.Execution = map[string]policy.ExecutionPolicy{}
+		}
+		pol.Execution[st.Capability] = policy.DefaultExecution()
+	}
 }

@@ -134,6 +134,9 @@ type JobStore interface {
 	// LeaseJob atomically claims the oldest queued job for a capability.
 	// It returns ErrNotFound when no job is available.
 	LeaseJob(ctx context.Context, capability, owner string, ttl time.Duration) (*Job, error)
+	// MarkJobRunning moves a leased job to running once its worker starts
+	// executing it (observability: leased != executing).
+	MarkJobRunning(ctx context.Context, jobID, owner string) error
 	// Heartbeat renews a lease and returns ErrLeaseLost if the lease expired
 	// or was taken over by another worker.
 	Heartbeat(ctx context.Context, jobID, owner string, ttl time.Duration) error

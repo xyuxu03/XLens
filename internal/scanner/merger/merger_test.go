@@ -72,16 +72,47 @@ func TestMergerDetectTagsOutOfScope(t *testing.T) {
 }
 
 func TestMergerEgressDropsPrivate(t *testing.T) {
-	store := mem.New()
-	m := New(store, baseCfg(nil, Strict), nil)
+	// Default egress is permissive for private space (internal scanning is the
+	// primary use case) but always denies cloud metadata.
+	{
+		store := mem.New()
+		m := New(store, baseCfg(nil, Strict), nil)
 
-	ok, err := m.Process(context.Background(), asset.Finding{Type: asset.TypeIP, Value: "10.0.0.1"})
-	require.NoError(t, err)
-	require.False(t, ok, "private ip denied by default egress")
+		ok, err := m.Process(context.Background(), asset.Finding{Type: asset.TypeIP, Value: "10.0.0.1"})
+		require.NoError(t, err)
+		require.True(t, ok, "default egress keeps private targets")
 
-	ok, err = m.Process(context.Background(), asset.Finding{Type: asset.TypeIP, Value: "8.8.8.8"})
-	require.NoError(t, err)
-	require.True(t, ok)
+		ok, err = m.Process(context.Background(), asset.Finding{Type: asset.TypeIP, Value: "169.254.169.254"})
+		require.NoError(t, err)
+		require.False(t, ok, "metadata is always denied by default")
+	}
+
+	// Explicit deny_private drops an out-of-scope private IP.
+	{
+		store := mem.New()
+		cfg := baseCfg(nil, Strict)
+		cfg.Egress = &EgressPolicy{DenyPrivate: true}
+		m := New(store, cfg, nil)
+		ok, err := m.Process(context.Background(), asset.Finding{Type: asset.TypeIP, Value: "10.0.0.1"})
+		require.NoError(t, err)
+		require.False(t, ok, "explicit deny_private blocks out-of-scope private targets")
+		ok, err = m.Process(context.Background(), asset.Finding{Type: asset.TypeIP, Value: "8.8.8.8"})
+		require.NoError(t, err)
+		require.True(t, ok)
+	}
+
+	// Explicit scope wins over deny_private: an operator-scoped internal host
+	// is intentional (the primary XLens use case).
+	{
+		store := mem.New()
+		sc, _ := NewScope(nil, []string{"10.0.0.0/8"})
+		cfg := baseCfg(sc, Strict)
+		cfg.Egress = &EgressPolicy{DenyPrivate: true}
+		m := New(store, cfg, nil)
+		ok, err := m.Process(context.Background(), asset.Finding{Type: asset.TypeIP, Value: "10.0.0.1"})
+		require.NoError(t, err)
+		require.True(t, ok, "an in-scope private target is kept despite deny_private")
+	}
 }
 
 func TestMergerRecordsObservationAndEdges(t *testing.T) {

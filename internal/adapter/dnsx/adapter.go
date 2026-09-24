@@ -167,6 +167,12 @@ func (a *Adapter) Resolve(ctx context.Context, q capability.ResolveQuery, emit f
 				if len(result.IPs) == 0 {
 					result.IPs = res.AAAA
 				}
+				// No answer (NXDOMAIN / empty response) is not an asset: skip it
+				// so brute-force candidates do not flood the graph (the reducer
+				// drops it too, this avoids the round-trip).
+				if len(result.IPs) == 0 && result.CNAME == "" && len(result.PTRs) == 0 {
+					continue
+				}
 				if q.CDNCheck && len(result.IPs) > 0 {
 					if ok, cdnName, err := a.base.CdnCheck(name); err == nil && ok {
 						result.IsCDN = true

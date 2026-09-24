@@ -119,6 +119,12 @@ type SubfinderConfig struct {
 type DNSXConfig struct {
 	Resolvers   []string `koanf:"resolvers"`
 	Concurrency int      `koanf:"concurrency"`
+	// MaxRetries bounds retries per resolver (default 4). Lower it to speed up
+	// brute-heavy runs where most candidates are NXDOMAIN.
+	MaxRetries int `koanf:"max_retries"`
+	// Timeout is the per-query DNS timeout (default 5s); a scan preset
+	// overrides it at job time via the execution policy.
+	Timeout time.Duration `koanf:"timeout"`
 }
 
 type LogConfig struct {

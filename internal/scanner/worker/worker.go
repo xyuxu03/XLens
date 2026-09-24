@@ -126,6 +126,14 @@ func (p *Pool) runJob(ctx context.Context, capName string, job *model.Job) {
 		_ = p.q.Fail(ctx, job.ID, p.cfg.Owner, "no executor for capability", false)
 		return
 	}
+	// Move leased → running now that we actually start executing: otherwise the
+	// lease window shows as `leased=N, running=0` for the whole job lifetime,
+	// which reads like a stalled stage.
+	if err := p.q.MarkRunning(ctx, job.ID, p.cfg.Owner); err != nil {
+		// Lease lost (reaped / taken over): the reclaim path owns this job.
+		p.log.Warn("mark running skipped (lease lost)", "job", job.ID, "capability", capName, "err", err)
+		return
+	}
 	emit, err := p.emit(job)
 	if err != nil {
 		_ = p.q.Fail(ctx, job.ID, p.cfg.Owner, "emit factory: "+err.Error(), false)
