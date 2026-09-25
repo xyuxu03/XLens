@@ -15,7 +15,12 @@
 | **M9 Pipeline 核心（后端）** | Spec/编译/注册表/持久化/引擎增强/REST+Service | **已完成**（迁移0008、spec.go/编译器+选项白名单、PipelineService、引擎6项、REST CRUD/validate/import/export/converters；真网冒烟通过） |
 | **M10 AI 体验 + 前端 DAG 编排器** | MCP 工具 / vue-flow 编辑器 / tasks 接入 | **已完成**（10 个 MCP 工具 + vue-flow DAG 编辑器；顺带修复 cd1fd90f 引入的登录页 i18n `@` 崩溃） |
 | **M12 质量加固** | 测试 / CI / SQLite 批量写 / 审计日志 / 限流 / 安全头 / 清理 | **部分完成**（安全头、登录限流、OOB 清理、core/event 死代码、前端 vitest、`make ci` 门禁；其余见下） |
-| ~~M11 流程编排~~ | 定时调度 / 资产 diff / 通知 / 报告导出 | **本轮缓后** |
+| **M11 流程编排** | 定时调度 / 资产 diff / 通知 / 报告导出 | **进行中**（M11a 定时调度 `a4e7f5c7`、M11b 资产 Diff `b8b2a9cb`、M11c 通知渠道 `b436a83d` 已完成；**M11d 报告导出待做**） |
+
+> 期间并入的实测修复批次（远端提交）：批次 1 扫描健壮性六修（nuclei 引擎池化拆分 /
+> ExecutionPolicy 下传 / JobTimeout 兜底 / NXDOMAIN 假阳性 / egress 默认 deny_private=false /
+> worker running 状态可见）；批次 2 认证注入（headers/cookies 贯通 http/crawl/vuln）+ DAST
+> 深度检测（vuln 策略 dast tag + crawl 喂参）；批次 3 UI 一致性 + 扫描列表服务端分页。
 
 ### M12 遗留（记入 backlog，非本轮）
 - SQLite 写放大治理（finding/event 聚合批量事务）——需重构 merger/emit，风险与本轮解耦；
@@ -61,9 +66,24 @@
 登录限流、安全响应头、SSE 票据化、OOB 清理、删除端点、死代码清理
 （`scan_policy` 死表、`core/event` 死总线）。
 
-## M11（缓后）
+## M11 流程编排（进行中）
 
-定时调度 / 资产 diff / 通知渠道 / 报告导出 —— Pipeline 编排稳定后单独立项。
+- **M11a 定时调度**（`a4e7f5c7`）：`internal/cronexpr` 自实现 cron（5 字段 + @daily，零依赖）；
+  迁移 0009 `scan_schedule`；`ScheduleService` CRUD/启停/RunNow/Fire（经 ScanService.Create
+  预授权 Confirm:true）；`cmd/xlens/main.go` `runSchedules`（30s tick + 启动追赶）；REST
+  `/schedules` CRUD+enable/disable/run；MCP 8 工具；前端 `web/src/views/tasks/schedules`。
+- **M11b 资产 Diff**（`b8b2a9cb`）：`AssetQuery.Since`（sqlite+mem）；`ScanService.Diff`
+  （`internal/service/diff.go`）+ `AssetValues()`；REST `GET /scans/:id/diff` +
+  `/assets?since=24h|7d|30d`；MCP `scan_diff`；前端扫描详情「本次新增资产」卡 + 资产总览时间筛选。
+- **M11c 通知渠道**（`b436a83d`）：`internal/notify`（webhook HMAC 签名 / feishu / dingtalk 加签
+  / wecom / serverchan / telegram，`?`/`&` 修复）；迁移 0010（`notification_channel` +
+  `notification_state` 游标）；`NotificationService`（CRUD/Test/密钥掩码/Update 掩码回填）+
+  事件 worker（`drain`，scan_completed|failed + new_assets + vuln_found）；REST
+  `/notifications/channels` + `/notifications/events`；MCP `tools_notify.go`；`NotifyConfig{ConsoleURL}`；
+  前端 `web/src/views/settings/notifications`。
+- **M11d 报告导出（待做）**：扫描结果导出 Markdown / JSON / HTML（复用 `ScanService.Diff`
+  与结果查询），REST `GET /scans/:id/report?format=` + MCP `export_scan_report`；前端扫描详情
+  「导出报告」入口。
 
 ## 风险
 
