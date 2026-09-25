@@ -42,6 +42,8 @@ declare namespace Api {
       severities?: string[];
       /** true = skip the active subdomain bruteforce stage */
       no_brute?: boolean;
+      /** vuln strategy only: append the nuclei DAST/fuzzing template set and crawl-discovered parameterized URLs */
+      dast?: boolean;
     }
 
     /** GET /strategies response */

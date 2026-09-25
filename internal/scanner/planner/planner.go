@@ -41,6 +41,10 @@ type Request struct {
 	// egress). The service layer derives it from the project's
 	// egress_policy.use_proxy and the platform proxy config (ADR 0008).
 	ProxyURL string
+	// Auth is the project's HTTP auth material (headers/cookies) applied to
+	// web-facing capabilities. The service layer reads it from the project's
+	// config.auth and may layer a per-scan override on top.
+	Auth policy.AuthOptions
 	// Enforcement is the resolved scope + egress payload of the project
 	// (audit P0-2): carried on the policy so every stage/job snapshot embeds
 	// it and executors re-check targets before dispatching to engines.
@@ -104,6 +108,11 @@ func (p *Planner) Plan(req Request) (*Plan, error) {
 	}
 	pol.ProxyURL = req.ProxyURL
 	pol.Enforcement = req.Enforcement
+	// Auth precedence: an explicit override (already merged into pol by
+	// policy.Resolve) wins; otherwise the project/request auth applies.
+	if pol.Auth.Empty() {
+		pol.Auth = req.Auth
+	}
 	if err := validateExecutionCapabilities(pol); err != nil {
 		return nil, err
 	}
@@ -302,12 +311,14 @@ func batchFor(pol *policy.ScanPolicy, st pipeline.StageTemplate) int {
 }
 
 // stageSnapshot is the per-stage policy snapshot carried by stages and jobs:
-// the execution fields (velocity + proxy) inline, plus the capability options
-// and the scan-side enforcement payload (ADR 0008, audit P0-1/P0-2).
+// the execution fields (velocity + proxy) inline, plus the capability options,
+// the scan-side enforcement payload, and the auth material (ADR 0008, audit
+// P0-1/P0-2).
 type stageSnapshot struct {
 	policy.ExecutionPolicy
 	Capability  json.RawMessage     `json:"capability,omitempty"`
 	Enforcement *policy.Enforcement `json:"enforcement,omitempty"`
+	Auth        *policy.AuthOptions `json:"auth,omitempty"`
 }
 
 func stagePolicySnapshot(pol *policy.ScanPolicy, st pipeline.StageTemplate) json.RawMessage {
@@ -317,8 +328,12 @@ func stagePolicySnapshot(pol *policy.ScanPolicy, st pipeline.StageTemplate) json
 	}
 	applyExecutionOverride(&snap.ExecutionPolicy, st.Execution)
 	// The proxy is scan-level; every job snapshot carries it so executors can
-	// wire the engine per-job (ADR 0008).
+	// wire the engine per-job (ADR 0008). Auth likewise: project-provided
+	// headers/cookies for authenticated scanning.
 	snap.ProxyURL = pol.ProxyURL
+	if !pol.Auth.Empty() {
+		snap.Auth = &pol.Auth
+	}
 	if cs, err := pol.CapabilitySnapshot(st.Capability); err == nil {
 		if len(st.Options) > 0 {
 			cs = mergeJSON(cs, st.Options)

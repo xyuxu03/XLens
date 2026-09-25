@@ -39,6 +39,9 @@ type ProbeQuery struct {
 	Threads         int
 	// Proxy routes HTTP probing through an outbound proxy (ADR 0008).
 	Proxy string
+	// Headers are extra request headers (incl. Cookie) for authenticated
+	// probing of session-protected assets.
+	Headers map[string]string
 }
 
 type ProbeResult struct {
@@ -160,6 +163,9 @@ type CrawlQuery struct {
 	ScrapeJSResponses bool
 	// Proxy routes HTTP traffic through an outbound proxy (ADR 0008).
 	Proxy string
+	// Headers are extra request headers (incl. Cookie) for authenticated
+	// crawling of session-protected assets.
+	Headers map[string]string
 }
 
 type CrawlResult struct {
@@ -183,6 +189,9 @@ type VulnScanQuery struct {
 	Timeout      time.Duration
 	// Proxy routes template HTTP traffic through an outbound proxy (ADR 0008).
 	Proxy string
+	// Headers are extra request headers (incl. Cookie) applied to every
+	// template request for authenticated scanning.
+	Headers map[string]string
 }
 
 type VulnResult struct {

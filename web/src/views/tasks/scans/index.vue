@@ -2,7 +2,7 @@
 import { computed, h, onMounted, ref } from 'vue';
 import { NTag, NProgress, NButton } from 'naive-ui';
 import { useRoute, useRouter } from 'vue-router';
-import { fetchListScans, fetchListProjects, fetchListStrategies, fetchCancelScan, fetchPauseScan, fetchResumeScan, fetchRetryScan } from '@/service/api';
+import { fetchListScansPaged, fetchListProjects, fetchListStrategies, fetchCancelScan, fetchPauseScan, fetchResumeScan, fetchRetryScan } from '@/service/api';
 import { scanStatusMeta, formatDuration, formatFromNow } from '@/utils/format';
 
 const route = useRoute();
@@ -13,15 +13,27 @@ const statusFilter = ref<Api.Scan.ScanStatus | ''>('');
 /** project filter: preset from ?project_id= (project detail "扫描历史" entry) */
 const projectFilter = ref<string>((route.query.project_id as string) || '');
 const projects = ref<Api.Project.Project[]>([]);
+const page = ref(1);
+const total = ref(0);
+const PAGE = 50;
 
 async function load() {
   loading.value = true;
-  const params: Api.Scan.ListScansParams = { limit: 100 };
+  const params: Api.Scan.ListScansParams = { limit: PAGE, offset: (page.value - 1) * PAGE };
   if (statusFilter.value) params.status = statusFilter.value;
   if (projectFilter.value) params.project_id = projectFilter.value;
-  const { data, error } = await fetchListScans(params);
-  if (!error && data) scans.value = data;
+  const { data, error } = await fetchListScansPaged(params);
+  if (!error && data) {
+    scans.value = data.items || [];
+    total.value = data.total || 0;
+  }
   loading.value = false;
+}
+
+/** filters reset paging */
+function reload() {
+  page.value = 1;
+  load();
 }
 
 /** strategy name → title (discovery runs carry the strategy name in pipeline) */
@@ -121,12 +133,15 @@ const columns = [
   <div class="h-full p-4">
     <NCard :bordered="false" class="card-wrapper">
       <template #header>
-        <span class="text-base font-medium">扫描任务</span>
+        <div class="flex items-center gap-2">
+          <SvgIcon :icon="route.meta.icon" :local-icon="route.meta.localIcon" class="text-xl" />
+          <span class="text-base font-medium">扫描任务</span>
+        </div>
       </template>
       <template #header-extra>
         <NSpace :size="12" align="center">
-          <NSelect v-model:value="projectFilter" :options="projectOptions" size="small" placeholder="项目筛选" style="width: 180px" @update:value="load" />
-          <NSelect v-model:value="statusFilter" :options="statusOptions" size="small" placeholder="状态筛选" style="width: 140px" @update:value="load" />
+          <NSelect v-model:value="projectFilter" :options="projectOptions" size="small" placeholder="项目筛选" style="width: 180px" @update:value="reload" />
+          <NSelect v-model:value="statusFilter" :options="statusOptions" size="small" placeholder="状态筛选" style="width: 140px" @update:value="reload" />
           <NButton size="small" @click="load">
             <template #icon><SvgIcon icon="mdi:refresh" /></template>
             刷新
@@ -140,6 +155,9 @@ const columns = [
       <NDataTable :columns="columns" :data="scans" :loading="loading" :bordered="false" size="small" :single-line="false">
         <template #empty><NEmpty description="暂无扫描任务" /></template>
       </NDataTable>
+      <div v-if="total > PAGE" class="mt-3 flex justify-end">
+        <NPagination v-model:page="page" :item-count="total" :page-size="PAGE" size="small" @update:page="load" />
+      </div>
     </NCard>
   </div>
 </template>

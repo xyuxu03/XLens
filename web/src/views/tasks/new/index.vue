@@ -29,7 +29,8 @@ const advanced = reactive({
   max_jobs_per_stage: null as number | null,
   tags: '' as string,
   severities: '' as string,
-  brute: true as boolean
+  brute: true as boolean,
+  dast: false as boolean
 });
 
 const estimate = ref<Api.Policy.ExpansionEstimate | null>(null);
@@ -112,6 +113,7 @@ function buildParams(): Api.Meta.DiscoveryParams {
       .filter(Boolean);
   }
   if (!advanced.brute) params.no_brute = true;
+  if (form.strategy === 'vuln' && advanced.dast) params.dast = true;
   return params;
 }
 
@@ -253,6 +255,14 @@ function confirmAndCreate() {
                     v-model:value="advanced.severities"
                     placeholder="例：critical, high（默认不过滤，低危暴露不丢）"
                   />
+                </NFormItem>
+                <NFormItem v-if="form.strategy === 'vuln'" label="DAST 深度检测">
+                  <div class="flex items-center gap-3">
+                    <NSwitch v-model:value="advanced.dast" size="small" />
+                    <span class="text-xs text-gray-400">
+                      {{ advanced.dast ? '追加 nuclei DAST/fuzzing 模板（sqli/xss/ssrf/ssti 等 251 个）并爬取带参 URL 做深度注入' : '关（仅精选未授权/暴露面/默认口令）' }}
+                    </span>
+                  </div>
                 </NFormItem>
                 <NFormItem label="子域爆破">
                   <div class="flex items-center gap-3">

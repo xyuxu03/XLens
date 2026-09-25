@@ -1,10 +1,12 @@
 <script setup lang="ts">
 import { h, onMounted, ref } from 'vue';
+import { useRoute } from 'vue-router';
 import { NButton, NModal, NForm, NFormItem, NInput, NSelect, NTag, useMessage } from 'naive-ui';
 import type { FormInst } from 'naive-ui';
 import { fetchListUsers, fetchCreateUser, fetchPatchUser } from '@/service/api';
 import { formatFromNow } from '@/utils/format';
 
+const route = useRoute();
 const message = useMessage();
 const loading = ref(false);
 const users = ref<Api.User.User[]>([]);
@@ -141,7 +143,12 @@ const columns = [
 <template>
   <div class="h-full p-4">
     <NCard :bordered="false" class="card-wrapper">
-      <template #header>账号管理</template>
+      <template #header>
+        <div class="flex items-center gap-2">
+          <SvgIcon :icon="route.meta.icon" :local-icon="route.meta.localIcon" class="text-xl" />
+          <span>账号管理</span>
+        </div>
+      </template>
       <template #header-extra>
         <NButton type="primary" size="small" @click="showCreate = true">新建账号</NButton>
       </template>

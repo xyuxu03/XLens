@@ -225,6 +225,17 @@ func (s *Store) UpdateProjectEgress(_ context.Context, id string, egress map[str
 	return nil
 }
 
+func (s *Store) UpdateProjectConfig(_ context.Context, id string, config map[string]any) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	p, ok := s.projects[id]
+	if !ok {
+		return model.ErrNotFound
+	}
+	p.Config = cloneAttrs(config)
+	return nil
+}
+
 func (s *Store) ListProjects(_ context.Context) ([]*asset.Project, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
@@ -495,6 +506,25 @@ func (s *Store) GetScanBySeq(_ context.Context, seq int) (*model.Scan, error) {
 		}
 	}
 	return nil, model.ErrNotFound
+}
+
+func (s *Store) CountScans(_ context.Context, q model.ScanQuery) (int, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	n := 0
+	for _, sc := range s.scans {
+		if q.ProjectID != "" && sc.ProjectID != q.ProjectID {
+			continue
+		}
+		if len(q.Statuses) > 0 && !containsStatus(q.Statuses, sc.Status) {
+			continue
+		}
+		if len(q.Pipelines) > 0 && !containsString(q.Pipelines, sc.Pipeline) {
+			continue
+		}
+		n++
+	}
+	return n, nil
 }
 
 func (s *Store) ListScans(_ context.Context, q model.ScanQuery) ([]*model.Scan, error) {

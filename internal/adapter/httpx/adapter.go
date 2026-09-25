@@ -11,6 +11,7 @@ import (
 	"github.com/projectdiscovery/goflags"
 	"github.com/projectdiscovery/gologger"
 	"github.com/projectdiscovery/gologger/levels"
+	customheader "github.com/projectdiscovery/httpx/common/customheader"
 	customport "github.com/projectdiscovery/httpx/common/customports"
 	"github.com/projectdiscovery/httpx/runner"
 	"github.com/projectdiscovery/tlsx/pkg/tlsx/clients"
@@ -77,6 +78,7 @@ func (a *Adapter) Probe(ctx context.Context, q capability.ProbeQuery, emit func(
 		MaxRedirects:    10,
 		Silent:          true,
 		Verbose:         false,
+		CustomHeaders:   customheader.CustomHeaders(capability.HeaderPairs(q.Headers)),
 		OnResult:        func(result runner.Result) {},
 	}
 	// Outbound proxy (ADR 0008): httpx honors http:// and socks5:// URLs.

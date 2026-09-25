@@ -52,8 +52,48 @@ func TestFillExecutionDefaultsOnEmptyPolicy(t *testing.T) {
 	}
 }
 
-// TestPlanFillsDefaultsForUncoveredCapabilities asserts the planner applies
-// the fill on a real plan, using the custom preset (no Execution map at all).
+// TestPlanStampsAuthIntoStageSnapshot: project auth material rides every stage
+// snapshot so executors can inject headers/cookies into web-facing engines.
+func TestPlanStampsAuthIntoStageSnapshot(t *testing.T) {
+	p := newPlanner()
+	plan, err := p.Plan(Request{
+		ProjectID: "proj_test",
+		Targets:   mustParse(t, "example.com"),
+		Preset:    policy.PresetNormal,
+		Pipeline:  "http_probe",
+		Auth:      policy.AuthOptions{Headers: map[string]string{"X-API-Key": "abc"}, Cookies: "session=1"},
+	})
+	require.NoError(t, err)
+	require.NotEmpty(t, plan.Stages)
+
+	for _, st := range plan.Stages {
+		var snap struct {
+			Auth *policy.AuthOptions `json:"auth"`
+		}
+		require.NoError(t, json.Unmarshal(st.Policy, &snap))
+		require.NotNil(t, snap.Auth, "stage %s carries auth", st.Name)
+		require.Equal(t, "session=1", snap.Auth.Cookies)
+		require.Equal(t, "abc", snap.Auth.Headers["X-API-Key"])
+	}
+}
+
+// TestPlanWithoutAuthHasNoAuthKey: no auth configured → the snapshot stays
+// clean (no empty auth object).
+func TestPlanWithoutAuthHasNoAuthKey(t *testing.T) {
+	p := newPlanner()
+	plan, err := p.Plan(Request{
+		ProjectID: "proj_test",
+		Targets:   mustParse(t, "example.com"),
+		Preset:    policy.PresetNormal,
+		Pipeline:  "http_probe",
+	})
+	require.NoError(t, err)
+	for _, st := range plan.Stages {
+		var raw map[string]any
+		require.NoError(t, json.Unmarshal(st.Policy, &raw))
+		require.NotContains(t, raw, "auth", "stage %s must not carry an empty auth key", st.Name)
+	}
+}
 func TestPlanFillsDefaultsForUncoveredCapabilities(t *testing.T) {
 	p := newPlanner()
 	plan, err := p.Plan(Request{

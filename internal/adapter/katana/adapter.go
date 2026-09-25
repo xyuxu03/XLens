@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/projectdiscovery/goflags"
 	"github.com/projectdiscovery/gologger"
 	"github.com/projectdiscovery/gologger/levels"
 	"github.com/projectdiscovery/katana/pkg/engine/standard"
@@ -103,6 +104,9 @@ func (a *Adapter) Crawl(ctx context.Context, q capability.CrawlQuery, emit func(
 		ScrapeJSResponses: q.ScrapeJSResponses || a.cfg.ScrapeJSResponses,
 		Context:           ctx,
 		OnResult:          func(result output.Result) {},
+		// Authenticated crawling: extra request headers (incl. Cookie) so
+		// session-protected pages and their JS are reachable.
+		CustomHeaders: goflags.StringSlice(capability.HeaderPairs(q.Headers)),
 	}
 	// Outbound proxy (ADR 0008): katana honors http:// and socks5:// URLs.
 	if q.Proxy != "" {

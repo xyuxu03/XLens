@@ -46,7 +46,7 @@ func TestThreadSafeEngineBuilds(t *testing.T) {
 	a := New(Config{TemplateDirs: []string{dir}, RestrictLocalNetwork: true}, nil)
 	defer a.Close()
 
-	eng, err := a.engineFor([]string{dir})
+	eng, err := a.engineFor([]string{dir}, nil)
 	require.NoError(t, err, "thread-safe engine must build for the no-proxy path")
 	require.NotNil(t, eng)
 }
@@ -59,7 +59,7 @@ func TestSingleEngineHonorsProxyAndSandbox(t *testing.T) {
 	a := New(Config{TemplateDirs: []string{dir}, RestrictLocalNetwork: true}, nil)
 	defer a.Close()
 
-	eng, err := a.singleEngine(t.Context(), []string{dir}, "", nil)
+	eng, err := a.singleEngine(t.Context(), []string{dir}, "", nil, nil)
 	require.NoError(t, err, "single-instance engine honors sandbox options")
 	require.NotNil(t, eng)
 	eng.Close()

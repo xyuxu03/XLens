@@ -68,6 +68,7 @@ func (r *Router) Mount(e *gin.Engine) {
 	api.GET("/projects/:id", r.getProject)
 	api.PATCH("/projects/:id/scope", r.updateProjectScope)
 	api.PATCH("/projects/:id/egress", r.updateProjectEgress)
+	api.PATCH("/projects/:id/auth", r.updateProjectAuth)
 	// Targets: parse + normalization preview (no persistence; scans carry
 	// their targets inline).
 	api.POST("/targets/parse", r.parseTargets)
@@ -524,6 +525,20 @@ func (r *Router) updateProjectEgress(c *gin.Context) {
 	response(c, p, err, http.StatusOK)
 }
 
+// updateProjectAuth stores the project's HTTP auth material (headers +
+// cookies) applied to web-facing scans: behind-login assets become reachable
+// by http_probe / crawl / vuln_scan.
+func (r *Router) updateProjectAuth(c *gin.Context) {
+	var req struct {
+		Auth map[string]any `json:"auth"`
+	}
+	if !bind(c, &req) {
+		return
+	}
+	p, err := r.svc.Projects.UpdateAuth(c.Request.Context(), c.Param("id"), req.Auth)
+	response(c, p, err, http.StatusOK)
+}
+
 // ---------------------------------------------------------------------------
 // Targets
 // ---------------------------------------------------------------------------
@@ -892,6 +907,23 @@ func (r *Router) listScans(c *gin.Context) {
 	}
 	if st := c.Query("status"); st != "" && model.ScanStatus(st).Valid() {
 		q.Statuses = []model.ScanStatus{model.ScanStatus(st)}
+	}
+	if c.Query("with_total") == "1" {
+		total, err := r.svc.Scans.Count(c.Request.Context(), q)
+		if err != nil {
+			response(c, nil, err, http.StatusOK)
+			return
+		}
+		scans, err := r.svc.Scans.List(c.Request.Context(), q)
+		if err != nil {
+			response(c, nil, err, http.StatusOK)
+			return
+		}
+		if scans == nil {
+			scans = []*model.Scan{}
+		}
+		c.JSON(http.StatusOK, gin.H{"items": scans, "total": total, "offset": q.Offset, "limit": q.Limit})
+		return
 	}
 	scans, err := r.svc.Scans.List(c.Request.Context(), q)
 	response(c, scans, err, http.StatusOK)

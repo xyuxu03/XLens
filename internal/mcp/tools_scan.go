@@ -29,11 +29,12 @@ func registerScanTools(s *mcp.Server, svc *service.Services) {
 		ScopeDomains []string       `json:"scope_domains,omitempty"`
 		ScopeCIDRs   []string       `json:"scope_cidrs,omitempty"`
 		EgressPolicy map[string]any `json:"egress_policy,omitempty"`
+		Auth         map[string]any `json:"auth,omitempty" jsonschema:"optional HTTP auth for behind-login assets: {headers: {Authorization: 'Bearer …'}, cookies: 'session=…; token=…'} — applied to http_probe/crawl/vuln_scan"`
 	}
-	mcp.AddTool(s, &mcp.Tool{Name: "create_project", Description: "Create a project (scope + egress configuration)."},
+	mcp.AddTool(s, &mcp.Tool{Name: "create_project", Description: "Create a project (scope + egress + optional auth). Pass auth.headers/auth.cookies to reach session-protected assets."},
 		func(ctx context.Context, req *mcp.CallToolRequest, in createProjectIn) (*mcp.CallToolResult, any, error) {
 			p, err := svc.Projects.Create(ctx, service.CreateProjectRequest{
-				Name: in.Name, ScopeDomains: in.ScopeDomains, ScopeCIDRs: in.ScopeCIDRs, EgressPolicy: in.EgressPolicy,
+				Name: in.Name, ScopeDomains: in.ScopeDomains, ScopeCIDRs: in.ScopeCIDRs, EgressPolicy: in.EgressPolicy, Auth: in.Auth,
 			})
 			return toolOut(p, err)
 		})
