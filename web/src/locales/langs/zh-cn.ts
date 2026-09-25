@@ -249,6 +249,7 @@ const local: App.I18n.Schema = {
     settings: '设置',
     settings_scan: '扫描设置',
     settings_pipelines: '扫描编排',
+    settings_notifications: '通知渠道',
     'pipeline-editor': '编辑Pipeline',
     settings_users: '账号管理',
     settings_mcp: 'MCP设置',

@@ -1,0 +1,140 @@
+package storage
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+
+	"github.com/xyuxu/xlens/internal/scanner/model"
+)
+
+// ErrChannelNotFound is returned when a notification channel does not exist.
+var ErrChannelNotFound = errors.New("notification channel not found")
+
+// NotifyRepo persists notification channels + the worker cursor.
+type NotifyRepo struct {
+	db *sql.DB
+}
+
+func NewNotifyRepo(db *sql.DB) *NotifyRepo { return &NotifyRepo{db: db} }
+
+const channelSelect = `SELECT id, seq, name, kind, config, events, enabled, project_id, created_at, updated_at FROM notification_channel`
+
+func scanChannel(row *sql.Rows) (*model.NotificationChannel, error) {
+	var ch model.NotificationChannel
+	var configRaw, eventsRaw, createdRaw, updatedRaw []byte
+	if err := row.Scan(&ch.ID, &ch.Seq, &ch.Name, &ch.Kind, &configRaw, &eventsRaw, &ch.Enabled,
+		&ch.ProjectID, &createdRaw, &updatedRaw); err != nil {
+		return nil, err
+	}
+	if len(configRaw) > 0 {
+		_ = json.Unmarshal(configRaw, &ch.Config)
+	}
+	if len(eventsRaw) > 0 {
+		_ = json.Unmarshal(eventsRaw, &ch.Events)
+	}
+	ch.CreatedAt = parseTime(createdRaw)
+	ch.UpdatedAt = parseTime(updatedRaw)
+	return &ch, nil
+}
+
+func (r *NotifyRepo) CreateChannel(ctx context.Context, ch *model.NotificationChannel) error {
+	config := mustJSON(ch.Config)
+	events := mustJSON(ch.Events)
+	_, err := r.db.ExecContext(ctx, `
+INSERT INTO notification_channel (id, seq, name, kind, config, events, enabled, project_id, created_at, updated_at)
+SELECT ?, COALESCE(MAX(seq), 0) + 1, ?, ?, ?, ?, ?, ?, ?, ? FROM notification_channel`,
+		ch.ID, ch.Name, ch.Kind, config, events, ch.Enabled, ch.ProjectID, formatTime(ch.CreatedAt), formatTime(ch.UpdatedAt))
+	if err != nil {
+		return err
+	}
+	return r.db.QueryRowContext(ctx, `SELECT seq FROM notification_channel WHERE id = ?`, ch.ID).Scan(&ch.Seq)
+}
+
+func (r *NotifyRepo) GetChannel(ctx context.Context, id string) (*model.NotificationChannel, error) {
+	rows, err := r.db.QueryContext(ctx, channelSelect+` WHERE id = ?`, id)
+	if err != nil {
+		return nil, err
+	}
+	return collectOne(rows, scanChannel, ErrChannelNotFound)
+}
+
+func (r *NotifyRepo) GetChannelBySeq(ctx context.Context, seq int) (*model.NotificationChannel, error) {
+	rows, err := r.db.QueryContext(ctx, channelSelect+` WHERE seq = ?`, seq)
+	if err != nil {
+		return nil, err
+	}
+	return collectOne(rows, scanChannel, ErrChannelNotFound)
+}
+
+func (r *NotifyRepo) ListChannels(ctx context.Context, projectID string) ([]*model.NotificationChannel, error) {
+	q := channelSelect
+	args := []any{}
+	if projectID != "" {
+		q += ` WHERE project_id = '' OR project_id = ?`
+		args = append(args, projectID)
+	}
+	q += ` ORDER BY seq`
+	rows, err := r.db.QueryContext(ctx, q, args...)
+	if err != nil {
+		return nil, err
+	}
+	return collect(rows, scanChannel)
+}
+
+func (r *NotifyRepo) ListEnabledChannels(ctx context.Context) ([]*model.NotificationChannel, error) {
+	rows, err := r.db.QueryContext(ctx, channelSelect+` WHERE enabled = 1 ORDER BY seq`)
+	if err != nil {
+		return nil, err
+	}
+	return collect(rows, scanChannel)
+}
+
+func (r *NotifyRepo) UpdateChannel(ctx context.Context, ch *model.NotificationChannel) error {
+	res, err := r.db.ExecContext(ctx, `
+UPDATE notification_channel SET name = ?, kind = ?, config = ?, events = ?, enabled = ?, project_id = ?, updated_at = ?
+WHERE id = ?`,
+		ch.Name, ch.Kind, mustJSON(ch.Config), mustJSON(ch.Events), ch.Enabled, ch.ProjectID, formatTime(ch.UpdatedAt), ch.ID)
+	if err != nil {
+		return err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n == 0 {
+		return ErrChannelNotFound
+	}
+	return nil
+}
+
+func (r *NotifyRepo) DeleteChannel(ctx context.Context, id string) error {
+	res, err := r.db.ExecContext(ctx, `DELETE FROM notification_channel WHERE id = ?`, id)
+	if err != nil {
+		return err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n == 0 {
+		return ErrChannelNotFound
+	}
+	return nil
+}
+
+func (r *NotifyRepo) GetNotifyCursor(ctx context.Context) (int64, error) {
+	var seq int64
+	err := r.db.QueryRowContext(ctx, `SELECT last_event_seq FROM notification_state WHERE id = 'notify'`).Scan(&seq)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, nil
+	}
+	return seq, err
+}
+
+func (r *NotifyRepo) SetNotifyCursor(ctx context.Context, seq int64) error {
+	_, err := r.db.ExecContext(ctx, `INSERT INTO notification_state (id, last_event_seq) VALUES ('notify', ?)
+ON CONFLICT(id) DO UPDATE SET last_event_seq = excluded.last_event_seq`, seq)
+	return err
+}

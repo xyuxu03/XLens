@@ -52,6 +52,34 @@ func (r *EventRepo) ListEventsByType(ctx context.Context, scanID string, sinceSe
 	})
 }
 
+// scanEventRow scans one scan_event row.
+func scanEventRow(row *sql.Rows) (*model.ScanEvent, error) {
+	var ev model.ScanEvent
+	var payloadRaw, createdRaw []byte
+	if err := row.Scan(&ev.Seq, &ev.ScanID, &ev.Type, &payloadRaw, &createdRaw); err != nil {
+		return nil, err
+	}
+	ev.Payload = attrs(payloadRaw)
+	ev.CreatedAt = parseTime(createdRaw)
+	return &ev, nil
+}
+
+// ListEventsSince returns events across all scans after the global seq cursor
+// (the notification worker feed, M11).
+func (r *EventRepo) ListEventsSince(ctx context.Context, seq int64, limit int) ([]*model.ScanEvent, error) {
+	sqlStr := `SELECT seq, scan_id, type, payload, created_at FROM scan_event WHERE seq > ? ORDER BY seq`
+	args := []any{seq}
+	if limit > 0 {
+		args = append(args, limit)
+		sqlStr += " LIMIT ?"
+	}
+	rows, err := r.db.QueryContext(ctx, sqlStr, args...)
+	if err != nil {
+		return nil, err
+	}
+	return collect(rows, scanEventRow)
+}
+
 func (r *EventRepo) ListEvents(ctx context.Context, scanID string, sinceSeq int64, limit int) ([]*model.ScanEvent, error) {
 	sqlStr := `SELECT seq, scan_id, type, payload, created_at FROM scan_event WHERE scan_id = ? AND seq > ? ORDER BY seq`
 	args := []any{scanID, sinceSeq}

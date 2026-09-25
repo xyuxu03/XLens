@@ -253,6 +253,7 @@ const local: App.I18n.Schema = {
     settings: 'Settings',
     settings_scan: 'Scan Settings',
     settings_pipelines: 'Orchestration',
+    settings_notifications: 'Notifications',
     'pipeline-editor': 'Edit Pipeline',
     settings_users: 'Users',
     settings_mcp: 'MCP',

@@ -1,0 +1,227 @@
+// Package notify delivers event notifications to external channels (M11):
+// a generic signed webhook plus the common Chinese IM robots (Feishu, DingTalk,
+// WeCom, ServerChan) and Telegram. Each sender takes a channel kind + config
+// map and posts a rendered message.
+package notify
+
+import (
+	"bytes"
+	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// Channel kinds.
+const (
+	KindWebhook    = "webhook"
+	KindFeishu     = "feishu"
+	KindDingTalk   = "dingtalk"
+	KindWeCom      = "wecom"
+	KindServerChan = "serverchan"
+	KindTelegram   = "telegram"
+)
+
+// Kinds lists the supported channel kinds.
+func Kinds() []string {
+	return []string{KindWebhook, KindFeishu, KindDingTalk, KindWeCom, KindServerChan, KindTelegram}
+}
+
+// Message is a rendered notification.
+type Message struct {
+	Event string   `json:"event"`
+	Title string   `json:"title"`
+	Lines []string `json:"lines"`
+	URL   string   `json:"url,omitempty"`
+}
+
+// Text renders the message as plain multi-line text.
+func (m Message) Text() string {
+	var b strings.Builder
+	b.WriteString(m.Title)
+	for _, l := range m.Lines {
+		b.WriteString("\n")
+		b.WriteString(l)
+	}
+	if m.URL != "" {
+		b.WriteString("\n")
+		b.WriteString(m.URL)
+	}
+	return b.String()
+}
+
+// Markdown renders the message as markdown (IM robots).
+func (m Message) Markdown() string {
+	var b strings.Builder
+	b.WriteString("**")
+	b.WriteString(m.Title)
+	b.WriteString("**")
+	for _, l := range m.Lines {
+		b.WriteString("\n- ")
+		b.WriteString(l)
+	}
+	if m.URL != "" {
+		b.WriteString("\n[查看详情](")
+		b.WriteString(m.URL)
+		b.WriteString(")")
+	}
+	return b.String()
+}
+
+// Send dispatches a message to one channel configuration.
+func Send(ctx context.Context, hc *http.Client, kind string, cfg map[string]any, msg Message) error {
+	if hc == nil {
+		hc = http.DefaultClient
+	}
+	switch kind {
+	case KindWebhook:
+		return sendWebhook(ctx, hc, cfg, msg)
+	case KindFeishu:
+		return sendFeishu(ctx, hc, cfg, msg)
+	case KindDingTalk:
+		return sendDingTalk(ctx, hc, cfg, msg)
+	case KindWeCom:
+		return sendWeCom(ctx, hc, cfg, msg)
+	case KindServerChan:
+		return sendServerChan(ctx, hc, cfg, msg)
+	case KindTelegram:
+		return sendTelegram(ctx, hc, cfg, msg)
+	default:
+		return fmt.Errorf("unknown channel kind %q", kind)
+	}
+}
+
+func str(cfg map[string]any, key string) string {
+	if v, ok := cfg[key].(string); ok {
+		return strings.TrimSpace(v)
+	}
+	return ""
+}
+
+func postJSON(ctx context.Context, hc *http.Client, rawURL string, body any, headers map[string]string) error {
+	b, err := json.Marshal(body)
+	if err != nil {
+		return err
+	}
+	return postRaw(ctx, hc, rawURL, "application/json", b, headers)
+}
+
+func postRaw(ctx context.Context, hc *http.Client, rawURL, contentType string, body []byte, headers map[string]string) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, rawURL, bytes.NewReader(body))
+	if err != nil {
+		return err
+	}
+	if contentType != "" {
+		req.Header.Set("Content-Type", contentType)
+	}
+	for k, v := range headers {
+		req.Header.Set(k, v)
+	}
+	resp, err := hc.Do(req)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		peek, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
+		return fmt.Errorf("channel returned %d: %s", resp.StatusCode, strings.TrimSpace(string(peek)))
+	}
+	return nil
+}
+
+// sendWebhook posts a JSON payload, signing it when a secret is configured.
+func sendWebhook(ctx context.Context, hc *http.Client, cfg map[string]any, msg Message) error {
+	u := str(cfg, "url")
+	if u == "" {
+		return fmt.Errorf("webhook url is required")
+	}
+	body, err := json.Marshal(msg)
+	if err != nil {
+		return err
+	}
+	headers := map[string]string{"X-XLens-Event": msg.Event}
+	if secret := str(cfg, "secret"); secret != "" {
+		mac := hmac.New(sha256.New, []byte(secret))
+		mac.Write(body)
+		headers["X-XLens-Signature"] = "sha256=" + hex.EncodeToString(mac.Sum(nil))
+	}
+	return postRaw(ctx, hc, u, "application/json", body, headers)
+}
+
+func sendFeishu(ctx context.Context, hc *http.Client, cfg map[string]any, msg Message) error {
+	u := str(cfg, "webhook_url")
+	if u == "" {
+		return fmt.Errorf("feishu webhook_url is required")
+	}
+	body := map[string]any{"msg_type": "text", "content": map[string]any{"text": msg.Text()}}
+	if secret := str(cfg, "secret"); secret != "" {
+		ts := strconv.FormatInt(time.Now().Unix(), 10)
+		mac := hmac.New(sha256.New, []byte(ts+"\n"+secret))
+		mac.Write(nil)
+		body["timestamp"] = ts
+		body["sign"] = base64.StdEncoding.EncodeToString(mac.Sum(nil))
+	}
+	return postJSON(ctx, hc, u, body, nil)
+}
+
+func sendDingTalk(ctx context.Context, hc *http.Client, cfg map[string]any, msg Message) error {
+	u := str(cfg, "webhook_url")
+	if u == "" {
+		return fmt.Errorf("dingtalk webhook_url is required")
+	}
+	if secret := str(cfg, "secret"); secret != "" {
+		ts := strconv.FormatInt(time.Now().UnixMilli(), 10)
+		mac := hmac.New(sha256.New, []byte(secret))
+		mac.Write([]byte(ts + "\n" + secret))
+		sign := url.QueryEscape(base64.StdEncoding.EncodeToString(mac.Sum(nil)))
+		sep := "?"
+		if strings.Contains(u, "?") {
+			sep = "&"
+		}
+		u += sep + "timestamp=" + ts + "&sign=" + sign
+	}
+	body := map[string]any{
+		"msgtype":  "markdown",
+		"markdown": map[string]any{"title": msg.Title, "text": msg.Markdown()},
+	}
+	return postJSON(ctx, hc, u, body, nil)
+}
+
+func sendWeCom(ctx context.Context, hc *http.Client, cfg map[string]any, msg Message) error {
+	u := str(cfg, "webhook_url")
+	if u == "" {
+		return fmt.Errorf("wecom webhook_url is required")
+	}
+	body := map[string]any{"msgtype": "markdown", "markdown": map[string]any{"content": msg.Markdown()}}
+	return postJSON(ctx, hc, u, body, nil)
+}
+
+func sendServerChan(ctx context.Context, hc *http.Client, cfg map[string]any, msg Message) error {
+	key := str(cfg, "key")
+	if key == "" {
+		return fmt.Errorf("serverchan key is required")
+	}
+	form := url.Values{}
+	form.Set("title", msg.Title)
+	form.Set("desp", msg.Markdown())
+	return postRaw(ctx, hc, "https://sctapi.ftqq.com/"+key+".send", "application/x-www-form-urlencoded", []byte(form.Encode()), nil)
+}
+
+func sendTelegram(ctx context.Context, hc *http.Client, cfg map[string]any, msg Message) error {
+	token := str(cfg, "bot_token")
+	chat := str(cfg, "chat_id")
+	if token == "" || chat == "" {
+		return fmt.Errorf("telegram bot_token and chat_id are required")
+	}
+	body := map[string]any{"chat_id": chat, "text": msg.Text(), "disable_web_page_preview": true}
+	return postJSON(ctx, hc, "https://api.telegram.org/bot"+token+"/sendMessage", body, nil)
+}

@@ -58,6 +58,7 @@ export function setupElegantRouter() {
         settings: 'mdi:cog-outline',
         settings_scan: 'mdi:tune-vertical',
         settings_pipelines: 'mdi:sitemap-outline',
+        settings_notifications: 'mdi:bell-outline',
         settings_mcp: 'mdi:console-network-outline'
       };
 
@@ -72,7 +73,8 @@ export function setupElegantRouter() {
         tasks_schedules: 3,
         settings_scan: 1,
         settings_pipelines: 2,
-        settings_mcp: 3,
+        settings_notifications: 3,
+        settings_mcp: 4,
         // asset menu order: overview first, then the recon-pipeline order
         assets_overview: 1,
         assets_domains: 2,

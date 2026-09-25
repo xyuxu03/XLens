@@ -38,6 +38,9 @@ type Services struct {
 	Pipelines *PipelineService
 	// Schedules manages periodic scans (M11). Nil when unsupported.
 	Schedules *ScheduleService
+	// Notifications manages outbound notification channels (M11). Wired by
+	// main (needs the console URL); nil disables the feature.
+	Notifications *NotificationService
 	// ProxyConfigured reports whether a platform outbound proxy is set
 	// (ADR 0008); surfaced through /api/v1/capabilities so the console can
 	// present the per-project "scan via proxy" switch sensibly.

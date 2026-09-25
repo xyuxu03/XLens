@@ -1,0 +1,406 @@
+package service
+
+import (
+	"context"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/xyuxu/xlens/internal/notify"
+	"github.com/xyuxu/xlens/internal/scanner/model"
+)
+
+// NotificationService manages outbound notification channels and the delivery
+// worker (M11): scan completion / failure / new-asset / vulnerability events
+// are pushed to the subscribed channels.
+type NotificationService struct {
+	store      model.NotifyStore
+	events     model.EventStore
+	scans      *ScanService
+	http       *http.Client
+	consoleURL string
+	log        *slog.Logger
+	now        func() time.Time
+}
+
+// NewNotificationService builds the notification service.
+func NewNotificationService(store model.NotifyStore, events model.EventStore, scans *ScanService, consoleURL string, log *slog.Logger) *NotificationService {
+	if log == nil {
+		log = slog.Default()
+	}
+	return &NotificationService{
+		store:      store,
+		events:     events,
+		scans:      scans,
+		http:       &http.Client{Timeout: 15 * time.Second},
+		consoleURL: strings.TrimRight(consoleURL, "/"),
+		log:        log,
+		now:        time.Now,
+	}
+}
+
+// SetHTTPClient overrides the delivery client (tests).
+func (s *NotificationService) SetHTTPClient(hc *http.Client) *NotificationService {
+	if hc != nil {
+		s.http = hc
+	}
+	return s
+}
+
+// NotificationChannelRequest is the create/update payload.
+type NotificationChannelRequest struct {
+	Name      string         `json:"name"`
+	Kind      string         `json:"kind"`
+	Config    map[string]any `json:"config"`
+	Events    []string       `json:"events"`
+	Enabled   *bool          `json:"enabled,omitempty"`
+	ProjectID string         `json:"project_id,omitempty"`
+}
+
+// eventCatalog lists the subscribable event types.
+var eventCatalog = []string{"scan_completed", "scan_failed", "new_assets", "vuln_found"}
+
+// secretKeys are masked on read (never returned to the client).
+var secretKeys = map[string]bool{"secret": true, "bot_token": true, "key": true, "token": true}
+
+func (s *NotificationService) mask(ch *model.NotificationChannel) *model.NotificationChannel {
+	out := *ch
+	out.Config = map[string]any{}
+	for k, v := range ch.Config {
+		if secretKeys[k] {
+			if str, _ := v.(string); str != "" {
+				out.Config[k] = "******"
+			}
+			continue
+		}
+		out.Config[k] = v
+	}
+	return &out
+}
+
+// Create validates and persists a channel.
+func (s *NotificationService) Create(ctx context.Context, req NotificationChannelRequest) (*model.NotificationChannel, error) {
+	ch, err := s.normalize(req)
+	if err != nil {
+		return nil, err
+	}
+	now := s.now()
+	ch.ID = "ntf_" + uuid.NewString()
+	ch.CreatedAt = now
+	ch.UpdatedAt = now
+	if err := s.store.CreateChannel(ctx, ch); err != nil {
+		return nil, err
+	}
+	return s.mask(ch), nil
+}
+
+// Update replaces a channel.
+func (s *NotificationService) Update(ctx context.Context, ref string, req NotificationChannelRequest) (*model.NotificationChannel, error) {
+	cur, err := s.Resolve(ctx, ref)
+	if err != nil {
+		return nil, err
+	}
+	next, err := s.normalize(req)
+	if err != nil {
+		return nil, err
+	}
+	// Masked secrets round-trip: keep the stored value when the client sends
+	// the mask back unchanged.
+	for k, v := range next.Config {
+		if str, ok := v.(string); ok && str == "******" {
+			if old, ok := cur.Config[k]; ok {
+				next.Config[k] = old
+			}
+		}
+	}
+	next.ID = cur.ID
+	next.Seq = cur.Seq
+	next.CreatedAt = cur.CreatedAt
+	next.UpdatedAt = s.now()
+	if err := s.store.UpdateChannel(ctx, next); err != nil {
+		return nil, err
+	}
+	return s.mask(next), nil
+}
+
+// Get returns a channel by id/seq (secrets masked).
+func (s *NotificationService) Get(ctx context.Context, ref string) (*model.NotificationChannel, error) {
+	ch, err := s.Resolve(ctx, ref)
+	if err != nil {
+		return nil, err
+	}
+	return s.mask(ch), nil
+}
+
+// List returns channels (project-filtered), secrets masked.
+func (s *NotificationService) List(ctx context.Context, projectID string) ([]*model.NotificationChannel, error) {
+	list, err := s.store.ListChannels(ctx, projectID)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]*model.NotificationChannel, 0, len(list))
+	for _, ch := range list {
+		out = append(out, s.mask(ch))
+	}
+	return out, nil
+}
+
+// Delete removes a channel.
+func (s *NotificationService) Delete(ctx context.Context, ref string) error {
+	ch, err := s.Resolve(ctx, ref)
+	if err != nil {
+		return err
+	}
+	return s.store.DeleteChannel(ctx, ch.ID)
+}
+
+// Test sends a test message through a channel.
+func (s *NotificationService) Test(ctx context.Context, ref string) error {
+	ch, err := s.Resolve(ctx, ref)
+	if err != nil {
+		return err
+	}
+	msg := notify.Message{
+		Event: "test",
+		Title: "XLens 通知测试",
+		Lines: []string{"如果你收到这条消息，说明该通知渠道配置正确。"},
+	}
+	return notify.Send(ctx, s.http, ch.Kind, ch.Config, msg)
+}
+
+// Resolve finds a channel by id or public seq.
+func (s *NotificationService) Resolve(ctx context.Context, ref string) (*model.NotificationChannel, error) {
+	ref = strings.TrimSpace(ref)
+	if ref == "" {
+		return nil, errValidation("channel reference is empty")
+	}
+	if strings.HasPrefix(ref, "ntf_") {
+		ch, err := s.store.GetChannel(ctx, ref)
+		if err != nil {
+			return nil, errNotFound("notification channel not found")
+		}
+		return ch, nil
+	}
+	if n, err := atoi(ref); err == nil {
+		ch, err := s.store.GetChannelBySeq(ctx, n)
+		if err != nil {
+			return nil, errNotFound("notification channel not found")
+		}
+		return ch, nil
+	}
+	return nil, errValidation("channel must be an id or seq")
+}
+
+// Run is the delivery worker: it polls the global event feed for scan
+// completion/failure and dispatches notifications, advancing a persisted
+// cursor (restart-safe).
+func (s *NotificationService) Run(ctx context.Context) {
+	defer func() {
+		if r := recover(); r != nil {
+			s.log.Error("notification worker panic", "panic", r)
+		}
+	}()
+	t := time.NewTicker(15 * time.Second)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			s.drain(ctx)
+		}
+	}
+}
+
+func (s *NotificationService) drain(ctx context.Context) {
+	cursor, err := s.store.GetNotifyCursor(ctx)
+	if err != nil {
+		s.log.Warn("notify cursor read failed", "err", err)
+		return
+	}
+	events, err := s.events.ListEventsSince(ctx, cursor, 500)
+	if err != nil {
+		s.log.Warn("notify event feed failed", "err", err)
+		return
+	}
+	maxSeq := cursor
+	for _, ev := range events {
+		if ev.Seq > maxSeq {
+			maxSeq = ev.Seq
+		}
+		switch ev.Type {
+		case "scan_completed", "scan_failed":
+			s.NotifyScan(ctx, ev.ScanID, ev.Type)
+		}
+	}
+	if maxSeq != cursor {
+		if err := s.store.SetNotifyCursor(ctx, maxSeq); err != nil {
+			s.log.Warn("notify cursor write failed", "err", err)
+		}
+	}
+}
+
+// NotifyScan dispatches the messages for a finished scan to the subscribed
+// channels. Errors are logged and never block other channels.
+func (s *NotificationService) NotifyScan(ctx context.Context, scanID, eventType string) {
+	channels, err := s.store.ListEnabledChannels(ctx)
+	if err != nil || len(channels) == 0 {
+		return
+	}
+	detail, err := s.scans.Get(ctx, scanID)
+	if err != nil {
+		return
+	}
+	diff, _ := s.scans.Diff(ctx, scanID)
+
+	completion := notify.Message{
+		Event: eventType,
+		Title: fmt.Sprintf("XLens 扫描%s：%s", map[string]string{"scan_completed": "完成", "scan_failed": "失败"}[eventType], detail.Pipeline),
+	}
+	completion.Lines = append(completion.Lines, fmt.Sprintf("状态：%s", detail.Status))
+	if detail.Error != "" {
+		completion.Lines = append(completion.Lines, "错误："+detail.Error)
+	}
+	completion.Lines = append(completion.Lines, fmt.Sprintf("发现：%d", detail.Progress.Findings))
+	if diff != nil && diff.Total > 0 {
+		completion.Lines = append(completion.Lines, fmt.Sprintf("新增资产：%d", diff.Total))
+	}
+	completion.URL = s.scanURL(detail.ID, detail.Seq)
+
+	var newAssetMsg *notify.Message
+	if diff != nil && diff.Total > 0 {
+		m := notify.Message{
+			Event: "new_assets",
+			Title: fmt.Sprintf("XLens 发现新资产：%s", detail.Pipeline),
+			Lines: []string{fmt.Sprintf("本次扫描首次发现 %d 项资产", diff.Total)},
+		}
+		for typ, n := range diff.ByType {
+			m.Lines = append(m.Lines, fmt.Sprintf("%s：%d", typ, n))
+		}
+		for i, v := range diff.AssetValues() {
+			if i >= 10 {
+				break
+			}
+			m.Lines = append(m.Lines, "· "+v)
+		}
+		m.URL = s.scanURL(detail.ID, detail.Seq)
+		newAssetMsg = &m
+	}
+
+	var vulnMsg *notify.Message
+	if diff != nil && diff.ByType["vulnerability"] > 0 {
+		vulnMsg = &notify.Message{
+			Event: "vuln_found",
+			Title: fmt.Sprintf("XLens 发现漏洞：%s", detail.Pipeline),
+			Lines: []string{fmt.Sprintf("命中 %d 个漏洞模板", diff.ByType["vulnerability"])},
+			URL:   s.scanURL(detail.ID, detail.Seq),
+		}
+	}
+
+	for _, ch := range channels {
+		for _, evType := range ch.Events {
+			var msg *notify.Message
+			switch evType {
+			case eventType:
+				msg = &completion
+			case "new_assets":
+				msg = newAssetMsg
+			case "vuln_found":
+				msg = vulnMsg
+			}
+			if msg == nil {
+				continue
+			}
+			if err := notify.Send(ctx, s.http, ch.Kind, ch.Config, *msg); err != nil {
+				s.log.Warn("notification delivery failed", "channel", ch.ID, "kind", ch.Kind, "event", evType, "err", err)
+			} else {
+				s.log.Debug("notification delivered", "channel", ch.ID, "event", evType)
+			}
+		}
+	}
+}
+
+func (s *NotificationService) scanURL(id string, seq int) string {
+	if s.consoleURL == "" {
+		return ""
+	}
+	ref := id
+	if seq > 0 {
+		ref = fmt.Sprint(seq)
+	}
+	return s.consoleURL + "/tasks/detail/" + ref
+}
+
+func (s *NotificationService) normalize(req NotificationChannelRequest) (*model.NotificationChannel, error) {
+	if strings.TrimSpace(req.Name) == "" {
+		return nil, errValidation("name is required")
+	}
+	if !isNotifyKind(req.Kind) {
+		return nil, errValidation(fmt.Sprintf("unknown kind %q (supported: %s)", req.Kind, strings.Join(notify.Kinds(), ", ")))
+	}
+	if len(req.Config) == 0 {
+		return nil, errValidation("config is required")
+	}
+	events := normalizeEvents(req.Events)
+	if len(events) == 0 {
+		return nil, errValidation("at least one event is required (" + strings.Join(eventCatalog, ", ") + ")")
+	}
+	enabled := true
+	if req.Enabled != nil {
+		enabled = *req.Enabled
+	}
+	return &model.NotificationChannel{
+		Name:      strings.TrimSpace(req.Name),
+		Kind:      req.Kind,
+		Config:    req.Config,
+		Events:    events,
+		Enabled:   enabled,
+		ProjectID: strings.TrimSpace(req.ProjectID),
+	}, nil
+}
+
+func normalizeEvents(in []string) []string {
+	seen := map[string]bool{}
+	var out []string
+	for _, e := range in {
+		e = strings.TrimSpace(e)
+		if e == "" || seen[e] || !containsStr(eventCatalog, e) {
+			continue
+		}
+		seen[e] = true
+		out = append(out, e)
+	}
+	return out
+}
+
+func isNotifyKind(k string) bool { return containsStr(notify.Kinds(), k) }
+
+func containsStr(list []string, v string) bool {
+	for _, x := range list {
+		if x == v {
+			return true
+		}
+	}
+	return false
+}
+
+func atoi(s string) (int, error) {
+	n := 0
+	if s == "" {
+		return 0, fmt.Errorf("empty")
+	}
+	for _, r := range s {
+		if r < '0' || r > '9' {
+			return 0, fmt.Errorf("not a number")
+		}
+		n = n*10 + int(r-'0')
+	}
+	return n, nil
+}
+
+// EventCatalog exposes the subscribable event types (REST/MCP meta).
+func EventCatalog() []string { return append([]string(nil), eventCatalog...) }

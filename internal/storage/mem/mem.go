@@ -43,6 +43,9 @@ type Store struct {
 
 	schedules map[string]*model.Schedule
 
+	channels     map[string]*model.NotificationChannel
+	notifyCursor int64
+
 	outputs   map[string][]*model.StageOutput
 	outputSeq int64
 	cursors   map[string]int64
@@ -71,6 +74,7 @@ func New() *Store {
 		pipelines:      map[string]*model.Pipeline{},
 		pipelineByName: map[string]string{},
 		schedules:      map[string]*model.Schedule{},
+		channels:       map[string]*model.NotificationChannel{},
 		outputs:        map[string][]*model.StageOutput{},
 		cursors:        map[string]int64{},
 		events:         map[string][]*model.ScanEvent{},
@@ -1321,6 +1325,25 @@ func (s *Store) ListEventsByType(_ context.Context, scanID string, sinceSeq int6
 			cp := *ev
 			cp.Payload = cloneAttrs(ev.Payload)
 			out = append(out, &cp)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Seq < out[j].Seq })
+	return paginate(out, 0, limit), nil
+}
+
+// ListEventsSince returns events across all scans after the global seq cursor
+// (notification feed, M11), ordered by seq.
+func (s *Store) ListEventsSince(_ context.Context, seq int64, limit int) ([]*model.ScanEvent, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	var out []*model.ScanEvent
+	for _, evs := range s.events {
+		for _, ev := range evs {
+			if ev.Seq > seq {
+				cp := *ev
+				cp.Payload = cloneAttrs(ev.Payload)
+				out = append(out, &cp)
+			}
 		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Seq < out[j].Seq })

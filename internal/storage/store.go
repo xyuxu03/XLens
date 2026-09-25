@@ -24,6 +24,7 @@ type Store struct {
 	*MCPTokenRepo
 	*PipelineRepo
 	*ScheduleRepo
+	*NotifyRepo
 }
 
 // NewStore builds the composed store over a shared database handle.
@@ -42,6 +43,7 @@ func NewStore(db *sql.DB) *Store {
 		MCPTokenRepo:    NewMCPTokenRepo(db),
 		PipelineRepo:    NewPipelineRepo(db),
 		ScheduleRepo:    NewScheduleRepo(db),
+		NotifyRepo:      NewNotifyRepo(db),
 	}
 }
 
@@ -55,5 +57,6 @@ var (
 	_ model.CursorStore   = (*Store)(nil)
 	_ model.PipelineStore = (*Store)(nil)
 	_ model.ScheduleStore = (*Store)(nil)
+	_ model.NotifyStore   = (*Store)(nil)
 	_ user.MCPTokenStore  = (*Store)(nil)
 )

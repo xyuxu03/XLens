@@ -197,6 +197,9 @@ type EventStore interface {
 	// ListEventsByType returns events of one type after sinceSeq — the
 	// dense cursor for sparse feeds (asset_discovered, M5.1).
 	ListEventsByType(ctx context.Context, scanID string, sinceSeq int64, evType string, limit int) ([]*ScanEvent, error)
+	// ListEventsSince returns events across ALL scans after the global seq
+	// cursor (the notification worker's feed, M11).
+	ListEventsSince(ctx context.Context, seq int64, limit int) ([]*ScanEvent, error)
 	// PruneEvents deletes events older than the cutoff (retention, ADR 0007)
 	// and returns the number of removed rows.
 	PruneEvents(ctx context.Context, before time.Time) (int64, error)

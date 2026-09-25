@@ -27,6 +27,13 @@ type Config struct {
 	Auth     AuthConfig     `koanf:"auth"`
 	Adapters AdaptersConfig `koanf:"adapters"`
 	OOB      OOBConfig      `koanf:"oob"`
+	Notify   NotifyConfig   `koanf:"notify"`
+}
+
+// NotifyConfig configures outbound notifications (M11). ConsoleURL is the
+// console base used to build scan links in messages (empty = no link).
+type NotifyConfig struct {
+	ConsoleURL string `koanf:"console_url"`
 }
 
 // ProxyConfig holds the platform-wide outbound proxy (ADR 0008). Projects

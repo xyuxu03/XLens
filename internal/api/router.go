@@ -20,6 +20,7 @@ import (
 	"github.com/xyuxu/xlens/internal/auth"
 	"github.com/xyuxu/xlens/internal/core/asset"
 	"github.com/xyuxu/xlens/internal/core/user"
+	"github.com/xyuxu/xlens/internal/notify"
 	"github.com/xyuxu/xlens/internal/scanner/model"
 	"github.com/xyuxu/xlens/internal/service"
 )
@@ -95,6 +96,14 @@ func (r *Router) Mount(e *gin.Engine) {
 	api.POST("/schedules/:ref/enable", r.enableSchedule)
 	api.POST("/schedules/:ref/disable", r.disableSchedule)
 	api.POST("/schedules/:ref/run", r.runSchedule)
+	// Notification channels (M11).
+	api.GET("/notifications/events", r.listNotifyEvents)
+	api.GET("/notifications/channels", r.listChannels)
+	api.POST("/notifications/channels", r.createChannel)
+	api.GET("/notifications/channels/:ref", r.getChannel)
+	api.PUT("/notifications/channels/:ref", r.updateChannel)
+	api.DELETE("/notifications/channels/:ref", r.deleteChannel)
+	api.POST("/notifications/channels/:ref/test", r.testChannel)
 	// Discovery runs (ADR 0009): strategy-driven event-driven graph
 	// expansion; reuses the scan machinery end to end.
 	api.POST("/discoveries", r.createDiscovery)
@@ -745,6 +754,82 @@ func (r *Router) runSchedule(c *gin.Context) {
 	}
 	sc, err := r.svc.Schedules.RunNow(c.Request.Context(), c.Param("ref"))
 	response(c, sc, err, http.StatusOK)
+}
+
+// ---------------------------------------------------------------------------
+// Notification channels (M11)
+// ---------------------------------------------------------------------------
+
+func (r *Router) notifyStoreReady(c *gin.Context) bool {
+	if r.svc.Notifications == nil {
+		c.JSON(http.StatusNotImplemented, gin.H{"error": "notification store not configured"})
+		return false
+	}
+	return true
+}
+
+func (r *Router) listNotifyEvents(c *gin.Context) {
+	c.JSON(http.StatusOK, gin.H{"events": service.EventCatalog(), "kinds": notify.Kinds()})
+}
+
+func (r *Router) listChannels(c *gin.Context) {
+	if !r.notifyStoreReady(c) {
+		return
+	}
+	list, err := r.svc.Notifications.List(c.Request.Context(), c.Query("project_id"))
+	response(c, list, err, http.StatusOK)
+}
+
+func (r *Router) getChannel(c *gin.Context) {
+	if !r.notifyStoreReady(c) {
+		return
+	}
+	ch, err := r.svc.Notifications.Get(c.Request.Context(), c.Param("ref"))
+	response(c, ch, err, http.StatusOK)
+}
+
+func (r *Router) createChannel(c *gin.Context) {
+	if !r.notifyStoreReady(c) {
+		return
+	}
+	var req service.NotificationChannelRequest
+	if !bind(c, &req) {
+		return
+	}
+	ch, err := r.svc.Notifications.Create(c.Request.Context(), req)
+	response(c, ch, err, http.StatusCreated)
+}
+
+func (r *Router) updateChannel(c *gin.Context) {
+	if !r.notifyStoreReady(c) {
+		return
+	}
+	var req service.NotificationChannelRequest
+	if !bind(c, &req) {
+		return
+	}
+	ch, err := r.svc.Notifications.Update(c.Request.Context(), c.Param("ref"), req)
+	response(c, ch, err, http.StatusOK)
+}
+
+func (r *Router) deleteChannel(c *gin.Context) {
+	if !r.notifyStoreReady(c) {
+		return
+	}
+	err := r.svc.Notifications.Delete(c.Request.Context(), c.Param("ref"))
+	response(c, gin.H{"deleted": true}, err, http.StatusOK)
+}
+
+func (r *Router) testChannel(c *gin.Context) {
+	if !r.notifyStoreReady(c) {
+		return
+	}
+	err := r.svc.Notifications.Test(c.Request.Context(), c.Param("ref"))
+	if err != nil {
+		response(c, nil, err, http.StatusBadGateway)
+		return
+	}
+	response(c, gin.H{"sent": true}, nil, http.StatusOK)
 }
 
 // createDiscovery starts a discovery run (ADR 0009): targets + strategy →

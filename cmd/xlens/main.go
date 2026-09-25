@@ -457,6 +457,10 @@ func buildRuntime(ctx context.Context, c *config.Config, layout *dirs.Layout, lo
 
 	svc := service.New(store, store, store, pl, sch, asnResolver, oob, c.Proxy.URL, log)
 	svc.SubfinderConfigured = subfinder.ProvidersConfigured(c.Adapters.Subfinder.ProviderConfig)
+	if ns, ok := any(store).(model.NotifyStore); ok {
+		svc.Notifications = service.NewNotificationService(ns, store, svc.Scans, c.Notify.ConsoleURL, log)
+		go svc.Notifications.Run(ctx)
+	}
 	if svc.Schedules != nil {
 		go runSchedules(ctx, svc.Schedules, log)
 	}
