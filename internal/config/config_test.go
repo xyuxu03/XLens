@@ -24,6 +24,20 @@ func TestLoadDefaults(t *testing.T) {
 	require.Equal(t, "127.0.0.1:8080", c.Listen)
 	require.Equal(t, 4, c.Engine.DefaultConcurrency)
 	require.Equal(t, 15*time.Minute, c.Engine.DefaultTimeout)
+	// Audit P1-7: raw-TCP local-network backstop is on unless explicitly
+	// opted out — a yaml predating the key (deployed servers) must get it too.
+	require.True(t, c.Adapters.Nuclei.RestrictLocalNetwork)
+}
+
+func TestNucleiRestrictLocalNetworkOptOut(t *testing.T) {
+	p := writeTemp(t, `
+adapters:
+  nuclei:
+    restrict_local_network: false
+`)
+	c, err := Load(p)
+	require.NoError(t, err)
+	require.False(t, c.Adapters.Nuclei.RestrictLocalNetwork, "explicit opt-out honored")
 }
 
 func TestLoadFileOverride(t *testing.T) {

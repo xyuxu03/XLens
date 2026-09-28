@@ -72,3 +72,25 @@ func TestUnknownKind(t *testing.T) {
 	require.Error(t, Send(context.Background(), http.DefaultClient, "sms", nil, Message{}))
 	require.Error(t, Send(context.Background(), http.DefaultClient, KindWebhook, map[string]any{}, Message{}))
 }
+
+func TestValidateConfig(t *testing.T) {
+	// Every kind's happy path (the exact keys the senders read).
+	require.NoError(t, ValidateConfig(KindWebhook, map[string]any{"url": "http://x", "secret": "s"}))
+	require.NoError(t, ValidateConfig(KindWebhook, map[string]any{"url": "http://x"}))
+	require.NoError(t, ValidateConfig(KindFeishu, map[string]any{"webhook_url": "http://x", "secret": "s"}))
+	require.NoError(t, ValidateConfig(KindDingTalk, map[string]any{"webhook_url": "http://x"}))
+	require.NoError(t, ValidateConfig(KindWeCom, map[string]any{"webhook_url": "http://x"}))
+	require.NoError(t, ValidateConfig(KindServerChan, map[string]any{"key": "SCT"}))
+	require.NoError(t, ValidateConfig(KindTelegram, map[string]any{"bot_token": "123:abc", "chat_id": "42"}))
+
+	// The classic mixup: webhook kind configured with the IM-style key.
+	err := ValidateConfig(KindWebhook, map[string]any{"webhook_url": "http://x"})
+	require.ErrorContains(t, err, `"url" is required`)
+
+	// Missing required, unknown key, non-string value.
+	require.ErrorContains(t, ValidateConfig(KindTelegram, map[string]any{"bot_token": "t"}), `"chat_id" is required`)
+	require.ErrorContains(t, ValidateConfig(KindWebhook, map[string]any{"url": "http://x", "token": "t"}), `unknown config key "token"`)
+	require.ErrorContains(t, ValidateConfig(KindServerChan, map[string]any{"key": 123}), `must be a string`)
+	require.ErrorContains(t, ValidateConfig(KindWebhook, map[string]any{"url": "  "}), `must not be empty`)
+	require.ErrorContains(t, ValidateConfig("sms", map[string]any{}), `unknown channel kind`)
+}

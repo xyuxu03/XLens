@@ -247,6 +247,50 @@ func (s *Store) ListProjects(_ context.Context) ([]*asset.Project, error) {
 	return out, nil
 }
 
+func (s *Store) DeleteProject(_ context.Context, id string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, ok := s.projects[id]; !ok {
+		return model.ErrNotFound
+	}
+	delete(s.projects, id)
+	// Owned by the project: assets, edges, scans (and their records),
+	// targets, endpoints. Mirrors the SQL FK cascade.
+	for k, a := range s.assets {
+		if a.ProjectID == id {
+			delete(s.assets, k)
+			delete(s.assetKeys, a.ProjectID+"\x00"+string(a.Type)+"\x00"+a.Value)
+		}
+	}
+	for k, e := range s.edges {
+		if e.ProjectID == id {
+			delete(s.edges, k)
+		}
+	}
+	for k, ep := range s.endpoints {
+		if ep.ProjectID == id {
+			delete(s.endpoints, k)
+		}
+	}
+	for k, ts := range s.targetSets {
+		if ts.ProjectID == id {
+			delete(s.targetSets, k)
+			delete(s.targets, k)
+		}
+	}
+	for _, sc := range s.scans {
+		if sc.ProjectID == id {
+			s.deleteScanLocked(sc.ID)
+		}
+	}
+	for k, sch := range s.schedules {
+		if sch.ProjectID == id {
+			delete(s.schedules, k)
+		}
+	}
+	return nil
+}
+
 // ---------------------------------------------------------------------------
 // Assets / edges
 // ---------------------------------------------------------------------------
@@ -576,6 +620,55 @@ func (s *Store) ListActiveScans(_ context.Context) ([]*model.Scan, error) {
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].CreatedAt.Before(out[j].CreatedAt) })
 	return out, nil
+}
+
+// DeleteScan removes a scan and its scan-attributed records; discovered
+// assets are project-level and survive. Mirrors the SQL FK cascade.
+func (s *Store) DeleteScan(_ context.Context, id string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, ok := s.scans[id]; !ok {
+		return model.ErrNotFound
+	}
+	s.deleteScanLocked(id)
+	return nil
+}
+
+// deleteScanLocked wipes one scan's records; caller holds the write lock.
+func (s *Store) deleteScanLocked(id string) {
+	delete(s.scans, id)
+	stageIDs := map[string]bool{}
+	for k, st := range s.stages {
+		if st.ScanID == id {
+			stageIDs[k] = true
+			delete(s.stages, k)
+		}
+	}
+	keptJobs := make([]string, 0, len(s.jobOrder))
+	for _, jid := range s.jobOrder {
+		if j, ok := s.jobs[jid]; ok && j.ScanID == id {
+			delete(s.jobs, jid)
+			continue
+		}
+		keptJobs = append(keptJobs, jid)
+	}
+	s.jobOrder = keptJobs
+	for k, o := range s.observations {
+		if o.ScanID == id {
+			delete(s.observations, k)
+		}
+	}
+	delete(s.events, id)
+	for k := range s.outputs {
+		if stageIDs[k] {
+			delete(s.outputs, k)
+		}
+	}
+	for k := range s.cursors {
+		if stageIDs[strings.SplitN(k, "\x00", 2)[0]] {
+			delete(s.cursors, k)
+		}
+	}
 }
 
 func (s *Store) UpdateScanStatus(_ context.Context, id string, status model.ScanStatus, errMsg string) error {

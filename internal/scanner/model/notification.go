@@ -30,6 +30,10 @@ type NotifyStore interface {
 	ListEnabledChannels(ctx context.Context) ([]*NotificationChannel, error)
 	UpdateChannel(ctx context.Context, ch *NotificationChannel) error
 	DeleteChannel(ctx context.Context, id string) error
+	// DetachChannelProject clears the project binding of the project's
+	// channels (they become global) when the project is deleted — the
+	// channel credential itself is not destroyed.
+	DetachChannelProject(ctx context.Context, projectID string) error
 	GetNotifyCursor(ctx context.Context) (int64, error)
 	SetNotifyCursor(ctx context.Context, seq int64) error
 }

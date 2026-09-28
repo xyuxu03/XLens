@@ -54,6 +54,16 @@ func TestNotificationChannelMaskingAndRoundTrip(t *testing.T) {
 	require.Error(t, err)
 	_, err = ns.Create(ctx, service.NotificationChannelRequest{Name: "x", Kind: "webhook", Config: map[string]any{"url": "u"}, Events: []string{"bogus"}})
 	require.Error(t, err)
+
+	// Per-kind key contract enforced at create/update (422), not at send time.
+	_, err = ns.Create(ctx, service.NotificationChannelRequest{Name: "x", Kind: "webhook", Config: map[string]any{"webhook_url": "u"}, Events: []string{"scan_completed"}})
+	require.ErrorContains(t, err, `"url" is required`)
+	_, err = ns.Create(ctx, service.NotificationChannelRequest{Name: "x", Kind: "feishu", Config: map[string]any{"url": "u"}, Events: []string{"scan_completed"}})
+	require.ErrorContains(t, err, `"webhook_url" is required`)
+	_, err = ns.Create(ctx, service.NotificationChannelRequest{Name: "x", Kind: "serverchan", Config: map[string]any{"key": "k", "extra": 1}, Events: []string{"scan_completed"}})
+	require.ErrorContains(t, err, `unknown config key "extra"`)
+	_, err = ns.Update(ctx, ch.ID, service.NotificationChannelRequest{Name: "x", Kind: "webhook", Config: map[string]any{"secret": "s"}, Events: []string{"scan_completed"}})
+	require.ErrorContains(t, err, `"url" is required`)
 }
 
 func TestNotificationDispatchNewAssets(t *testing.T) {

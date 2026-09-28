@@ -124,6 +124,15 @@ func (r *NotifyRepo) DeleteChannel(ctx context.Context, id string) error {
 	return nil
 }
 
+// DetachChannelProject clears the project binding of the project's channels
+// (they become global) when the project is deleted.
+func (r *NotifyRepo) DetachChannelProject(ctx context.Context, projectID string) error {
+	_, err := r.db.ExecContext(ctx,
+		`UPDATE notification_channel SET project_id = '', updated_at = ? WHERE project_id = ?`,
+		formatTime(nowUTC()), projectID)
+	return err
+}
+
 func (r *NotifyRepo) GetNotifyCursor(ctx context.Context) (int64, error) {
 	var seq int64
 	err := r.db.QueryRowContext(ctx, `SELECT last_event_seq FROM notification_state WHERE id = 'notify'`).Scan(&seq)

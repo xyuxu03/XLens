@@ -341,10 +341,11 @@ func HTTP(p capability.HTTPProber, base capability.ProbeQuery) *Executor {
 			return err
 		}
 		q := base
-		gp, err := guardProxyURL(g, jp.ProxyURL)
+		gp, gpRelease, err := guardProxyURL(g, jp.ProxyURL)
 		if err != nil {
 			return err
 		}
+		defer gpRelease()
 		q.Proxy = gp
 		if h := authHeaders(jp); h != nil {
 			q.Headers = h // project/scan auth wins over capability-level headers
@@ -504,10 +505,11 @@ func Crawl(c capability.WebCrawler, base capability.CrawlQuery) *Executor {
 		if err != nil {
 			return err
 		}
-		gp, err := guardProxyURL(g, jp.ProxyURL)
+		gp, gpRelease, err := guardProxyURL(g, jp.ProxyURL)
 		if err != nil {
 			return err
 		}
+		defer gpRelease()
 		ah := authHeaders(jp)
 		for _, root := range allowed {
 			q := base
@@ -566,10 +568,11 @@ func VulnScan(s capability.VulnerabilityScanner, base capability.VulnScanQuery) 
 		if err != nil {
 			return err
 		}
-		gp, err := guardProxyURL(g, jp.ProxyURL)
+		gp, gpRelease, err := guardProxyURL(g, jp.ProxyURL)
 		if err != nil {
 			return err
 		}
+		defer gpRelease()
 		q.Proxy = gp
 		q.Headers = authHeaders(jp)
 		return s.Scan(ctx, q, func(res capability.VulnResult) error { return em(res) })
@@ -715,10 +718,11 @@ func APIExtract(x capability.APIExtractor, base capability.ExtractQuery) *Execut
 		if err != nil {
 			return err
 		}
-		gp, err := guardProxyURL(g, jp.ProxyURL)
+		gp, gpRelease, err := guardProxyURL(g, jp.ProxyURL)
 		if err != nil {
 			return err
 		}
+		defer gpRelease()
 		q.Proxy = gp
 		return x.Extract(ctx, q, func(res capability.ExtractCandidate) error { return em(res) },
 			func(res capability.SecretResult) error { return emSecret(res) })

@@ -47,6 +47,20 @@ type ReportOutput struct {
 	Body     []byte `json:"-"`
 }
 
+// reportOpts carries per-call rendering options.
+type reportOpts struct {
+	maskSecrets bool
+}
+
+// ReportOption customizes report rendering.
+type ReportOption func(*reportOpts)
+
+// WithSecretMasking masks secret asset values (and raw match contexts) in
+// the rendered report — used for viewer-role exports.
+func WithSecretMasking() ReportOption {
+	return func(o *reportOpts) { o.maskSecrets = true }
+}
+
 // NormalizeReportFormat resolves the user-facing format token (alias
 // "markdown" → "md"); empty defaults to markdown.
 func NormalizeReportFormat(in string) (string, error) {
@@ -65,7 +79,13 @@ func NormalizeReportFormat(in string) (string, error) {
 // Report builds and renders the export report of one scan (full id or public
 // seq). All sections reuse the existing query surfaces (Get/Diff/Results);
 // no new storage paths.
-func (s *ScanService) Report(ctx context.Context, ref, format string) (*ReportOutput, error) {
+func (s *ScanService) Report(ctx context.Context, ref, format string, opts ...ReportOption) (*ReportOutput, error) {
+	var ro reportOpts
+	for _, o := range opts {
+		if o != nil {
+			o(&ro)
+		}
+	}
 	format, err := NormalizeReportFormat(format)
 	if err != nil {
 		return nil, err
@@ -95,6 +115,17 @@ func (s *ScanService) Report(ctx context.Context, ref, format string) (*ReportOu
 		Assets:       results.Assets,
 		Observations: results.Observations,
 		AssetCounts:  counts,
+	}
+	// Viewer-scoped masking happens before rendering so all three formats
+	// (json/md/html) carry the same masked view.
+	if ro.maskSecrets {
+		rep.Assets = asset.MaskedAssets(rep.Assets)
+		if rep.NewAssets != nil {
+			nd := *rep.NewAssets
+			nd.Assets = asset.MaskedAssets(nd.Assets)
+			rep.NewAssets = &nd
+		}
+		rep.Observations = model.MaskedObservations(rep.Observations)
 	}
 
 	var body []byte

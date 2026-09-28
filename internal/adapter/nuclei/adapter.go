@@ -237,6 +237,17 @@ func (a *Adapter) Scan(ctx context.Context, q capability.VulnScanQuery, emit fun
 	// Engine mode: the thread-safe engine is the fast pooled path but rejects
 	// proxy/sandbox options, so proxied or local-network-restricted scans use a
 	// job-scoped single-instance engine that honors them (ADR 0008).
+	//
+	// Out-of-scope enforcement is layered (ADR 0011): entry targets are
+	// guard-filtered by the executor, every HTTP hop goes through the guard
+	// proxy, and the sandbox's restrict_local_network (config default true,
+	// audit P1-7) denies raw-TCP dials into private/loopback/link-local
+	// space. Known residual, accepted in ADR 0011: raw-TCP templates with
+	// hardcoded PUBLIC hosts can still dial out of the project scope — nuclei
+	// exposes no dialer-level scope hook; the backstops are template trust
+	// (curated template dirs) and merger-side out_of_scope tagging of
+	// results. restrict_local_network=false is an explicit operator opt-out
+	// that also drops the raw-TCP local-network backstop.
 	if q.Proxy != "" || a.cfg.RestrictLocalNetwork {
 		eng, err := a.singleEngine(ctx, dirs, q.Proxy, &filters, capability.HeaderPairs(q.Headers))
 		if err != nil {

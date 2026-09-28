@@ -46,25 +46,25 @@ const eventLabel: Record<string, string> = {
   vuln_found: '发现漏洞'
 };
 
-// kind → config fields ([key, label, secret?])
-const kindFields: Record<string, [string, string, boolean][]> = {
+// kind → config fields ([key, label, secret?, required?])
+const kindFields: Record<string, [string, string, boolean, boolean][]> = {
   webhook: [
-    ['url', 'Webhook URL', false],
-    ['secret', '签名密钥（可选）', true]
+    ['url', 'Webhook URL', false, true],
+    ['secret', '签名密钥（可选）', true, false]
   ],
   feishu: [
-    ['webhook_url', '机器人 Webhook URL', false],
-    ['secret', '签名校验密钥（可选）', true]
+    ['webhook_url', '机器人 Webhook URL', false, true],
+    ['secret', '签名校验密钥（可选）', true, false]
   ],
   dingtalk: [
-    ['webhook_url', '机器人 Webhook URL', false],
-    ['secret', '加签密钥（可选）', true]
+    ['webhook_url', '机器人 Webhook URL', false, true],
+    ['secret', '加签密钥（可选）', true, false]
   ],
-  wecom: [['webhook_url', '机器人 Webhook URL', false]],
-  serverchan: [['key', 'SendKey', true]],
+  wecom: [['webhook_url', '机器人 Webhook URL', false, true]],
+  serverchan: [['key', 'SendKey', true, true]],
   telegram: [
-    ['bot_token', 'Bot Token', true],
-    ['chat_id', 'Chat ID', false]
+    ['bot_token', 'Bot Token', true, true],
+    ['chat_id', 'Chat ID', false, true]
   ]
 };
 
@@ -102,6 +102,16 @@ function openEdit(ch: Api.Notify.Channel) {
 }
 
 async function save() {
+  if (!form.name.trim()) {
+    window.$message?.error('名称不能为空');
+    return;
+  }
+  for (const [key, label, , required] of configFields.value) {
+    if (required && !String(form.config[key] || '').trim()) {
+      window.$message?.error(`${label} 不能为空`);
+      return;
+    }
+  }
   const payload: Api.Notify.Request = {
     name: form.name,
     kind: form.kind,
@@ -204,7 +214,7 @@ const columns: DataTableColumns<Api.Notify.Channel> = [
         <NFormItem label="类型">
           <NSelect v-model:value="form.kind" :options="kindsCatalog.map(k => ({ label: kindMeta[k]?.label || k, value: k }))" />
         </NFormItem>
-        <NFormItem v-for="[key, label, secret] in configFields" :key="key" :label="label">
+        <NFormItem v-for="[key, label, secret, required] in configFields" :key="key" :label="label" :required="required">
           <NInput v-model:value="form.config[key]" :type="secret ? 'password' : 'text'" :show-password-on="secret ? 'click' : undefined" />
         </NFormItem>
         <NFormItem label="订阅事件">

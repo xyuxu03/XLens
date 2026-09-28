@@ -9,6 +9,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/netip"
 	"strconv"
@@ -73,8 +74,12 @@ func New(store emitStore, projects asset.ProjectStore, queries asset.QueryStore,
 	if ss, ok := store.(model.ScheduleStore); ok {
 		schedules = NewScheduleService(ss, projects, log).WithScans(scans)
 	}
+	var notify model.NotifyStore
+	if ns, ok := store.(model.NotifyStore); ok {
+		notify = ns
+	}
 	return &Services{
-		Projects:        NewProjectService(projects),
+		Projects:        NewProjectService(projects).WithDeleteGuards(store, notify),
 		Scans:           scans,
 		Queries:         NewQueryService(queries, store),
 		Profiles:        NewProfileService(queries),
@@ -92,6 +97,18 @@ func New(store emitStore, projects asset.ProjectStore, queries asset.QueryStore,
 // ProjectService manages projects (scope + egress configuration).
 type ProjectService struct {
 	projects asset.ProjectStore
+	// scans guards deletion (rejects while the project has active scans);
+	// notify detaches the project's channels on delete. Both optional —
+	// minimal test stores skip the guards.
+	scans  model.ScanStore
+	notify model.NotifyStore
+}
+
+// WithDeleteGuards wires the stores the delete path needs.
+func (s *ProjectService) WithDeleteGuards(scans model.ScanStore, notify model.NotifyStore) *ProjectService {
+	s.scans = scans
+	s.notify = notify
+	return s
 }
 
 // NewProjectService builds a ProjectService.
@@ -188,6 +205,36 @@ func (s *ProjectService) ResolveID(ctx context.Context, idOrSeq string) (string,
 // List returns all projects.
 func (s *ProjectService) List(ctx context.Context) ([]*asset.Project, error) {
 	return s.projects.ListProjects(ctx)
+}
+
+// Delete removes a project and everything it owns — assets, edges,
+// endpoints, scans and their records, schedules, policies (storage cascade).
+// Notification channels bound to the project are detached (they become
+// global) rather than destroyed, so no credentials are lost. Rejected with a
+// 409 while any of the project's scans is still active: workers would write
+// into deleted rows.
+func (s *ProjectService) Delete(ctx context.Context, ref string) error {
+	p, err := resolveProjectRef(ctx, s.projects, ref)
+	if err != nil {
+		return err
+	}
+	if s.scans != nil {
+		active, err := s.scans.ListActiveScans(ctx)
+		if err != nil {
+			return err
+		}
+		for _, sc := range active {
+			if sc.ProjectID == p.ID {
+				return fmt.Errorf("%w: project has an active scan (seq %d, %s); cancel it first", model.ErrInvalidState, sc.Seq, sc.Pipeline)
+			}
+		}
+	}
+	if s.notify != nil {
+		if err := s.notify.DetachChannelProject(ctx, p.ID); err != nil {
+			return err
+		}
+	}
+	return s.projects.DeleteProject(ctx, p.ID)
 }
 
 // UpdateScope replaces a project's scope.

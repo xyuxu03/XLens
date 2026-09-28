@@ -143,3 +143,58 @@ func TestReportValidation(t *testing.T) {
 	_, err = scans.Report(ctx, "9999", "md")
 	require.Error(t, err)
 }
+
+// TestReportSecretMasking guards the viewer-role export: WithSecretMasking
+// hides secret values and raw contexts in every format, while the default
+// (agent/admin) export keeps cleartext.
+func TestReportSecretMasking(t *testing.T) {
+	ctx := context.Background()
+	st := mem.New()
+	scans := newScanSvc(st)
+	id := seedReportFixtures(t, st)
+
+	now := time.Now()
+	const secret = "AKID1234567890wxyzab"
+	require.NoError(t, st.UpsertAsset(ctx, &asset.Asset{
+		ID: "a-sec", ProjectID: "proj_p", Type: asset.TypeSecret, Value: secret,
+		Attrs:     map[string]any{"kind": "aws_access_key", "context": "key=" + secret + ";"},
+		Source:    "js",
+		FirstSeen: now, LastSeen: now,
+	}))
+	require.NoError(t, st.RecordObservation(ctx, &model.Observation{
+		ID: "o-sec", ScanID: id, Capability: "js_secret",
+		SubjectType: asset.TypeSecret, SubjectValue: secret, State: "new", ObservedAt: now,
+	}))
+
+	// Default (admin/agent) report: cleartext secret present.
+	plain, err := scans.Report(ctx, id, "json")
+	require.NoError(t, err)
+	require.Contains(t, string(plain.Body), secret)
+
+	// Viewer report: masked value, no raw context, secret never in cleartext.
+	viewer, err := scans.Report(ctx, id, "json", service.WithSecretMasking())
+	require.NoError(t, err)
+	require.NotContains(t, string(viewer.Body), secret)
+	require.NotContains(t, string(viewer.Body), "key="+secret)
+	require.Contains(t, string(viewer.Body), "AKID…‹masked›…ab", "masked display form present")
+
+	var rep service.ScanReport
+	require.NoError(t, json.Unmarshal(viewer.Body, &rep))
+	for _, a := range rep.Assets {
+		if a.Type == asset.TypeSecret {
+			require.Equal(t, "AKID…‹masked›…ab", a.Value)
+			require.NotContains(t, a.Attrs, "context")
+		}
+	}
+	for _, o := range rep.Observations {
+		if o.SubjectType == asset.TypeSecret {
+			require.Equal(t, "AKID…‹masked›…ab", o.SubjectValue)
+		}
+	}
+
+	// Markdown carries the same masked view.
+	md, err := scans.Report(ctx, id, "md", service.WithSecretMasking())
+	require.NoError(t, err)
+	require.NotContains(t, string(md.Body), secret)
+	require.Contains(t, string(md.Body), "AKID…‹masked›…ab")
+}

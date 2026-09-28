@@ -10,6 +10,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/xyuxu/xlens/internal/core/asset"
 	"github.com/xyuxu/xlens/internal/notify"
 	"github.com/xyuxu/xlens/internal/scanner/model"
 )
@@ -285,6 +286,10 @@ func (s *NotificationService) NotifyScan(ctx context.Context, scanID, eventType 
 			if i >= 10 {
 				break
 			}
+			// Never ship secret material to external IM channels.
+			if strings.HasPrefix(v, "secret ") {
+				v = "secret " + asset.MaskSecretValue(strings.TrimPrefix(v, "secret "))
+			}
 			m.Lines = append(m.Lines, "· "+v)
 		}
 		m.URL = s.scanURL(detail.ID, detail.Seq)
@@ -344,6 +349,9 @@ func (s *NotificationService) normalize(req NotificationChannelRequest) (*model.
 	}
 	if len(req.Config) == 0 {
 		return nil, errValidation("config is required")
+	}
+	if err := notify.ValidateConfig(req.Kind, req.Config); err != nil {
+		return nil, errValidation(err.Error())
 	}
 	events := normalizeEvents(req.Events)
 	if len(events) == 0 {

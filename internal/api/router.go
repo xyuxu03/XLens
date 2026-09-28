@@ -1,14 +1,12 @@
 // Package api exposes the M4 REST surface (/api/v1): projects, targets
 // (parse preview), policies, pipelines, scans (create/estimate/lifecycle/
-// results/events), assets, endpoints, profiles and SSE event streams. It is
+// results/events/report), assets, endpoints, profiles and auth. It is
 // a thin transport over the service layer; no business logic lives here.
 package api
 
 import (
 	"crypto/subtle"
-	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"net/http"
 	"strconv"
@@ -66,6 +64,7 @@ func (r *Router) Mount(e *gin.Engine) {
 	api.POST("/projects", r.createProject)
 	api.GET("/projects", r.listProjects)
 	api.GET("/projects/:id", r.getProject)
+	api.DELETE("/projects/:id", r.deleteProject)
 	api.PATCH("/projects/:id/scope", r.updateProjectScope)
 	api.PATCH("/projects/:id/egress", r.updateProjectEgress)
 	api.PATCH("/projects/:id/auth", r.updateProjectAuth)
@@ -122,12 +121,12 @@ func (r *Router) Mount(e *gin.Engine) {
 	api.POST("/scans/:id/resume", r.resumeScan)
 	api.POST("/scans/:id/cancel", r.cancelScan)
 	api.POST("/scans/:id/retry", r.retryScan)
+	api.DELETE("/scans/:id", r.deleteScan)
 	api.POST("/scans/:id/append_stage", r.appendStage)
 	api.GET("/scans/:id/results", r.scanResults)
 	api.GET("/scans/:id/diff", r.scanDiff)
 	api.GET("/scans/:id/report", r.scanReport)
 	api.GET("/scans/:id/events", r.scanEvents)
-	api.GET("/scans/:id/stream", r.scanStream)
 	// Assets / endpoints.
 	api.GET("/assets/counts", r.assetTypeCounts)
 	api.GET("/assets", r.listAssets)
@@ -206,6 +205,14 @@ func principalOf(c *gin.Context) *auth.Principal {
 	p, _ := c.Get(principalKey)
 	pr, _ := p.(*auth.Principal)
 	return pr
+}
+
+// secretHidden reports whether the requesting principal must see secret
+// asset material masked (the viewer role; agents and admins — and the
+// no-auth local mode — see cleartext).
+func secretHidden(c *gin.Context) bool {
+	p := principalOf(c)
+	return p != nil && p.Kind == user.RoleViewer
 }
 
 // requireSystemAdmin gates a route group to system_admin principals.
@@ -501,6 +508,16 @@ func (r *Router) listProjects(c *gin.Context) {
 func (r *Router) getProject(c *gin.Context) {
 	p, err := r.svc.Projects.Get(c.Request.Context(), c.Param("id"))
 	response(c, p, err, http.StatusOK)
+}
+
+// deleteProject removes the project and everything it owns; channels bound
+// to it are detached (not destroyed). 409 while scans are active.
+func (r *Router) deleteProject(c *gin.Context) {
+	if err := r.svc.Projects.Delete(c.Request.Context(), c.Param("id")); err != nil {
+		mapError(c, err)
+		return
+	}
+	c.JSON(http.StatusNoContent, nil)
 }
 
 func (r *Router) updateProjectScope(c *gin.Context) {
@@ -938,12 +955,21 @@ func (r *Router) getScan(c *gin.Context) {
 // scanDiff returns the new assets a scan discovered (M11 new-asset diff).
 func (r *Router) scanDiff(c *gin.Context) {
 	diff, err := r.svc.Scans.Diff(c.Request.Context(), c.Param("id"))
+	if err == nil && diff != nil && secretHidden(c) {
+		nd := *diff
+		nd.Assets = asset.MaskedAssets(nd.Assets)
+		diff = &nd
+	}
 	response(c, diff, err, http.StatusOK)
 }
 
 // scanReport exports the M11d scan report (md/json/html) as a file download.
 func (r *Router) scanReport(c *gin.Context) {
-	rep, err := r.svc.Scans.Report(c.Request.Context(), c.Param("id"), c.Query("format"))
+	var opts []service.ReportOption
+	if secretHidden(c) {
+		opts = append(opts, service.WithSecretMasking())
+	}
+	rep, err := r.svc.Scans.Report(c.Request.Context(), c.Param("id"), c.Query("format"), opts...)
 	if err != nil {
 		mapError(c, err)
 		return
@@ -992,6 +1018,16 @@ func (r *Router) retryScan(c *gin.Context) {
 	response(c, gin.H{"status": "retrying"}, r.svc.Scans.Retry(c.Request.Context(), c.Param("id")), http.StatusAccepted)
 }
 
+// deleteScan removes a terminal scan's records; discovered assets stay
+// (project asset graph). Non-terminal scans are rejected with 409.
+func (r *Router) deleteScan(c *gin.Context) {
+	if err := r.svc.Scans.Delete(c.Request.Context(), c.Param("id")); err != nil {
+		mapError(c, err)
+		return
+	}
+	c.JSON(http.StatusNoContent, nil)
+}
+
 func (r *Router) appendStage(c *gin.Context) {
 	var st model.Stage
 	if !bind(c, &st) {
@@ -1002,59 +1038,18 @@ func (r *Router) appendStage(c *gin.Context) {
 
 func (r *Router) scanResults(c *gin.Context) {
 	res, err := r.svc.Scans.Results(c.Request.Context(), c.Param("id"), c.Query("type"), intQuery(c, "limit", 500))
+	if err == nil && res != nil && secretHidden(c) {
+		nr := *res
+		nr.Assets = asset.MaskedAssets(nr.Assets)
+		nr.Observations = model.MaskedObservations(nr.Observations)
+		res = &nr
+	}
 	response(c, res, err, http.StatusOK)
 }
 
 func (r *Router) scanEvents(c *gin.Context) {
 	events, err := r.svc.Scans.Events(c.Request.Context(), c.Param("id"), int64Query(c, "since", 0), intQuery(c, "limit", 200))
 	response(c, events, err, http.StatusOK)
-}
-
-// scanStream is the SSE endpoint: it replays events since the cursor and then
-// streams new ones (1s poll against the persisted scan event log — the same
-// source get_scan_events(since_seq) uses, so replay and live views match).
-func (r *Router) scanStream(c *gin.Context) {
-	scanID := c.Param("id")
-	if _, err := r.svc.Scans.Get(c.Request.Context(), scanID); err != nil {
-		mapError(c, err)
-		return
-	}
-	c.Header("Content-Type", "text/event-stream")
-	c.Header("Cache-Control", "no-cache")
-	c.Header("X-Accel-Buffering", "no")
-
-	since := int64Query(c, "since", 0)
-	flusher, ok := c.Writer.(http.Flusher)
-	if !ok {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "streaming unsupported"})
-		return
-	}
-	ticker := time.NewTicker(time.Second)
-	defer ticker.Stop()
-	for {
-		events, err := r.svc.Scans.Events(c.Request.Context(), scanID, since, 200)
-		if err != nil {
-			_, _ = fmt.Fprintf(c.Writer, "event: error\ndata: %s\n\n", err.Error())
-			flusher.Flush()
-			return
-		}
-		for _, ev := range events {
-			payload, _ := json.Marshal(ev)
-			_, _ = fmt.Fprintf(c.Writer, "id: %d\nevent: %s\ndata: %s\n\n", ev.Seq, ev.Type, payload)
-			since = ev.Seq
-		}
-		if len(events) > 0 {
-			flusher.Flush()
-		} else {
-			_, _ = fmt.Fprint(c.Writer, ": keepalive\n\n")
-			flusher.Flush()
-		}
-		select {
-		case <-c.Request.Context().Done():
-			return
-		case <-ticker.C:
-		}
-	}
 }
 
 // ---------------------------------------------------------------------------
@@ -1093,6 +1088,9 @@ func (r *Router) listAssets(c *gin.Context) {
 			response(c, nil, err, http.StatusOK)
 			return
 		}
+		if secretHidden(c) {
+			assets = asset.MaskedAssets(assets)
+		}
 		if assets == nil {
 			assets = []*asset.Asset{}
 		}
@@ -1100,6 +1098,9 @@ func (r *Router) listAssets(c *gin.Context) {
 		return
 	}
 	assets, err := r.svc.Queries.ListAssets(c.Request.Context(), q)
+	if err == nil && secretHidden(c) {
+		assets = asset.MaskedAssets(assets)
+	}
 	response(c, assets, err, http.StatusOK)
 }
 
@@ -1110,11 +1111,20 @@ func (r *Router) assetTypeCounts(c *gin.Context) {
 
 func (r *Router) getAsset(c *gin.Context) {
 	a, err := r.svc.Queries.GetAsset(c.Request.Context(), c.Param("id"))
+	if err == nil && secretHidden(c) {
+		a = asset.MaskedAsset(a)
+	}
 	response(c, a, err, http.StatusOK)
 }
 
 func (r *Router) getAssetGraph(c *gin.Context) {
 	g, err := r.svc.Queries.GetAssetGraph(c.Request.Context(), c.Param("id"))
+	if err == nil && g != nil && secretHidden(c) {
+		ng := *g
+		ng.Asset = asset.MaskedAsset(g.Asset)
+		ng.Peers = asset.MaskedAssets(g.Peers)
+		g = &ng
+	}
 	response(c, g, err, http.StatusOK)
 }
 

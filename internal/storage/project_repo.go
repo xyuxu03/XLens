@@ -134,3 +134,17 @@ func (r *ProjectRepo) ListProjects(ctx context.Context) ([]*asset.Project, error
 	}
 	return collect(rows, scanProject)
 }
+
+// DeleteProject removes the project row; FK cascades wipe assets, edges,
+// endpoints, scans (and their records), schedules and policies. Notification
+// channels are detached by the service before this (no FK there).
+func (r *ProjectRepo) DeleteProject(ctx context.Context, id string) error {
+	res, err := r.db.ExecContext(ctx, `DELETE FROM project WHERE id = ?`, id)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return model.ErrNotFound
+	}
+	return nil
+}

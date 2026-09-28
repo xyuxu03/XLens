@@ -54,6 +54,11 @@ func registerScanTools(s *mcp.Server, svc *service.Services) {
 			return toolOut(svc.Projects.Get(ctx, in.ProjectID))
 		})
 
+	mcp.AddTool(s, &mcp.Tool{Name: "delete_project", Description: "Delete a project and everything it owns (assets, endpoints, scans, schedules). Notification channels bound to it are detached (become global), not destroyed. Rejected while the project has active scans."},
+		func(ctx context.Context, req *mcp.CallToolRequest, in getProjectIn) (*mcp.CallToolResult, any, error) {
+			return toolOut(statusOK("deleted"), svc.Projects.Delete(ctx, in.ProjectID))
+		})
+
 	// ----- Discovery (ADR 0009) ---------------------------------------------
 	// The agent-ergonomic entry: targets + strategy → the platform expands
 	// the asset graph autonomously (event-driven, budget-bounded). Agents
@@ -266,6 +271,11 @@ func registerScanTools(s *mcp.Server, svc *service.Services) {
 	mcp.AddTool(s, &mcp.Tool{Name: "retry_scan", Description: "Retry a scan's failed/dead jobs (same scan, progress kept)."},
 		func(ctx context.Context, req *mcp.CallToolRequest, in scanIDIn) (*mcp.CallToolResult, any, error) {
 			return toolOut(statusOK("retrying"), scans.Retry(ctx, in.ScanID))
+		})
+
+	mcp.AddTool(s, &mcp.Tool{Name: "delete_scan", Description: "Delete a terminal scan and its records (stages/jobs/events/observations). Discovered assets stay (project asset graph). Active scans are rejected — cancel first."},
+		func(ctx context.Context, req *mcp.CallToolRequest, in scanIDIn) (*mcp.CallToolResult, any, error) {
+			return toolOut(statusOK("deleted"), scans.Delete(ctx, in.ScanID))
 		})
 
 	type appendStageIn struct {

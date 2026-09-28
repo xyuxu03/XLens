@@ -108,6 +108,10 @@ type ScanStore interface {
 	ListActiveScans(ctx context.Context) ([]*Scan, error)
 	UpdateScanStatus(ctx context.Context, id string, status ScanStatus, errMsg string) error
 	UpdateScanProgress(ctx context.Context, id string, p ScanProgress) error
+	// DeleteScan removes a scan and its scan-attributed records (stages,
+	// jobs, events, observations, outputs — FK cascade). Discovered assets
+	// are project-level and survive. Only called for terminal scans.
+	DeleteScan(ctx context.Context, id string) error
 }
 
 // StageStore persists Stage instances of a Scan.

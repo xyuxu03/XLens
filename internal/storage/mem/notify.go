@@ -105,6 +105,17 @@ func (s *Store) DeleteChannel(_ context.Context, id string) error {
 	return nil
 }
 
+func (s *Store) DetachChannelProject(_ context.Context, projectID string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, ch := range s.channels {
+		if ch.ProjectID == projectID {
+			ch.ProjectID = ""
+		}
+	}
+	return nil
+}
+
 func (s *Store) GetNotifyCursor(context.Context) (int64, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()

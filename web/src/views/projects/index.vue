@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { h, onMounted, ref } from 'vue';
-import { NButton } from 'naive-ui';
+import { NButton, NPopconfirm } from 'naive-ui';
 import { useRoute, useRouter } from 'vue-router';
-import { fetchListProjects, fetchCreateProject, fetchGetCapabilities } from '@/service/api';
+import { fetchListProjects, fetchCreateProject, fetchDeleteProject, fetchGetCapabilities } from '@/service/api';
 import { formatFromNow } from '@/utils/format';
 
 const route = useRoute();
@@ -62,7 +62,7 @@ const columns = [
   {
     title: '操作',
     key: 'actions',
-    width: 180,
+    width: 220,
     render: (row: Api.Project.Project) =>
       h('div', { class: 'flex gap-2' }, [
         h(NButton, { size: 'tiny', quaternary: true, onClick: () => router.push(`/project-detail/${row.seq}`) }, { default: () => '详情' }),
@@ -70,10 +70,28 @@ const columns = [
           NButton,
           { size: 'tiny', quaternary: true, type: 'primary', onClick: () => router.push({ path: '/tasks/new', query: { project_id: row.id } }) },
           { default: () => '新建扫描' }
+        ),
+        h(
+          NPopconfirm,
+          { onPositiveClick: () => removeProject(row) },
+          {
+            trigger: () => h(NButton, { size: 'tiny', type: 'error', quaternary: true }, { default: () => '删除' }),
+            default: () => h('span', {}, `删除项目「${row.name}」及其全部资产、扫描与调度？该操作不可恢复。`)
+          }
         )
       ])
   }
 ];
+
+async function removeProject(row: Api.Project.Project) {
+  const { error } = await fetchDeleteProject(String(row.seq));
+  if (error) {
+    window.$message?.error(String((error as { msg?: string }).msg || '删除失败（项目可能还有进行中的扫描）'));
+    return;
+  }
+  window.$message?.success('项目已删除');
+  load();
+}
 </script>
 
 <template>

@@ -30,6 +30,10 @@ type ProjectStore interface {
 	// material and future per-project settings).
 	UpdateProjectConfig(ctx context.Context, id string, config map[string]any) error
 	ListProjects(ctx context.Context) ([]*Project, error)
+	// DeleteProject removes the project and everything owned by it
+	// (assets, edges, endpoints, scans and their records, schedules —
+	// FK cascade). Callers guard against active scans first.
+	DeleteProject(ctx context.Context, id string) error
 }
 
 type QueryStore interface {

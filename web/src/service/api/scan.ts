@@ -67,6 +67,11 @@ export function fetchCancelScan(id: string) {
   return request<{ status: string }>({ url: `/scans/${id}/cancel`, method: 'post' });
 }
 
+/** delete scan (DELETE /scans/:id) — terminal scans only; assets stay */
+export function fetchDeleteScan(id: string) {
+  return request<null>({ url: `/scans/${id}`, method: 'delete' });
+}
+
 /** retry scan (POST /scans/:id/retry) — re-queues failed jobs */
 export function fetchRetryScan(id: string) {
   return request<{ status: string }>({ url: `/scans/${id}/retry`, method: 'post' });

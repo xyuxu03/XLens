@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { computed, h, onMounted, ref } from 'vue';
-import { NTag, NProgress, NButton } from 'naive-ui';
+import { NTag, NProgress, NButton, NPopconfirm } from 'naive-ui';
 import { useRoute, useRouter } from 'vue-router';
-import { fetchListScansPaged, fetchListProjects, fetchListStrategies, fetchCancelScan, fetchPauseScan, fetchResumeScan, fetchRetryScan } from '@/service/api';
+import { fetchListScansPaged, fetchListProjects, fetchListStrategies, fetchCancelScan, fetchPauseScan, fetchResumeScan, fetchRetryScan, fetchDeleteScan } from '@/service/api';
 import { scanStatusMeta, formatDuration, formatFromNow } from '@/utils/format';
 
 const route = useRoute();
@@ -72,6 +72,16 @@ async function doAction(scan: Api.Scan.Scan, action: LifecycleAction) {
   if (!error) load();
 }
 
+async function removeScan(scan: Api.Scan.Scan) {
+  const { error } = await fetchDeleteScan(scan.id);
+  if (error) {
+    window.$message?.error(String((error as { msg?: string }).msg || '删除失败'));
+    return;
+  }
+  window.$message?.success('扫描记录已删除（资产保留）');
+  load();
+}
+
 const columns = [
   { title: 'ID', key: 'seq', width: 70, render: (row: Api.Scan.Scan) => h('span', { class: 'font-mono font-medium tabular-nums' }, `${row.seq}`) },
   { title: '策略', key: 'pipeline', width: 140, render: (row: Api.Scan.Scan) => h('span', {}, strategyTitles.value[row.pipeline] || row.pipeline) },
@@ -122,6 +132,18 @@ const columns = [
       }
       if (['running', 'paused', 'pending'].includes(row.status)) {
         btns.push(h(NButton, { size: 'tiny', quaternary: true, type: 'error', onClick: () => doAction(row, 'cancel') }, { default: () => '取消' }));
+      }
+      if (['completed', 'failed', 'cancelled'].includes(row.status)) {
+        btns.push(
+          h(
+            NPopconfirm,
+            { onPositiveClick: () => removeScan(row) },
+            {
+              trigger: () => h(NButton, { size: 'tiny', type: 'error', quaternary: true }, { default: () => '删除' }),
+              default: () => h('span', {}, `删除扫描 #${row.seq} 的记录？已发现的资产会保留在项目资产图中。`)
+            }
+          )
+        );
       }
       return h('div', { class: 'flex gap-1' }, btns);
     }

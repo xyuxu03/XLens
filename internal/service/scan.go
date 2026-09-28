@@ -530,6 +530,22 @@ func (s *ScanService) Retry(ctx context.Context, scanID string) error {
 	return s.sch.Retry(ctx, id)
 }
 
+// Delete removes a terminal scan and its scan-attributed records (stages,
+// jobs, events, observations, outputs). Discovered assets stay — they are
+// the project's asset graph, not the scan's property. Non-terminal scans
+// are rejected with a 409 (cancel them first) so workers never write into
+// deleted rows.
+func (s *ScanService) Delete(ctx context.Context, ref string) error {
+	sc, err := s.Get(ctx, ref)
+	if err != nil {
+		return err
+	}
+	if !sc.Status.Terminal() {
+		return fmt.Errorf("%w: scan is %s; only terminal scans can be deleted (cancel it first)", model.ErrInvalidState, sc.Status)
+	}
+	return s.store.DeleteScan(ctx, sc.ID)
+}
+
 // AppendStage appends a stage to a scan (mutable DAG).
 func (s *ScanService) AppendStage(ctx context.Context, scanID string, st *model.Stage) error {
 	return s.sch.AppendStage(ctx, scanID, st)

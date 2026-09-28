@@ -24,3 +24,8 @@ export function fetchUpdateProjectScope(id: string, data: Api.Project.UpdateProj
 export function fetchUpdateProjectAuth(id: string, data: Api.Project.UpdateProjectAuth) {
   return request<Api.Project.Project>({ url: `/projects/${id}/auth`, method: 'patch', data });
 }
+
+/** delete project (DELETE /projects/:id) — cascades assets/scans/schedules */
+export function fetchDeleteProject(id: string) {
+  return request<null>({ url: `/projects/${id}`, method: 'delete' });
+}

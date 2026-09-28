@@ -156,6 +156,19 @@ func (r *ScanRepo) ListActiveScans(ctx context.Context) ([]*model.Scan, error) {
 	return collect(rows, scanScan)
 }
 
+// DeleteScan removes a scan row; FK cascades wipe its stages, jobs, events,
+// observations, outputs and cursors. Assets are project-level and survive.
+func (r *ScanRepo) DeleteScan(ctx context.Context, id string) error {
+	res, err := r.db.ExecContext(ctx, `DELETE FROM scan WHERE id = ?`, id)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return model.ErrNotFound
+	}
+	return nil
+}
+
 func (r *ScanRepo) UpdateScanStatus(ctx context.Context, id string, status model.ScanStatus, errMsg string) error {
 	var (
 		res sql.Result
