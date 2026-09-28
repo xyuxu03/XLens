@@ -1,9 +1,8 @@
 version: "2"
 
 run:
-  # Cold-cache package loading (21k files incl. vendor/) on the self-hosted
-  # runner needs more than the 5m default; the GOCACHE persists between
-  # runs, so this bound only really matters on the first run.
+  # Headroom for cold-cache runs: a fresh GOCACHE can push package loading
+  # past the 1m golangci-lint default.
   timeout: 15m
 
 linters:

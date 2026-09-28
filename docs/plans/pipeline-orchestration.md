@@ -33,7 +33,7 @@
 
 **已完成（批次 5，审计日志 + 自托管 CI）**：
 - ~~审计日志表~~（`xlens_audit_log` + `internal/core/audit`；fire-and-forget 写入不阻断被审计操作；actor 归因贯通 REST 中间件与 `/mcp` 门（agent / `mcp:<name>` / 控制台用户 / local / system）；API 层记录登录成败、注册、用户增改、MCP token 签发吊销、服务开关（含 ClientIP），服务层记录 scope/egress/auth 变更、项目与扫描删除、渠道 CRUD；读路径 `GET /audit-logs` system_admin 专属 + 过滤 + with_total 分页 + 前端设置页；保留期 rides `events.retention_days` 同一 6h janitor）；
-- ~~自托管 CI runner~~（GitHub 托管 runner 受 billing 限制 → 自有服务器 `runs-on: self-hosted`；触发仅 push(main) + 手动派发，**无 pull_request 触发**，fork PR 永不上机；工具链预装于 runner 用户，步骤= web frozen-lockfile 安装 + `make ci`）。
+- ~~自托管 CI runner~~（GitHub 托管 runner 受 billing 限制 → 自有服务器 `runs-on: self-hosted`；触发仅 push(main) + 手动派发，**无 pull_request 触发**，fork PR 永不上机；工具链预装于 runner 用户；runner 内存受限（2C/1.9G）→ CI 走 `make ci XL_LINT=vet`——golangci-lint 单进程 ~4.5G 工作集在该机不可行（实测 35min+ 磨 swap），lint 以 go-vet 档跑（~4min），test/build/web 与本地一致；完整 lint 留作本地纪律；服务器加 6G swap 兜底 race 编译）。
 
 **仍开放（记入 backlog）**：
 - SQLite 写放大治理（finding/event 聚合批量事务）——需重构 merger/emit，风险与批次解耦；

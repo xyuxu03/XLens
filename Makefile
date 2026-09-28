@@ -50,7 +50,9 @@ vet:
 	$(GO) vet $(PKG)
 
 lint:
-	@if command -v golangci-lint >/dev/null 2>&1; then \
+	@if [ "$(XL_LINT)" = "vet" ]; then \
+		echo "XL_LINT=vet: go vet profile (CI on the memory-constrained self-hosted runner)"; $(GO) vet $(PKG); \
+	elif command -v golangci-lint >/dev/null 2>&1; then \
 		golangci-lint run; \
 	else \
 		echo "golangci-lint not found, fallback to go vet"; $(GO) vet $(PKG); \

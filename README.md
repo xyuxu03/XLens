@@ -41,6 +41,6 @@ go mod tidy && go mod vendor   # 改依赖后必须重新 vendor
 ```
 
 - Go 工具链在 `~/tools/go`（不在默认 PATH，Makefile 已自带）
-- CI：自托管 runner（GitHub 托管受 billing 限制）——`runs-on: self-hosted`，触发仅 push(main) + 手动派发（无 pull_request，fork PR 永不上机）；本地门禁与 CI 同一命令 `make ci`
+- CI：自托管 runner（GitHub 托管受 billing 限制）——`runs-on: self-hosted`，触发仅 push(main) + 手动派发（无 pull_request，fork PR 永不上机）；runner 内存受限（2C/1.9G），CI 走 `make ci XL_LINT=vet`（lint 用 go-vet 档，其余与本地一致）；完整 golangci-lint 本地 `make lint` 跑
 - 集成测试用内嵌 SQLite 临时文件库，无外部依赖、无门控（ADR 0007）
 - 配置：`xlens.yaml`（从 `xlens.example.yaml` 复制）+ `XLENS_` 环境变量覆盖（`__` 映射嵌套）
