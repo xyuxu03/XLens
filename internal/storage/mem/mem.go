@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/xyuxu/xlens/internal/core/asset"
+	"github.com/xyuxu/xlens/internal/core/audit"
 	"github.com/xyuxu/xlens/internal/core/user"
 	"github.com/xyuxu/xlens/internal/scanner/model"
 )
@@ -52,6 +53,8 @@ type Store struct {
 
 	events   map[string][]*model.ScanEvent
 	eventSeq int64
+
+	audit []*audit.Entry
 }
 
 func New() *Store {

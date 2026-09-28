@@ -37,6 +37,7 @@ import (
 	"github.com/xyuxu/xlens/internal/auth"
 	"github.com/xyuxu/xlens/internal/capability"
 	"github.com/xyuxu/xlens/internal/config"
+	"github.com/xyuxu/xlens/internal/core/audit"
 	"github.com/xyuxu/xlens/internal/core/user"
 	"github.com/xyuxu/xlens/internal/dirs"
 	"github.com/xyuxu/xlens/internal/discovery"
@@ -458,7 +459,7 @@ func buildRuntime(ctx context.Context, c *config.Config, layout *dirs.Layout, lo
 	svc := service.New(store, store, store, pl, sch, asnResolver, oob, c.Proxy.URL, log)
 	svc.SubfinderConfigured = subfinder.ProvidersConfigured(c.Adapters.Subfinder.ProviderConfig)
 	if ns, ok := any(store).(model.NotifyStore); ok {
-		svc.Notifications = service.NewNotificationService(ns, store, svc.Scans, c.Notify.ConsoleURL, log)
+		svc.Notifications = service.NewNotificationService(ns, store, svc.Scans, c.Notify.ConsoleURL, log).WithAudit(svc.Audit)
 		go svc.Notifications.Run(ctx)
 	}
 	if svc.Schedules != nil {
@@ -588,11 +589,20 @@ func runServe(args []string) {
 			gc.AbortWithStatusJSON(http.StatusServiceUnavailable, gin.H{"error": "MCP service is disabled"})
 			return
 		}
-		if !auth.MCPAuthorized(gc.GetHeader("Authorization"), c.Token, rt.authSvc, rt.mcpTokens) {
+		p := auth.MCPPrincipal(gc.GetHeader("Authorization"), c.Token, rt.authSvc, rt.mcpTokens)
+		if p == nil {
 			gc.Header("WWW-Authenticate", "Bearer")
 			gc.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
 			return
 		}
+		// Propagate the MCP actor into the tool-call context so
+		// service-level audit records (scope/egress/delete) are
+		// attributed (批次 5): agent / mcp:<name> / console user.
+		kind := audit.KindAgent
+		if !p.IsAgent {
+			kind = audit.KindUser
+		}
+		gc.Request = gc.Request.WithContext(audit.WithActor(gc.Request.Context(), p.Username, kind))
 		mcpHandler.ServeHTTP(gc.Writer, gc.Request)
 	})
 
@@ -889,7 +899,8 @@ func trimOOB(ctx context.Context, oob *service.OOBService, ttl time.Duration, lo
 }
 
 // pruneEvents enforces scan_event retention (ADR 0007): once at boot, then
-// every 6 hours. retention_days <= 0 keeps events forever.
+// every 6 hours. retention_days <= 0 keeps events forever. The audit log
+// rides the same cadence and knob (批次 5).
 func pruneEvents(ctx context.Context, store *storage.Store, c *config.Config, log *slog.Logger) {
 	days := c.Events.RetentionDays
 	if days <= 0 {
@@ -904,6 +915,11 @@ func pruneEvents(ctx context.Context, store *storage.Store, c *config.Config, lo
 		}
 		if n > 0 {
 			log.Info("scan events pruned", "older_than", before.UTC().Format(time.RFC3339), "count", n)
+		}
+		if na, err := store.PruneAudit(ctx, before); err != nil {
+			log.Warn("audit retention failed", "err", err)
+		} else if na > 0 {
+			log.Info("audit entries pruned", "older_than", before.UTC().Format(time.RFC3339), "count", na)
 		}
 	}
 	run()

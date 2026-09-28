@@ -267,6 +267,17 @@ export const generatedRoutes: GeneratedRoute[] = [
     },
     children: [
       {
+        name: 'settings_audit',
+        path: '/settings/audit',
+        component: 'view.settings_audit',
+        meta: {
+          title: 'settings_audit',
+          i18nKey: 'route.settings_audit',
+          icon: 'mdi:shield-account-outline',
+          order: 5
+        }
+      },
+      {
         name: 'settings_mcp',
         path: '/settings/mcp',
         component: 'view.settings_mcp',

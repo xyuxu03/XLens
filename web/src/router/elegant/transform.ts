@@ -186,6 +186,7 @@ const routeMap: RouteMap = {
   "project-detail": "/project-detail/:id",
   "projects": "/projects",
   "settings": "/settings",
+  "settings_audit": "/settings/audit",
   "settings_mcp": "/settings/mcp",
   "settings_notifications": "/settings/notifications",
   "settings_pipelines": "/settings/pipelines",

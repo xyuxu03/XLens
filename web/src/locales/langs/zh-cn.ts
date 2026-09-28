@@ -253,6 +253,7 @@ const local: App.I18n.Schema = {
     'pipeline-editor': '编辑Pipeline',
     settings_users: '账号管理',
     settings_mcp: 'MCP设置',
+    settings_audit: '审计日志',
   },
   page: {
     login: {

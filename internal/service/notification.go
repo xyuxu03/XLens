@@ -11,6 +11,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/xyuxu/xlens/internal/core/asset"
+	"github.com/xyuxu/xlens/internal/core/audit"
 	"github.com/xyuxu/xlens/internal/notify"
 	"github.com/xyuxu/xlens/internal/scanner/model"
 )
@@ -24,8 +25,10 @@ type NotificationService struct {
 	scans      *ScanService
 	http       *http.Client
 	consoleURL string
-	log        *slog.Logger
-	now        func() time.Time
+	// audit records channel CRUD (批次 5); nil-safe.
+	audit *AuditService
+	log   *slog.Logger
+	now   func() time.Time
 }
 
 // NewNotificationService builds the notification service.
@@ -51,6 +54,9 @@ func (s *NotificationService) SetHTTPClient(hc *http.Client) *NotificationServic
 	}
 	return s
 }
+
+// WithAudit wires the audit recorder for channel CRUD (批次 5).
+func (s *NotificationService) WithAudit(a *AuditService) *NotificationService { s.audit = a; return s }
 
 // NotificationChannelRequest is the create/update payload.
 type NotificationChannelRequest struct {
@@ -96,6 +102,7 @@ func (s *NotificationService) Create(ctx context.Context, req NotificationChanne
 	if err := s.store.CreateChannel(ctx, ch); err != nil {
 		return nil, err
 	}
+	s.audit.Record(ctx, audit.ActionChannelCreated, "channel", ch.ID, ch.Kind+" "+ch.Name)
 	return s.mask(ch), nil
 }
 
@@ -125,6 +132,7 @@ func (s *NotificationService) Update(ctx context.Context, ref string, req Notifi
 	if err := s.store.UpdateChannel(ctx, next); err != nil {
 		return nil, err
 	}
+	s.audit.Record(ctx, audit.ActionChannelUpdated, "channel", next.ID, next.Kind+" "+next.Name)
 	return s.mask(next), nil
 }
 
@@ -156,7 +164,11 @@ func (s *NotificationService) Delete(ctx context.Context, ref string) error {
 	if err != nil {
 		return err
 	}
-	return s.store.DeleteChannel(ctx, ch.ID)
+	if err := s.store.DeleteChannel(ctx, ch.ID); err != nil {
+		return err
+	}
+	s.audit.Record(ctx, audit.ActionChannelDeleted, "channel", ch.ID, ch.Kind+" "+ch.Name)
+	return nil
 }
 
 // Test sends a test message through a channel.

@@ -36,6 +36,7 @@ export const views: Record<LastLevelRouteKey, RouteComponent | (() => Promise<Ro
   profile: () => import("@/views/profile/index.vue"),
   "project-detail": () => import("@/views/project-detail/[id].vue"),
   projects: () => import("@/views/projects/index.vue"),
+  settings_audit: () => import("@/views/settings/audit/index.vue"),
   settings_mcp: () => import("@/views/settings/mcp/index.vue"),
   settings_notifications: () => import("@/views/settings/notifications/index.vue"),
   settings_pipelines: () => import("@/views/settings/pipelines/index.vue"),

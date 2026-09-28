@@ -4,6 +4,7 @@ import (
 	"database/sql"
 
 	"github.com/xyuxu/xlens/internal/core/asset"
+	"github.com/xyuxu/xlens/internal/core/audit"
 	"github.com/xyuxu/xlens/internal/core/user"
 	"github.com/xyuxu/xlens/internal/scanner/model"
 )
@@ -25,6 +26,7 @@ type Store struct {
 	*PipelineRepo
 	*ScheduleRepo
 	*NotifyRepo
+	*AuditRepo
 }
 
 // NewStore builds the composed store over a shared database handle.
@@ -44,6 +46,7 @@ func NewStore(db *sql.DB) *Store {
 		PipelineRepo:    NewPipelineRepo(db),
 		ScheduleRepo:    NewScheduleRepo(db),
 		NotifyRepo:      NewNotifyRepo(db),
+		AuditRepo:       NewAuditRepo(db),
 	}
 }
 
@@ -59,4 +62,5 @@ var (
 	_ model.ScheduleStore = (*Store)(nil)
 	_ model.NotifyStore   = (*Store)(nil)
 	_ user.MCPTokenStore  = (*Store)(nil)
+	_ audit.Store         = (*Store)(nil)
 )

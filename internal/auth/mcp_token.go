@@ -60,6 +60,8 @@ func (s *MCPTokenService) SetEnabled(v bool) {
 
 // IssuedToken is the one-time plaintext result of issuance.
 type IssuedToken struct {
+	// ID is the persisted token row id (audit object reference, revocation).
+	ID        string
 	Name      string
 	Plaintext string
 }
@@ -76,10 +78,11 @@ func (s *MCPTokenService) Issue(ctx context.Context, name string) (*IssuedToken,
 	if err != nil {
 		return nil, fmt.Errorf("mint token: %w", err)
 	}
-	if err := s.store.CreateMCPToken(ctx, "mcptok_"+uuid.NewString(), name, hash, s.now().UTC()); err != nil {
+	id := "mcptok_" + uuid.NewString()
+	if err := s.store.CreateMCPToken(ctx, id, name, hash, s.now().UTC()); err != nil {
 		return nil, err
 	}
-	return &IssuedToken{Name: name, Plaintext: plaintext}, nil
+	return &IssuedToken{ID: id, Name: name, Plaintext: plaintext}, nil
 }
 
 // List returns issued tokens (never the hash).

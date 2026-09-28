@@ -15,6 +15,7 @@ import (
 
 	"github.com/xyuxu/xlens/internal/capability"
 	"github.com/xyuxu/xlens/internal/core/asset"
+	"github.com/xyuxu/xlens/internal/core/audit"
 	"github.com/xyuxu/xlens/internal/discovery"
 	"github.com/xyuxu/xlens/internal/scanner/model"
 	"github.com/xyuxu/xlens/internal/scanner/pipeline"
@@ -45,7 +46,9 @@ type ScanService struct {
 	// pipelines (optional) resolves user-defined pipelines (ADR 0010) when
 	// Pipeline names one instead of a built-in template.
 	pipelines *PipelineService
-	log       *slog.Logger
+	// audit records scan deletions (批次 5); nil-safe.
+	audit *AuditService
+	log   *slog.Logger
 }
 
 // NewScanService builds a ScanService. proxyURL is the platform outbound
@@ -60,6 +63,9 @@ func (s *ScanService) WithClock(now func() time.Time) *ScanService { s.now = now
 
 // WithPipelines attaches the pipeline service (ADR 0010 custom pipelines).
 func (s *ScanService) WithPipelines(p *PipelineService) *ScanService { s.pipelines = p; return s }
+
+// WithAudit wires the audit recorder for scan deletions (批次 5).
+func (s *ScanService) WithAudit(a *AuditService) *ScanService { s.audit = a; return s }
 
 // CreateScanRequest is the payload for scan creation. Either Pipeline (a
 // built-in template) or Strategy (a discovery strategy, ADR 0009) selects the
@@ -543,7 +549,12 @@ func (s *ScanService) Delete(ctx context.Context, ref string) error {
 	if !sc.Status.Terminal() {
 		return fmt.Errorf("%w: scan is %s; only terminal scans can be deleted (cancel it first)", model.ErrInvalidState, sc.Status)
 	}
-	return s.store.DeleteScan(ctx, sc.ID)
+	if err := s.store.DeleteScan(ctx, sc.ID); err != nil {
+		return err
+	}
+	s.audit.Record(ctx, audit.ActionScanDeleted, "scan", sc.ID,
+		fmt.Sprintf("seq=%d pipeline=%s status=%s", sc.Seq, sc.Pipeline, sc.Status))
+	return nil
 }
 
 // AppendStage appends a stage to a scan (mutable DAG).

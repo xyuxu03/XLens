@@ -7,6 +7,7 @@ package api
 import (
 	"crypto/subtle"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"strconv"
@@ -17,6 +18,7 @@ import (
 
 	"github.com/xyuxu/xlens/internal/auth"
 	"github.com/xyuxu/xlens/internal/core/asset"
+	"github.com/xyuxu/xlens/internal/core/audit"
 	"github.com/xyuxu/xlens/internal/core/user"
 	"github.com/xyuxu/xlens/internal/notify"
 	"github.com/xyuxu/xlens/internal/scanner/model"
@@ -160,6 +162,8 @@ func (r *Router) Mount(e *gin.Engine) {
 	userAdmin.GET("/mcp/tokens", r.mcpListTokens)
 	userAdmin.POST("/mcp/token", r.mcpCreateToken)
 	userAdmin.DELETE("/mcp/token/:id", r.mcpDeleteToken)
+	// Audit log (批次 5): security-relevant operations, system_admin-only.
+	userAdmin.GET("/audit-logs", r.listAuditLogs)
 }
 
 // auth accepts either the static master token (agent credential, full admin)
@@ -169,6 +173,7 @@ func (r *Router) auth() gin.HandlerFunc {
 		// No credentials configured at all (token empty, accounts off):
 		// permissive mode for local/dev runs.
 		if r.token == "" && r.authSvc == nil {
+			c.Request = c.Request.WithContext(audit.WithActor(c.Request.Context(), "local", audit.KindSystem))
 			c.Next()
 			return
 		}
@@ -197,8 +202,45 @@ func (r *Router) auth() gin.HandlerFunc {
 			return
 		}
 		c.Set(principalKey, principal)
+		// Propagate the principal to service-level audit records (批次 5):
+		// scope/egress/delete writes read the actor back from the context.
+		kind := audit.KindUser
+		if principal.IsAgent {
+			kind = audit.KindAgent
+		}
+		c.Request = c.Request.WithContext(audit.WithActor(c.Request.Context(), principal.Username, kind))
 		c.Next()
 	}
+}
+
+// recordAudit writes an API-level audit entry: the actor is the authenticated
+// principal ("local" for the permissive no-auth mode), plus the client IP.
+// Fire-and-forget; never fails the request.
+func (r *Router) recordAudit(c *gin.Context, action, objectType, objectID, detail string) {
+	e := &audit.Entry{
+		Action: action, ObjectType: objectType, ObjectID: objectID,
+		Detail: detail, IP: c.ClientIP(),
+	}
+	if p := principalOf(c); p != nil {
+		e.Actor, e.ActorKind = p.Username, audit.KindUser
+		if p.IsAgent {
+			e.ActorKind = audit.KindAgent
+		}
+	} else {
+		e.Actor, e.ActorKind = "local", audit.KindSystem
+	}
+	r.svc.Audit.RecordEntry(e)
+}
+
+// recordAuditAs writes an entry with an explicit actor — for open-group
+// routes (login/register) where no authenticated principal exists yet; the
+// claimed username is the actor.
+func (r *Router) recordAuditAs(c *gin.Context, actor, action, objectType, objectID, detail string) {
+	r.svc.Audit.RecordEntry(&audit.Entry{
+		Actor: actor, ActorKind: audit.KindUser,
+		Action: action, ObjectType: objectType, ObjectID: objectID,
+		Detail: detail, IP: c.ClientIP(),
+	})
 }
 
 func principalOf(c *gin.Context) *auth.Principal {
@@ -249,12 +291,15 @@ func (r *Router) authLogin(c *gin.Context) {
 		case errors.Is(err, auth.ErrNoUsers):
 			c.JSON(http.StatusServiceUnavailable, gin.H{"error": err.Error()})
 		case errors.Is(err, auth.ErrUserDisabled):
+			r.recordAuditAs(c, req.UserName, audit.ActionLoginFailed, "user", req.UserName, "disabled")
 			c.JSON(http.StatusForbidden, gin.H{"error": err.Error()})
 		default:
+			r.recordAuditAs(c, req.UserName, audit.ActionLoginFailed, "user", req.UserName, "invalid credentials")
 			c.JSON(http.StatusUnauthorized, gin.H{"error": "invalid username or password"})
 		}
 		return
 	}
+	r.recordAuditAs(c, req.UserName, audit.ActionLoginSuccess, "user", req.UserName, "")
 	c.JSON(http.StatusOK, session)
 }
 
@@ -305,6 +350,7 @@ func (r *Router) authRegister(c *gin.Context) {
 		}
 		return
 	}
+	r.recordAuditAs(c, req.UserName, audit.ActionRegistered, "user", req.UserName, "first boot setup")
 	c.JSON(http.StatusOK, session)
 }
 
@@ -359,6 +405,9 @@ func (r *Router) createUser(c *gin.Context) {
 		req.Role = string(user.RoleViewer)
 	}
 	u, err := r.authSvc.CreateUser(c.Request.Context(), req.Username, req.Password, user.Role(req.Role))
+	if err == nil {
+		r.recordAudit(c, audit.ActionUserCreated, "user", u.ID, req.Username+" role="+req.Role)
+	}
 	response(c, u, err, http.StatusCreated)
 }
 
@@ -380,12 +429,21 @@ func (r *Router) patchUser(c *gin.Context) {
 	switch {
 	case req.Password != nil:
 		err := r.authSvc.SetPassword(ctx, id, *req.Password)
+		if err == nil {
+			r.recordAudit(c, audit.ActionUserUpdated, "user", id, "password changed")
+		}
 		response(c, nil, err, http.StatusOK)
 	case req.Role != nil:
 		err := r.authSvc.SetRole(ctx, id, user.Role(*req.Role))
+		if err == nil {
+			r.recordAudit(c, audit.ActionUserUpdated, "user", id, "role="+*req.Role)
+		}
 		response(c, nil, err, http.StatusOK)
 	case req.Disabled != nil:
 		err := r.authSvc.SetDisabled(ctx, id, *req.Disabled)
+		if err == nil {
+			r.recordAudit(c, audit.ActionUserUpdated, "user", id, fmt.Sprintf("disabled=%v", *req.Disabled))
+		}
 		response(c, nil, err, http.StatusOK)
 	default:
 		c.JSON(http.StatusBadRequest, gin.H{"error": "nothing to update"})
@@ -417,6 +475,11 @@ func (r *Router) mcpSetConfig(c *gin.Context) {
 		return
 	}
 	r.mcpTokens.SetEnabled(*req.Enabled)
+	enabled := "enabled"
+	if !*req.Enabled {
+		enabled = "disabled"
+	}
+	r.recordAudit(c, audit.ActionMCPTokensToggled, "mcp", "config", "MCP service "+enabled)
 	c.JSON(http.StatusOK, gin.H{"success": true, "enabled": *req.Enabled})
 }
 
@@ -437,6 +500,7 @@ func (r *Router) mcpCreateToken(c *gin.Context) {
 		mapError(c, err)
 		return
 	}
+	r.recordAudit(c, audit.ActionMCPTokenIssued, "mcp_token", issued.ID, issued.Name)
 	base := requestBase(c)
 	url := base + "/mcp"
 	c.JSON(http.StatusCreated, gin.H{
@@ -454,7 +518,41 @@ func (r *Router) mcpDeleteToken(c *gin.Context) {
 		mapError(c, err)
 		return
 	}
+	r.recordAudit(c, audit.ActionMCPTokenRevoked, "mcp_token", c.Param("id"), "")
 	c.JSON(http.StatusOK, gin.H{"success": true})
+}
+
+// listAuditLogs is the system_admin audit read surface (批次 5). Filters:
+// action, actor, object_type, object_id, since, until (RFC3339 or
+// YYYY-MM-DD), limit (default 100, max 500), offset. with_total=1 returns
+// the paginated envelope {items, total}; the default is a bare array.
+func (r *Router) listAuditLogs(c *gin.Context) {
+	q, err := service.ParseAuditQuery(
+		c.Query("action"), c.Query("actor"), c.Query("object_type"), c.Query("object_id"),
+		c.Query("since"), c.Query("until"), c.Query("limit"), c.Query("offset"))
+	if err != nil {
+		mapError(c, err)
+		return
+	}
+	if c.Query("with_total") == "1" {
+		total, err := r.svc.Audit.Count(c.Request.Context(), q)
+		if err != nil {
+			response(c, nil, err, http.StatusOK)
+			return
+		}
+		items, err := r.svc.Audit.List(c.Request.Context(), q)
+		if err != nil {
+			response(c, nil, err, http.StatusOK)
+			return
+		}
+		if items == nil {
+			items = []*audit.Entry{}
+		}
+		c.JSON(http.StatusOK, gin.H{"items": items, "total": total})
+		return
+	}
+	items, err := r.svc.Audit.List(c.Request.Context(), q)
+	response(c, items, err, http.StatusOK)
 }
 
 // requestBase reconstructs the external base URL (scheme://host) honouring a

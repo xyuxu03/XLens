@@ -257,6 +257,7 @@ const local: App.I18n.Schema = {
     'pipeline-editor': 'Edit Pipeline',
     settings_users: 'Users',
     settings_mcp: 'MCP',
+    settings_audit: 'Audit Log',
   },
   page: {
     login: {

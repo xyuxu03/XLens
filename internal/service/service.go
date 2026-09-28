@@ -20,6 +20,7 @@ import (
 
 	"github.com/xyuxu/xlens/internal/capability"
 	"github.com/xyuxu/xlens/internal/core/asset"
+	"github.com/xyuxu/xlens/internal/core/audit"
 	"github.com/xyuxu/xlens/internal/scanner/count"
 	"github.com/xyuxu/xlens/internal/scanner/merger"
 	"github.com/xyuxu/xlens/internal/scanner/model"
@@ -43,6 +44,9 @@ type Services struct {
 	// Notifications manages outbound notification channels (M11). Wired by
 	// main (needs the console URL); nil disables the feature.
 	Notifications *NotificationService
+	// Audit records security-relevant operations (批次 5). Nil when the
+	// store does not implement audit.Store; its methods are nil-safe.
+	Audit *AuditService
 	// ProxyConfigured reports whether a platform outbound proxy is set
 	// (ADR 0008); surfaced through /api/v1/capabilities so the console can
 	// present the per-project "scan via proxy" switch sensibly.
@@ -78,15 +82,20 @@ func New(store emitStore, projects asset.ProjectStore, queries asset.QueryStore,
 	if ns, ok := store.(model.NotifyStore); ok {
 		notify = ns
 	}
+	var auditSvc *AuditService
+	if as, ok := store.(audit.Store); ok {
+		auditSvc = NewAuditService(as, log)
+	}
 	return &Services{
-		Projects:        NewProjectService(projects).WithDeleteGuards(store, notify),
-		Scans:           scans,
+		Projects:        NewProjectService(projects).WithDeleteGuards(store, notify).WithAudit(auditSvc),
+		Scans:           scans.WithAudit(auditSvc),
 		Queries:         NewQueryService(queries, store),
 		Profiles:        NewProfileService(queries),
 		OOB:             oob,
 		Pipelines:       pipelines,
 		Schedules:       schedules,
 		ProxyConfigured: proxyURL != "",
+		Audit:           auditSvc,
 	}
 }
 
@@ -102,12 +111,22 @@ type ProjectService struct {
 	// minimal test stores skip the guards.
 	scans  model.ScanStore
 	notify model.NotifyStore
+	// audit records scope/egress/auth changes and deletions (批次 5);
+	// nil-safe.
+	audit *AuditService
 }
 
 // WithDeleteGuards wires the stores the delete path needs.
 func (s *ProjectService) WithDeleteGuards(scans model.ScanStore, notify model.NotifyStore) *ProjectService {
 	s.scans = scans
 	s.notify = notify
+	return s
+}
+
+// WithAudit wires the audit recorder for scope/egress/auth changes and
+// deletions (批次 5).
+func (s *ProjectService) WithAudit(a *AuditService) *ProjectService {
+	s.audit = a
 	return s
 }
 
@@ -207,6 +226,23 @@ func (s *ProjectService) List(ctx context.Context) ([]*asset.Project, error) {
 	return s.projects.ListProjects(ctx)
 }
 
+// egressSummary renders a compact, value-light summary of an egress change
+// for the audit detail: booleans and list lengths only, no CIDR payloads.
+func egressSummary(egress map[string]any) string {
+	parts := make([]string, 0, len(egress))
+	for _, k := range []string{"deny_private", "deny_metadata", "use_proxy"} {
+		if v, ok := egress[k]; ok {
+			parts = append(parts, fmt.Sprintf("%s=%v", k, v))
+		}
+	}
+	for _, k := range []string{"allow_cidrs", "deny_cidrs"} {
+		if list, ok := egress[k].([]any); ok {
+			parts = append(parts, fmt.Sprintf("%s=%d", k, len(list)))
+		}
+	}
+	return strings.Join(parts, " ")
+}
+
 // Delete removes a project and everything it owns — assets, edges,
 // endpoints, scans and their records, schedules, policies (storage cascade).
 // Notification channels bound to the project are detached (they become
@@ -234,7 +270,11 @@ func (s *ProjectService) Delete(ctx context.Context, ref string) error {
 			return err
 		}
 	}
-	return s.projects.DeleteProject(ctx, p.ID)
+	if err := s.projects.DeleteProject(ctx, p.ID); err != nil {
+		return err
+	}
+	s.audit.Record(ctx, audit.ActionProjectDeleted, "project", p.ID, p.Name)
+	return nil
 }
 
 // UpdateScope replaces a project's scope.
@@ -249,6 +289,8 @@ func (s *ProjectService) UpdateScope(ctx context.Context, id string, domains, ci
 	if err := s.projects.UpdateProjectScope(ctx, p.ID, domains, cidrs); err != nil {
 		return nil, err
 	}
+	s.audit.Record(ctx, audit.ActionScopeUpdated, "project", p.ID,
+		fmt.Sprintf("domains=%d cidrs=%d", len(domains), len(cidrs)))
 	return s.projects.GetProject(ctx, p.ID)
 }
 
@@ -265,6 +307,7 @@ func (s *ProjectService) UpdateEgress(ctx context.Context, id string, egress map
 	if err := s.projects.UpdateProjectEgress(ctx, p.ID, egress); err != nil {
 		return nil, err
 	}
+	s.audit.Record(ctx, audit.ActionEgressUpdated, "project", p.ID, egressSummary(egress))
 	return s.projects.GetProject(ctx, p.ID)
 }
 
@@ -292,6 +335,12 @@ func (s *ProjectService) UpdateAuth(ctx context.Context, id string, auth map[str
 	if err := s.projects.UpdateProjectConfig(ctx, p.ID, cfg); err != nil {
 		return nil, err
 	}
+	detail := "cleared"
+	if clean != nil {
+		hdrs, _ := clean["headers"].(map[string]any)
+		detail = fmt.Sprintf("headers=%d", len(hdrs))
+	}
+	s.audit.Record(ctx, audit.ActionAuthUpdated, "project", p.ID, detail)
 	return s.projects.GetProject(ctx, p.ID)
 }
 

@@ -4,6 +4,8 @@ import (
 	"context"
 	"crypto/subtle"
 	"strings"
+
+	"github.com/xyuxu/xlens/internal/core/user"
 )
 
 // MCPAuthorized accepts either the static master token (agent/MCP clients) or
@@ -14,27 +16,36 @@ import (
 // Console-issued MCP tokens (user.MCPTokenPrefix) are validated against the
 // token store when one is wired.
 func MCPAuthorized(header, master string, s *Service, tokens *MCPTokenService) bool {
+	return MCPPrincipal(header, master, s, tokens) != nil
+}
+
+// MCPPrincipal resolves the principal behind an MCP bearer credential for
+// both the authorize decision and audit attribution (批次 5): "agent" for the
+// static master token, "mcp:<name>" for a console-issued token, the console
+// user for a JWT, "local" for the permissive no-credential mode. Nil means
+// reject.
+func MCPPrincipal(header, master string, s *Service, tokens *MCPTokenService) *Principal {
 	if master == "" && s == nil && (tokens == nil || !tokens.Available()) {
-		return true
+		return &Principal{Kind: user.RoleAdmin, IsAgent: true, Username: "local"}
 	}
 	bearer, ok := bearerOf(header)
 	if !ok {
-		return false
+		return nil
 	}
 	if master != "" && subtle.ConstantTimeCompare([]byte(bearer), []byte(master)) == 1 {
-		return true
+		return &Principal{Kind: user.RoleAdmin, IsAgent: true, Username: "agent"}
 	}
 	if s != nil {
-		if _, err := s.VerifyAccess(bearer); err == nil {
-			return true
+		if p, err := s.VerifyAccess(bearer); err == nil {
+			return p
 		}
 	}
 	if tokens.Available() && looksLikeConsoleMCPToken(bearer) {
-		if _, ok := tokens.Authorize(context.Background(), bearer); ok {
-			return true
+		if name, ok := tokens.Authorize(context.Background(), bearer); ok {
+			return &Principal{Kind: user.RoleAdmin, IsAgent: true, Username: "mcp:" + name}
 		}
 	}
-	return false
+	return nil
 }
 
 // bearerOf extracts the credential from an "Authorization: Bearer <token>"
