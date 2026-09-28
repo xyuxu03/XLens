@@ -14,7 +14,7 @@
 | **M8 安全与正确性地基** | P0 四项 + recover + nuclei 默认 restrict | **已完成**（ADR 0011 guard 代理，`make all` 绿，真网回归通过） |
 | **M9 Pipeline 核心（后端）** | Spec/编译/注册表/持久化/引擎增强/REST+Service | **已完成**（迁移0008、spec.go/编译器+选项白名单、PipelineService、引擎6项、REST CRUD/validate/import/export/converters；真网冒烟通过） |
 | **M10 AI 体验 + 前端 DAG 编排器** | MCP 工具 / vue-flow 编辑器 / tasks 接入 | **已完成**（10 个 MCP 工具 + vue-flow DAG 编辑器；顺带修复 cd1fd90f 引入的登录页 i18n `@` 崩溃） |
-| **M12 质量加固** | 测试 / CI / SQLite 批量写 / 审计日志 / 限流 / 安全头 / 清理 | **部分完成**（安全头、登录限流、OOB 清理、core/event 死代码、前端 vitest、`make ci` 门禁；批次 4 又收口 SSE 移除/删除端点/viewer 脱敏/通知校验/guard 池回收/nuclei 注释；审计日志与自托管 CI runner 见批次 5） |
+| **M12 质量加固** | 测试 / CI / SQLite 批量写 / 审计日志 / 限流 / 安全头 / 清理 | **部分完成**（安全头、登录限流、OOB 清理、core/event 死代码、前端 vitest、`make ci` 门禁；批次 4 收口 SSE 移除/删除端点/viewer 脱敏/通知校验/guard 池回收/nuclei 注释；批次 5 收口审计日志 + 自托管 CI runner） |
 | **M11 流程编排** | 定时调度 / 资产 diff / 通知 / 报告导出 | **已完成**（M11a 定时调度 `a4e7f5c7`、M11b 资产 Diff `b8b2a9cb`、M11c 通知渠道 `b436a83d`、M11d 报告导出；本地真网冒烟：通知三事件全通 + 定时联动 + 三格式报告下载） |
 
 > 期间并入的实测修复批次（远端提交）：批次 1 扫描健壮性六修（nuclei 引擎池化拆分 /
@@ -22,7 +22,7 @@
 > worker running 状态可见）；批次 2 认证注入（headers/cookies 贯通 http/crawl/vuln）+ DAST
 > 深度检测（vuln 策略 dast tag + crawl 喂参）；批次 3 UI 一致性 + 扫描列表服务端分页。
 
-### M12 遗留（批次 4 已收口，2026-09）
+### M12 遗留（批次 4/5 已收口，2026-09）
 **已完成（批次 4，安全/完整性小修）**：
 - ~~SSE 端点~~（死代码移除：路由/handler/前端 subscribe 助手，前端 5s 轮询保留）；
 - ~~项目/扫描删除端点~~（`DELETE /projects/:id` 级联 + `DELETE /scans/:id`（终态限定、资产保留）+ MCP `delete_project`/`delete_scan` + 前端入口）；
@@ -31,10 +31,13 @@
 - ~~guard 代理池长期泄漏~~（引用计数 + 10min 空闲回收，回收安全性：subfinder 池键为原始上游、nuclei 单引擎 job 级）；
 - ~~nuclei raw-TCP 残留面文档化~~（分层强制注释 + 默认值回归测试；公网越 scope 残留维持 ADR 0011 已知限制）。
 
+**已完成（批次 5，审计日志 + 自托管 CI）**：
+- ~~审计日志表~~（`xlens_audit_log` + `internal/core/audit`；fire-and-forget 写入不阻断被审计操作；actor 归因贯通 REST 中间件与 `/mcp` 门（agent / `mcp:<name>` / 控制台用户 / local / system）；API 层记录登录成败、注册、用户增改、MCP token 签发吊销、服务开关（含 ClientIP），服务层记录 scope/egress/auth 变更、项目与扫描删除、渠道 CRUD；读路径 `GET /audit-logs` system_admin 专属 + 过滤 + with_total 分页 + 前端设置页；保留期 rides `events.retention_days` 同一 6h janitor）；
+- ~~自托管 CI runner~~（GitHub 托管 runner 受 billing 限制 → 自有服务器 `runs-on: self-hosted`；触发仅 push(main) + 手动派发，**无 pull_request 触发**，fork PR 永不上机；工具链预装于 runner 用户，步骤= web frozen-lockfile 安装 + `make ci`）。
+
 **仍开放（记入 backlog）**：
 - SQLite 写放大治理（finding/event 聚合批量事务）——需重构 merger/emit，风险与批次解耦；
-- 审计日志表（登录成败、用户/Token 管理、scope/egress 变更、删除操作）——批次 5；
-- service 层覆盖率 >60%、PD 适配器契约测试；自托管 CI runner（GitHub Actions 受 billing 限制）——批次 5。
+- service 层覆盖率 >60%、PD 适配器契约测试。
 
 ## M8 安全与正确性地基（先行）
 
