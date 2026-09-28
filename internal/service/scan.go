@@ -11,6 +11,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/xyuxu/xlens/internal/capability"
 	"github.com/xyuxu/xlens/internal/core/asset"
@@ -39,6 +40,8 @@ type ScanService struct {
 	// proxyURL is the platform-wide outbound proxy (ADR 0008); applied to a
 	// scan only when the project opts in via egress_policy.use_proxy.
 	proxyURL string
+	// now is the clock (M11d report timestamps); overridable for tests.
+	now func() time.Time
 	// pipelines (optional) resolves user-defined pipelines (ADR 0010) when
 	// Pipeline names one instead of a built-in template.
 	pipelines *PipelineService
@@ -49,8 +52,11 @@ type ScanService struct {
 // proxy from config (may be empty).
 func NewScanService(store emitStore, projects asset.ProjectStore, queries asset.QueryStore,
 	pl *planner.Planner, sch *scheduler.Scheduler, asn capability.ASNResolver, proxyURL string, log *slog.Logger) *ScanService {
-	return &ScanService{store: store, projects: projects, queries: queries, planner: pl, sch: sch, asn: asn, proxyURL: proxyURL, log: log}
+	return &ScanService{store: store, projects: projects, queries: queries, planner: pl, sch: sch, asn: asn, proxyURL: proxyURL, log: log, now: time.Now}
 }
+
+// WithClock overrides the clock (report timestamps; tests).
+func (s *ScanService) WithClock(now func() time.Time) *ScanService { s.now = now; return s }
 
 // WithPipelines attaches the pipeline service (ADR 0010 custom pipelines).
 func (s *ScanService) WithPipelines(p *PipelineService) *ScanService { s.pipelines = p; return s }

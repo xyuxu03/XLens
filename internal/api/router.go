@@ -125,6 +125,7 @@ func (r *Router) Mount(e *gin.Engine) {
 	api.POST("/scans/:id/append_stage", r.appendStage)
 	api.GET("/scans/:id/results", r.scanResults)
 	api.GET("/scans/:id/diff", r.scanDiff)
+	api.GET("/scans/:id/report", r.scanReport)
 	api.GET("/scans/:id/events", r.scanEvents)
 	api.GET("/scans/:id/stream", r.scanStream)
 	// Assets / endpoints.
@@ -938,6 +939,18 @@ func (r *Router) getScan(c *gin.Context) {
 func (r *Router) scanDiff(c *gin.Context) {
 	diff, err := r.svc.Scans.Diff(c.Request.Context(), c.Param("id"))
 	response(c, diff, err, http.StatusOK)
+}
+
+// scanReport exports the M11d scan report (md/json/html) as a file download.
+func (r *Router) scanReport(c *gin.Context) {
+	rep, err := r.svc.Scans.Report(c.Request.Context(), c.Param("id"), c.Query("format"))
+	if err != nil {
+		mapError(c, err)
+		return
+	}
+	c.Header("Content-Disposition", `attachment; filename="`+rep.Filename+`"`)
+	c.Header("X-Content-Type-Options", "nosniff")
+	c.Data(http.StatusOK, rep.MIME, rep.Body)
 }
 
 // scanSummary returns per-type asset counts + aggregate progress for the

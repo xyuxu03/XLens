@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, h, onMounted, onUnmounted, ref } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
-import { NTag, NProgress, NButton } from 'naive-ui';
+import { NTag, NProgress, NButton, NDropdown, type DropdownOption } from 'naive-ui';
 import ScanAssetTable from '@/components/custom/scan-asset-table/index.vue';
 import {
   fetchGetScan,
@@ -12,6 +12,7 @@ import {
   fetchResumeScan,
   fetchRetryScan,
   fetchScanDiff,
+  fetchExportScanReport,
   fetchListStrategies
 } from '@/service/api';
 import { scanStatusMeta, stageStatusMeta, formatDuration, formatFromNow } from '@/utils/format';
@@ -85,6 +86,38 @@ async function doAction(action: 'cancel' | 'pause' | 'resume' | 'retry') {
   const fn = { cancel: fetchCancelScan, pause: fetchPauseScan, resume: fetchResumeScan, retry: fetchRetryScan }[action];
   const { error } = await fn(scanId);
   if (!error) load();
+}
+
+/** M11d 导出报告：md / json / html 三格式，后端附件下载。 */
+const exporting = ref(false);
+const exportOptions: DropdownOption[] = [
+  { label: 'Markdown', key: 'md' },
+  { label: 'JSON', key: 'json' },
+  { label: 'HTML', key: 'html' }
+];
+
+async function exportReport(format: string) {
+  if (exporting.value) return;
+  exporting.value = true;
+  try {
+    const { data, error } = await fetchExportScanReport(scanId, format as 'md' | 'json' | 'html');
+    if (error || !data) {
+      window.$message?.error('导出失败');
+      return;
+    }
+    // filename from the Content-Disposition header is not exposed on the
+    // flat request result; derive a stable name client-side.
+    const name = `xlens-scan-${scanId.startsWith('scan_') ? scanId : 'report'}.${format === 'md' ? 'md' : format}`;
+    const url = URL.createObjectURL(data);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = name;
+    a.click();
+    URL.revokeObjectURL(url);
+    window.$message?.success('报告已导出');
+  } finally {
+    exporting.value = false;
+  }
 }
 
 const scan = computed(() => detail.value);
@@ -218,6 +251,9 @@ function timelineText(e: Api.Event.ScanEvent) {
             <NButton v-if="scan?.status === 'paused'" size="small" type="info" @click="doAction('resume')">恢复</NButton>
             <NButton v-if="scan?.status === 'failed'" size="small" type="warning" @click="doAction('retry')">重试</NButton>
             <NButton v-if="scan && ['running', 'paused', 'pending'].includes(scan.status)" size="small" type="error" @click="doAction('cancel')">取消</NButton>
+            <NDropdown :options="exportOptions" trigger="click" @select="exportReport">
+              <NButton size="small" :loading="exporting" title="导出扫描报告（Markdown / JSON / HTML）">导出报告</NButton>
+            </NDropdown>
             <NButton size="small" @click="load">刷新</NButton>
           </NSpace>
         </div>

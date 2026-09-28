@@ -316,6 +316,23 @@ func registerScanTools(s *mcp.Server, svc *service.Services) {
 			return toolOut(diff, nil)
 		})
 
+	type reportIn struct {
+		ScanID string `json:"scan_id" jsonschema:"full id (scan_<uuid>) or its public seq number (e.g. \"1\")"`
+		Format string `json:"format,omitempty" jsonschema:"md (default) | json | html"`
+	}
+	mcp.AddTool(s, &mcp.Tool{Name: "export_scan_report", Description: "Export a full scan report (M11d): scan metadata, stages, new-asset diff, assets and observations, rendered as markdown (default), JSON or HTML. Returns {format, filename, content}; save content to a file to hand it over."},
+		func(ctx context.Context, req *mcp.CallToolRequest, in reportIn) (*mcp.CallToolResult, any, error) {
+			rep, err := scans.Report(ctx, in.ScanID, in.Format)
+			if err != nil {
+				return toolOut(nil, err)
+			}
+			return toolOut(map[string]any{
+				"format":   rep.Format,
+				"filename": rep.Filename,
+				"content":  string(rep.Body),
+			}, nil)
+		})
+
 	type eventsIn struct {
 		ScanID   string `json:"scan_id"`
 		SinceSeq int64  `json:"since_seq,omitempty" jsonschema:"return only events with seq greater than this (incremental polling)"`

@@ -23,6 +23,15 @@ export function fetchScanDiff(id: string) {
   return request<Api.Scan.ScanDiff>({ url: `/scans/${id}/diff` });
 }
 
+/** export scan report (GET /scans/:id/report?format=md|json|html) as a Blob */
+export function fetchExportScanReport(id: string, format: 'md' | 'json' | 'html') {
+  return request<Blob, 'blob'>({
+    url: `/scans/${encodeURIComponent(id)}/report`,
+    params: { format },
+    responseType: 'blob'
+  });
+}
+
 /** create scan (POST /scans → CreateScanResult; 202 when confirmation required) */
 export function fetchCreateScan(data: Api.Scan.CreateScanRequest) {
   return request<Api.Scan.CreateScanResult>({ url: '/scans', method: 'post', data });
