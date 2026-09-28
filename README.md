@@ -19,9 +19,9 @@ Domain → Subdomain → IP → Port → Service → URL → Technology/Certific
 
 ## 入口
 
-- **启动**：`./xlens` 裸跑即 Web 控制台（REST + SSE + MCP 同端口；等价 `./xlens web`，支持 `./xlens --data-dir <dir>` 等 flag 直跑）。辅助子命令：`xlens mcp`（stdio）、`xlens user`（账号）、`xlens migrate`、`xlens version`
-- **REST/SSE**：`GET /api/v1/...`（projects 含 scope/egress PATCH、targets/parse、policies、pipelines、capabilities、scans 全生命周期 + summary/targets/results?type= + SSE `scans/:id/stream`、assets/urls/endpoints/apis/profiles），Bearer 鉴权；auth（login/register/refreshToken/setup-status）+ users 管理（system_admin）；扫描与项目 ID 支持纯数字公开序号（如 `/api/v1/scans/1`）与完整 id 双寻址
-- **MCP**：`/mcp` streamable-HTTP（同一端口、同一 Bearer——静态 token 或控制台 JWT 均可）或 `xlens mcp`（stdio，本地免鉴权）——53 个工具（发现 discover_assets 家族 / 项目 / 扫描 / 便捷 scan_* / 单能力 / 查询 / 画像 / 元信息 / OOB）；列表类输出为分页信封 + 紧凑值（verbose=true 取全字段），上下文友好（M5.1）
+- **启动**：`./xlens` 裸跑即 Web 控制台（REST + MCP 同端口；等价 `./xlens web`，支持 `./xlens --data-dir <dir>` 等 flag 直跑）。辅助子命令：`xlens mcp`（stdio）、`xlens user`（账号）、`xlens migrate`、`xlens version`
+- **REST**：`GET /api/v1/...`（projects 含 scope/egress PATCH 与 `DELETE /projects/:id` 级联删除、targets/parse、policies、pipelines、capabilities、scans 全生命周期 + summary/targets/results?type= + report?format= + events?since= 增量轮询 + `DELETE /scans/:id`（仅终态可删，资产保留）、assets/urls/endpoints/apis/profiles），Bearer 鉴权；auth（login/register/refreshToken/setup-status）+ users 管理（system_admin）；扫描与项目 ID 支持纯数字公开序号（如 `/api/v1/scans/1`）与完整 id 双寻址；viewer 角度 secret 资产值与原始匹配上下文自动脱敏（agent/admin 明文）
+- **MCP**：`/mcp` streamable-HTTP（同一端口、同一 Bearer——静态 token 或控制台 JWT 均可）或 `xlens mcp`（stdio，本地免鉴权）——70 个工具（发现 discover_assets 家族 / 项目（含 delete_project）/ 扫描（含 delete_scan）/ 便捷 scan_* / 单能力 / 查询 / 画像 / 元信息 / OOB）；列表类输出为分页信封 + 紧凑值（verbose=true 取全字段），上下文友好（M5.1）
 - **发现策略（ADR 0009）**：`POST /api/v1/discoveries` + MCP `discover_assets`——目标 + 策略（subdomain/web/network/full/tls）即自主扩展资产图（事件驱动、SAN 反哺、预算封顶），Pipeline 降级为内部实现
 - 所有入口走同一 `planner→scheduler→queue→worker→exec→reduce→merger` 执行路径，无绕过
 

@@ -14,7 +14,7 @@
 | **M8 安全与正确性地基** | P0 四项 + recover + nuclei 默认 restrict | **已完成**（ADR 0011 guard 代理，`make all` 绿，真网回归通过） |
 | **M9 Pipeline 核心（后端）** | Spec/编译/注册表/持久化/引擎增强/REST+Service | **已完成**（迁移0008、spec.go/编译器+选项白名单、PipelineService、引擎6项、REST CRUD/validate/import/export/converters；真网冒烟通过） |
 | **M10 AI 体验 + 前端 DAG 编排器** | MCP 工具 / vue-flow 编辑器 / tasks 接入 | **已完成**（10 个 MCP 工具 + vue-flow DAG 编辑器；顺带修复 cd1fd90f 引入的登录页 i18n `@` 崩溃） |
-| **M12 质量加固** | 测试 / CI / SQLite 批量写 / 审计日志 / 限流 / 安全头 / 清理 | **部分完成**（安全头、登录限流、OOB 清理、core/event 死代码、前端 vitest、`make ci` 门禁；其余见下） |
+| **M12 质量加固** | 测试 / CI / SQLite 批量写 / 审计日志 / 限流 / 安全头 / 清理 | **部分完成**（安全头、登录限流、OOB 清理、core/event 死代码、前端 vitest、`make ci` 门禁；批次 4 又收口 SSE 移除/删除端点/viewer 脱敏/通知校验/guard 池回收/nuclei 注释；审计日志与自托管 CI runner 见批次 5） |
 | **M11 流程编排** | 定时调度 / 资产 diff / 通知 / 报告导出 | **已完成**（M11a 定时调度 `a4e7f5c7`、M11b 资产 Diff `b8b2a9cb`、M11c 通知渠道 `b436a83d`、M11d 报告导出；本地真网冒烟：通知三事件全通 + 定时联动 + 三格式报告下载） |
 
 > 期间并入的实测修复批次（远端提交）：批次 1 扫描健壮性六修（nuclei 引擎池化拆分 /
@@ -22,13 +22,19 @@
 > worker running 状态可见）；批次 2 认证注入（headers/cookies 贯通 http/crawl/vuln）+ DAST
 > 深度检测（vuln 策略 dast tag + crawl 喂参）；批次 3 UI 一致性 + 扫描列表服务端分页。
 
-### M12 遗留（记入 backlog，非本轮）
-- SQLite 写放大治理（finding/event 聚合批量事务）——需重构 merger/emit，风险与本轮解耦；
-- 审计日志表（登录成败、用户/Token 管理、scope/egress 变更）；
-- SSE 端点票据化或移除（当前前端用 5s 轮询，SSE 为死代码）；
-- 项目/扫描删除与归档端点；secret 资产 viewer 端脱敏；
-- service 层覆盖率 >60%、PD 适配器契约测试；自托管 CI runner（GitHub Actions 受 billing 限制）；
-- guard 代理池长期 TTL 清理；nuclei raw-TCP 模板公网越 scope 残留（restrict_local_network 兜底）。
+### M12 遗留（批次 4 已收口，2026-09）
+**已完成（批次 4，安全/完整性小修）**：
+- ~~SSE 端点~~（死代码移除：路由/handler/前端 subscribe 助手，前端 5s 轮询保留）；
+- ~~项目/扫描删除端点~~（`DELETE /projects/:id` 级联 + `DELETE /scans/:id`（终态限定、资产保留）+ MCP `delete_project`/`delete_scan` + 前端入口）；
+- ~~secret 资产 viewer 端脱敏~~（值 + 原始 context 属性，REST 六输出面 + 报告三格式 + 通知消息，agent/admin 明文）；
+- ~~通知渠道 per-kind 配置键校验~~（键缺失/未知键 422，掩码回写兼容）；
+- ~~guard 代理池长期泄漏~~（引用计数 + 10min 空闲回收，回收安全性：subfinder 池键为原始上游、nuclei 单引擎 job 级）；
+- ~~nuclei raw-TCP 残留面文档化~~（分层强制注释 + 默认值回归测试；公网越 scope 残留维持 ADR 0011 已知限制）。
+
+**仍开放（记入 backlog）**：
+- SQLite 写放大治理（finding/event 聚合批量事务）——需重构 merger/emit，风险与批次解耦；
+- 审计日志表（登录成败、用户/Token 管理、scope/egress 变更、删除操作）——批次 5；
+- service 层覆盖率 >60%、PD 适配器契约测试；自托管 CI runner（GitHub Actions 受 billing 限制）——批次 5。
 
 ## M8 安全与正确性地基（先行）
 
