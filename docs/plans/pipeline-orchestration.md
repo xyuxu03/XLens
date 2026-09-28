@@ -15,7 +15,7 @@
 | **M9 Pipeline 核心（后端）** | Spec/编译/注册表/持久化/引擎增强/REST+Service | **已完成**（迁移0008、spec.go/编译器+选项白名单、PipelineService、引擎6项、REST CRUD/validate/import/export/converters；真网冒烟通过） |
 | **M10 AI 体验 + 前端 DAG 编排器** | MCP 工具 / vue-flow 编辑器 / tasks 接入 | **已完成**（10 个 MCP 工具 + vue-flow DAG 编辑器；顺带修复 cd1fd90f 引入的登录页 i18n `@` 崩溃） |
 | **M12 质量加固** | 测试 / CI / SQLite 批量写 / 审计日志 / 限流 / 安全头 / 清理 | **部分完成**（安全头、登录限流、OOB 清理、core/event 死代码、前端 vitest、`make ci` 门禁；其余见下） |
-| **M11 流程编排** | 定时调度 / 资产 diff / 通知 / 报告导出 | **进行中**（M11a 定时调度 `a4e7f5c7`、M11b 资产 Diff `b8b2a9cb`、M11c 通知渠道 `b436a83d` 已完成；**M11d 报告导出待做**） |
+| **M11 流程编排** | 定时调度 / 资产 diff / 通知 / 报告导出 | **已完成**（M11a 定时调度 `a4e7f5c7`、M11b 资产 Diff `b8b2a9cb`、M11c 通知渠道 `b436a83d`、M11d 报告导出；本地真网冒烟：通知三事件全通 + 定时联动 + 三格式报告下载） |
 
 > 期间并入的实测修复批次（远端提交）：批次 1 扫描健壮性六修（nuclei 引擎池化拆分 /
 > ExecutionPolicy 下传 / JobTimeout 兜底 / NXDOMAIN 假阳性 / egress 默认 deny_private=false /
@@ -81,9 +81,15 @@
   事件 worker（`drain`，scan_completed|failed + new_assets + vuln_found）；REST
   `/notifications/channels` + `/notifications/events`；MCP `tools_notify.go`；`NotifyConfig{ConsoleURL}`；
   前端 `web/src/views/settings/notifications`。
-- **M11d 报告导出（待做）**：扫描结果导出 Markdown / JSON / HTML（复用 `ScanService.Diff`
-  与结果查询），REST `GET /scans/:id/report?format=` + MCP `export_scan_report`；前端扫描详情
-  「导出报告」入口。
+- **M11d 报告导出（`1eafcc30`）**：`internal/service/report.go`（`ScanService.Report` 聚合
+  Get/Diff/Results 三查询面 + `ScanReport` 结构化载荷；MD/JSON/HTML 三渲染器，HTML 用
+  `html/template` 自动转义防注入；`WithClock` 可测时钟）；REST `GET /scans/:id/report?format=`
+  附件下载（`Content-Disposition` + 422 未知格式）；MCP `export_scan_report`（统一
+  `{format, filename, content}` 包裹，符合数组/对象包装契约）；前端扫描详情「导出报告」
+  下拉（blob 下载）；单测四件（默认格式/别名、JSON 结构、HTML 转义含 XSS 金样本、
+  校验与双寻址）。
+
+**M11 全部完成**（a 定时调度 / b 资产 Diff / c 通知渠道 / d 报告导出）。
 
 ## 风险
 
