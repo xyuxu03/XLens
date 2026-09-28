@@ -1,7 +1,10 @@
 version: "2"
 
 run:
-  timeout: 5m
+  # Cold-cache package loading (21k files incl. vendor/) on the self-hosted
+  # runner needs more than the 5m default; the GOCACHE persists between
+  # runs, so this bound only really matters on the first run.
+  timeout: 15m
 
 linters:
   default: standard
