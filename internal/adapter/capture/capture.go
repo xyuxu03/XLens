@@ -82,11 +82,9 @@ func New(cfg Config, store Store, log *slog.Logger) (*Service, error) {
 	})
 	// CA load/generation must precede NewProxy: setupHTTPProxy reads the
 	// in-memory cert/key via GetMitMConfig. LoadCerts generates on first
-	// boot (Proxify CA, key 0600) and reuses across restarts. The directory
-	// must exist first — LoadCerts hard-exits (gologger.Fatal) when the
-	// write fails, and a missing dir is exactly that.
-	if err := os.MkdirAll(cfg.CADir, 0o700); err != nil {
-		return nil, fmt.Errorf("create capture CA dir: %w", err)
+	// boot (Proxify CA, key 0600) and reuses across restarts.
+	if err := ensureCADir(cfg.CADir); err != nil {
+		return nil, err
 	}
 	if err := certs.LoadCerts(cfg.CADir); err != nil {
 		return nil, err
@@ -160,14 +158,25 @@ func (s *Service) Start() error {
 // client waits for it), so the record is handed to the ingest worker
 // asynchronously; an overflowed queue drops the record (counted) rather than
 // stalling traffic.
-func (s *Service) onResponse(resp *http.Response, _ *martian.Context) error {
+// ensureCADir materializes the CA directory (LoadCerts hard-exits via
+// gologger.Fatal when its write fails, so the directory must exist first).
+func ensureCADir(dir string) error {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return fmt.Errorf("create capture CA dir: %w", err)
+	}
+	return nil
+}
+
+// harvest is the shared MITM response hook (ADR 0012 §A / §B): it filters
+// the proxy's own pages, CONNECT plumbing and non-HTTP schemes, then hands
+// the observed pair to collect. selfHost is the listener address (its own
+// traffic must not loop back into the collector).
+func harvest(resp *http.Response, _ *martian.Context, selfHost string, collect func(capability.CapturedRequest)) error {
 	req := resp.Request
 	if req == nil || req.URL == nil || req.Host == "" {
 		return nil
 	}
-	// Skip the proxy's own virtual pages (CA download, banner) and CONNECT
-	// tunnels without a request body.
-	if strings.EqualFold(req.Host, "proxify") || strings.EqualFold(req.Host, s.ing.selfHost) {
+	if strings.EqualFold(req.Host, "proxify") || strings.EqualFold(req.Host, selfHost) {
 		return nil
 	}
 	if req.URL.Scheme != "http" && req.URL.Scheme != "https" {
@@ -178,13 +187,17 @@ func (s *Service) onResponse(resp *http.Response, _ *martian.Context) error {
 	if req.Method == http.MethodConnect {
 		return nil
 	}
-	s.ing.offer(capability.CapturedRequest{
+	collect(capability.CapturedRequest{
 		Method:      req.Method,
 		URL:         req.URL.String(),
 		StatusCode:  resp.StatusCode,
 		ContentType: resp.Header.Get("Content-Type"),
 	})
 	return nil
+}
+
+func (s *Service) onResponse(resp *http.Response, mctx *martian.Context) error {
+	return harvest(resp, mctx, s.ing.selfHost, s.ing.offer)
 }
 
 // Status implements capability.CaptureRuntime (operator surface).

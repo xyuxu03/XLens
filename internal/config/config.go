@@ -123,6 +123,11 @@ type KatanaConfig struct {
 	// FormExtraction / ScrapeJSResponses default on (endpoint surface).
 	FormExtraction    bool `koanf:"form_extraction"`
 	ScrapeJSResponses bool `koanf:"scrape_js_responses"`
+	// Headless routes crawling through the browser engine (JS rendering
+	// for SPA targets). Default off: requires a local Chrome/Chromium;
+	// the adapter falls back to the standard crawler with a Warn when the
+	// browser is missing (批次 A2).
+	Headless bool `koanf:"headless"`
 }
 
 type NaabuConfig struct {

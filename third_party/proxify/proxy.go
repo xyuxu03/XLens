@@ -424,13 +424,21 @@ func (p *Proxy) Run() error {
 
 		l, err := net.Listen("tcp", p.options.ListenAddrHTTP)
 		if err != nil {
-			gologger.Fatal().Msgf("failed to setup listener got %v", err)
+			// XLens patch (ADR 0013): library consumers must not lose the
+			// host process over a bind failure — surface it as a returned
+			// error (the CLI logs fatals; per-scan sessions propagate).
+			gologger.Error().Msgf("failed to setup listener got %v", err)
+			return err
 		}
 		p.listenAddr = l.Addr().String()
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			gologger.Fatal().Msgf("%v", p.httpProxy.Serve(l))
+			// XLens patch: same reasoning — a Serve error is a return value,
+			// not a process exit.
+			if err := p.httpProxy.Serve(l); err != nil {
+				gologger.Error().Msgf("http proxy serve: %v", err)
+			}
 		}()
 	}
 
@@ -482,6 +490,17 @@ func (p *Proxy) setupHTTPProxy() error {
 	}
 	hp.SetDialContext(dialContextFunc)
 	hp.SetMITM(certs.GetMitMConfig())
+	// XLens patch (ADR 0013): martian's SetRoundTripper overwrites the
+	// transport's Proxy with ProxyURL(p.proxyURL) — nil means DIRECT — which
+	// silently disables proxify's UpstreamHTTPProxies on the HTTP listener.
+	// Route the upstream through martian's own downstream-proxy seam instead:
+	// SetDownstreamProxy wires both the transport Proxy and the CONNECT
+	// dialer, so MITM'd requests AND passthrough tunnels both chain.
+	if len(p.options.UpstreamHTTPProxies) > 0 {
+		if u, uerr := url.Parse(p.options.UpstreamHTTPProxies[0]); uerr == nil && u.Host != "" {
+			hp.SetDownstreamProxy(u)
+		}
+	}
 	p.httpProxy = hp
 	return nil
 }

@@ -789,6 +789,10 @@ func buildExecutors(c *config.Config, layout *dirs.Layout, outputs exec.OutputSt
 	}, log)
 	closers = append(closers, vulnAd.Close)
 	genAd := alterx.New(log)
+	// Per-scan capture driver (ADR 0013): lazily opens ephemeral MITM
+	// windows for traffic_capture stages; shares the CA trust anchor with
+	// the global capture service. Bounded concurrent sessions.
+	captureDrv := capture.NewDriver(filepath.Join(layout.Data, "capture-ca"), capture.DefaultMaxSessions, log)
 	// Active subdomain bruteforce wordlist: config file path or the embedded
 	// curated set (P2, ADR 0009 brute stage).
 	bruteWords, err := discovery.LoadBruteWords(c.Adapters.Brute.Wordlist)
@@ -835,6 +839,16 @@ func buildExecutors(c *config.Config, layout *dirs.Layout, outputs exec.OutputSt
 			Timeout:     c.Engine.DefaultTimeout,
 		})).WithRate(rateCtl, rate.ClassQPS),
 		"crawl": exec.Crawl(crawlAd, exec.CrawlQuery(policy.ExecutionPolicy{
+			Timeout: c.Adapters.Katana.Timeout,
+		}, policy.CrawlOptions{
+			Depth:          c.Adapters.Katana.Depth,
+			RateLimit:      c.Adapters.Katana.RateLimit,
+			KnownFiles:     c.Adapters.Katana.KnownFiles,
+			FormExtraction: c.Adapters.Katana.FormExtraction,
+			JSExtract:      c.Adapters.Katana.ScrapeJSResponses,
+			Headless:       c.Adapters.Katana.Headless,
+		})).WithOutputs(outputs).WithRate(rateCtl, rate.ClassQPS),
+		"traffic_capture": exec.TrafficCapture(crawlAd, captureDrv, exec.CrawlQuery(policy.ExecutionPolicy{
 			Timeout: c.Adapters.Katana.Timeout,
 		}, policy.CrawlOptions{
 			Depth:          c.Adapters.Katana.Depth,

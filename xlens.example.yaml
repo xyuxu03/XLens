@@ -90,6 +90,10 @@ adapters:
     # 路径后，≥200 名的解析批量经它跑（命中集仍走 dnsx 补全 CNAME/CDN/
     # 泛解析）；留空 = 纯 Go 原生路径（默认，保持单二进制形态）。
     massdns_path: ""
+  katana:
+    # headless 浏览器爬取（JS 渲染，SPA 路由可见）。默认关闭：需要本机
+    # 装有 Chrome/Chromium，缺失时自动回退标准爬虫（Warn 提示）。
+    headless: false
 
 oob:
   enabled: false

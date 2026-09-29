@@ -149,6 +149,9 @@ func mergeCapability(base, over CapabilityOptions) CapabilityOptions {
 	if over.Crawl.JSExtract {
 		out.Crawl.JSExtract = true
 	}
+	if over.Crawl.Headless {
+		out.Crawl.Headless = true
+	}
 	if len(over.Vuln.Tags) > 0 {
 		out.Vuln.Tags = over.Vuln.Tags
 	}
@@ -166,6 +169,9 @@ func mergeCapability(base, over CapabilityOptions) CapabilityOptions {
 	}
 	if over.Bruteforce.UseMassdns {
 		out.Bruteforce.UseMassdns = true
+	}
+	if over.Capture.Enabled {
+		out.Capture.Enabled = true
 	}
 	return out
 }

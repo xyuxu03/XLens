@@ -112,6 +112,7 @@ type CapabilityOptions struct {
 	Extract    ExtractOptions    `json:"extract"`
 	Vuln       VulnOptions       `json:"vuln"`
 	Bruteforce BruteforceOptions `json:"bruteforce"`
+	Capture    CaptureOptions    `json:"capture"`
 }
 
 type SubdomainOptions struct {
@@ -158,6 +159,10 @@ type CrawlOptions struct {
 	KnownFiles string `json:"known_files,omitempty"`
 	// FormExtraction extracts form elements as endpoints (bool on-only).
 	FormExtraction bool `json:"form_extraction,omitempty"`
+	// Headless routes crawling through the browser engine (JS rendering
+	// for SPA targets); bool on-only overlay — the platform default comes
+	// from adapters.katana.headless at wiring time.
+	Headless bool `json:"headless,omitempty"`
 }
 
 // ExtractOptions gates the M6 extractor registry. GraphQL introspection is a
@@ -186,6 +191,14 @@ type BruteforceOptions struct {
 	Wordlist     string `json:"wordlist,omitempty"`
 	WordlistFile string `json:"wordlist_file,omitempty"`
 	UseMassdns   bool   `json:"use_massdns,omitempty"`
+}
+
+// CaptureOptions gates the traffic_capture stage (批次 B / ADR 0013). The
+// stage is default-off everywhere except pipelines that enable it via stage
+// Options (traffic_api): full_recon carries the stage inert unless the scan
+// policy opts in — existing default behavior is unchanged.
+type CaptureOptions struct {
+	Enabled bool `json:"enabled,omitempty"`
 }
 
 // TargetPolicy controls scope, sizes and expansion budgets.
@@ -258,6 +271,8 @@ func (p *ScanPolicy) CapabilitySnapshot(capability string) (json.RawMessage, err
 		v = p.Capability.Bruteforce
 	case "api_extract":
 		v = p.Capability.Extract
+	case "traffic_capture":
+		v = p.Capability.Capture
 	default:
 		return nil, nil
 	}

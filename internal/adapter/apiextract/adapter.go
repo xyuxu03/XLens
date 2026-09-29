@@ -61,22 +61,43 @@ func newClient(timeout time.Duration, transport http.RoundTripper) *http.Client 
 	return c
 }
 
-// clientFor returns the shared direct client, or a proxy-routed client when
-// the job carries a proxy URL (the exec layer points it at the guard proxy,
-// so per-hop scope/egress enforcement happens there).
-func (a *Adapter) clientFor(proxyURL string) (*http.Client, error) {
-	if proxyURL == "" {
+// headerTransport injects fixed headers (auth material incl. Cookie) into
+// every outgoing request — the transport-level seam so all extractors
+// (openapi/graphql/js/secrets fetches) inherit authentication without each
+// knowing about it.
+type headerTransport struct {
+	base    http.RoundTripper
+	headers map[string]string
+}
+
+func (t headerTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	for k, v := range t.headers {
+		req.Header.Set(k, v)
+	}
+	return t.base.RoundTrip(req)
+}
+
+// clientFor returns a client for the job: the shared direct client when no
+// proxy and no auth material; otherwise a per-job client whose transport
+// routes through the guard proxy (per-hop scope/egress enforcement, ADR
+// 0008) and injects the auth headers on every request.
+func (a *Adapter) clientFor(proxyURL string, headers map[string]string) (*http.Client, error) {
+	if proxyURL == "" && len(headers) == 0 {
 		return a.client, nil
 	}
-	tr, err := netx.Transport(proxyURL)
-	if err != nil {
-		return nil, err
+	base := http.DefaultTransport
+	if proxyURL != "" {
+		tr, err := netx.Transport(proxyURL)
+		if err != nil {
+			return nil, err
+		}
+		base = tr
 	}
-	return newClient(a.cfg.Timeout, tr), nil
+	return newClient(a.cfg.Timeout, headerTransport{base: base, headers: headers}), nil
 }
 
 func (a *Adapter) Extract(ctx context.Context, q capability.ExtractQuery, endpoints func(capability.ExtractCandidate) error, secrets func(capability.SecretResult) error) error {
-	client, err := a.clientFor(q.Proxy)
+	client, err := a.clientFor(q.Proxy, q.Headers)
 	if err != nil {
 		return err
 	}

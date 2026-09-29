@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/url"
 	"strconv"
+	"sync"
 	"time"
 
 	"github.com/xyuxu/xlens/internal/capability"
@@ -663,6 +664,122 @@ func Generate(g capability.SubdomainGenerator, base capability.GeneratorQuery) *
 	return e
 }
 
+// TrafficCapture builds the Executor for the traffic_capture capability
+// (ADR 0013): the crawler drives traffic through a per-job MITM capture
+// proxy (chained onto the guard proxy), and BOTH views land as stage
+// output — the crawler's link view (CrawlResult) and the MITM-observed
+// exchanges (CapturedRequest, authoritative endpoints) — feeding
+// api_extract with a much richer record set than a bare crawl. Default-off:
+// stages without the enable flag complete inert (full_recon).
+func TrafficCapture(c capability.WebCrawler, drv capability.CaptureDriver, base capability.CrawlQuery) *Executor {
+	e := &Executor{capability: "traffic_capture"}
+	e.run = func(ctx context.Context, job *model.Job, records []json.RawMessage, emit model.EmitFunc) error {
+		roots, err := decode[model.CrawlRoot](records)
+		if err != nil {
+			return err
+		}
+		jp, err := policyOf(job)
+		if err != nil {
+			return err
+		}
+		if o, oerr := capOpts[policy.CaptureOptions](jp); oerr != nil {
+			return oerr
+		} else if !o.Enabled {
+			// Default-off stage: no proxy, no crawl, no findings (批次 B —
+			// full_recon's optional capture is inert without the scan
+			// override capability.capture.enabled=true).
+			return nil
+		}
+		if o, oerr := capOpts[policy.CrawlOptions](jp); oerr != nil {
+			return oerr
+		} else {
+			base = overlayCrawlOptions(base, o)
+			applyCrawlExecution(&base, jp.ExecutionPolicy)
+		}
+		g := guardOf(jp.Enforcement)
+		allowed := make([]model.CrawlRoot, 0, len(roots))
+		var hosts []string
+		for _, r := range roots {
+			if r.URL == "" || !g.hostAllowed(r.URL) {
+				continue
+			}
+			allowed = append(allowed, r)
+			if h := urlHost(r.URL); h != "" {
+				hosts = append(hosts, h)
+			}
+		}
+		if len(allowed) == 0 {
+			return nil
+		}
+		if err := e.throttle(ctx, job, hosts); err != nil {
+			return err
+		}
+		em, err := e.sink(ctx, job, "traffic_capture", emit)
+		if err != nil {
+			return err
+		}
+		// The capture window is chained onto the job's guard proxy: every
+		// MITM-forwarded hop (redirects, JS-fetch expansion) stays
+		// scope/egress enforced (ADR 0011).
+		gp, gpRelease, err := guardProxyURL(g, jp.ProxyURL)
+		if err != nil {
+			return err
+		}
+		defer gpRelease()
+
+		// Harvest buffer: the proxy calls back from its own goroutines.
+		var mu sync.Mutex
+		harvested := make([]capability.CapturedRequest, 0, 64)
+		seen := map[string]bool{}
+		sess, err := drv.Session(gp, func(r capability.CapturedRequest) {
+			mu.Lock()
+			defer mu.Unlock()
+			key := r.Method + " " + r.URL
+			if seen[key] {
+				return
+			}
+			seen[key] = true
+			harvested = append(harvested, r)
+		})
+		if err != nil {
+			return err
+		}
+		defer sess.Close()
+
+		ah := authHeaders(jp)
+		var firstErr error
+		for _, root := range allowed {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			q := base
+			q.Root = root.URL
+			q.Proxy = sess.URL()
+			q.Headers = ah
+			// The crawler's own link view flows through the sink as it is
+			// discovered; the MITM view is drained after each root's crawl
+			// (in-flight exchanges must have landed by then).
+			if err := c.Crawl(ctx, q, func(res capability.CrawlResult) error { return em(res) }); err != nil && firstErr == nil {
+				firstErr = err
+			}
+			mu.Lock()
+			pending := harvested
+			harvested = harvested[:0]
+			mu.Unlock()
+			for _, r := range pending {
+				if ctx.Err() != nil {
+					return ctx.Err()
+				}
+				if err := em(r); err != nil && firstErr == nil {
+					firstErr = err
+				}
+			}
+		}
+		return firstErr
+	}
+	return e
+}
+
 // APIExtract builds an Executor for the api_extract capability (M6): crawl
 // records are mined by the extractor registry; origins are derived from the
 // record URLs for spec probing. Secrets ride the same stage through a second
@@ -724,6 +841,10 @@ func APIExtract(x capability.APIExtractor, base capability.ExtractQuery) *Execut
 		}
 		defer gpRelease()
 		q.Proxy = gp
+		// Authenticated extraction (批次 A1): the project/scan auth material
+		// rides the fetches so session-protected OpenAPI/GraphQL documents
+		// are reachable — same injection as http_probe/crawl/vuln_scan.
+		q.Headers = authHeaders(jp)
 		return x.Extract(ctx, q, func(res capability.ExtractCandidate) error { return em(res) },
 			func(res capability.SecretResult) error { return emSecret(res) })
 	}

@@ -239,6 +239,9 @@ github.com/Ullaakut/nmap/v3/pkg/osfamilies
 # github.com/VividCortex/ewma v1.2.0
 ## explicit; go 1.12
 github.com/VividCortex/ewma
+# github.com/adrianbrad/queue v1.3.0
+## explicit; go 1.20
+github.com/adrianbrad/queue
 # github.com/akrylysov/pogreb v0.10.2
 ## explicit; go 1.12
 github.com/akrylysov/pogreb
@@ -745,6 +748,10 @@ github.com/docker/go-connections/tlsconfig
 # github.com/docker/go-units v0.5.0
 ## explicit
 github.com/docker/go-units
+# github.com/dominikbraun/graph v0.23.0
+## explicit; go 1.18
+github.com/dominikbraun/graph
+github.com/dominikbraun/graph/draw
 # github.com/dop251/goja v0.0.0-20260311135729-065cd970411c
 ## explicit; go 1.20
 github.com/dop251/goja/ast
@@ -1378,6 +1385,9 @@ github.com/lib/pq/scram
 # github.com/libdns/libdns v1.1.1
 ## explicit; go 1.18
 github.com/libdns/libdns
+# github.com/lmittmann/tint v1.0.6
+## explicit; go 1.21
+github.com/lmittmann/tint
 # github.com/logrusorgru/aurora v2.0.3+incompatible
 ## explicit
 github.com/logrusorgru/aurora
@@ -1919,6 +1929,20 @@ github.com/projectdiscovery/ipranger
 # github.com/projectdiscovery/katana v1.7.0
 ## explicit; go 1.26
 github.com/projectdiscovery/katana/pkg/engine/common
+github.com/projectdiscovery/katana/pkg/engine/headless
+github.com/projectdiscovery/katana/pkg/engine/headless/browser
+github.com/projectdiscovery/katana/pkg/engine/headless/browser/cookie
+github.com/projectdiscovery/katana/pkg/engine/headless/browser/stealth
+github.com/projectdiscovery/katana/pkg/engine/headless/captcha
+github.com/projectdiscovery/katana/pkg/engine/headless/captcha/capsolver
+github.com/projectdiscovery/katana/pkg/engine/headless/captcha/js
+github.com/projectdiscovery/katana/pkg/engine/headless/crawler
+github.com/projectdiscovery/katana/pkg/engine/headless/crawler/diagnostics
+github.com/projectdiscovery/katana/pkg/engine/headless/crawler/normalizer
+github.com/projectdiscovery/katana/pkg/engine/headless/crawler/normalizer/simhash
+github.com/projectdiscovery/katana/pkg/engine/headless/graph
+github.com/projectdiscovery/katana/pkg/engine/headless/js
+github.com/projectdiscovery/katana/pkg/engine/headless/types
 github.com/projectdiscovery/katana/pkg/engine/parser
 github.com/projectdiscovery/katana/pkg/engine/parser/files
 github.com/projectdiscovery/katana/pkg/engine/standard

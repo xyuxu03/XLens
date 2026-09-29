@@ -166,6 +166,11 @@ type CrawlQuery struct {
 	// Headers are extra request headers (incl. Cookie) for authenticated
 	// crawling of session-protected assets.
 	Headers map[string]string
+	// Headless routes the crawl through the browser engine (katana
+	// pkg/engine/headless, go-rod): JS-rendered SPA routes become visible
+	// and the auth Cookie applies to the browser session too. Off by
+	// default — requires a local Chrome/Chromium.
+	Headless bool
 }
 
 type CrawlResult struct {

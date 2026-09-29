@@ -84,6 +84,7 @@ func CrawlQuery(e policy.ExecutionPolicy, o policy.CrawlOptions) capability.Craw
 		KnownFiles:        o.KnownFiles,
 		FormExtraction:    o.FormExtraction,
 		ScrapeJSResponses: o.JSExtract,
+		Headless:          o.Headless,
 	}
 	if o.RateLimit > 0 {
 		q.RateLimit = o.RateLimit
@@ -238,6 +239,9 @@ func overlayCrawlOptions(q capability.CrawlQuery, o policy.CrawlOptions) capabil
 	}
 	if o.JSExtract {
 		q.ScrapeJSResponses = true
+	}
+	if o.Headless {
+		q.Headless = true
 	}
 	return q
 }

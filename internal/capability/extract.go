@@ -21,6 +21,11 @@ type ExtractQuery struct {
 	// exec layer points it at the per-policy guard proxy, so every fetch —
 	// including redirect hops — is scope/egress enforced (audit P0-2).
 	Proxy string
+	// Headers is the project/scan auth material (incl. the Cookie header);
+	// applied to every spec/JS fetch so authenticated targets expose their
+	// API documents (批次 A1: previously these fetches ran unauthenticated
+	// and silently 401'd behind session-protected origins).
+	Headers map[string]string
 }
 
 // ExtractRecord is one crawl observation handed to the extractor.

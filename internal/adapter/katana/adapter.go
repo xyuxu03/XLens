@@ -5,18 +5,54 @@ import (
 	"fmt"
 	"log/slog"
 	"math"
+	"os/exec"
 	"sync"
 	"time"
 
 	"github.com/projectdiscovery/goflags"
 	"github.com/projectdiscovery/gologger"
 	"github.com/projectdiscovery/gologger/levels"
+	"github.com/projectdiscovery/katana/pkg/engine/headless"
 	"github.com/projectdiscovery/katana/pkg/engine/standard"
 	"github.com/projectdiscovery/katana/pkg/output"
 	"github.com/projectdiscovery/katana/pkg/types"
 
 	"github.com/xyuxu/xlens/internal/capability"
 )
+
+// crawler is the katana engine surface both the standard (net/http) and
+// headless (go-rod browser) engines implement.
+type crawler interface {
+	Crawl(rootURL string) error
+	Close() error
+}
+
+// discardWriter is a no-op katana output writer: results ride the OnResult
+// callback; katana's Stdout writer would leak every URL into server logs.
+type discardWriter struct{}
+
+func (discardWriter) Close() error                 { return nil }
+func (discardWriter) Write(*output.Result) error   { return nil }
+func (discardWriter) WriteErr(*output.Error) error { return nil }
+func (discardWriter) GetResultCount() int64        { return 0 }
+
+// chromeCandidates are the browser binaries the headless engine can drive
+// (go-rod launcher resolves them itself; this is the pre-flight existence
+// check so a missing browser degrades to the standard crawler with a Warn
+// instead of a failed job).
+var chromeCandidates = []string{
+	"google-chrome", "google-chrome-stable", "chromium", "chromium-browser",
+	"chrome", "chrome-headless-shell",
+}
+
+func chromeAvailable() bool {
+	for _, name := range chromeCandidates {
+		if _, err := exec.LookPath(name); err == nil {
+			return true
+		}
+	}
+	return false
+}
 
 type Config struct {
 	DefaultDepth int
@@ -150,9 +186,29 @@ func (a *Adapter) Crawl(ctx context.Context, q capability.CrawlQuery, emit func(
 		return fmt.Errorf("create crawler options: %w", err)
 	}
 	defer func() { _ = crawlerOptions.Close() }()
-	crawler, err := standard.New(crawlerOptions)
-	if err != nil {
-		return fmt.Errorf("create katana crawler: %w", err)
+	// katana's StandardWriter prints every result to stdout via
+	// gologger.Silent() regardless of the verbosity level — swap it for a
+	// no-op so server logs stay clean (results ride OnResult).
+	crawlerOptions.OutputWriter = discardWriter{}
+	var crawler crawler
+	if q.Headless {
+		if !chromeAvailable() {
+			a.log.Warn("headless crawl requested but no Chrome/Chromium found on PATH; falling back to the standard crawler", "roots", q.Root)
+		} else {
+			opts.Headless = true
+			hc, herr := headless.New(crawlerOptions)
+			if herr != nil {
+				return fmt.Errorf("create katana headless crawler: %w", herr)
+			}
+			crawler = hc
+		}
+	}
+	if crawler == nil {
+		sc, serr := standard.New(crawlerOptions)
+		if serr != nil {
+			return fmt.Errorf("create katana crawler: %w", serr)
+		}
+		crawler = sc
 	}
 	defer func() { _ = crawler.Close() }()
 

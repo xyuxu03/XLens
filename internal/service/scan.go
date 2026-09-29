@@ -166,7 +166,42 @@ func (s *ScanService) Create(ctx context.Context, req CreateScanRequest) (*Creat
 	if err := s.sch.WakeScan(ctx, plan.Scan.ID); err != nil {
 		s.log.Warn("wake scan", "scan", plan.Scan.ID, "err", err)
 	}
+	// Auth preflight (批次 A4): an authenticated scan whose session expired
+	// fails silently — every web result quietly 401s away while the scan
+	// completes green. One best-effort probe with the auth material makes
+	// the condition visible as an auth_invalid scan event. Fire-and-forget:
+	// never blocks or fails scan creation.
+	if auth := planAuth(plan); !auth.Empty() {
+		if t := firstWebTarget(plan.Targets); t != "" {
+			go preflightAuth(context.WithoutCancel(ctx), s.store, plan.Scan.ID, t, auth, s.log)
+		}
+	}
 	return &CreateScanResult{Scan: plan.Scan, Estimate: plan.Estimate, Skipped: skipped}, nil
+}
+
+// planAuth extracts the effective auth material from the planned scan's
+// policy snapshot (project auth + per-scan override already merged by the
+// planner).
+func planAuth(plan *planner.Plan) policy.AuthOptions {
+	var p policy.ScanPolicy
+	if err := json.Unmarshal(plan.Scan.Policy, &p); err != nil {
+		return policy.AuthOptions{}
+	}
+	return p.Auth
+}
+
+// firstWebTarget picks the first domain-ish target for the auth preflight
+// probe (URL targets are used as-is).
+func firstWebTarget(targets []*model.Target) string {
+	for _, t := range targets {
+		switch t.Type {
+		case model.TargetURL:
+			return strings.TrimSuffix(t.Value, "/")
+		case model.TargetDomain, model.TargetSubdomain:
+			return t.Value
+		}
+	}
+	return ""
 }
 
 // plan runs the shared pre-scan pipeline: project lookup, target parsing and
