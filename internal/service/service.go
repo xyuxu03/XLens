@@ -35,6 +35,10 @@ type Services struct {
 	Scans    *ScanService
 	Queries  *QueryService
 	Profiles *ProfileService
+	// Intel aggregates the attack surface for agents (target cards, ranked
+	// findings, high-value targets, structured endpoint search) — the
+	// recon-intelligence query layer (架构重心转移: 扫描编排 → 情报消费).
+	Intel    *IntelService
 	OOB      *OOBService
 	// Pipelines manages user-defined pipeline specs (ADR 0010). Nil when the
 	// store does not implement model.PipelineStore (e.g. minimal test stores).
@@ -79,6 +83,7 @@ func New(store emitStore, projects asset.ProjectStore, queries asset.QueryStore,
 		oob = NewOOBService(nil, log)
 	}
 	scans := NewScanService(store, projects, queries, pl, sch, asn, proxyURL, log)
+	querySvc := NewQueryService(queries, store)
 	var pipelines *PipelineService
 	if ps, ok := store.(model.PipelineStore); ok {
 		pipelines = NewPipelineService(ps, projects, log)
@@ -99,8 +104,9 @@ func New(store emitStore, projects asset.ProjectStore, queries asset.QueryStore,
 	return &Services{
 		Projects:        NewProjectService(projects).WithDeleteGuards(store, notify).WithAudit(auditSvc),
 		Scans:           scans.WithAudit(auditSvc),
-		Queries:         NewQueryService(queries, store),
+		Queries:         querySvc,
 		Profiles:        NewProfileService(queries),
+		Intel:           NewIntelService(querySvc),
 		OOB:             oob,
 		Pipelines:       pipelines,
 		Schedules:       schedules,

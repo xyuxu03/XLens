@@ -80,6 +80,49 @@ func TestHTTP(t *testing.T) {
 	require.Empty(t, HTTP(capability.ProbeResult{}))
 }
 
+// TestHTTPResponseHeaders: the recon-intelligence layer surfaces curated
+// response headers + auth signals on both the URL and the webapp origin so
+// agents can reason about backend/auth without re-probing (P0 of the intel
+// shift).
+func TestHTTPResponseHeaders(t *testing.T) {
+	hdr := map[string]string{
+		"Server":            "nginx/1.24.0",
+		"Www-Authenticate":  `Basic realm="admin"`,
+		"X-Powered-By":      "Express",
+		"Location":          "/login",
+		"Set-Cookie":        "present", // value never persisted
+		"Strict-Transport-Security": "max-age=31536000",
+	}
+	out := HTTP(capability.ProbeResult{
+		URL: "https://a.example.com/admin", StatusCode: 401,
+		ResponseHeaders: hdr,
+	})
+	url := find(out, asset.TypeURL, "https://a.example.com/admin")
+	require.NotNil(t, url)
+	require.Equal(t, hdr, url.Attrs["headers"])
+	require.Equal(t, "nginx/1.24.0", url.Attrs["server"])
+	require.Equal(t, true, url.Attrs["auth_required"])
+	require.Equal(t, "/login", url.Attrs["redirect_to"])
+	// Set-Cookie must be the presence flag, never a session value.
+	require.Equal(t, "present", url.Attrs["headers"].(map[string]string)["Set-Cookie"])
+
+	wa := find(out, asset.TypeWebApp, "https://a.example.com")
+	require.NotNil(t, wa)
+	require.Equal(t, hdr, wa.Attrs["headers"])
+	require.Equal(t, true, wa.Attrs["auth_required"])
+
+	// 403 also flags auth_required even without a WWW-Authenticate header.
+	out2 := HTTP(capability.ProbeResult{URL: "https://b.example.com/x", StatusCode: 403, ResponseHeaders: map[string]string{"Server": "Apache"}})
+	url2 := find(out2, asset.TypeURL, "https://b.example.com/x")
+	require.Equal(t, true, url2.Attrs["auth_required"])
+
+	// A plain 200 with headers carries headers but no auth flag.
+	out3 := HTTP(capability.ProbeResult{URL: "https://c.example.com/", StatusCode: 200, ResponseHeaders: map[string]string{"Server": "Apache"}})
+	url3 := find(out3, asset.TypeURL, "https://c.example.com/")
+	require.NotContains(t, url3.Attrs, "auth_required")
+	require.Equal(t, map[string]string{"Server": "Apache"}, url3.Attrs["headers"])
+}
+
 func TestTLS(t *testing.T) {
 	fp := "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 	out := TLS(capability.TLSResult{Host: "a.example.com", FingerprintSHA256: fp, CN: "a.example.com", SANs: []string{"a.example.com"}})

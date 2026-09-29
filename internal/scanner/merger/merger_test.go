@@ -149,3 +149,55 @@ func TestMergerRecordsObservationAndEdges(t *testing.T) {
 	require.Len(t, edges, 1)
 	require.Equal(t, asset.RelResolvesTo, edges[0].Relation)
 }
+
+// TestMergerEndpointAuthRequired: a 401/403 status on an endpoint finding is
+// derived into Endpoint.AuthRequired so search_endpoints can triage the
+// auth-gated surface without re-probing.
+func TestMergerEndpointAuthRequired(t *testing.T) {
+	store := mem.New()
+	m := New(store, baseCfg(nil, Strict), nil)
+
+	proc := func(url string, status int) {
+		ok, err := m.Process(context.Background(), asset.Finding{
+			Type:   asset.TypeEndpoint,
+			Value:  "GET " + url,
+			Attrs:  map[string]any{"status_code": status},
+			Source: "katana",
+		})
+		require.NoError(t, err)
+		require.True(t, ok)
+	}
+	proc("https://a.example.com/login", 401)
+	proc("https://a.example.com/admin", 403)
+	proc("https://a.example.com/public", 200)
+
+	eps, err := store.ListEndpoints(context.Background(), model.EndpointQuery{ProjectID: "p1"})
+	require.NoError(t, err)
+	require.Len(t, eps, 3)
+	byURL := map[string]*model.Endpoint{}
+	for _, e := range eps {
+		byURL[e.URL] = e
+	}
+	require.True(t, byURL["https://a.example.com/login"].AuthRequired)
+	require.True(t, byURL["https://a.example.com/admin"].AuthRequired)
+	require.False(t, byURL["https://a.example.com/public"].AuthRequired)
+
+	// Filter: auth_required=true returns only the gated endpoints.
+	tru := true
+	gated, err := store.ListEndpoints(context.Background(), model.EndpointQuery{ProjectID: "p1", AuthRequired: &tru})
+	require.NoError(t, err)
+	require.Len(t, gated, 2)
+	fals := false
+	pub, err := store.ListEndpoints(context.Background(), model.EndpointQuery{ProjectID: "p1", AuthRequired: &fals})
+	require.NoError(t, err)
+	require.Len(t, pub, 1)
+	require.Equal(t, "https://a.example.com/public", pub[0].URL)
+
+	// Host + path + param filters (recon query surface).
+	hosted, err := store.ListEndpoints(context.Background(), model.EndpointQuery{ProjectID: "p1", Host: "a.example.com"})
+	require.NoError(t, err)
+	require.Len(t, hosted, 3)
+	pathed, err := store.ListEndpoints(context.Background(), model.EndpointQuery{ProjectID: "p1", Path: "admin"})
+	require.NoError(t, err)
+	require.Len(t, pathed, 1)
+}

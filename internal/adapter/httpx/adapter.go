@@ -74,8 +74,12 @@ func (a *Adapter) Probe(ctx context.Context, q capability.ProbeQuery, emit func(
 		OutputIP:        true,
 		OutputCName:     true,
 		TLSGrab:         true,
-		FollowRedirects: q.FollowRedirects,
-		MaxRedirects:    10,
+		// ResponseHeadersInStdout (misnamed; it's "populate ResponseHeaders on
+		// the Result") is required for r.ResponseHeaders/r.RawHeaders to fill —
+		// recon intelligence needs Server/WWW-Authenticate/X-Powered-By etc.
+		ResponseHeadersInStdout: true,
+		FollowRedirects:         q.FollowRedirects,
+		MaxRedirects:            10,
 		Silent:          true,
 		Verbose:         false,
 		CustomHeaders:   customheader.CustomHeaders(capability.HeaderPairs(q.Headers)),
@@ -170,11 +174,77 @@ func toProbeResult(r runner.Result) capability.ProbeResult {
 		AAAA:          r.AAAA,
 		JarmHash:      r.JarmHash,
 		FavIconHash:   r.FavIconMMH3,
+		ResponseHeaders: extractKeyHeaders(r.ResponseHeaders),
 	}
 	if r.TLSData != nil {
 		out.TLS = tlsFromClients(r.TLSData)
 	}
 	return out
+}
+
+// keyHeaders are the response headers worth persisting for recon reasoning:
+// backend identity, auth challenge, redirect target, and the security headers
+// that hint at hardening level. Set-Cookie is recorded as a presence flag only
+// (value is session material — never stored).
+var keyHeaders = []string{
+	"Server", "Set-Cookie", "Www-Authenticate", "Location",
+	"X-Powered-By", "X-Frame-Options", "Content-Security-Policy",
+	"Strict-Transport-Security",
+}
+
+// extractKeyHeaders picks the recon-relevant headers out of httpx's
+// ResponseHeaders map (map[string]interface{}, values may be string or
+// []string). Case-insensitive matching; Set-Cookie becomes "present".
+func extractKeyHeaders(all map[string]interface{}) map[string]string {
+	if len(all) == 0 {
+		return nil
+	}
+	// httpx stores headers with canonical case (e.g. "Server"); normalize lookup.
+	lower := make(map[string]string, len(all))
+	for k, v := range all {
+		s := headerValue(v)
+		if s == "" {
+			continue
+		}
+		lower[strings.ToLower(k)] = s
+	}
+	out := map[string]string{}
+	for _, k := range keyHeaders {
+		v := lower[strings.ToLower(k)]
+		if v == "" {
+			continue
+		}
+		if strings.EqualFold(k, "Set-Cookie") {
+			// Presence flag only: the value is session material and must never
+			// be persisted into the asset graph (P1 security).
+			v = "present"
+		}
+		out[k] = v
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
+// headerValue flattens an httpx header value (string | []string | other).
+func headerValue(v interface{}) string {
+	switch t := v.(type) {
+	case string:
+		return t
+	case []string:
+		return strings.Join(t, "; ")
+	case []interface{}:
+		parts := make([]string, 0, len(t))
+		for _, x := range t {
+			if s, ok := x.(string); ok {
+				parts = append(parts, s)
+			}
+		}
+		return strings.Join(parts, "; ")
+	default:
+		return ""
+	}
 }
 
 func tlsFromClients(resp *clients.Response) *capability.TLSResult {

@@ -55,6 +55,10 @@ policy:
 
 adapters:
   subfinder:
+    # 被动源 API 凭据（强烈建议配置）：子域发现是整条链的源头，无凭据时
+    # 只有少量免key源可用，召回率大幅下降。填 provider-config.yaml 路径
+    # （格式见 subfinder 文档），或放 ~/.config/projectdiscovery/provider-config.yaml
+    # 常用 key：chaos / virustotal / shodan / github / securitytrails / censys
     provider_config: ""
     sources: []
     exclude_sources: []

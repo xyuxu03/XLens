@@ -53,13 +53,27 @@ type ObservationQuery struct {
 	Offset       int
 }
 
+// EndpointQuery is the structured endpoint filter behind search_endpoints.
+// The recon-intelligence query surface: agents narrow by host, path pattern,
+// auth requirement and parameter name instead of paging through a raw list.
 type EndpointQuery struct {
 	ProjectID string
 	Method    string
 	Search    string
 	Source    string
-	Limit     int
-	Offset    int
+	// Host matches the scheme://host prefix (port included when present).
+	Host string
+	// Path matches anywhere in the URL path (substring, e.g. "admin").
+	Path string
+	// StatusCode filters on an exact observed status (e.g. 401).
+	StatusCode int
+	// AuthRequired is tri-state: nil = any, true = demands auth (401/403),
+	// false = public or unknown.
+	AuthRequired *bool
+	// Param matches a parameter name inside the params JSON.
+	Param string
+	Limit  int
+	Offset int
 }
 
 // JobCounts is a per-stage job tally used for progress reporting.

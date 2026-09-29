@@ -60,15 +60,20 @@ func assetPageOut(p *service.Page[*asset.Asset], verbose bool) any {
 		for _, a := range p.Items {
 			items = append(items, compactAsset(a))
 		}
-		return struct {
-			Items   []any `json:"items"`
-			Total   int   `json:"total"`
-			Offset  int   `json:"offset"`
-			Limit   int   `json:"limit"`
-			HasMore bool  `json:"has_more"`
-		}{items, p.Total, p.Offset, p.Limit, p.HasMore}
+		return pageOut(items, p.Total, p.Offset, p.Limit, p.HasMore)
 	}
 	return p
+}
+
+// pageOut is the generic pagination envelope.
+func pageOut(items []any, total, offset, limit int, hasMore bool) any {
+	return struct {
+		Items   []any `json:"items"`
+		Total   int   `json:"total"`
+		Offset  int   `json:"offset"`
+		Limit   int   `json:"limit"`
+		HasMore bool  `json:"has_more"`
+	}{items, total, offset, limit, hasMore}
 }
 
 // compactProfile renders a multi-group profile as value lists (one string
@@ -93,10 +98,7 @@ func compactProfile(v any, verbose bool) any {
 			name = strings.ToLower(f.Name)
 		}
 		list, ok := rv.Field(i).Interface().([]*asset.Asset)
-		if !ok {
-			continue
-		}
-		if len(list) == 0 {
+		if !ok || len(list) == 0 {
 			continue
 		}
 		vals := make([]any, 0, len(list))
@@ -108,43 +110,62 @@ func compactProfile(v any, verbose bool) any {
 	return out
 }
 
-// registerQueryTools registers the query / profile / meta / OOB tools.
+// endpointPageOut renders the endpoint pagination envelope (compact by
+// default: "METHOD URL [status] (auth)" strings).
+func endpointPageOut(p *service.Page[*model.Endpoint], verbose bool) any {
+	if verbose {
+		return p
+	}
+	items := make([]any, 0, len(p.Items))
+	for _, e := range p.Items {
+		items = append(items, compactEndpoint(e))
+	}
+	return pageOut(items, p.Total, p.Offset, p.Limit, p.HasMore)
+}
+
+// compactEndpoint renders one endpoint as a terse recon string.
+func compactEndpoint(e *model.Endpoint) string {
+	s := e.Method + " " + e.URL
+	if e.StatusCode != 0 {
+		s += fmt.Sprintf(" [%d]", e.StatusCode)
+	}
+	if e.AuthRequired {
+		s += " (auth)"
+	}
+	return s
+}
+
+// registerQueryTools registers the four asset-graph query tools. These are
+// the agent's way to READ the attack surface after a scan run.
 func registerQueryTools(s *mcp.Server, svc *service.Services) {
 	queries := svc.Queries
-	// The public ID (plain seq like "1") resolves wherever the full id is
-	// accepted — agents address entities by what the UI shows.
 	resolveProject := func(ctx context.Context, id string) (string, error) {
 		return svc.Projects.ResolveID(ctx, id)
 	}
-	resolveScan := func(ctx context.Context, id string) (string, error) {
-		return svc.Scans.ResolveID(ctx, id)
-	}
 
-	// ----- Assets ------------------------------------------------------------
-
-	type listAssetsIn struct {
+	// Unified asset query — replaces the old list_assets / list_urls /
+	// search_assets trio with one tool filtered by type.
+	type searchAssetsIn struct {
 		ProjectID string `json:"project_id,omitempty" jsonschema:"full id (proj_<uuid>) or its public seq number (e.g. \"1\")"`
-		Type      string `json:"type,omitempty" jsonschema:"domain|subdomain|ip|cidr|port|service|url|webapp|endpoint|technology|certificate|asn|cdn|waf|vulnerability"`
-		Search    string `json:"search,omitempty"`
+		Type      string `json:"type,omitempty" jsonschema:"domain|subdomain|ip|cidr|port|service|url|webapp|endpoint|technology|certificate|asn|cdn|waf|vulnerability|secret"`
+		Query     string `json:"query,omitempty" jsonschema:"substring to match in asset values"`
 		Tag       string `json:"tag,omitempty"`
-		ScanID    string `json:"scan_id,omitempty" jsonschema:"full id (scan_<uuid>) or its public seq number (e.g. \"1\")"`
+		ScanID    string `json:"scan_id,omitempty" jsonschema:"filter to assets one scan produced (full id or public seq)"`
 		Limit     int    `json:"limit,omitempty" jsonschema:"page size (default 100, max 1000)"`
-		Offset    int    `json:"offset,omitempty" jsonschema:"page cursor: pass offset+limit to page through (has_more tells you when to stop)"`
+		Offset    int    `json:"offset,omitempty" jsonschema:"page cursor"`
 		Verbose   bool   `json:"verbose,omitempty" jsonschema:"true = full asset records instead of value strings"`
 	}
-	mcp.AddTool(s, &mcp.Tool{Name: "list_assets", Description: "List assets (paginated envelope {items, total, offset, has_more}; items are value strings by default — verbose=true for full records). Filter by type/search/tag/scan."},
-		func(ctx context.Context, req *mcp.CallToolRequest, in listAssetsIn) (*mcp.CallToolResult, any, error) {
+	mcp.AddTool(s, &mcp.Tool{Name: "search_assets", Description: "Query the asset graph: filter by type, value substring, tag, or producing scan. The primary read tool after a scan — e.g. type=webapp for live apps, type=vulnerability for findings, scan_id=X for a run's yield. Paginated envelope; compact value strings by default (verbose=true for full records)."},
+		func(ctx context.Context, req *mcp.CallToolRequest, in searchAssetsIn) (*mcp.CallToolResult, any, error) {
 			pid, err := resolveProject(ctx, in.ProjectID)
 			if err != nil {
 				return toolOut(nil, err)
 			}
-			sid, err := resolveScan(ctx, in.ScanID)
+			sid, err := svc.Scans.ResolveID(ctx, in.ScanID)
 			if err != nil {
 				return toolOut(nil, err)
 			}
-			q := asset.AssetQuery{
-				ProjectID: pid, Search: in.Search, Tag: in.Tag, ScanID: sid, Limit: in.Limit, Offset: in.Offset,
-			}
+			q := asset.AssetQuery{ProjectID: pid, Search: in.Query, Tag: in.Tag, ScanID: sid, Limit: in.Limit, Offset: in.Offset}
 			if in.Type != "" && asset.Type(in.Type).Valid() {
 				q.Types = []asset.Type{asset.Type(in.Type)}
 			}
@@ -155,321 +176,83 @@ func registerQueryTools(s *mcp.Server, svc *service.Services) {
 			return toolOut(assetPageOut(p, in.Verbose), nil)
 		})
 
-	type searchAssetsIn struct {
-		ProjectID string `json:"project_id"`
-		Query     string `json:"query" jsonschema:"substring to search asset values for"`
-		Limit     int    `json:"limit,omitempty" jsonschema:"page size (default 100, max 1000)"`
-		Offset    int    `json:"offset,omitempty" jsonschema:"page cursor"`
-		Verbose   bool   `json:"verbose,omitempty" jsonschema:"true = full asset records"`
-	}
-	mcp.AddTool(s, &mcp.Tool{Name: "search_assets", Description: "Search asset values by substring (paginated envelope; value strings by default)."},
-		func(ctx context.Context, req *mcp.CallToolRequest, in searchAssetsIn) (*mcp.CallToolResult, any, error) {
-			pid, err := resolveProject(ctx, in.ProjectID)
-			if err != nil {
-				return toolOut(nil, err)
-			}
-			p, err := queries.ListAssetsPage(ctx, asset.AssetQuery{
-				ProjectID: pid, Search: in.Query, Limit: in.Limit, Offset: in.Offset,
-			})
-			if err != nil {
-				return toolOut(nil, err)
-			}
-			return toolOut(assetPageOut(p, in.Verbose), nil)
-		})
-
 	type assetIDIn struct {
 		AssetID string `json:"asset_id"`
 	}
-	mcp.AddTool(s, &mcp.Tool{Name: "get_asset", Description: "Get one asset by ID."},
-		func(ctx context.Context, req *mcp.CallToolRequest, in assetIDIn) (*mcp.CallToolResult, any, error) {
-			return toolOut(queries.GetAsset(ctx, in.AssetID))
-		})
-	mcp.AddTool(s, &mcp.Tool{Name: "get_asset_graph", Description: "Get one asset with its edges and neighbor assets."},
+	mcp.AddTool(s, &mcp.Tool{Name: "get_asset_graph", Description: "Get one asset with its edges and neighbor assets (resolutions, tech, certs, findings)."},
 		func(ctx context.Context, req *mcp.CallToolRequest, in assetIDIn) (*mcp.CallToolResult, any, error) {
 			return toolOut(queries.GetAssetGraph(ctx, in.AssetID))
 		})
 
-	type listURLsIn struct {
-		ProjectID string `json:"project_id"`
-		Limit     int    `json:"limit,omitempty" jsonschema:"page size (default 100, max 1000)"`
-		Offset    int    `json:"offset,omitempty" jsonschema:"page cursor"`
-		Verbose   bool   `json:"verbose,omitempty" jsonschema:"true = full asset records"`
+	// Unified profile — replaces the five get_*_profile tools with a kind
+	// parameter dispatching to the same ProfileService.
+	type getProfileIn struct {
+		ProjectID string `json:"project_id" jsonschema:"full id (proj_<uuid>) or its public seq number (e.g. \"1\")"`
+		Kind      string `json:"kind" jsonschema:"domain|ip|cidr|webapp|service"`
+		Subject   string `json:"subject" jsonschema:"root domain (e.g. example.com) | IP | CIDR | origin (https://host) | service (ip/port/scheme)"`
+		Limit     int    `json:"limit,omitempty" jsonschema:"per-group page size (default 50)"`
+		Verbose   bool   `json:"verbose,omitempty" jsonschema:"true = full asset records per group"`
 	}
-	mcp.AddTool(s, &mcp.Tool{Name: "list_urls", Description: "List URL assets of a project (paginated envelope; 'url [status]' strings by default)."},
-		func(ctx context.Context, req *mcp.CallToolRequest, in listURLsIn) (*mcp.CallToolResult, any, error) {
+	mcp.AddTool(s, &mcp.Tool{Name: "get_profile", Description: "Asset picture around a subject: pick kind (domain|ip|cidr|webapp|service) + subject. Returns grouped asset value lists (compact by default). Use get_target_card instead when you want ONE webapp's full attack surface."},
+		func(ctx context.Context, req *mcp.CallToolRequest, in getProfileIn) (*mcp.CallToolResult, any, error) {
+			if in.Limit <= 0 || in.Limit > 500 {
+				in.Limit = 50
+			}
 			pid, err := resolveProject(ctx, in.ProjectID)
 			if err != nil {
 				return toolOut(nil, err)
 			}
-			p, err := queries.ListAssetsPage(ctx, asset.AssetQuery{
-				ProjectID: pid, Types: []asset.Type{asset.TypeURL}, Limit: in.Limit, Offset: in.Offset,
-			})
+			var prof any
+			switch in.Kind {
+			case "domain":
+				prof, err = svc.Profiles.DomainProfile(ctx, pid, in.Subject, in.Limit)
+			case "ip":
+				prof, err = svc.Profiles.IPProfile(ctx, pid, in.Subject, in.Limit)
+			case "cidr":
+				prof, err = svc.Profiles.CIDRProfile(ctx, pid, in.Subject, in.Limit)
+			case "webapp":
+				prof, err = svc.Profiles.WebAppProfile(ctx, pid, in.Subject, in.Limit)
+			case "service":
+				prof, err = svc.Profiles.ServiceProfile(ctx, pid, in.Subject, in.Limit)
+			default:
+				return toolOut(nil, fmt.Errorf("unknown profile kind %q: want domain|ip|cidr|webapp|service", in.Kind))
+			}
 			if err != nil {
 				return toolOut(nil, err)
 			}
-			return toolOut(assetPageOut(p, in.Verbose), nil)
+			return toolOut(compactProfile(prof, in.Verbose), nil)
 		})
 
-	// ----- Endpoints / APIs (M6) ----------------------------------------------
-
-	type listEndpointsIn struct {
-		ProjectID string `json:"project_id,omitempty"`
-		Method    string `json:"method,omitempty"`
-		Search    string `json:"search,omitempty"`
-		Source    string `json:"source,omitempty" jsonschema:"openapi|graphql|katana|js|form|response"`
-		Limit     int    `json:"limit,omitempty" jsonschema:"page size (default 100, max 1000)"`
-		Offset    int    `json:"offset,omitempty" jsonschema:"page cursor"`
-		Verbose   bool   `json:"verbose,omitempty" jsonschema:"true = full endpoint records (params, confidence, first_seen…)"`
+	// Structured endpoint search — the recon-intelligence query surface.
+	// Narrow by host, path pattern, status, auth requirement or parameter
+	// name instead of paging a raw list.
+	type searchEndpointsIn struct {
+		ProjectID    string `json:"project_id,omitempty" jsonschema:"full id (proj_<uuid>) or its public seq number (e.g. \"1\")"`
+		Host         string `json:"host,omitempty" jsonschema:"host[:port] to narrow to one origin"`
+		Path         string `json:"path,omitempty" jsonschema:"path substring (e.g. \"admin\", \"login\")"`
+		Method       string `json:"method,omitempty" jsonschema:"GET|POST|PUT|DELETE|…"`
+		Status       int    `json:"status,omitempty" jsonschema:"exact status code (e.g. 401, 403)"`
+		AuthRequired *bool  `json:"auth_required,omitempty" jsonschema:"true = endpoints demanding auth (401/403); false = public/unknown"`
+		Param        string `json:"param,omitempty" jsonschema:"parameter name to search for (e.g. \"id\", \"token\", \"redirect\")"`
+		Source       string `json:"source,omitempty" jsonschema:"openapi|graphql|katana|js|form|response"`
+		Limit        int    `json:"limit,omitempty" jsonschema:"page size (default 100, max 1000)"`
+		Offset       int    `json:"offset,omitempty" jsonschema:"page cursor"`
+		Verbose      bool   `json:"verbose,omitempty" jsonschema:"true = full endpoint records"`
 	}
-	mcp.AddTool(s, &mcp.Tool{Name: "list_endpoints", Description: "List discovered endpoints (paginated envelope; 'METHOD URL' strings by default)."},
-		func(ctx context.Context, req *mcp.CallToolRequest, in listEndpointsIn) (*mcp.CallToolResult, any, error) {
+	mcp.AddTool(s, &mcp.Tool{Name: "search_endpoints", Description: "Structured endpoint query: filter by host/path/method/status/auth_required/param/source. The triage tool — e.g. auth_required=true finds the endpoints worth bypass attempts; param=id finds IDOR candidates. Paginated envelope; compact strings by default."},
+		func(ctx context.Context, req *mcp.CallToolRequest, in searchEndpointsIn) (*mcp.CallToolResult, any, error) {
 			pid, err := resolveProject(ctx, in.ProjectID)
 			if err != nil {
 				return toolOut(nil, err)
 			}
 			p, err := queries.ListEndpointsPage(ctx, model.EndpointQuery{
-				ProjectID: pid, Method: in.Method, Search: in.Search, Source: in.Source, Limit: in.Limit, Offset: in.Offset,
+				ProjectID: pid, Host: in.Host, Path: in.Path, Method: in.Method,
+				StatusCode: in.Status, AuthRequired: in.AuthRequired, Param: in.Param,
+				Source: in.Source, Limit: in.Limit, Offset: in.Offset,
 			})
 			if err != nil {
 				return toolOut(nil, err)
 			}
-			if in.Verbose {
-				return toolOut(p, nil)
-			}
-			items := make([]any, 0, len(p.Items))
-			for _, e := range p.Items {
-				items = append(items, e.Method+" "+e.URL)
-			}
-			return toolOut(struct {
-				Items   []any `json:"items"`
-				Total   int   `json:"total"`
-				Offset  int   `json:"offset"`
-				Limit   int   `json:"limit"`
-				HasMore bool  `json:"has_more"`
-			}{items, p.Total, p.Offset, p.Limit, p.HasMore}, nil)
+			return toolOut(endpointPageOut(p, in.Verbose), nil)
 		})
-
-	type endpointIDIn struct {
-		EndpointID string `json:"endpoint_id"`
-	}
-	mcp.AddTool(s, &mcp.Tool{Name: "get_endpoint", Description: "Get one endpoint row (method/url/params/source/confidence/first_seen)."},
-		func(ctx context.Context, req *mcp.CallToolRequest, in endpointIDIn) (*mcp.CallToolResult, any, error) {
-			return toolOut(queries.GetEndpoint(ctx, in.EndpointID))
-		})
-
-	type listAPIsIn struct {
-		ProjectID string `json:"project_id"`
-		Limit     int    `json:"limit,omitempty" jsonschema:"page size (default 100)"`
-		Verbose   bool   `json:"verbose,omitempty" jsonschema:"true = full endpoint records"`
-	}
-	mcp.AddTool(s, &mcp.Tool{Name: "list_apis", Description: "List authoritative API endpoints (parsed from OpenAPI/GraphQL specs); 'METHOD URL' strings by default."},
-		func(ctx context.Context, req *mcp.CallToolRequest, in listAPIsIn) (*mcp.CallToolResult, any, error) {
-			if in.Limit <= 0 || in.Limit > 1000 {
-				in.Limit = 100
-			}
-			pid, err := resolveProject(ctx, in.ProjectID)
-			if err != nil {
-				return toolOut(nil, err)
-			}
-			eps, err := queries.ListAPIs(ctx, pid, in.Limit)
-			if err != nil {
-				return toolOut(nil, err)
-			}
-			return toolOut(endpointSliceOut(eps, in.Verbose), nil)
-		})
-
-	type webappAPIsIn struct {
-		ProjectID string `json:"project_id"`
-		Origin    string `json:"origin" jsonschema:"canonical webapp origin (scheme://host[:port])"`
-		Limit     int    `json:"limit,omitempty" jsonschema:"page size (default 100)"`
-		Verbose   bool   `json:"verbose,omitempty" jsonschema:"true = full endpoint records"`
-	}
-	mcp.AddTool(s, &mcp.Tool{Name: "get_webapp_apis", Description: "List the endpoints belonging to one webapp origin; 'METHOD URL' strings by default."},
-		func(ctx context.Context, req *mcp.CallToolRequest, in webappAPIsIn) (*mcp.CallToolResult, any, error) {
-			if in.Limit <= 0 || in.Limit > 1000 {
-				in.Limit = 100
-			}
-			pid, err := resolveProject(ctx, in.ProjectID)
-			if err != nil {
-				return toolOut(nil, err)
-			}
-			eps, err := queries.WebAppAPIs(ctx, pid, in.Origin, in.Limit)
-			if err != nil {
-				return toolOut(nil, err)
-			}
-			return toolOut(endpointSliceOut(eps, in.Verbose), nil)
-		})
-
-	// ----- Profiles -----------------------------------------------------------
-	// Each profile tool names its subject parameter after its kind
-	// (root / ip / cidr / origin / service), matching architecture §10.4.
-
-	type domainProfileIn struct {
-		ProjectID string `json:"project_id"`
-		Root      string `json:"root"`
-		Limit     int    `json:"limit,omitempty" jsonschema:"per-group page size (default 50)"`
-		Verbose   bool   `json:"verbose,omitempty" jsonschema:"true = full asset records per group"`
-	}
-	mcp.AddTool(s, &mcp.Tool{Name: "get_domain_profile", Description: "Asset picture around a root domain. Compact by default: one value-string array per group (verbose=true for full records)."},
-		func(ctx context.Context, req *mcp.CallToolRequest, in domainProfileIn) (*mcp.CallToolResult, any, error) {
-			if in.Limit <= 0 || in.Limit > 500 {
-				in.Limit = 50
-			}
-			pid, err := resolveProject(ctx, in.ProjectID)
-			if err != nil {
-				return toolOut(nil, err)
-			}
-			prof, err := svc.Profiles.DomainProfile(ctx, pid, in.Root, in.Limit)
-			if err != nil {
-				return toolOut(nil, err)
-			}
-			return toolOut(compactProfile(prof, in.Verbose), nil)
-		})
-
-	type ipProfileIn struct {
-		ProjectID string `json:"project_id"`
-		IP        string `json:"ip"`
-		Limit     int    `json:"limit,omitempty" jsonschema:"per-group page size (default 50)"`
-		Verbose   bool   `json:"verbose,omitempty" jsonschema:"true = full asset records per group"`
-	}
-	mcp.AddTool(s, &mcp.Tool{Name: "get_ip_profile", Description: "Asset picture around an IP. Compact by default: one value-string array per group (verbose=true for full records)."},
-		func(ctx context.Context, req *mcp.CallToolRequest, in ipProfileIn) (*mcp.CallToolResult, any, error) {
-			if in.Limit <= 0 || in.Limit > 500 {
-				in.Limit = 50
-			}
-			pid, err := resolveProject(ctx, in.ProjectID)
-			if err != nil {
-				return toolOut(nil, err)
-			}
-			prof, err := svc.Profiles.IPProfile(ctx, pid, in.IP, in.Limit)
-			if err != nil {
-				return toolOut(nil, err)
-			}
-			return toolOut(compactProfile(prof, in.Verbose), nil)
-		})
-
-	type cidrProfileIn struct {
-		ProjectID string `json:"project_id"`
-		CIDR      string `json:"cidr"`
-		Limit     int    `json:"limit,omitempty" jsonschema:"per-group page size (default 50)"`
-		Verbose   bool   `json:"verbose,omitempty" jsonschema:"true = full asset records per group"`
-	}
-	mcp.AddTool(s, &mcp.Tool{Name: "get_cidr_profile", Description: "Asset picture around a CIDR block. Compact by default: one value-string array per group (verbose=true for full records)."},
-		func(ctx context.Context, req *mcp.CallToolRequest, in cidrProfileIn) (*mcp.CallToolResult, any, error) {
-			if in.Limit <= 0 || in.Limit > 500 {
-				in.Limit = 50
-			}
-			pid, err := resolveProject(ctx, in.ProjectID)
-			if err != nil {
-				return toolOut(nil, err)
-			}
-			prof, err := svc.Profiles.CIDRProfile(ctx, pid, in.CIDR, in.Limit)
-			if err != nil {
-				return toolOut(nil, err)
-			}
-			return toolOut(compactProfile(prof, in.Verbose), nil)
-		})
-
-	type webappProfileIn struct {
-		ProjectID string `json:"project_id"`
-		Origin    string `json:"origin"`
-		Limit     int    `json:"limit,omitempty" jsonschema:"per-group page size (default 50)"`
-		Verbose   bool   `json:"verbose,omitempty" jsonschema:"true = full asset records per group"`
-	}
-	mcp.AddTool(s, &mcp.Tool{Name: "get_origin_profile", Description: "Asset picture around a webapp origin. Compact by default: one value-string array per group (verbose=true for full records)."},
-		func(ctx context.Context, req *mcp.CallToolRequest, in webappProfileIn) (*mcp.CallToolResult, any, error) {
-			if in.Limit <= 0 || in.Limit > 500 {
-				in.Limit = 50
-			}
-			pid, err := resolveProject(ctx, in.ProjectID)
-			if err != nil {
-				return toolOut(nil, err)
-			}
-			prof, err := svc.Profiles.WebAppProfile(ctx, pid, in.Origin, in.Limit)
-			if err != nil {
-				return toolOut(nil, err)
-			}
-			return toolOut(compactProfile(prof, in.Verbose), nil)
-		})
-
-	type serviceProfileIn struct {
-		ProjectID string `json:"project_id"`
-		Service   string `json:"service"`
-		Limit     int    `json:"limit,omitempty" jsonschema:"per-group page size (default 50)"`
-		Verbose   bool   `json:"verbose,omitempty" jsonschema:"true = full asset records per group"`
-	}
-	mcp.AddTool(s, &mcp.Tool{Name: "get_service_profile", Description: "Asset picture around a service. Compact by default: one value-string array per group (verbose=true for full records)."},
-		func(ctx context.Context, req *mcp.CallToolRequest, in serviceProfileIn) (*mcp.CallToolResult, any, error) {
-			if in.Limit <= 0 || in.Limit > 500 {
-				in.Limit = 50
-			}
-			pid, err := resolveProject(ctx, in.ProjectID)
-			if err != nil {
-				return toolOut(nil, err)
-			}
-			prof, err := svc.Profiles.ServiceProfile(ctx, pid, in.Service, in.Limit)
-			if err != nil {
-				return toolOut(nil, err)
-			}
-			return toolOut(compactProfile(prof, in.Verbose), nil)
-		})
-}
-
-// registerMetaTools registers the meta and OOB tools.
-func registerMetaTools(s *mcp.Server, svc *service.Services) {
-	type noneIn struct{}
-	mcp.AddTool(s, &mcp.Tool{Name: "list_capabilities", Description: "List the capability registry (typed contracts) plus platform flags: proxy_configured, subfinder_providers_configured (false = passive subdomain enumeration runs without API credentials, weak coverage — set adapters.subfinder.provider_config), vuln_configured (false = nuclei has no templates — vuln_scan returns zero findings; copy a nuclei-templates release into <data>/resources/nuclei-templates/ or set adapters.nuclei.template_dirs)."},
-		func(ctx context.Context, req *mcp.CallToolRequest, _ noneIn) (*mcp.CallToolResult, any, error) {
-			return toolOut(map[string]any{
-				"capabilities":                   service.ListCapabilities(),
-				"proxy_configured":               svc.ProxyConfigured,
-				"subfinder_providers_configured": svc.SubfinderConfigured,
-				"vuln_configured":                svc.VulnConfigured,
-			}, nil)
-		})
-	mcp.AddTool(s, &mcp.Tool{Name: "list_pipelines", Description: "List the built-in pipeline templates with their stages."},
-		func(ctx context.Context, req *mcp.CallToolRequest, _ noneIn) (*mcp.CallToolResult, any, error) {
-			return toolOut(listOut("pipelines", service.ListPipelines()), nil)
-		})
-	mcp.AddTool(s, &mcp.Tool{Name: "list_policies", Description: "List the built-in scan policy presets."},
-		func(ctx context.Context, req *mcp.CallToolRequest, _ noneIn) (*mcp.CallToolResult, any, error) {
-			return toolOut(listOut("presets", service.ListPolicies()), nil)
-		})
-
-	mcp.AddTool(s, &mcp.Tool{Name: "oob_new_session", Description: "Start an out-of-band interaction session (interactsh) and get its callback URL. Requires oob.enabled."},
-		func(ctx context.Context, req *mcp.CallToolRequest, _ noneIn) (*mcp.CallToolResult, any, error) {
-			id, url, err := svc.OOB.NewSession(ctx)
-			if err != nil {
-				return nil, nil, err
-			}
-			return toolOut(map[string]string{"session_id": id, "url": url}, nil)
-		})
-
-	type oobInteractionsIn struct {
-		SessionID string `json:"session_id"`
-	}
-	mcp.AddTool(s, &mcp.Tool{Name: "oob_get_interactions", Description: "Get the interactions observed by an OOB session so far."},
-		func(ctx context.Context, req *mcp.CallToolRequest, in oobInteractionsIn) (*mcp.CallToolResult, any, error) {
-			ix, err := svc.OOB.Interactions(in.SessionID)
-			if err != nil {
-				return toolOut(nil, err)
-			}
-			return toolOut(listOut("interactions", ix), nil)
-		})
-}
-
-// endpointSliceOut renders an endpoint slice compactly (M5.1) inside an object
-// envelope: "METHOD URL" strings by default, full records when verbose. The
-// object wrapper keeps structuredContent a record (MCP requires an object;
-// strict clients reject a bare array).
-func endpointSliceOut(eps []*model.Endpoint, verbose bool) any {
-	items := make([]any, 0, len(eps))
-	for _, e := range eps {
-		if verbose {
-			items = append(items, e)
-			continue
-		}
-		items = append(items, e.Method+" "+e.URL)
-	}
-	return map[string]any{"items": items, "count": len(items)}
 }

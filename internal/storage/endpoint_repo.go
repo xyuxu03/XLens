@@ -22,28 +22,29 @@ func (r *EndpointRepo) UpsertEndpoint(ctx context.Context, e *model.Endpoint) er
 		params = []model.Param{}
 	}
 	_, err := r.db.ExecContext(ctx, `
-INSERT INTO endpoint (id, project_id, method, url, params, content_type, status_code, source, confidence, from_url, first_seen, last_seen)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+INSERT INTO endpoint (id, project_id, method, url, params, content_type, status_code, auth_required, source, confidence, from_url, first_seen, last_seen)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT (project_id, method, url) DO UPDATE SET
     params = excluded.params,
     content_type = CASE WHEN excluded.content_type = '' THEN endpoint.content_type ELSE excluded.content_type END,
     status_code = CASE WHEN excluded.status_code = 0 THEN endpoint.status_code ELSE excluded.status_code END,
+    auth_required = CASE WHEN endpoint.auth_required = 1 THEN endpoint.auth_required ELSE excluded.auth_required END,
     source = CASE WHEN excluded.source = '' THEN endpoint.source ELSE excluded.source END,
     confidence = excluded.confidence,
     from_url = CASE WHEN excluded.from_url = '' THEN endpoint.from_url ELSE excluded.from_url END,
     last_seen = excluded.last_seen`,
-		e.ID, e.ProjectID, e.Method, e.URL, mustJSON(params), e.ContentType, e.StatusCode,
+		e.ID, e.ProjectID, e.Method, e.URL, mustJSON(params), e.ContentType, e.StatusCode, e.AuthRequired,
 		e.Source, e.Confidence, e.From, formatTime(e.FirstSeen), formatTime(e.LastSeen))
 	return err
 }
 
-const endpointSelect = `SELECT id, project_id, method, url, params, content_type, status_code, source, confidence, from_url, first_seen, last_seen FROM endpoint`
+const endpointSelect = `SELECT id, project_id, method, url, params, content_type, status_code, auth_required, source, confidence, from_url, first_seen, last_seen FROM endpoint`
 
 func scanEndpoint(row *sql.Rows) (*model.Endpoint, error) {
 	var e model.Endpoint
 	var paramsRaw, firstRaw, lastRaw []byte
 	if err := row.Scan(&e.ID, &e.ProjectID, &e.Method, &e.URL, &paramsRaw, &e.ContentType,
-		&e.StatusCode, &e.Source, &e.Confidence, &e.From, &firstRaw, &lastRaw); err != nil {
+		&e.StatusCode, &e.AuthRequired, &e.Source, &e.Confidence, &e.From, &firstRaw, &lastRaw); err != nil {
 		return nil, err
 	}
 	if err := json.Unmarshal(paramsRaw, &e.Params); err != nil {
@@ -69,9 +70,9 @@ func (r *EndpointRepo) GetEndpoint(ctx context.Context, id string) (*model.Endpo
 	return endpoints[0], nil
 }
 
-// CountEndpoints returns the total number of endpoints matching the query
-// (pagination envelope, M5.1).
-func (r *EndpointRepo) CountEndpoints(ctx context.Context, q model.EndpointQuery) (int, error) {
+// endpointWhere builds the WHERE clause + args for an EndpointQuery. Shared
+// by Count and List so the filters never drift between the two.
+func endpointWhere(q model.EndpointQuery) (string, []any) {
 	var where []string
 	var args []any
 	add := func(clause string, vals ...any) {
@@ -90,10 +91,41 @@ func (r *EndpointRepo) CountEndpoints(ctx context.Context, q model.EndpointQuery
 	if q.Search != "" {
 		add("url LIKE ?", "%"+q.Search+"%")
 	}
-	sqlStr := "SELECT count(*) FROM endpoint"
-	if len(where) > 0 {
-		sqlStr += " WHERE " + strings.Join(where, " AND ")
+	if q.Host != "" {
+		// scheme://host prefix; covers http/https, optional port, optional path.
+		host := q.Host
+		add("url LIKE ? OR url LIKE ? OR url LIKE ? OR url LIKE ?",
+			"http://"+host+"/%", "https://"+host+"/%", "http://"+host+":%", "https://"+host+":%")
 	}
+	if q.Path != "" {
+		add("url LIKE ?", "%"+q.Path+"%")
+	}
+	if q.StatusCode != 0 {
+		add("status_code = ?", q.StatusCode)
+	}
+	if q.AuthRequired != nil {
+		if *q.AuthRequired {
+			add("auth_required = 1")
+		} else {
+			add("auth_required = 0")
+		}
+	}
+	if q.Param != "" {
+		// params is a JSON array like [{"name":"id","in":"query"}]; a substring
+		// match on the name field is sufficient and keeps the query indexable.
+		add("params LIKE ?", `%"name":"`+q.Param+`"%`)
+	}
+	if len(where) == 0 {
+		return "", nil
+	}
+	return " WHERE " + strings.Join(where, " AND "), args
+}
+
+// CountEndpoints returns the total number of endpoints matching the query
+// (pagination envelope, M5.1).
+func (r *EndpointRepo) CountEndpoints(ctx context.Context, q model.EndpointQuery) (int, error) {
+	where, args := endpointWhere(q)
+	sqlStr := "SELECT count(*) FROM endpoint" + where
 	var n int
 	if err := r.db.QueryRowContext(ctx, sqlStr, args...).Scan(&n); err != nil {
 		return 0, err
@@ -102,28 +134,8 @@ func (r *EndpointRepo) CountEndpoints(ctx context.Context, q model.EndpointQuery
 }
 
 func (r *EndpointRepo) ListEndpoints(ctx context.Context, q model.EndpointQuery) ([]*model.Endpoint, error) {
-	var where []string
-	var args []any
-	add := func(clause string, vals ...any) {
-		args = append(args, vals...)
-		where = append(where, clause)
-	}
-	if q.ProjectID != "" {
-		add("project_id = ?", q.ProjectID)
-	}
-	if q.Method != "" {
-		add("method = ?", strings.ToUpper(q.Method))
-	}
-	if q.Source != "" {
-		add("source = ?", q.Source)
-	}
-	if q.Search != "" {
-		add("url LIKE ?", "%"+q.Search+"%")
-	}
-	sqlStr := endpointSelect
-	if len(where) > 0 {
-		sqlStr += " WHERE " + strings.Join(where, " AND ")
-	}
+	where, args := endpointWhere(q)
+	sqlStr := endpointSelect + where
 	sqlStr += " ORDER BY url"
 	if q.Limit > 0 {
 		args = append(args, q.Limit)

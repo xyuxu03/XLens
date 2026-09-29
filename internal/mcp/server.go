@@ -1,9 +1,19 @@
 // Package mcp exposes the XLens service layer over the Model Context
-// Protocol (M5, architecture §11): the full tool set — projects, scan
-// lifecycle, convenience scan_*, single-capability runs, queries, profiles,
-// meta info and OOB sessions — on stdio and streamable-HTTP transports. MCP
-// is a thin service wrapper with exactly the same rights as REST; every scan
-// goes through the same planner→scheduler→queue→worker path, no bypass.
+// Protocol. The tool set is intentionally small and semantic (18 tools): a
+// recon agent should not have to choose among 80+ overlapping wrappers.
+//
+// Design (架构重心转移: 扫描编排 → 情报消费):
+//   - 3 domains: projects → scan runs → intel queries.
+//   - discover_assets is the one-button entry (strategies, not pipelines);
+//     create_scan covers custom-pipeline power users.
+//   - The intel layer (target_card / list_findings / high_value_targets /
+//     search_endpoints) is first-class: agents query the aggregated attack
+//     surface, they don't page raw asset lists.
+//   - Platform management (schedules, notification channels, pipeline CRUD)
+//     stays on REST/console — agents don't need it mid-engagement.
+//
+// MCP is a thin service wrapper with exactly the same rights as REST; every
+// scan goes through the same planner→scheduler→queue→worker path, no bypass.
 package mcp
 
 import (
@@ -19,16 +29,15 @@ import (
 // ServerInfo is the server implementation identity.
 const ServerName = "xlens"
 
-// NewServer builds an MCP server with the full XLens tool set.
+// NewServer builds an MCP server with the focused XLens tool set (18 tools).
 func NewServer(svc *service.Services, version string) *mcp.Server {
 	s := mcp.NewServer(&mcp.Implementation{Name: ServerName, Version: version}, nil)
+	registerProjectTools(s, svc)
 	registerScanTools(s, svc)
-	registerDiscoveryTools(s, svc)
-	registerPipelineTools(s, svc)
-	registerScheduleTools(s, svc)
-	registerNotifyTools(s, svc)
 	registerQueryTools(s, svc)
+	registerIntelTools(s, svc)
 	registerMetaTools(s, svc)
+	registerOOBTools(s, svc)
 	return s
 }
 

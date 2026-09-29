@@ -319,11 +319,15 @@ type Endpoint struct {
 	Params      []Param   `json:"params,omitempty"`
 	ContentType string    `json:"content_type,omitempty"`
 	StatusCode  int       `json:"status_code,omitempty"`
-	Source      string    `json:"source"`     // openapi|graphql|katana|js|form|response|manual
-	Confidence  string    `json:"confidence"` // authoritative|candidate|weak
-	From        string    `json:"from,omitempty"`
-	FirstSeen   time.Time `json:"first_seen"`
-	LastSeen    time.Time `json:"last_seen"`
+	// AuthRequired marks endpoints that demand authentication (observed
+	// 401/403). Agents use it to skip unauthenticated endpoints or to focus
+	// auth-bypass testing; false means unknown or public.
+	AuthRequired bool      `json:"auth_required,omitempty"`
+	Source       string    `json:"source"`     // openapi|graphql|katana|js|form|response|manual
+	Confidence   string    `json:"confidence"` // authoritative|candidate|weak
+	From         string    `json:"from,omitempty"`
+	FirstSeen    time.Time `json:"first_seen"`
+	LastSeen     time.Time `json:"last_seen"`
 }
 
 type Param struct {

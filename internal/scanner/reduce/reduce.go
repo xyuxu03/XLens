@@ -165,6 +165,20 @@ func HTTP(r capability.ProbeResult) []asset.Finding {
 	if r.CDN {
 		attrs["cdn"] = r.CDNName
 	}
+	// Recon intelligence: surface the curated response headers on both the URL
+	// and the webapp so agents can see backend/auth signals without re-probing.
+	if len(r.ResponseHeaders) > 0 {
+		attrs["headers"] = r.ResponseHeaders
+		if v := r.ResponseHeaders["Server"]; v != "" {
+			attrs["server"] = v
+		}
+		if _, ok := r.ResponseHeaders["Www-Authenticate"]; ok || r.StatusCode == 401 || r.StatusCode == 403 {
+			attrs["auth_required"] = true
+		}
+		if v := r.ResponseHeaders["Location"]; v != "" {
+			attrs["redirect_to"] = v
+		}
+	}
 	f := asset.Finding{
 		Type:   asset.TypeURL,
 		Value:  r.URL,
@@ -173,9 +187,17 @@ func HTTP(r capability.ProbeResult) []asset.Finding {
 	}
 	var out []asset.Finding
 
-	// webapp (canonical origin)
+	// webapp (canonical origin) — carry the headers/auth signal on the origin
+	// so the target-card / profile views surface them at the app level.
 	if origin, err := asset.NormalizeOrigin(r.URL); err == nil {
-		out = append(out, asset.Finding{Type: asset.TypeWebApp, Value: origin, Source: "http_probe"})
+		wa := asset.Finding{Type: asset.TypeWebApp, Value: origin, Source: "http_probe"}
+		if len(r.ResponseHeaders) > 0 {
+			wa.Attrs = map[string]any{"headers": r.ResponseHeaders}
+			if _, ok := r.ResponseHeaders["Www-Authenticate"]; ok || r.StatusCode == 401 || r.StatusCode == 403 {
+				wa.Attrs["auth_required"] = true
+			}
+		}
+		out = append(out, wa)
 		f.Relations = append(f.Relations, asset.FindingRelation{
 			Relation: asset.RelBelongsTo,
 			Target:   asset.Ref{Type: asset.TypeWebApp, Value: origin},

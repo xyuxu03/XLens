@@ -1254,8 +1254,20 @@ func (r *Router) listEndpoints(c *gin.Context) {
 		Method:    c.Query("method"),
 		Search:    c.Query("search"),
 		Source:    c.Query("source"),
+		Host:      c.Query("host"),
+		Path:      c.Query("path"),
+		Param:     c.Query("param"),
 		Limit:     intQuery(c, "limit", 200),
 		Offset:    intQuery(c, "offset", 0),
+	}
+	if sc := c.Query("status"); sc != "" {
+		if n, err := strconv.Atoi(sc); err == nil {
+			q.StatusCode = n
+		}
+	}
+	if ar := c.Query("auth_required"); ar != "" {
+		v := ar == "1" || ar == "true"
+		q.AuthRequired = &v
 	}
 	if c.Query("with_total") == "1" {
 		total, err := r.svc.Queries.CountEndpoints(c.Request.Context(), q)

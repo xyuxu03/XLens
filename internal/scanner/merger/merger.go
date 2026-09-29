@@ -133,18 +133,23 @@ func (m *Merger) upsertEndpoint(ctx context.Context, f asset.Finding) error {
 		return nil
 	}
 	now := m.now()
+	status := intAttr(f.Attrs, "status_code")
 	e := &model.Endpoint{
 		ID:          uuid.NewString(),
 		ProjectID:   m.cfg.ProjectID,
 		Method:      method,
 		URL:         u,
 		ContentType: strAttr(f.Attrs, "content_type"),
-		StatusCode:  intAttr(f.Attrs, "status_code"),
-		Source:      firstNonEmpty(strAttr(f.Attrs, "source"), f.Source, "manual"),
-		Confidence:  firstNonEmpty(strAttr(f.Attrs, "confidence"), "candidate"),
-		From:        strAttr(f.Attrs, "from"),
-		FirstSeen:   now,
-		LastSeen:    now,
+		StatusCode:  status,
+		// AuthRequired is derived from the observed status: a 401/403 means the
+		// endpoint demands credentials. Unknown/public endpoints stay false so
+		// agents can distinguish "needs auth" from "no data yet".
+		AuthRequired: status == 401 || status == 403,
+		Source:       firstNonEmpty(strAttr(f.Attrs, "source"), f.Source, "manual"),
+		Confidence:   firstNonEmpty(strAttr(f.Attrs, "confidence"), "candidate"),
+		From:         strAttr(f.Attrs, "from"),
+		FirstSeen:    now,
+		LastSeen:     now,
 	}
 	if raw, ok := f.Attrs["params"]; ok {
 		if b, err := json.Marshal(raw); err == nil {

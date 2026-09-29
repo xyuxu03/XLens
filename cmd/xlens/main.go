@@ -466,6 +466,16 @@ func buildRuntime(ctx context.Context, c *config.Config, layout *dirs.Layout, lo
 
 	svc := service.New(store, store, store, pl, sch, asnResolver, oob, c.Proxy.URL, log)
 	svc.SubfinderConfigured = subfinder.ProvidersConfigured(c.Adapters.Subfinder.ProviderConfig)
+	if !svc.SubfinderConfigured {
+		// Subdomain coverage is the root of the whole discovery chain; weak
+		// coverage here degrades everything downstream. Surface it loudly at
+		// boot (and via /capabilities → MCP list_capabilities) rather than
+		// letting an agent discover the gap mid-run.
+		log.Warn("subfinder has NO provider credentials — subdomain coverage will be weak",
+			"hint", "set adapters.subfinder.provider_config to a provider-config.yaml with API keys "+
+				"(e.g. chaos, virustotal, shodan, github, securitytrails — see https://docs.projectdiscovery.io/opensource/subfinder/install#post-installation-configuration), "+
+				"or drop the file at ~/.config/projectdiscovery/provider-config.yaml")
+	}
 	svc.VulnConfigured = vulnConfigured
 	if ns, ok := any(store).(model.NotifyStore); ok {
 		svc.Notifications = service.NewNotificationService(ns, store, svc.Scans, c.Notify.ConsoleURL, log).WithAudit(svc.Audit)

@@ -18,8 +18,9 @@ import (
 )
 
 // TestMCPClientFullLoop runs an in-process MCP client against the
-// streamable-HTTP transport served by the full in-process runtime (embedded SQLite) (M5 acceptance:
-// 建项目 → estimate → 确认 → 扫描 → 查询 → 画像, development-plan M5).
+// streamable-HTTP transport served by the full in-process runtime (embedded
+// SQLite). Covers the focused 20-tool surface: 建项目 → 发现 → 状态 → 情报查询
+// (资产/端点/画像/目标卡) → 取消。
 func TestMCPClientFullLoop(t *testing.T) {
 	rt := newRuntime(t, "", mcpScanExecs())
 
@@ -50,31 +51,19 @@ func TestMCPClientFullLoop(t *testing.T) {
 	projectID, _ := proj["id"].(string)
 	require.NotEmpty(t, projectID)
 
-	// 2. list_projects / meta tools.
-	require.NotEmpty(t, call("list_projects", map[string]any{}))
+	// 2. Meta tools: strategies / capabilities / pipelines.
+	require.NotEmpty(t, call("list_strategies", map[string]any{}))
+	caps := obj(call("list_capabilities", map[string]any{}))
+	require.Contains(t, caps, "vuln_configured", "readiness flags exposed")
+	require.Contains(t, caps, "subfinder_providers_configured")
 	require.NotEmpty(t, call("list_pipelines", map[string]any{}))
-	require.NotEmpty(t, call("list_policies", map[string]any{}))
-	require.NotEmpty(t, call("list_capabilities", map[string]any{}))
 
-	// 3. estimate_scan on an over-budget CIDR → requires confirmation.
-	est := obj(call("estimate_scan", map[string]any{
-		"project_id": projectID, "pipeline": "port_scan", "targets": []string{"10.0.0.0/8"},
+	// 3. discover_assets on the subdomain strategy (the one-button entry).
+	disc := obj(call("discover_assets", map[string]any{
+		"project_id": projectID, "strategy": "subdomain", "targets": []string{"mcp.example.com"}, "preset": "normal",
 	}))
-	require.True(t, toBool(est["requires_confirmation"]))
-
-	// 4. create_scan without confirm → estimate returned, no scan.
-	denied := obj(call("create_scan", map[string]any{
-		"project_id": projectID, "pipeline": "port_scan", "targets": []string{"10.0.0.0/8"},
-	}))
-	require.True(t, toBool(denied["requires_confirmation"]))
-	require.Nil(t, denied["scan"])
-
-	// 5. A small scan runs to completion through the real persistent queue.
-	scan := obj(call("scan_domain", map[string]any{
-		"project_id": projectID, "target": "mcp.example.com", "preset": "normal",
-	}))
-	scanMap, _ := scan["scan"].(map[string]any)
-	require.NotNil(t, scanMap)
+	scanMap, _ := disc["scan"].(map[string]any)
+	require.NotNil(t, scanMap, "discover_assets returns the scan handle")
 	scanID, _ := scanMap["id"].(string)
 	require.NotEmpty(t, scanID)
 
@@ -83,7 +72,8 @@ func TestMCPClientFullLoop(t *testing.T) {
 		deadline := time.Now().Add(15 * time.Second)
 		for time.Now().Before(deadline) {
 			got := obj(call("get_scan", map[string]any{"scan_id": scanID}))
-			st, _ := got["status"].(string)
+			inner := obj(got["scan"])
+			st, _ := inner["status"].(string)
 			switch st {
 			case "completed":
 				return got
@@ -96,52 +86,44 @@ func TestMCPClientFullLoop(t *testing.T) {
 		return nil
 	}
 	done := waitTerminal()
-	progress, _ := done["progress"].(map[string]any)
-	require.Greater(t, toFloat(progress["findings"]), 0.0, "findings backfilled")
+	// get_scan now carries the per-type yield alongside the run state.
+	require.Contains(t, done, "asset_counts", "get_scan returns asset_counts")
+	counts, _ := done["asset_counts"].(map[string]any)
+	require.Greater(t, toFloat(counts["subdomain"]), 0.0, "discovery yield present in get_scan")
 
-	// 6. Events (incremental) and results.
-	evObj := obj(call("get_scan_events", map[string]any{"scan_id": scanID}))
-	evList, ok := evObj["events"].([]any)
-	require.True(t, ok && len(evList) > 0, "scan events")
-	require.Contains(t, evObj, "last_seq", "events envelope carries last_seq")
-	results := obj(call("get_scan_results", map[string]any{"scan_id": scanID, "limit": 50}))
-	require.NotEmpty(t, results["items"], "paginated items")
-	require.Greater(t, toFloat(results["total"]), 0.0, "total in the envelope")
-	require.Contains(t, results, "has_more")
-
-	// 7. Queries and profile (M5.1 envelope + compact defaults).
-	assetsPage := obj(call("list_assets", map[string]any{
-		"project_id": projectID, "type": "subdomain",
-	}))
-	asList, ok := assetsPage["items"].([]any)
-	require.True(t, ok && len(asList) > 0, "compact subdomain values via list_assets")
-	require.Greater(t, toFloat(assetsPage["total"]), 0.0, "list_assets envelope total")
-	verbosePage := obj(call("list_assets", map[string]any{
-		"project_id": projectID, "type": "subdomain", "verbose": true,
-	}))
-	fullItems, _ := verbosePage["items"].([]any)
+	// 4. search_assets: by type, and by producing scan.
+	byType := obj(call("search_assets", map[string]any{"project_id": projectID, "type": "subdomain"}))
+	require.NotEmpty(t, byType["items"], "compact subdomain values")
+	require.Greater(t, toFloat(byType["total"]), 0.0)
+	byScan := obj(call("search_assets", map[string]any{"scan_id": scanID}))
+	require.NotEmpty(t, byScan["items"], "scan-scoped asset query")
+	verbose := obj(call("search_assets", map[string]any{"project_id": projectID, "type": "subdomain", "verbose": true}))
+	fullItems, _ := verbose["items"].([]any)
 	require.NotEmpty(t, fullItems, "verbose records")
 	require.Contains(t, obj(fullItems[0]), "id", "verbose record keeps full fields")
-	profile := obj(call("get_domain_profile", map[string]any{"project_id": projectID, "root": "example.com"}))
+
+	// 5. get_profile (unified) + get_asset_graph + search_endpoints.
+	profile := obj(call("get_profile", map[string]any{"project_id": projectID, "kind": "domain", "subject": "example.com"}))
 	subList, ok := profile["subdomains"].([]any)
 	require.True(t, ok && len(subList) > 0, "compact profile groups are value arrays")
+	ep := obj(call("search_endpoints", map[string]any{"project_id": projectID}))
+	require.Contains(t, ep, "total", "search_endpoints envelope")
 
-	// 7b. Discovery feed: incremental asset_discovered cursor paging.
-	feed := obj(call("get_discovered_assets", map[string]any{"discovery_id": scanID}))
-	feedItems, _ := feed["items"].([]any)
-	require.NotEmpty(t, feedItems, "discovered-asset feed")
-	require.Contains(t, feed, "last_seq")
-	d2 := obj(call("get_discovered_assets", map[string]any{"discovery_id": scanID, "since_seq": toFloat(feed["last_seq"])}))
-	feed2, _ := d2["items"].([]any)
-	require.Empty(t, feed2, "since_seq cursor returns only new discoveries")
+	// 6. Intel tools: findings / target card / high-value targets.
+	findings := obj(call("list_findings", map[string]any{"project_id": projectID}))
+	require.Contains(t, findings, "findings", "findings envelope present")
+	card := obj(call("get_target_card", map[string]any{"project_id": projectID, "target": "mcp.example.com"}))
+	require.Contains(t, card, "target", "target card returned for a bare host")
+	require.Contains(t, card, "value_score")
+	hv := obj(call("list_high_value_targets", map[string]any{"project_id": projectID}))
+	require.Contains(t, hv, "targets", "high-value targets envelope")
 
-	// 8. Lifecycle on a terminal scan errors cleanly (tool error, not a
-	// transport error).
-	res, err := session.CallTool(ctx, &mcp.CallToolParams{
-		Name: "resume_scan", Arguments: map[string]any{"scan_id": scanID},
-	})
+	// 7. list_scans + cancel on a nonexistent scan errors cleanly.
+	scansList := obj(call("list_scans", map[string]any{"project_id": projectID}))
+	require.NotEmpty(t, scansList["scans"])
+	res, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "cancel_scan", Arguments: map[string]any{"scan_id": "scan_does-not-exist"}})
 	require.NoError(t, err)
-	require.True(t, res.IsError, "resume on completed scan must be a tool error")
+	require.True(t, res.IsError, "cancel on a nonexistent scan must be a tool error")
 }
 
 // TestMCPListToolsReturnObjects is the regression guard for the MCP wire
@@ -159,25 +141,70 @@ func TestMCPListToolsReturnObjects(t *testing.T) {
 	require.NoError(t, err)
 	defer session.Close() //nolint:errcheck
 
-	// One project so the list/lookup tools have data to return.
 	res, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "create_project", Arguments: map[string]any{
 		"name": "shape-it", "scope_domains": []string{"example.com"},
 	}})
 	require.NoError(t, err)
 	require.False(t, res.IsError)
-
-	tools := []string{
-		"list_projects", "list_scans", "list_discoveries", "list_strategies",
-		"list_pipelines", "list_policies", "list_capabilities", "list_converters",
-		"list_custom_pipelines", "list_schedules",
+	res2, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "create_project", Arguments: map[string]any{
+		"name": "shape-it-2",
+	}})
+	require.NoError(t, err)
+	projectID := ""
+	if m, ok := res2.StructuredContent.(map[string]any); ok {
+		projectID, _ = m["id"].(string)
 	}
-	for _, name := range tools {
-		res, err := session.CallTool(ctx, &mcp.CallToolParams{Name: name, Arguments: map[string]any{}})
+
+	listish := []string{
+		"list_projects", "list_scans", "list_strategies",
+		"list_pipelines", "list_capabilities",
+		"list_findings", "list_high_value_targets",
+		"search_assets", "search_endpoints",
+	}
+	args := map[string]map[string]any{
+		"list_findings":           {"project_id": projectID},
+		"list_high_value_targets": {"project_id": projectID},
+		"search_assets":           {"project_id": projectID},
+		"search_endpoints":        {"project_id": projectID},
+	}
+	for _, name := range listish {
+		res, err := session.CallTool(ctx, &mcp.CallToolParams{Name: name, Arguments: args[name]})
 		require.NoError(t, err, name)
 		require.False(t, res.IsError, "tool %s errored", name)
 		_, isObj := res.StructuredContent.(map[string]any)
 		require.True(t, isObj, "tool %s structuredContent must be an object, got %T", name, res.StructuredContent)
 	}
+}
+
+// TestMCPToolCount is the anti-bloat regression guard: the focused surface is
+// exactly 20 tools. If this fails, someone re-expanded the surface — keep the
+// recon core semantic and push management features to REST.
+func TestMCPToolCount(t *testing.T) {
+	rt := newRuntime(t, "", mcpScanExecs())
+
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+
+	client := mcp.NewClient(&mcp.Implementation{Name: "xlens-count", Version: "test"}, nil)
+	session, err := client.Connect(ctx, &mcp.StreamableClientTransport{Endpoint: rt.srv.URL + "/mcp"}, nil)
+	require.NoError(t, err)
+	defer session.Close() //nolint:errcheck
+
+	tools, err := session.ListTools(ctx, nil)
+	require.NoError(t, err)
+	names := make([]string, 0, len(tools.Tools))
+	for _, tl := range tools.Tools {
+		names = append(names, tl.Name)
+	}
+	want := []string{
+		"create_project", "list_projects", "delete_project",
+		"discover_assets", "create_scan", "get_scan", "list_scans", "cancel_scan",
+		"search_assets", "get_asset_graph", "get_profile", "search_endpoints",
+		"get_target_card", "list_findings", "list_high_value_targets",
+		"list_strategies", "list_capabilities", "list_pipelines",
+		"oob_new_session", "oob_get_interactions",
+	}
+	require.ElementsMatch(t, want, names, "MCP surface must stay focused (20 tools)")
 }
 
 func mcpScanExecs() map[string]model.Executor {
@@ -193,6 +220,8 @@ func mcpScanExecs() map[string]model.Executor {
 				"mcp.example.com": {IPs: []string{"203.0.113.20"}},
 			},
 		}, exec.ResolveQuery(policy.ExecutionPolicy{}, policy.DNSOptions{})),
+		// tls_inspect is in the subdomain strategy chain; the fake emits nothing.
+		"tls_inspect": exec.TLS(&capability.FakeTLSInspector{}, exec.TLSQuery(policy.ExecutionPolicy{}, policy.TLSOptions{})),
 		"asn_resolve": exec.ASN(fakeASNResolver{}),
 	}
 }

@@ -1361,6 +1361,34 @@ func endpointMatches(q model.EndpointQuery, e *model.Endpoint) bool {
 	if q.Search != "" && !strings.Contains(e.URL, q.Search) {
 		return false
 	}
+	if q.Host != "" {
+		h := q.Host
+		if !strings.HasPrefix(e.URL, "http://"+h+"/") && !strings.HasPrefix(e.URL, "https://"+h+"/") &&
+			!strings.HasPrefix(e.URL, "http://"+h+":") && !strings.HasPrefix(e.URL, "https://"+h+":") {
+			return false
+		}
+	}
+	if q.Path != "" && !strings.Contains(e.URL, q.Path) {
+		return false
+	}
+	if q.StatusCode != 0 && e.StatusCode != q.StatusCode {
+		return false
+	}
+	if q.AuthRequired != nil && e.AuthRequired != *q.AuthRequired {
+		return false
+	}
+	if q.Param != "" {
+		found := false
+		for _, p := range e.Params {
+			if p.Name == q.Param {
+				found = true
+				break
+			}
+		}
+		if !found {
+			return false
+		}
+	}
 	return true
 }
 

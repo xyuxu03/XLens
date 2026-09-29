@@ -64,7 +64,14 @@ type ProbeResult struct {
 	AAAA          []string
 	JarmHash      string
 	FavIconHash   string
-	TLS           *TLSResult
+	// ResponseHeaders carries a curated subset of the HTTP response headers
+	// that matter for recon reasoning: Server, Set-Cookie, WWW-Authenticate,
+	// Location, X-Powered-By, X-Frame-Options, Content-Security-Policy,
+	// Strict-Transport-Security. Agents read these to tell at a glance whether
+	// a host needs auth, what backend framework/version it runs, and whether
+	// it redirects — without re-probing.
+	ResponseHeaders map[string]string
+	TLS             *TLSResult
 }
 
 type HTTPProber interface {
