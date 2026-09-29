@@ -72,6 +72,17 @@ func (s *Scheduler) driveRunning(ctx context.Context, sc *model.Scan, stages []*
 				changed = true
 				continue
 			}
+			// Auto-skip optional stages whose capability has no executor
+			// wired (e.g. fuzz when ffuf is not installed): mark done so the
+			// scan proceeds instead of hanging on a stage no worker leases.
+			if st.Optional && !s.capAvailable(st.Capability) {
+				if err := s.store.UpdateStageStatus(ctx, st.ID, model.StageDone, "capability not available"); err != nil {
+					return err
+				}
+				_ = s.event(ctx, sc.ID, EvStageDone, map[string]any{"stage": st.Name, "capability": st.Capability, "skipped": "no executor"})
+				changed = true
+				continue
+			}
 			if err := s.materializeStage(ctx, sc, st, stages); err != nil {
 				return err
 			}

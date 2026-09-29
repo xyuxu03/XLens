@@ -204,6 +204,7 @@ func registerScanTools(s *mcp.Server, svc *service.Services) {
 		"inspect_tls": {"tls_inspect", "TLS certificate inspection only."},
 		"crawl_web":   {"crawl", "Web crawl only (URL discovery)."},
 		"run_nuclei":  {"vulnerability_scan", "Nuclei vulnerability scan."},
+		"run_fuzz":    {"fuzz", "Directory/content fuzz (ffuf; requires adapters.ffuf.binary_path)."},
 	}
 	for name, spec := range singleCaps {
 		pipeline, desc := spec.pipeline, spec.desc

@@ -103,3 +103,10 @@ type CrawlRecord struct {
 type VulnTarget struct {
 	Target string `json:"target"`
 }
+
+// FuzzRoot is a live web origin to directory/content-fuzz (one ffuf run per
+// root). Mirrors CrawlRoot — a bare URL — but kept distinct so the fuzz
+// executor's decode is typed and the stage edge is explicit.
+type FuzzRoot struct {
+	URL string `json:"url"`
+}

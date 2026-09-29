@@ -1,8 +1,7 @@
 # 部署说明
 
 > **部署形态**：XLens 是标准 Go 单二进制应用，不依赖 Docker / Node.js / Nginx / PostgreSQL 或其他外部运行时。
-> 单二进制路线（内嵌 SQLite、Vue 静态资源与 nuclei 模板内嵌、`web` 单模式入口）
-> 见 [ADR 0007](../docs/adr/0007-single-binary.md) 与 [开发规划](../docs/development-plan.md) 的 P0–P6。
+> 内嵌 SQLite、Vue 静态资源与 nuclei 模板，`web` 单模式入口。
 
 ## 二进制部署（当前形态）
 
@@ -65,7 +64,7 @@ sudo setcap cap_net_raw+ep ./xlens
 
 ## 运维要点
 
-- **优雅停机**：SIGTERM → HTTP 先关；在途 job 由租约队列接管，重启后经 reaper 回收续跑（ADR 0003）
+- **优雅停机**：SIGTERM → HTTP 先关；在途 job 由租约队列接管，重启后经 reaper 回收续跑
 - **升级**：替换二进制 → 重启（迁移自动执行）
 - **DNS**：若环境存在 fake-ip（Clash TUN 等），必须配置 `adapters.dnsx.resolvers` 直连 resolver
 - **日志**：`log.format: json` 可直接接采集；P1 起默认双写轮转文件

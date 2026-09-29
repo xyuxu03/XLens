@@ -2,6 +2,7 @@ package exec
 
 import (
 	"strings"
+	"time"
 
 	"github.com/xyuxu/xlens/internal/capability"
 	"github.com/xyuxu/xlens/internal/scanner/policy"
@@ -135,6 +136,24 @@ func ExtractQuery(e policy.ExecutionPolicy, o policy.ExtractOptions) capability.
 		Response: o.Response,
 		Secrets:  o.Secrets,
 	}
+}
+
+// FuzzQuery builds the fuzz capability query (ffuf). The wordlist is a file
+// path here (the adapter handles the embedded-default fallback); threads and
+// max-time come from the FuzzOptions when set.
+func FuzzQuery(e policy.ExecutionPolicy, o policy.FuzzOptions) capability.FuzzQuery {
+	q := capability.FuzzQuery{
+		Wordlist:   o.Wordlist,
+		Extensions: o.Extensions,
+		Timeout:    e.Timeout,
+	}
+	if o.Threads > 0 {
+		q.Rate = o.Threads
+	}
+	if o.MaxTimeSec > 0 {
+		q.MaxTime = time.Duration(o.MaxTimeSec) * time.Second
+	}
+	return q
 }
 
 func splitComma(s string) []string {

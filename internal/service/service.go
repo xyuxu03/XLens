@@ -57,6 +57,13 @@ type Services struct {
 	// SubfinderConfigured reports whether passive-source API credentials
 	// are available (P1-A); without them subdomain coverage is weak.
 	SubfinderConfigured bool
+	// VulnConfigured reports whether nuclei templates are available (P0
+	// fix). A bare `go build` embeds no template bundle; without an explicit
+	// template_dirs or a user-template directory, vuln_scan silently returns
+	// zero findings. When false, /capabilities and MCP surface it so the
+	// console can disable the vuln strategy with guidance instead of
+	// letting a scan succeed vacuously.
+	VulnConfigured bool
 }
 
 // New wires all services. asn (optional) pre-resolves AS-prefixed targets

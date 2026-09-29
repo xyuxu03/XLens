@@ -1,8 +1,0 @@
-[default.extend-identifiers]
-bannerData = "bannerData"
-
-[default.extend-words]
-hel = "hel"
-
-[files]
-extend-exclude = ["data/", "go.sum", "internal/banner/banner.go"]

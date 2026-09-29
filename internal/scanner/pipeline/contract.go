@@ -20,6 +20,7 @@ const (
 	CapAPIExtract = "api_extract"
 	CapOOB        = "oob"
 	CapServiceFP  = "service_fingerprint"
+	CapFuzz       = "fuzz"
 
 	// Phase 2 reserved capability names (ADR 0006). Registered now so the
 	// policy schema does not change when they land.
@@ -46,6 +47,7 @@ const (
 	InputCrawlRoots       InputKind = "crawl_roots"
 	InputCrawlRecords     InputKind = "crawl_records"
 	InputVulnTargets      InputKind = "vuln_targets"
+	InputFuzzRoots        InputKind = "fuzz_roots"
 )
 
 // Contract is a capability's self-declared typed input/output contract.
@@ -98,6 +100,11 @@ var capabilities = map[string]CapabilityInfo{
 		Input: InputTargets, Output: InputSubdomainRecords, Assets: []asset.Type{asset.TypeSubdomain}}},
 	CapTrafficCapture: {Name: CapTrafficCapture, Phase: 2, Contract: Contract{
 		Input: InputCrawlRoots, Output: InputCrawlRecords, Assets: []asset.Type{asset.TypeEndpoint, asset.TypeURL}}},
+	CapFuzz: {Name: CapFuzz, Phase: 1, Contract: Contract{
+		// Terminal consumer: fuzz-discovered paths reduce straight to
+		// endpoint/url findings (candidate confidence — unverified beyond
+		// a non-error status). No stage output records.
+		Input: InputFuzzRoots, Output: "", Assets: []asset.Type{asset.TypeEndpoint, asset.TypeURL}}},
 }
 
 // Capability returns the registered capability, or false.

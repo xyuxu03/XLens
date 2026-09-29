@@ -3,6 +3,7 @@ package dnsx
 import (
 	"context"
 	"fmt"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -69,13 +70,18 @@ func TestAcceleratorDelegation(t *testing.T) {
 	require.NotNil(t, ra)
 	require.Equal(t, int64(1), ra.calls.Load())
 	// Only the two hits are emitted (native enrichment of the hit set —
-	// queries against real resolvers may fail offline; whatever resolves is
-	// a subset of the hits).
+	// queries against real resolvers may return different IPs or fail
+	// offline; assert by name prefix, not exact IP).
+	allowed := map[string]bool{
+		"n7.example.com":  true,
+		"n99.example.com": true,
+	}
 	for _, got := range out {
-		require.Contains(t, []string{
-			"n7.example.com=", "n7.example.com=[93.184.216.34]",
-			"n99.example.com=", "n99.example.com=[1.1.1.1]",
-		}, got, "emitted name outside the accelerated hit set")
+		name := got
+		if i := strings.Index(got, "="); i >= 0 {
+			name = got[:i]
+		}
+		require.True(t, allowed[name], "emitted name outside the accelerated hit set: %s", got)
 	}
 
 	// Small batch: the accelerator is never engaged.

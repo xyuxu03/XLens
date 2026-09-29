@@ -169,6 +169,12 @@ var templates = map[string]Template{
 			{Name: "vuln", Capability: CapVulnScan, Inputs: []InputEdge{{From: TargetSetSource, Convert: "targets_to_vuln_targets"}}},
 		},
 	},
+	"fuzz": {
+		Name: "fuzz",
+		Stages: []StageTemplate{
+			{Name: "fuzz", Capability: CapFuzz, Inputs: []InputEdge{{From: TargetSetSource, Convert: "targets_to_fuzz_roots"}}},
+		},
+	},
 }
 
 // TemplateByName returns a built-in pipeline template by name.

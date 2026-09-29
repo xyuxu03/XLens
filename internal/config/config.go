@@ -92,6 +92,7 @@ type AdaptersConfig struct {
 	Katana    KatanaConfig    `koanf:"katana"`
 	Naabu     NaabuConfig     `koanf:"naabu"`
 	Brute     BruteConfig     `koanf:"brute"`
+	Ffuf      FfufConfig      `koanf:"ffuf"`
 }
 
 // BruteConfig controls the active subdomain bruteforce wordlist: empty path
@@ -103,6 +104,23 @@ type BruteConfig struct {
 	MassdnsPath string `koanf:"massdns_path"`
 }
 
+// FfufConfig gates the optional ffuf directory/content fuzzer (exec binary
+// approach, mirroring massdns). Empty binary_path = the fuzz capability is
+// dropped from the exec map at boot (the web/full strategies' optional fuzz
+// stage no-ops). Operators install ffuf and point this at the binary.
+type FfufConfig struct {
+	BinaryPath string `koanf:"binary_path"`
+	// Wordlist is a file path to a custom wordlist; empty = the embedded
+	// common-paths default (~250 entries: admin/config/api/docs/backup...).
+	Wordlist string `koanf:"wordlist"`
+	// Extensions appended to candidates (e.g. ".php,.bak"); empty = none.
+	Extensions string `koanf:"extensions"`
+	// Threads per root (ffuf -t). 0 = 40 (ffuf's sane default for remote).
+	Threads int `koanf:"threads"`
+	// MaxTime per root (ffuf -maxtime). 0 = 30s.
+	Timeout time.Duration `koanf:"timeout"`
+}
+
 type NucleiConfig struct {
 	TemplateDirs         []string      `koanf:"template_dirs"`
 	Severities           string        `koanf:"severities"`
@@ -111,6 +129,12 @@ type NucleiConfig struct {
 	HostThreads          int           `koanf:"host_threads"`
 	Timeout              time.Duration `koanf:"timeout"`
 	RestrictLocalNetwork bool          `koanf:"restrict_local_network"`
+	// UserTemplateDir is an optional external template directory scanned at
+	// boot and merged into the nuclei engine pool. Empty = the default
+	// convention path <data>/resources/nuclei-templates/. nuclei loads
+	// templates recursively, so a full nuclei-templates checkout (with its
+	// http/ dns/ dast/ ... subdirs) works as-is — no flattening needed.
+	UserTemplateDir string `koanf:"user_template_dir"`
 }
 
 type KatanaConfig struct {
@@ -131,10 +155,20 @@ type KatanaConfig struct {
 }
 
 type NaabuConfig struct {
-	ScanMode string        `koanf:"scan_mode"`
-	Rate     int           `koanf:"rate"`
-	Retries  int           `koanf:"retries"`
+	ScanMode string `koanf:"scan_mode"`
+	Rate     int    `koanf:"rate"`
+	Retries  int    `koanf:"retries"`
 	Timeout  time.Duration `koanf:"timeout"`
+	// PortPreset selects the default port coverage: common | top-1000 | full |
+	// custom. "common" (default) = the curated red-team port set (~75); the
+	// others use naabu's built-in shorthand. The network/full discovery
+	// strategies were scanning only 80,443 before this field existed.
+	PortPreset string `koanf:"port_preset"`
+	// Ports is an explicit comma-separated port list (overrides preset); used
+	// by the "custom" preset or any per-scan override.
+	Ports string `koanf:"ports"`
+	// TopPorts is a naabu shorthand ("top-1000" or "full"); overrides preset.
+	TopPorts string `koanf:"top_ports"`
 }
 
 type SubfinderConfig struct {

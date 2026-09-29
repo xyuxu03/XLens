@@ -18,9 +18,8 @@ export PATH := $(HOME)/tools/go/bin:$(HOME)/go/bin:$(PATH)
 all: lint test build
 
 ## ci: full local gate — backend lint/test/build + console typecheck/lint/test/build.
-## The repo's GitHub Actions are unavailable on the current plan, so this target
-## is the equivalent gate to run locally or on a self-hosted runner (ADR 0010
-## M12): it is a superset of `all`, extended with the frontend checks.
+## This is the equivalent gate to run locally or on a self-hosted runner:
+## a superset of `all`, extended with the frontend checks.
 ci: lint test build
 	cd web && $(PNPM) typecheck
 	cd web && $(PNPM) lint
@@ -32,7 +31,7 @@ build:
 	CGO_ENABLED=0 $(GO) build -trimpath -ldflags="$(LDFLAGS)" -o $(BIN) ./cmd/xlens
 
 ## release: the real single binary — Vue console + nuclei templates embedded,
-## pure-Go static build (ADR 0007).
+## pure-Go static build.
 release: release-web release-templates
 	CGO_ENABLED=0 $(GO) build -trimpath -ldflags="$(LDFLAGS)" -o $(BIN) ./cmd/xlens
 	@ls -l $(BIN) | awk '{printf "%s  %.0f MB\n", $$9, $$5/1024/1024}'
@@ -62,7 +61,7 @@ test:
 	$(GO) test -race -count=1 $(PKG)
 
 run:
-	$(GO) run ./cmd/xlens serve
+	$(GO) run ./cmd/xlens web
 
 migrate:
 	$(GO) run ./cmd/xlens migrate
@@ -74,4 +73,4 @@ clean:
 	rm -f $(BIN)
 
 build-syn:
-	CGO_ENABLED=1 $(GO) build -mod=vendor -trimpath -ldflags="$(LDFLAGS)" -o $(BIN)-syn ./cmd/xlens
+	CGO_ENABLED=1 $(GO) build -trimpath -ldflags="$(LDFLAGS)" -o $(BIN)-syn ./cmd/xlens

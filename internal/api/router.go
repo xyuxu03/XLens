@@ -117,12 +117,11 @@ func (r *Router) Mount(e *gin.Engine) {
 	api.GET("/discoveries/:id", r.getScan)
 	// Scans.
 	api.POST("/scans", r.createScan)
-	api.POST("/scans/estimate", r.estimateScan) // canonical; /scans/:id/estimate is a legacy alias
+	api.POST("/scans/estimate", r.estimateScan)
 	api.GET("/scans", r.listScans)
 	api.GET("/scans/:id", r.getScan)
 	api.GET("/scans/:id/summary", r.scanSummary)
 	api.GET("/scans/:id/targets", r.scanTargets)
-	api.POST("/scans/:id/estimate", r.estimateScan)
 	api.POST("/scans/:id/pause", r.pauseScan)
 	api.POST("/scans/:id/resume", r.resumeScan)
 	api.POST("/scans/:id/cancel", r.cancelScan)
@@ -690,6 +689,7 @@ func (r *Router) listCapabilities(c *gin.Context) {
 		"capabilities":                   service.ListCapabilities(),
 		"proxy_configured":               r.svc.ProxyConfigured,
 		"subfinder_providers_configured": r.svc.SubfinderConfigured,
+		"vuln_configured":                r.svc.VulnConfigured,
 	})
 }
 

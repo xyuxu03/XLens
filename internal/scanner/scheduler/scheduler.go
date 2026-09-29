@@ -65,6 +65,12 @@ type Scheduler struct {
 	wake     atomic.Pointer[chan struct{}]
 	// cancelReg interrupts in-flight job contexts (pause_graceful / cancel).
 	cancelReg *cancel.Registry
+	// availableCaps reports which capabilities have an executor wired (nil =
+	// all capabilities available; non-nil = only the listed ones). Optional
+	// stages whose capability is not in this set are auto-skipped at
+	// materialization time so an unwired optional stage (e.g. fuzz when ffuf
+	// is not installed) never hangs the scan.
+	availableCaps map[string]struct{}
 }
 
 // New builds a Scheduler.
@@ -98,6 +104,28 @@ func (s *Scheduler) WithIDs(f func() string) *Scheduler      { s.newID = f; retu
 
 // WithCancels injects the shared job-cancel registry (used by the worker pool).
 func (s *Scheduler) WithCancels(r *cancel.Registry) *Scheduler { s.cancelReg = r; return s }
+
+// WithCapabilities injects the set of capabilities that have an executor
+// wired (from the execs map). Optional stages whose capability is not in this
+// set are auto-skipped at materialization so an unwired optional stage (e.g.
+// fuzz when ffuf is not installed) never hangs the scan. nil or empty = all
+// capabilities are available (backward-compatible with tests that don't set
+// it).
+func (s *Scheduler) WithCapabilities(caps map[string]struct{}) *Scheduler {
+	s.availableCaps = caps
+	return s
+}
+
+// capAvailable reports whether a capability has an executor wired. When
+// availableCaps is nil (not set, e.g. in unit tests), all capabilities are
+// considered available.
+func (s *Scheduler) capAvailable(capName string) bool {
+	if s.availableCaps == nil {
+		return true
+	}
+	_, ok := s.availableCaps[capName]
+	return ok
+}
 
 // WithFindings injects the shared stage findings counter (bumped by the
 // worker emit path); the scheduler folds it into Stage.Findings.

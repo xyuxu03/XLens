@@ -34,6 +34,11 @@ func init() {
 	// secret_extract candidates become Secret assets (kind + value + the
 	// webapp they were mined from).
 	Register("secret_extract", func(a any) []asset.Finding { return Secret(a.(capability.SecretResult)) })
+	// fuzz (ffuf): each matched path becomes a candidate Endpoint finding
+	// (source=fuzz, confidence=candidate — a non-error status is not proof
+	// the endpoint is interesting, only that it exists) plus a URL finding
+	// and its webapp origin edge.
+	Register("fuzz", func(a any) []asset.Finding { return Fuzz(a.(capability.FuzzResult)) })
 }
 
 // APIExtract reduces an extractor candidate to an Endpoint finding keyed
@@ -323,4 +328,55 @@ func ipLike(s string) bool {
 		return false
 	}
 	return true
+}
+
+// Fuzz reduces an ffuf matched path to a candidate Endpoint finding (source
+// tagged "fuzz", confidence "candidate" — a non-error status proves the path
+// exists but not that it is interesting) plus a URL finding and a belongs_to
+// edge on the webapp origin.
+func Fuzz(r capability.FuzzResult) []asset.Finding {
+	u := strings.TrimSpace(r.URL)
+	if u == "" || !strings.Contains(u, "://") {
+		return nil
+	}
+	origin, oerr := asset.NormalizeOrigin(u)
+	if oerr != nil || origin == "" {
+		return []asset.Finding{{
+			Type: asset.TypeEndpoint, Value: "GET " + u,
+			Attrs:  map[string]any{"source": "fuzz", "confidence": "candidate", "status_code": r.StatusCode},
+			Source: "fuzz",
+		}}
+	}
+	attrs := map[string]any{
+		"source":     "fuzz",
+		"confidence": "candidate",
+	}
+	if r.StatusCode > 0 {
+		attrs["status_code"] = r.StatusCode
+	}
+	if r.ContentLength > 0 {
+		attrs["content_length"] = r.ContentLength
+	}
+	if r.ContentType != "" {
+		attrs["content_type"] = r.ContentType
+	}
+	if r.RedirectLocation != "" {
+		attrs["redirect"] = r.RedirectLocation
+	}
+	endpoint := asset.Finding{
+		Type:   asset.TypeEndpoint,
+		Value:  "GET " + u,
+		Attrs:  attrs,
+		Source: "fuzz",
+	}
+	urlf := asset.Finding{Type: asset.TypeURL, Value: u, Source: "fuzz"}
+	urlf.Relations = append(urlf.Relations, asset.FindingRelation{
+		Relation: asset.RelBelongsTo,
+		Target:   asset.Ref{Type: asset.TypeWebApp, Value: origin},
+	})
+	return []asset.Finding{
+		{Type: asset.TypeWebApp, Value: origin, Source: "fuzz"},
+		urlf,
+		endpoint,
+	}
 }

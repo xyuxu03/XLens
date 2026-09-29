@@ -96,6 +96,7 @@ func init() {
 	register(Converter{Name: "targets_to_tls_hosts", From: InputTargets, To: InputTLSHosts, Fn: targetsToTLSHosts})
 	register(Converter{Name: "targets_to_crawl_roots", From: InputTargets, To: InputCrawlRoots, Fn: targetsToCrawlRoots})
 	register(Converter{Name: "targets_to_vuln_targets", From: InputTargets, To: InputVulnTargets, Fn: targetsToVulnTargets})
+	register(Converter{Name: "targets_to_fuzz_roots", From: InputTargets, To: InputFuzzRoots, Fn: targetsToFuzzRoots})
 	register(Converter{Name: "subdomain_records_to_resolve_names", From: InputSubdomainRecords, To: InputResolveNames, Fn: subdomainRecordsToResolveNames})
 	register(Converter{Name: "resolve_records_to_port_targets", From: InputResolveRecords, To: InputPortTargets, Fn: resolveRecordsToPortTargets})
 	register(Converter{Name: "resolve_records_to_asn_targets", From: InputResolveRecords, To: InputASNTargets, Fn: resolveRecordsToASNTargets})
@@ -103,6 +104,7 @@ func init() {
 	register(Converter{Name: "port_records_to_tls_hosts", From: InputPortRecords, To: InputTLSHosts, Fn: portRecordsToTLSHosts})
 	register(Converter{Name: "probe_records_to_tls_hosts", From: InputProbeRecords, To: InputTLSHosts, Fn: probeRecordsToTLSHosts})
 	register(Converter{Name: "probe_records_to_crawl_roots", From: InputProbeRecords, To: InputCrawlRoots, Fn: probeRecordsToCrawlRoots})
+	register(Converter{Name: "probe_records_to_fuzz_roots", From: InputProbeRecords, To: InputFuzzRoots, Fn: probeRecordsToFuzzRoots})
 	register(Converter{Name: "probe_records_to_vuln_targets", From: InputProbeRecords, To: InputVulnTargets, Fn: probeRecordsToVulnTargets})
 	register(Converter{Name: "crawl_records_to_vuln_targets", From: InputCrawlRecords, To: InputVulnTargets, Fn: crawlRecordsToVulnTargets})
 	register(Converter{Name: "tls_records_to_resolve_names", From: InputTLSRecords, To: InputResolveNames, Fn: tlsRecordsToResolveNames})
@@ -208,6 +210,24 @@ func targetsToVulnTargets(items []json.RawMessage) ([]json.RawMessage, error) {
 		switch t.Type {
 		case model.TargetURL, model.TargetDomain, model.TargetSubdomain, model.TargetIP:
 			out = append(out, model.VulnTarget{Target: t.Value})
+		}
+	}
+	return encodeAll(out)
+}
+
+func targetsToFuzzRoots(items []json.RawMessage) ([]json.RawMessage, error) {
+	ts, err := decodeAll[model.Target](items)
+	if err != nil {
+		return nil, err
+	}
+	var out []model.FuzzRoot
+	for _, t := range ts {
+		switch t.Type {
+		case model.TargetURL:
+			out = append(out, model.FuzzRoot{URL: t.Value})
+		case model.TargetDomain, model.TargetSubdomain, model.TargetIP:
+			out = append(out, model.FuzzRoot{URL: hostPortURL("http", t.Value, 80)})
+			out = append(out, model.FuzzRoot{URL: hostPortURL("https", t.Value, 443)})
 		}
 	}
 	return encodeAll(out)
@@ -321,6 +341,20 @@ func probeRecordsToCrawlRoots(items []json.RawMessage) ([]json.RawMessage, error
 	for _, r := range recs {
 		if r.URL != "" && r.StatusCode > 0 {
 			out = append(out, model.CrawlRoot{URL: r.URL})
+		}
+	}
+	return encodeAll(out)
+}
+
+func probeRecordsToFuzzRoots(items []json.RawMessage) ([]json.RawMessage, error) {
+	recs, err := decodeAll[model.ProbeRecord](items)
+	if err != nil {
+		return nil, err
+	}
+	var out []model.FuzzRoot
+	for _, r := range recs {
+		if r.URL != "" && r.StatusCode > 0 {
+			out = append(out, model.FuzzRoot{URL: r.URL})
 		}
 	}
 	return encodeAll(out)

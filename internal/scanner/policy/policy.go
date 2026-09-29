@@ -113,6 +113,7 @@ type CapabilityOptions struct {
 	Vuln       VulnOptions       `json:"vuln"`
 	Bruteforce BruteforceOptions `json:"bruteforce"`
 	Capture    CaptureOptions    `json:"capture"`
+	Fuzz       FuzzOptions       `json:"fuzz"`
 }
 
 type SubdomainOptions struct {
@@ -199,6 +200,20 @@ type BruteforceOptions struct {
 // policy opts in — existing default behavior is unchanged.
 type CaptureOptions struct {
 	Enabled bool `json:"enabled,omitempty"`
+}
+
+// FuzzOptions gates the directory/content fuzz stage (ffuf). The stage is
+// optional in the web/full discovery strategies; these options override the
+// platform defaults from adapters.ffuf at scan time.
+type FuzzOptions struct {
+	// Wordlist is a file path override (empty = embedded default).
+	Wordlist string `json:"wordlist,omitempty"`
+	// Extensions appended to candidates (e.g. ".php,.bak").
+	Extensions string `json:"extensions,omitempty"`
+	// Threads per root (0 = platform default).
+	Threads int `json:"threads,omitempty"`
+	// MaxTimeSec per root (0 = platform default).
+	MaxTimeSec int `json:"max_time_sec,omitempty"`
 }
 
 // TargetPolicy controls scope, sizes and expansion budgets.

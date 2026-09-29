@@ -141,9 +141,17 @@ var strategies = map[string]Strategy{
 					{Name: "api", Capability: pipeline.CapAPIExtract, Optional: true, Feedback: pol(p, d), Inputs: []pipeline.InputEdge{
 						fb("crawl", ""),
 					}},
-				},
-			}
-		},
+				// Directory/content fuzzing (ffuf): optional, fed by the
+				// probed web roots. Disabled unless the operator sets
+				// adapters.ffuf.binary_path (the fuzz executor is dropped
+				// from the exec map when ffuf is absent, so this stage
+				// no-ops).
+				{Name: "fuzz", Capability: pipeline.CapFuzz, Optional: true, Feedback: pol(p, d), Inputs: []pipeline.InputEdge{
+					fb("http", "probe_records_to_fuzz_roots"),
+				}},
+			},
+		}
+	},
 	},
 	// Network asset discovery: targets (ip/cidr/domain) → DNS → port scan →
 	// service fingerprint + http/tls on open ports.
@@ -216,12 +224,15 @@ var strategies = map[string]Strategy{
 					{Name: "crawl", Capability: pipeline.CapCrawl, Optional: true, Feedback: pol(p, d), Inputs: []pipeline.InputEdge{
 						fb("http", "probe_records_to_crawl_roots"),
 					}},
-					{Name: "api", Capability: pipeline.CapAPIExtract, Optional: true, Feedback: pol(p, d), Inputs: []pipeline.InputEdge{
-						fb("crawl", ""),
-					}},
-					{Name: "asn", Capability: pipeline.CapASNResolve, Optional: true, Inputs: []pipeline.InputEdge{
-						{From: "resolve", Convert: "resolve_records_to_asn_targets"},
-					}},
+				{Name: "api", Capability: pipeline.CapAPIExtract, Optional: true, Feedback: pol(p, d), Inputs: []pipeline.InputEdge{
+					fb("crawl", ""),
+				}},
+				{Name: "fuzz", Capability: pipeline.CapFuzz, Optional: true, Feedback: pol(p, d), Inputs: []pipeline.InputEdge{
+					fb("http", "probe_records_to_fuzz_roots"),
+				}},
+				{Name: "asn", Capability: pipeline.CapASNResolve, Optional: true, Inputs: []pipeline.InputEdge{
+					{From: "resolve", Convert: "resolve_records_to_asn_targets"},
+				}},
 				},
 			}
 		},

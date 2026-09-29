@@ -156,3 +156,24 @@ func (f *FakeTLSInspector) Inspect(ctx context.Context, q TLSQuery, emit func(TL
 	}
 	return nil
 }
+
+// FakeFuzzer is a test double for WebFuzzer.
+type FakeFuzzer struct {
+	Results []FuzzResult
+	Err     error
+}
+
+func (f *FakeFuzzer) Fuzz(ctx context.Context, q FuzzQuery, emit func(FuzzResult) error) error {
+	if f.Err != nil {
+		return f.Err
+	}
+	for _, r := range f.Results {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if err := emit(r); err != nil {
+			return err
+		}
+	}
+	return nil
+}

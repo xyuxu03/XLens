@@ -62,8 +62,15 @@ adapters:
     resolvers: []
     concurrency: 16
   nuclei:
-    # 留空 = 首启释放的内嵌模板目录（release 构建内嵌，ADR 0007）；也可显式指定本地目录
+    # 模板来源（四级优先级，自动合并去重；nuclei 递归加载子目录，http/ dns/ dast/ 等无需 flatten）：
+    #   1. template_dirs：显式配置，如指向本地 nuclei-templates 检出版（83MB 全集）
+    #   2. user_template_dir：外部用户模板目录（留空 = 约定路径 <data>/resources/nuclei-templates/）
+    #      把官方 nuclei-templates 整个目录拷进去即可免配置生效
+    #   3. 内嵌 bundle（make release 构建才打包；裸 go build/make build 没有）
+    #   4. 都没有 → 启动 Error 日志 + vuln_configured=false（前端/MCP 会禁用 vuln 策略并给指引，
+    #      不再静默跑空漏洞扫描）
     template_dirs: []
+    user_template_dir: ""
     severities: ""
     tags: []
     template_threads: 25
@@ -82,6 +89,16 @@ adapters:
     scan_mode: "c"
     rate: 1000
     retries: 2
+    # 端口覆盖预设（network/full 策略默认只用 80,443，太窄）：
+    #   common   = 内置精选红队常见端口集（~75：web/远程/DB/中间件/邮件/AD-SMB/K8s-Docker），默认
+    #   top-1000 = naabu 内置 top-1000（广但含大量非关注端口，慢）
+    #   full     = 1-65535 全端口（最慢）
+    #   custom   = 用下面 ports/top_ports 自定义（留空则回退 common）
+    port_preset: "common"
+    # 显式端口列表（逗号分隔，覆盖 preset），如 "22,80,443,3306,6379"
+    ports: ""
+    # naabu 简写："top-1000" 或 "full"（覆盖 preset）
+    top_ports: ""
   # 主动子域爆破字典（P2）：留空 = 内嵌精选字典（~200 词：环境层级/业务/中间件/企业门户）；
   # 填文件路径则替换（每行一个词，# 开头为注释）
   brute:
@@ -90,6 +107,20 @@ adapters:
     # 路径后，≥200 名的解析批量经它跑（命中集仍走 dnsx 补全 CNAME/CDN/
     # 泛解析）；留空 = 纯 Go 原生路径（默认，保持单二进制形态）。
     massdns_path: ""
+  ffuf:
+    # ffuf 二进制路径（exec 方式接入，同 massdns 模式）。留空 = fuzz 能力
+    # 关闭（web/full 策略的 optional fuzz 阶段 no-op，不影响其他功能）。
+    # 安装 ffuf 后指向其路径即启用目录/内容爆破。
+    binary_path: ""
+    # 自定义字典文件路径；留空 = 内置精选常见路径（~250 条：admin/config/
+    # api/docs/backup/git 等）。想用 SecLists 等深字典时指向其文件。
+    wordlist: ""
+    # 追加扩展名（逗号分隔），如 ".php,.bak,.old"
+    extensions: ""
+    # 每个根的并发线程数（ffuf -t）；0 = 40
+    threads: 40
+    # 每个根的最大耗时；0 = 30s
+    timeout: "30s"
   katana:
     # headless 浏览器爬取（JS 渲染，SPA 路由可见）。默认关闭：需要本机
     # 装有 Chrome/Chromium，缺失时自动回退标准爬虫（Warn 提示）。

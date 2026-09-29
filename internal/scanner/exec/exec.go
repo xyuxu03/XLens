@@ -858,3 +858,97 @@ func urlHost(raw string) string {
 	}
 	return u.Hostname()
 }
+
+// Fuzz builds an Executor for the fuzz capability (ffuf directory/content
+// fuzzing). It decodes FuzzRoot records (live web origins from http_probe),
+// applies per-scan FuzzOptions over the platform defaults, guard-filters by
+// scope, throttles, routes through the guard proxy, and calls the fuzzer per
+// root. Results reduce to endpoint/url findings (candidate confidence).
+func Fuzz(f capability.WebFuzzer, base capability.FuzzQuery) *Executor {
+	e := &Executor{capability: "fuzz"}
+	e.run = func(ctx context.Context, job *model.Job, records []json.RawMessage, emit model.EmitFunc) error {
+		roots, err := decode[model.FuzzRoot](records)
+		if err != nil {
+			return err
+		}
+		jp, err := policyOf(job)
+		if err != nil {
+			return err
+		}
+		if o, oerr := capOpts[policy.FuzzOptions](jp); oerr != nil {
+			return oerr
+		} else {
+			base = overlayFuzzOptions(base, o)
+			applyFuzzExecution(&base, jp.ExecutionPolicy)
+		}
+		g := guardOf(jp.Enforcement)
+		hosts := make([]string, 0, len(roots))
+		allowed := make([]model.FuzzRoot, 0, len(roots))
+		for _, r := range roots {
+			if r.URL == "" || !g.hostAllowed(r.URL) {
+				continue
+			}
+			allowed = append(allowed, r)
+			if h := urlHost(r.URL); h != "" {
+				hosts = append(hosts, h)
+			}
+		}
+		if len(allowed) == 0 {
+			return nil
+		}
+		if err := e.throttle(ctx, job, hosts); err != nil {
+			return err
+		}
+		em, err := e.sink(ctx, job, "fuzz", emit)
+		if err != nil {
+			return err
+		}
+		gp, gpRelease, err := guardProxyURL(g, jp.ProxyURL)
+		if err != nil {
+			return err
+		}
+		defer gpRelease()
+		ah := authHeaders(jp)
+		// Collect roots into the query batch; ffuf runs one process per root
+		// inside the adapter, bounded by the job context.
+		rootURLs := make([]string, 0, len(allowed))
+		for _, r := range allowed {
+			rootURLs = append(rootURLs, r.URL)
+		}
+		q := base
+		q.Roots = rootURLs
+		q.Proxy = gp
+		q.Headers = ah
+		return f.Fuzz(ctx, q, func(res capability.FuzzResult) error { return em(res) })
+	}
+	return e
+}
+
+// overlayFuzzOptions merges per-scan FuzzOptions onto the platform-default
+// base query (non-zero values win — the standard overlay discipline).
+func overlayFuzzOptions(base capability.FuzzQuery, o policy.FuzzOptions) capability.FuzzQuery {
+	if o.Wordlist != "" {
+		base.Wordlist = o.Wordlist
+	}
+	if o.Extensions != "" {
+		base.Extensions = o.Extensions
+	}
+	if o.Threads > 0 {
+		base.Rate = o.Threads
+	}
+	if o.MaxTimeSec > 0 {
+		base.MaxTime = time.Duration(o.MaxTimeSec) * time.Second
+	}
+	return base
+}
+
+// applyFuzzExecution applies the per-capability execution policy onto the fuzz
+// query (timeout + rate/concurrency from the velocity preset).
+func applyFuzzExecution(q *capability.FuzzQuery, ex policy.ExecutionPolicy) {
+	if ex.Timeout > 0 {
+		q.Timeout = ex.Timeout
+	}
+	if ex.Concurrency > 0 && q.Rate <= 0 {
+		q.Rate = ex.Concurrency
+	}
+}

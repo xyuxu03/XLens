@@ -25,6 +25,7 @@ import (
 	"github.com/xyuxu/xlens/internal/adapter/asn"
 	"github.com/xyuxu/xlens/internal/adapter/capture"
 	"github.com/xyuxu/xlens/internal/adapter/dnsx"
+	"github.com/xyuxu/xlens/internal/adapter/ffuf"
 	"github.com/xyuxu/xlens/internal/adapter/fingerprintx"
 	"github.com/xyuxu/xlens/internal/adapter/httpx"
 	"github.com/xyuxu/xlens/internal/adapter/interactsh"
@@ -71,7 +72,7 @@ func main() {
 	case len(os.Args) < 2:
 		runServe(nil)
 		return
-	case os.Args[1] == "web" || os.Args[1] == "serve": // serve is the legacy alias
+	case os.Args[1] == "web":
 		runServe(os.Args[2:])
 	case os.Args[1] == "mcp":
 		runMCP(os.Args[2:])
@@ -93,7 +94,7 @@ func main() {
 func usage() {
 	fmt.Fprintln(os.Stderr, "usage: xlens [flags]           # bare/flags-only: run the web console")
 	fmt.Fprintln(os.Stderr, "       xlens <sub> [flags]      # subcommand modes")
-	fmt.Fprintln(os.Stderr, "  web      browser mode: REST + SSE + MCP + embedded console (alias: serve; the default)")
+	fmt.Fprintln(os.Stderr, "  web      browser mode: REST + SSE + MCP + embedded console (the default)")
 	fmt.Fprintln(os.Stderr, "  mcp      serve MCP over stdio (local agent usage)")
 	fmt.Fprintln(os.Stderr, "  migrate  apply database migrations and exit")
 	fmt.Fprintln(os.Stderr, "  user     account management: add|list|passwd|role|disable")
@@ -410,12 +411,16 @@ func buildRuntime(ctx context.Context, c *config.Config, layout *dirs.Layout, lo
 	if err != nil {
 		log.Warn("asn resolver disabled", "err", err)
 	}
-	execs, closers, err2 := buildExecutors(c, layout, store, rateCtl, asnAd, log)
+	execs, closers, vulnConfigured, err2 := buildExecutors(c, layout, store, rateCtl, asnAd, log)
 	if err2 != nil {
 		rateCtl.Close()
 		_ = db.Close()
 		return nil, fmt.Errorf("build executors: %w", err2)
 	}
+	// Wire the available capabilities into the scheduler so optional stages
+	// whose capability has no executor (e.g. fuzz when ffuf is not installed)
+	// are auto-skipped instead of hanging the scan.
+	sch.WithCapabilities(execCaps(execs))
 	var asnResolver capability.ASNResolver
 	if asnAd != nil {
 		asnResolver = asnAd
@@ -461,6 +466,7 @@ func buildRuntime(ctx context.Context, c *config.Config, layout *dirs.Layout, lo
 
 	svc := service.New(store, store, store, pl, sch, asnResolver, oob, c.Proxy.URL, log)
 	svc.SubfinderConfigured = subfinder.ProvidersConfigured(c.Adapters.Subfinder.ProviderConfig)
+	svc.VulnConfigured = vulnConfigured
 	if ns, ok := any(store).(model.NotifyStore); ok {
 		svc.Notifications = service.NewNotificationService(ns, store, svc.Scans, c.Notify.ConsoleURL, log).WithAudit(svc.Audit)
 		go svc.Notifications.Run(ctx)
@@ -717,7 +723,7 @@ func runMCP(args []string) {
 // queries derived from the platform config. PD parameters never cross this
 // boundary (architecture §12). asnAd is shared with the service layer (AS
 // pre-resolution for scan_asn).
-func buildExecutors(c *config.Config, layout *dirs.Layout, outputs exec.OutputStore, rateCtl *rate.Controller, asnAd *asn.Adapter, log *slog.Logger) (map[string]model.Executor, []func(), error) {
+func buildExecutors(c *config.Config, layout *dirs.Layout, outputs exec.OutputStore, rateCtl *rate.Controller, asnAd *asn.Adapter, log *slog.Logger) (map[string]model.Executor, []func(), bool, error) {
 	var closers []func()
 
 	subAd := subfinder.New(subfinder.Config{
@@ -732,7 +738,7 @@ func buildExecutors(c *config.Config, layout *dirs.Layout, outputs exec.OutputSt
 		Timeout:     c.Adapters.DNSX.Timeout,
 	}, log)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, false, err
 	}
 	// Optional massdns bulk accelerator (ADR 0012 §B): opt-in via
 	// adapters.brute.massdns_path; batches ≥ 200 names route through the
@@ -745,7 +751,7 @@ func buildExecutors(c *config.Config, layout *dirs.Layout, outputs exec.OutputSt
 	httpAd := httpx.New(httpx.Config{}, log)
 	tlsAd, err := tlsx.New(tlsx.Config{}, log)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, false, err
 	}
 	portAd := naabu.New(naabu.Config{
 		ScanType: c.Adapters.Naabu.ScanMode,
@@ -763,18 +769,7 @@ func buildExecutors(c *config.Config, layout *dirs.Layout, outputs exec.OutputSt
 		FormExtraction:    c.Adapters.Katana.FormExtraction,
 		ScrapeJSResponses: c.Adapters.Katana.ScrapeJSResponses,
 	}, log)
-	templateDirs := c.Adapters.Nuclei.TemplateDirs
-	if len(templateDirs) == 0 {
-		if released, err := resources.Ensure(layout.Data); err != nil {
-			log.Warn("template release failed", "err", err)
-		} else if released != "" {
-			templateDirs = []string{released}
-			b := resources.Inspect()
-			log.Info("embedded nuclei templates released", "dir", released, "version", b.Version, "size_mb", b.Size/1024/1024)
-		} else {
-			log.Warn("no nuclei templates: set adapters.nuclei.template_dirs or build with make release")
-		}
-	}
+	templateDirs, vulnConfigured := resolveNucleiTemplateDirs(c, layout, log)
 	vulnAd := nuclei.New(nuclei.Config{
 		TemplateDirs:         templateDirs,
 		Severities:           c.Adapters.Nuclei.Severities,
@@ -801,11 +796,27 @@ func buildExecutors(c *config.Config, layout *dirs.Layout, outputs exec.OutputSt
 		bruteWords = discovery.DefaultBruteWords()
 	}
 	extractAd := apiextract.New(apiextract.Config{}, log)
+	// Optional ffuf directory/content fuzzer (exec binary, mirroring massdns):
+	// absent binary_path → the fuzz capability is dropped from the exec map
+	// below; the web/full strategies' optional fuzz stage then no-ops.
+	ffufAd := ffuf.New(ffuf.Config{
+		BinaryPath: c.Adapters.Ffuf.BinaryPath,
+		Wordlist:   c.Adapters.Ffuf.Wordlist,
+		Extensions: c.Adapters.Ffuf.Extensions,
+		Threads:    c.Adapters.Ffuf.Threads,
+		MaxTime:    c.Adapters.Ffuf.Timeout,
+	}, log)
 
 	// Base queries translate platform config into capability semantics; the
 	// per-stage policy snapshot governs scheduling (concurrency/batch) on the
 	// worker side.
 	defaultExec := policy.ExecutionPolicy{Timeout: c.Engine.DefaultTimeout}
+	// Resolve the port coverage once at boot: explicit ports/topPorts win,
+	// else the port_preset (common/top-1000/full/custom) picks the default.
+	// Before this resolution naabu fell back to its hardcoded 80,443, leaving
+	// the network/full discovery strategies blind to real attack surface.
+	resolvedPorts, resolvedTopPorts := policy.ResolvePortPreset(
+		c.Adapters.Naabu.PortPreset, c.Adapters.Naabu.Ports, c.Adapters.Naabu.TopPorts)
 	execs := map[string]model.Executor{
 		"subdomain": exec.Subdomain(subAd, exec.SubdomainQuery(defaultExec, policy.SubdomainOptions{
 			Sources: c.Adapters.Subfinder.Sources,
@@ -822,7 +833,11 @@ func buildExecutors(c *config.Config, layout *dirs.Layout, outputs exec.OutputSt
 		"port_scan": exec.Port(portAd, exec.PortQuery(policy.ExecutionPolicy{
 			PPS:     c.Adapters.Naabu.Rate,
 			Timeout: c.Adapters.Naabu.Timeout,
-		}, policy.PortOptions{Mode: c.Adapters.Naabu.ScanMode})).
+		}, policy.PortOptions{
+			Mode:     c.Adapters.Naabu.ScanMode,
+			Ports:    resolvedPorts,
+			TopPorts: resolvedTopPorts,
+		})).
 			WithOutputs(outputs).WithRate(rateCtl, rate.ClassPPS),
 		"http_probe": exec.HTTP(httpAd, exec.HTTPQuery(policy.ExecutionPolicy{
 			Concurrency: c.Engine.For("http_probe").Concurrency,
@@ -867,13 +882,141 @@ func buildExecutors(c *config.Config, layout *dirs.Layout, outputs exec.OutputSt
 		"asn_resolve": exec.ASN(asnAd).WithOutputs(outputs).WithRate(rateCtl, rate.ClassQPS),
 		"api_extract": exec.APIExtract(extractAd, exec.ExtractQuery(defaultExec, policy.DefaultExtract())).
 			WithOutputs(outputs).WithRate(rateCtl, rate.ClassQPS),
+		"fuzz": exec.Fuzz(ffufAd, exec.FuzzQuery(policy.ExecutionPolicy{
+			Timeout: c.Engine.DefaultTimeout,
+		}, policy.FuzzOptions{
+			Wordlist:   c.Adapters.Ffuf.Wordlist,
+			Extensions: c.Adapters.Ffuf.Extensions,
+			Threads:    c.Adapters.Ffuf.Threads,
+			MaxTimeSec: int(c.Adapters.Ffuf.Timeout.Seconds()),
+		})).WithRate(rateCtl, rate.ClassQPS),
 	}
 	if asnAd == nil {
 		// No ASN resolver (adapter init failed): drop the capability instead
 		// of wiring a nil executor.
 		delete(execs, "asn_resolve")
 	}
-	return execs, closers, nil
+	if !ffufAd.Configured() {
+		// No ffuf binary: drop the fuzz capability so the optional fuzz stage
+		// in web/full strategies no-ops (no silent failures).
+		delete(execs, "fuzz")
+		log.Info("ffuf not configured; fuzz stage disabled (set adapters.ffuf.binary_path to enable)")
+	}
+	return execs, closers, vulnConfigured, nil
+}
+
+// execCaps extracts the capability names from the executors map as a set for
+// the scheduler's WithCapabilities (auto-skip optional stages with no executor).
+func execCaps(execs map[string]model.Executor) map[string]struct{} {
+	caps := make(map[string]struct{}, len(execs))
+	for cap := range execs {
+		caps[cap] = struct{}{}
+	}
+	return caps
+}
+
+// resolveNucleiTemplateDirs implements the four-level template-directory
+// resolution so vuln_scan never silently runs with zero templates (the P0
+// "empty success" trap — a bare `go build` has no embedded bundle, and the old
+// code only logged a Warn before proceeding). Returns the merged directory
+// list and whether any templates are actually available.
+//
+// Priority (each level may contribute; directories are deduped):
+//  1. adapters.nuclei.template_dirs — explicit operator config (e.g. a local
+//     nuclei-templates checkout; nuclei loads recursively so subdirs work).
+//  2. user template dir — adapters.nuclei.user_template_dir, or the default
+//     convention <data>/resources/nuclei-templates/ when that exists and
+//     contains at least one .yaml (lets operators drop templates without
+//     touching config).
+//  3. embedded bundle — resources.Ensure (release build packs a tarball).
+//  4. none — loud Error with actionable guidance; vulnConfigured=false so
+//     /capabilities and MCP can mark the vuln capability unavailable instead
+//     of letting a vuln scan return an empty result set.
+func resolveNucleiTemplateDirs(c *config.Config, layout *dirs.Layout, log *slog.Logger) ([]string, bool) {
+	var dirs []string
+	seen := make(map[string]struct{})
+	add := func(d string) {
+		d = filepath.Clean(d)
+		if d == "" {
+			return
+		}
+		if _, ok := seen[d]; ok {
+			return
+		}
+		seen[d] = struct{}{}
+		dirs = append(dirs, d)
+	}
+
+	// Level 1: explicit config (operator's chosen path, e.g. a full
+	// nuclei-templates checkout — subdirs are loaded recursively by the SDK).
+	for _, d := range c.Adapters.Nuclei.TemplateDirs {
+		add(d)
+	}
+
+	// Level 2: user template directory (configured, or the default convention
+	// path when it exists and holds templates). This lets an operator copy a
+	// nuclei-templates release into <data>/resources/nuclei-templates/ with no
+	// config edit; the recursive load walks its http/ dns/ dast/ ... subdirs.
+	userDir := c.Adapters.Nuclei.UserTemplateDir
+	if userDir == "" {
+		userDir = filepath.Join(layout.Data, "resources", "nuclei-templates")
+	}
+	if hasYAMLFiles(userDir) {
+		add(userDir)
+		if c.Adapters.Nuclei.UserTemplateDir == "" {
+			log.Info("nuclei user templates auto-discovered", "dir", userDir)
+		} else {
+			log.Info("nuclei user templates configured", "dir", userDir)
+		}
+	}
+
+	// Level 3: embedded bundle (release build). Only when nothing above
+	// contributed, so an operator's explicit dirs are not shadowed.
+	if len(dirs) == 0 {
+		if released, err := resources.Ensure(layout.Data); err != nil {
+			log.Warn("template release failed", "err", err)
+		} else if released != "" {
+			add(released)
+			b := resources.Inspect()
+			log.Info("embedded nuclei templates released", "dir", released, "version", b.Version, "size_mb", b.Size/1024/1024)
+		}
+	}
+
+	// Level 4: none available — loud error so the operator notices now, not
+	// after a vuln scan returns zero findings.
+	if len(dirs) == 0 {
+		log.Error("nuclei has NO templates — vuln_scan will return zero findings",
+			"hint", "copy a nuclei-templates release into <data>/resources/nuclei-templates/ (nuclei loads subdirs recursively), "+
+				"or set adapters.nuclei.template_dirs to a checkout path, or build with `make release` to embed the bundle")
+		return nil, false
+	}
+	log.Info("nuclei templates resolved", "dirs", dirs)
+	return dirs, true
+}
+
+// hasYAMLFiles reports whether dir exists and contains at least one .yaml/.yml
+// file at any depth (nuclei templates ship in a nested http/ dns/ dast/ ...
+// structure, so a shallow check would miss a valid checkout).
+func hasYAMLFiles(dir string) bool {
+	info, err := os.Stat(dir)
+	if err != nil || !info.IsDir() {
+		return false
+	}
+	found := false
+	_ = filepath.WalkDir(dir, func(_ string, d os.DirEntry, err error) error {
+		if err != nil || found {
+			return nil
+		}
+		if d.IsDir() {
+			return nil
+		}
+		name := strings.ToLower(d.Name())
+		if strings.HasSuffix(name, ".yaml") || strings.HasSuffix(name, ".yml") {
+			found = true
+		}
+		return nil
+	})
+	return found
 }
 
 func workerSlots(c *config.Config, execs map[string]model.Executor) map[string]int {

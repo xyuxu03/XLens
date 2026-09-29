@@ -418,12 +418,13 @@ func registerQueryTools(s *mcp.Server, svc *service.Services) {
 // registerMetaTools registers the meta and OOB tools.
 func registerMetaTools(s *mcp.Server, svc *service.Services) {
 	type noneIn struct{}
-	mcp.AddTool(s, &mcp.Tool{Name: "list_capabilities", Description: "List the capability registry (typed contracts) plus platform flags: proxy_configured, subfinder_providers_configured (false = passive subdomain enumeration runs without API credentials, weak coverage — set adapters.subfinder.provider_config)."},
+	mcp.AddTool(s, &mcp.Tool{Name: "list_capabilities", Description: "List the capability registry (typed contracts) plus platform flags: proxy_configured, subfinder_providers_configured (false = passive subdomain enumeration runs without API credentials, weak coverage — set adapters.subfinder.provider_config), vuln_configured (false = nuclei has no templates — vuln_scan returns zero findings; copy a nuclei-templates release into <data>/resources/nuclei-templates/ or set adapters.nuclei.template_dirs)."},
 		func(ctx context.Context, req *mcp.CallToolRequest, _ noneIn) (*mcp.CallToolResult, any, error) {
 			return toolOut(map[string]any{
 				"capabilities":                   service.ListCapabilities(),
 				"proxy_configured":               svc.ProxyConfigured,
 				"subfinder_providers_configured": svc.SubfinderConfigured,
+				"vuln_configured":                svc.VulnConfigured,
 			}, nil)
 		})
 	mcp.AddTool(s, &mcp.Tool{Name: "list_pipelines", Description: "List the built-in pipeline templates with their stages."},

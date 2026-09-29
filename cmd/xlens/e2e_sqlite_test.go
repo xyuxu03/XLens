@@ -37,7 +37,7 @@ import (
 
 // The integration/E2E tests run against the embedded SQLite engine (a fresh
 // file per test): the persistent queue, scheduler, worker pool, merger,
-// service and REST all run in-process, exactly like `xlens serve` minus the
+// service and REST all run in-process, exactly like `xlens web` minus the
 // real PD adapters (fakes keep the test network-free). Always on — no DSN
 // gating (ADR 0007).
 
@@ -74,7 +74,13 @@ func newRuntimeBuild(t *testing.T, token string, build func(*storage.Store) map[
 	sch := scheduler.New(store, q, scheduler.Config{PollInterval: 30 * time.Millisecond}, nil).
 		WithCancels(reg).WithFindings(findings)
 	emit := service.NewEmitFactory(store, store, findings, nil)
-	wpool := worker.New(q, build(store), emit, worker.Config{
+	execs := build(store)
+	caps := make(map[string]struct{}, len(execs))
+	for c := range execs {
+		caps[c] = struct{}{}
+	}
+	sch.WithCapabilities(caps)
+	wpool := worker.New(q, execs, emit, worker.Config{
 		Owner: "it", Slots: map[string]int{"resolve": 4}, PollInterval: 20 * time.Millisecond, LeaseTTL: 5 * time.Second,
 	}, nil).WithCancels(reg)
 	go func() { _ = sch.Run(runCtx) }()
@@ -86,7 +92,7 @@ func newRuntimeBuild(t *testing.T, token string, build func(*storage.Store) map[
 	router := gin.New()
 	router.Use(gin.Recovery())
 	api.New(svc, nil, token).Mount(router)
-	// MCP streamable HTTP on the same server + same auth (M5 parity with serve).
+	// MCP streamable HTTP on the same server + same auth (M5 parity with web).
 	mcpHandler := xlmcp.HTTPHandler(svc, "test")
 	router.Any("/mcp", func(gc *gin.Context) {
 		if token != "" {
