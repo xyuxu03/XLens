@@ -574,12 +574,10 @@ stage_cursor(stage_id, source, last_seq)                       -- 物化游标�
 
 里程碑映射：Phase A = M1–M3，Phase B = M4–M5，Phase C = M6–M7（分阶段见 `development-plan.md`）。
 
-## 17. Phase 2 能力包（MVP 之后，契约先占位）
+## 17. Phase 2 能力包（v0.2.0 已落地，ADR 0012）
 
-以下能力不进 MVP，但**能力名先在 `capability` 注册表占位**，避免后期改动 policy schema 成为 breaking change：
-
-- `subdomain_bruteforce`：原生优先（`wordlist × target → dnsx 解析 + 泛解析过滤`，保持单二进制）；可选 shuffledns + massdns 加速器（配置门控）。
-- `traffic_capture`：基于 proxify 的 MITM 流量捕获，为 Endpoint/API 提取提供最高置信度来源；同时可作为项目级上游出口代理。输入需要目标流量流经代理（无头浏览器 / 上游 katana / 手工浏览）。
+- `subdomain_bruteforce`：原生路径已随 ADR 0009 落地（generate/brute 阶段）；massdns 批量加速器可选配置（`adapters.brute.massdns_path`），默认关闭以保持单二进制。
+- `traffic_capture`：内嵌 proxify MITM 捕获代理（`proxy.capture_enabled` 默认关）——流量经代理即落归因项目端点表（Endpoint 提取最高置信度来源）+ URL/WebApp 资产；亦可用作项目级上游出口代理（`proxy.url` 指向捕获监听）。详见 ADR 0012。
 - `vuln_intel`：**不纳入**（见 §12.1）。
 
 ## 18. 实施优先级（冻结 schema/API 前必须落地 P0）

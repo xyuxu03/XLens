@@ -39,6 +39,11 @@
 - SQLite 写放大治理（finding/event 聚合批量事务）——需重构 merger/emit，风险与批次解耦；
 - service 层覆盖率 >60%、PD 适配器契约测试。
 
+### Phase 2 能力包（v0.2.0，2026-09 落地）
+- **traffic_capture 流量捕获**（ADR 0012）：内嵌 proxify MITM 正向代理（本地 fork `third_party/proxify` + replace 修上游 logger 竞态），`proxy.capture_enabled` 默认关；流量经它即落归因项目端点表（`traffic_capture` 来源、`authoritative` 置信度）+ URL/webapp 资产；CA 首启自生成 + `GET /capture/ca` 下载；scope 非空丢范围外；(method,url) 30s 去抖；实测 HTTP/HTTPS MITM 全链路命中落库。
+- **massdns 可选加速器**（ADR 0012）：`adapters.brute.massdns_path` 默认空（单二进制形态不变）；批量 ≥200 名经外部二进制，命中集 dnsx 补全泛解析/CDN/CNAME；失败回退原生。
+- **顺带修复 v0.1.x 生产 bug**：cancel 与阶段物化竞态的"取消黑洞"（job 永不租走 → 扫描卡死 cancelling → 项目删除 409 死锁）——`finishCancelling` 重扫晚到 queued job + 确定性回归测试。
+
 ## M8 安全与正确性地基（先行）
 
 **动机**：编排会放大流量面；先把「双层强制（入口 + 扫侧）」做实，否则编排越多越危险。
