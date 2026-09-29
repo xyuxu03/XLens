@@ -22,6 +22,13 @@ events:
 # subfinder 仅 http（被动源 API）；DNS 解析(dnsx)与 TLS 握手(tlsx)不走代理。
 proxy:
   url: ""
+  # 流量捕获代理（Phase 2，ADR 0012）：内嵌 proxify MITM 正向代理，
+  # 流经它的真实流量自动落入归因项目的端点表（authoritative 置信度）。
+  # 默认关闭；启用时 capture_project 必填（项目需先创建，否则启动失败）。
+  # HTTPS 解密需把 GET /api/v1/capture/ca 下载的根证书装入浏览器信任库。
+  capture_enabled: false
+  capture_listen: "127.0.0.1:8888"
+  capture_project: ""
 
 engine:
   default_concurrency: 4
@@ -79,6 +86,10 @@ adapters:
   # 填文件路径则替换（每行一个词，# 开头为注释）
   brute:
     wordlist: ""
+    # 可选 massdns 批量解析加速器（ADR 0012 §B）：配置外部 massdns 二进制
+    # 路径后，≥200 名的解析批量经它跑（命中集仍走 dnsx 补全 CNAME/CDN/
+    # 泛解析）；留空 = 纯 Go 原生路径（默认，保持单二进制形态）。
+    massdns_path: ""
 
 oob:
   enabled: false

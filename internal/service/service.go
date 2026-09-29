@@ -47,6 +47,9 @@ type Services struct {
 	// Audit records security-relevant operations (批次 5). Nil when the
 	// store does not implement audit.Store; its methods are nil-safe.
 	Audit *AuditService
+	// Capture is the traffic-capture runtime surface (ADR 0012); nil-safe,
+	// wired by main only when proxy.capture_enabled.
+	Capture *CaptureService
 	// ProxyConfigured reports whether a platform outbound proxy is set
 	// (ADR 0008); surfaced through /api/v1/capabilities so the console can
 	// present the per-project "scan via proxy" switch sensibly.

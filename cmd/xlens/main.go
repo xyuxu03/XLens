@@ -23,12 +23,14 @@ import (
 	"github.com/xyuxu/xlens/internal/adapter/alterx"
 	"github.com/xyuxu/xlens/internal/adapter/apiextract"
 	"github.com/xyuxu/xlens/internal/adapter/asn"
+	"github.com/xyuxu/xlens/internal/adapter/capture"
 	"github.com/xyuxu/xlens/internal/adapter/dnsx"
 	"github.com/xyuxu/xlens/internal/adapter/fingerprintx"
 	"github.com/xyuxu/xlens/internal/adapter/httpx"
 	"github.com/xyuxu/xlens/internal/adapter/interactsh"
 	"github.com/xyuxu/xlens/internal/adapter/katana"
 	"github.com/xyuxu/xlens/internal/adapter/mapcidr"
+	"github.com/xyuxu/xlens/internal/adapter/massdns"
 	"github.com/xyuxu/xlens/internal/adapter/naabu"
 	"github.com/xyuxu/xlens/internal/adapter/nuclei"
 	"github.com/xyuxu/xlens/internal/adapter/subfinder"
@@ -47,6 +49,7 @@ import (
 	"github.com/xyuxu/xlens/internal/scanner/cancel"
 	"github.com/xyuxu/xlens/internal/scanner/count"
 	"github.com/xyuxu/xlens/internal/scanner/exec"
+	"github.com/xyuxu/xlens/internal/scanner/merger"
 	"github.com/xyuxu/xlens/internal/scanner/model"
 	"github.com/xyuxu/xlens/internal/scanner/planner"
 	"github.com/xyuxu/xlens/internal/scanner/policy"
@@ -466,6 +469,20 @@ func buildRuntime(ctx context.Context, c *config.Config, layout *dirs.Layout, lo
 		go runSchedules(ctx, svc.Schedules, log)
 	}
 
+	// Traffic capture (ADR 0012): an embedded MITM forward proxy capturing
+	// live traffic into the attribution project's endpoint table. Opt-in
+	// (proxy.capture_enabled); boot fails on an unresolvable capture
+	// project — the operator must create it first (fail-fast, no silent
+	// drops).
+	if c.Proxy.CaptureEnabled {
+		cs, err := startCapture(ctx, c, layout, store, svc, log)
+		if err != nil {
+			return nil, fmt.Errorf("traffic capture: %w", err)
+		}
+		svc.Capture = service.NewCaptureService(cs)
+		closers = append(closers, cs.Close)
+	}
+
 	mcpTokens := auth.NewMCPTokenService(store)
 
 	go func() {
@@ -517,6 +534,45 @@ func (rt *runtime) close(log *slog.Logger) {
 		fn()
 	}
 	_ = log
+}
+
+// startCapture resolves the attribution project, builds the capture service
+// (CA load/generate on first boot) and starts the MITM listener (ADR 0012).
+func startCapture(ctx context.Context, c *config.Config, layout *dirs.Layout, store *storage.Store, svc *service.Services, log *slog.Logger) (*capture.Service, error) {
+	projID, err := svc.Projects.ResolveID(ctx, c.Proxy.CaptureProject)
+	if err != nil {
+		return nil, fmt.Errorf("resolve capture project %q: %w", c.Proxy.CaptureProject, err)
+	}
+	proj, err := svc.Projects.Get(ctx, projID)
+	if err != nil {
+		return nil, fmt.Errorf("load capture project: %w", err)
+	}
+	scope, err := merger.NewScope(proj.ScopeDomains, proj.ScopeCIDRs)
+	if err != nil {
+		return nil, fmt.Errorf("capture scope: %w", err)
+	}
+	if host, _, err := net.SplitHostPort(c.Proxy.CaptureListen); err == nil && host != "127.0.0.1" && host != "localhost" && host != "::1" {
+		// The proxy itself has no authentication; non-loopback binding is an
+		// explicit operator choice with real exposure.
+		log.Warn("traffic capture listens on a non-loopback address — the proxy has NO authentication", "listen", c.Proxy.CaptureListen)
+	}
+	cs, err := capture.New(capture.Config{
+		Listen:    c.Proxy.CaptureListen,
+		CADir:     filepath.Join(layout.Data, "capture-ca"),
+		ProjectID: projID,
+		Scope:     scope,
+	}, store, log)
+	if err != nil {
+		return nil, err
+	}
+	if err := cs.Start(); err != nil {
+		return nil, fmt.Errorf("listen %s: %w", c.Proxy.CaptureListen, err)
+	}
+	log.Info("traffic capture enabled",
+		"listen", c.Proxy.CaptureListen, "project", proj.Name,
+		"ca_dir", filepath.Join(layout.Data, "capture-ca"),
+		"hint", "install the CA via GET /api/v1/capture/ca to decrypt HTTPS")
+	return cs, nil
 }
 
 // runServe assembles the runtime and serves REST/SSE + streamable-HTTP MCP
@@ -677,6 +733,14 @@ func buildExecutors(c *config.Config, layout *dirs.Layout, outputs exec.OutputSt
 	}, log)
 	if err != nil {
 		return nil, nil, err
+	}
+	// Optional massdns bulk accelerator (ADR 0012 §B): opt-in via
+	// adapters.brute.massdns_path; batches ≥ 200 names route through the
+	// binary, hits are enriched natively. Failures fall back inside the
+	// adapter.
+	if mp := c.Adapters.Brute.MassdnsPath; mp != "" {
+		dnsAd.WithAccelerator(massdns.New(mp, log), 200)
+		log.Info("massdns bulk accelerator enabled", "path", mp, "min_batch", 200)
 	}
 	httpAd := httpx.New(httpx.Config{}, log)
 	tlsAd, err := tlsx.New(tlsx.Config{}, log)

@@ -266,6 +266,20 @@ func (s *Scheduler) finishCancelling(ctx context.Context, sc *model.Scan, stages
 	if err != nil {
 		return err
 	}
+	if counts.Queued > 0 {
+		// Late-queued jobs are a black hole without a re-sweep: the lease
+		// filter excludes cancelling scans, so nothing will ever run them.
+		// They appear when stage materialization (or an interrupted
+		// worker's retry-requeue) lands after the cancel sweep raced past
+		// it — without this the scan wedges in `cancelling` forever (and a
+		// wedged scan 409-blocks project deletion). Re-sweep, then recount.
+		if _, err := s.q.CancelScan(ctx, sc.ID); err != nil {
+			return err
+		}
+		if counts, err = s.store.CountJobStatusByScan(ctx, sc.ID); err != nil {
+			return err
+		}
+	}
 	if counts.Leased+counts.Running+counts.Queued > 0 {
 		return s.reportProgress(ctx, sc.ID)
 	}

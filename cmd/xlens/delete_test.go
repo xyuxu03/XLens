@@ -119,10 +119,25 @@ func TestDeleteScanAndProjectSQLite(t *testing.T) {
 	code, _ = rt2.do(t, "POST", "/api/v1/scans/"+created2.Scan.ID+"/cancel", "", auth)
 	require.Equal(t, http.StatusAccepted, code)
 	var scan2 model.Scan
-	require.Eventually(t, func() bool {
+	deadline := time.Now().Add(15 * time.Second)
+	for !scan2.Status.Terminal() {
+		if time.Now().After(deadline) {
+			// Diagnostic for the (historically flaky) cancel path: dump the
+			// full state machine (scan + stages + jobs) so the log shows WHY
+			// the cancelling scan never settled.
+			dumpCancelState(t, rt2, created2.Scan.ID)
+			require.FailNow(t, "cancelling scan never reached terminal state",
+				"scan %s status=%s", created2.Scan.ID, scan2.Status)
+		}
+		time.Sleep(100 * time.Millisecond)
 		c, b := rt2.do(t, "GET", "/api/v1/scans/"+created2.Scan.ID, "", auth)
-		return c == http.StatusOK && json.Unmarshal(b, &scan2) == nil && scan2.Status.Terminal()
-	}, 15*time.Second, 100*time.Millisecond)
+		if c != http.StatusOK {
+			continue
+		}
+		if err := json.Unmarshal(b, &scan2); err != nil {
+			continue
+		}
+	}
 
 	code, _ = rt2.do(t, "DELETE", "/api/v1/projects/"+proj2.ID, "", auth)
 	require.Equal(t, http.StatusNoContent, code)
@@ -151,4 +166,35 @@ func TestDeleteScanAndProjectSQLite(t *testing.T) {
 func jsonString(s string) string {
 	b, _ := json.Marshal(s)
 	return string(b)
+}
+
+// dumpCancelState prints the cancel state machine's internals (scan, stages,
+// jobs) for a stuck non-terminal scan — the diagnostic behind the cancel
+// Eventually timeout.
+func dumpCancelState(t *testing.T, rt *runtime, scanID string) {
+	t.Helper()
+	ctx := context.Background()
+	sc, err := rt.store.GetScan(ctx, scanID)
+	if err != nil {
+		t.Logf("dump: get scan %s: %v", scanID, err)
+		return
+	}
+	t.Logf("dump: scan status=%s error=%q", sc.Status, sc.Error)
+	stages, err := rt.store.ListStages(ctx, scanID)
+	if err != nil {
+		t.Logf("dump: list stages: %v", err)
+		return
+	}
+	for _, st := range stages {
+		t.Logf("dump: stage %s status=%s", st.Name, st.Status)
+		jobs, err := rt.store.ListJobsByStage(ctx, st.ID)
+		if err != nil {
+			t.Logf("dump:   list jobs: %v", err)
+			continue
+		}
+		for _, j := range jobs {
+			t.Logf("dump:   job %s status=%s attempt=%d/%d owner=%q err=%q",
+				j.ID, j.Status, j.Attempt, j.MaxAttempts, j.LeaseOwner, j.Error)
+		}
+	}
 }

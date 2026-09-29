@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"log/slog"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -35,6 +36,29 @@ type Adapter struct {
 	clients  *adapterpool.Pool[*dnsxlib.DNSX]
 	wcMu     sync.Mutex
 	wildcard map[string]wildcardEntry
+	// acc accelerates large bulk resolves through an external binary
+	// (massdns, ADR 0012 §B); nil = native path only. accMin is the batch
+	// size above which the accelerator is engaged.
+	acc    bulkAccelerator
+	accMin int
+}
+
+// bulkAccelerator resolves a whole name batch in one external process and
+// returns the hit set (names with any answer).
+type bulkAccelerator interface {
+	BulkResolve(ctx context.Context, names, resolvers []string) (map[string][]string, error)
+}
+
+// WithAccelerator wires the optional massdns bulk accelerator for batches
+// of at least min names. Small batches stay native (massdns's process
+// startup would dominate); nil accelerator keeps the pure-Go path.
+func (a *Adapter) WithAccelerator(acc bulkAccelerator, min int) *Adapter {
+	if acc == nil || min <= 0 {
+		return a
+	}
+	a.acc = acc
+	a.accMin = min
+	return a
 }
 
 type wildcardEntry struct {
@@ -129,6 +153,19 @@ func (a *Adapter) Resolve(ctx context.Context, q capability.ResolveQuery, emit f
 	}
 
 	names := q.Names
+
+	// Optional bulk acceleration (ADR 0012 §B): a large batch goes through
+	// the external massdns binary first; only the hit set is then enriched
+	// (CNAME/CDN/wildcard checks stay native dnsx per hit — the correctness
+	// gates are never skipped). Failures fall back to the native path.
+	if a.acc != nil && len(names) >= a.accMin {
+		if hits, err := a.acc.BulkResolve(ctx, names, resolvers); err != nil {
+			a.log.Warn("massdns acceleration failed, falling back to native resolve", "err", err)
+		} else if a.emitHits(ctx, client, hits, q, emit) {
+			return nil
+		}
+	}
+
 	jobs := make(chan string)
 	var wg sync.WaitGroup
 	var emitMu sync.Mutex
@@ -151,42 +188,9 @@ func (a *Adapter) Resolve(ctx context.Context, q capability.ResolveQuery, emit f
 				if ctx.Err() != nil {
 					return
 				}
-				res, err := a.query(ctx, client, name)
-				if err != nil {
-					if ctx.Err() != nil {
-						return
-					}
+				result, ok := a.resolveOne(ctx, client, name, q)
+				if !ok {
 					continue
-				}
-				result := capability.ResolveResult{
-					Name:  name,
-					IPs:   res.A,
-					CNAME: firstOrEmpty(res.CNAME),
-					PTRs:  res.PTR,
-				}
-				if len(result.IPs) == 0 {
-					result.IPs = res.AAAA
-				}
-				// No answer (NXDOMAIN / empty response) is not an asset: skip it
-				// so brute-force candidates do not flood the graph (the reducer
-				// drops it too, this avoids the round-trip).
-				if len(result.IPs) == 0 && result.CNAME == "" && len(result.PTRs) == 0 {
-					continue
-				}
-				if q.CDNCheck && len(result.IPs) > 0 {
-					if ok, cdnName, err := a.base.CdnCheck(name); err == nil && ok {
-						result.IsCDN = true
-						result.CDNName = cdnName
-					}
-				}
-				if q.DropWildcard && len(result.IPs) > 0 {
-					zone, ok := parentZone(name)
-					if ok {
-						isW, err := a.IsWildcard(ctx, zone)
-						if err == nil && isW {
-							result.Wildcard = true
-						}
-					}
 				}
 				emitMu.Lock()
 				if emitErr == nil {
@@ -218,6 +222,82 @@ func (a *Adapter) Resolve(ctx context.Context, q capability.ResolveQuery, emit f
 	emitMu.Lock()
 	defer emitMu.Unlock()
 	return emitErr
+}
+
+// resolveOne runs the native per-name record build (shared by the worker
+// pool and the accelerated hit enrichment). ok=false means "no answer, not
+// an asset" — standard bruteforce hygiene.
+func (a *Adapter) resolveOne(ctx context.Context, client *dnsxlib.DNSX, name string, q capability.ResolveQuery) (capability.ResolveResult, bool) {
+	res, err := a.query(ctx, client, name)
+	if err != nil {
+		return capability.ResolveResult{}, false
+	}
+	result := capability.ResolveResult{
+		Name:  name,
+		IPs:   res.A,
+		CNAME: firstOrEmpty(res.CNAME),
+		PTRs:  res.PTR,
+	}
+	if len(result.IPs) == 0 {
+		result.IPs = res.AAAA
+	}
+	// No answer (NXDOMAIN / empty response) is not an asset: skip it
+	// so brute-force candidates do not flood the graph (the reducer
+	// drops it too, this avoids the round-trip).
+	if len(result.IPs) == 0 && result.CNAME == "" && len(result.PTRs) == 0 {
+		return result, false
+	}
+	if q.CDNCheck && len(result.IPs) > 0 {
+		if ok, cdnName, err := a.base.CdnCheck(name); err == nil && ok {
+			result.IsCDN = true
+			result.CDNName = cdnName
+		}
+	}
+	if q.DropWildcard && len(result.IPs) > 0 {
+		zone, ok := parentZone(name)
+		if ok {
+			isW, err := a.IsWildcard(ctx, zone)
+			if err == nil && isW {
+				result.Wildcard = true
+			}
+		}
+	}
+	return result, true
+}
+
+// emitHits enriches and emits the accelerated hit set (deterministic order).
+// Returns false when it could not run (caller falls back to native).
+func (a *Adapter) emitHits(ctx context.Context, client *dnsxlib.DNSX, hits map[string][]string, q capability.ResolveQuery, emit func(capability.ResolveResult) error) bool {
+	if len(hits) == 0 {
+		// massdns resolved nothing — that IS the answer for a brute batch
+		// (all candidates NXDOMAIN): report an empty result set, no native
+		// fallback would find more with the same resolvers.
+		return true
+	}
+	for _, name := range sortedNames(hits) {
+		if ctx.Err() != nil {
+			return true
+		}
+		// The hit set is much smaller than the candidate set: enrich each
+		// hit through the native client (full record + CDN + wildcard).
+		result, ok := a.resolveOne(ctx, client, name, q)
+		if !ok {
+			continue
+		}
+		if err := emit(result); err != nil {
+			a.log.Warn("emit accelerated result failed", "err", err)
+		}
+	}
+	return true
+}
+
+func sortedNames(m map[string][]string) []string {
+	out := make([]string, 0, len(m))
+	for k := range m {
+		out = append(out, k)
+	}
+	sort.Strings(out)
+	return out
 }
 
 func (a *Adapter) query(ctx context.Context, client *dnsxlib.DNSX, name string) (*retryabledns.DNSData, error) {

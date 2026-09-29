@@ -78,6 +78,10 @@ func (r *Router) Mount(e *gin.Engine) {
 	api.GET("/pipelines", r.listPipelines)
 	api.GET("/capabilities", r.listCapabilities)
 	api.GET("/strategies", r.listStrategies)
+	// Traffic capture (ADR 0012): read-only runtime surface. The capture
+	// proxy itself is config-gated (proxy.capture_enabled), not REST-driven.
+	api.GET("/capture/config", r.captureConfig)
+	api.GET("/capture/ca", r.captureCA)
 	// Custom pipelines (ADR 0010): write ops are admin/master (viewers are
 	// blocked from non-GET by the auth middleware).
 	api.GET("/converters", r.listConverters)
@@ -687,6 +691,24 @@ func (r *Router) listCapabilities(c *gin.Context) {
 		"proxy_configured":               r.svc.ProxyConfigured,
 		"subfinder_providers_configured": r.svc.SubfinderConfigured,
 	})
+}
+
+// captureConfig reports the embedded traffic-capture proxy state (ADR 0012).
+// Nil-safe: the feature off surfaces as {enabled: false}.
+func (r *Router) captureConfig(c *gin.Context) {
+	c.JSON(http.StatusOK, r.svc.Capture.Status())
+}
+
+// captureCA serves the MITM root certificate (PEM) for installation into the
+// operator's browser trust store — HTTPS decryption requires it.
+func (r *Router) captureCA(c *gin.Context) {
+	pem, err := r.svc.Capture.CAPEM()
+	if err != nil {
+		mapError(c, err)
+		return
+	}
+	c.Header("Content-Disposition", `attachment; filename="xlens-capture-ca.pem"`)
+	c.Data(http.StatusOK, "application/x-pem-file", pem)
 }
 
 func (r *Router) listStrategies(c *gin.Context) {

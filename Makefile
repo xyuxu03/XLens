@@ -9,7 +9,7 @@ VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 LDFLAGS := -s -w -X github.com/xyuxu/xlens/internal/version.Version=$(VERSION)
 
 # nuclei templates source directory (reference checkout) for `make release`.
-TMPL_SRC ?= $(HOME)/workspace/参考/优秀项目/scan/nuclei-templates-main
+TMPL_SRC ?= $(HOME)/workspace/参考/优秀项目/扫描器/nuclei-templates-main
 
 export PATH := $(HOME)/tools/go/bin:$(HOME)/go/bin:$(PATH)
 
