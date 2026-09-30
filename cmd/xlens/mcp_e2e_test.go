@@ -236,11 +236,6 @@ func (fakeASNResolver) ResolveASN(ctx context.Context, asn uint32) (*capability.
 	return &capability.ASNRecord{ASN: asn, Prefixes: []string{"203.0.113.0/26"}}, nil
 }
 
-func toBool(v any) bool {
-	b, _ := v.(bool)
-	return b
-}
-
 func obj(v any) map[string]any {
 	m, _ := v.(map[string]any)
 	return m

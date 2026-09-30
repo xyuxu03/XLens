@@ -38,8 +38,8 @@ type Services struct {
 	// Intel aggregates the attack surface for agents (target cards, ranked
 	// findings, high-value targets, structured endpoint search) — the
 	// recon-intelligence query layer (架构重心转移: 扫描编排 → 情报消费).
-	Intel    *IntelService
-	OOB      *OOBService
+	Intel *IntelService
+	OOB   *OOBService
 	// Pipelines manages user-defined pipeline specs (ADR 0010). Nil when the
 	// store does not implement model.PipelineStore (e.g. minimal test stores).
 	Pipelines *PipelineService

@@ -71,7 +71,7 @@ type EndpointQuery struct {
 	// false = public or unknown.
 	AuthRequired *bool
 	// Param matches a parameter name inside the params JSON.
-	Param string
+	Param  string
 	Limit  int
 	Offset int
 }

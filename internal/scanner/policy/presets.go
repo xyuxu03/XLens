@@ -59,7 +59,7 @@ var presets = map[string]ScanPolicy{
 			"service_fingerprint": {Concurrency: 250, QPS: 2000, Timeout: 15 * time.Second, Retry: 3, BatchSize: 200},
 		},
 		Capability: CapabilityOptions{HTTP: HTTPOptions{TechDetect: true, FollowRedirects: true}, DNS: DNSOptions{DropWildcard: true}, Port: PortOptions{Ports: CommonPortsString()}},
-		Target:   TargetPolicy{ScopeEnforcement: ScopeDetect, MaxTargets: 0, ExpansionBudget: ExpansionBudget{MaxTargets: 0, MaxAddresses: 0, MaxPrefixes: 0}},
+		Target:     TargetPolicy{ScopeEnforcement: ScopeDetect, MaxTargets: 0, ExpansionBudget: ExpansionBudget{MaxTargets: 0, MaxAddresses: 0, MaxPrefixes: 0}},
 		Pipeline:   PipelineOptions{FeedbackMaxRounds: 3, FeedbackBudget: 20000, PauseMode: PauseGraceful},
 	},
 	PresetCustom: {

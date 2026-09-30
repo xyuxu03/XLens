@@ -41,7 +41,7 @@ func TestIntelTargetCard(t *testing.T) {
 	}
 	// a high-severity finding on the origin.
 	require.NoError(t, s.UpsertAsset(ctx, &asset.Asset{
-		ID: asset.ID(pid, asset.TypeVulnerability, "CVE-2024-0001@https://app.example.com/admin"),
+		ID:        asset.ID(pid, asset.TypeVulnerability, "CVE-2024-0001@https://app.example.com/admin"),
 		ProjectID: pid, Type: asset.TypeVulnerability, Value: "CVE-2024-0001@https://app.example.com/admin",
 		Attrs: map[string]any{"name": "Test RCE", "severity": "high", "tags": []any{"cve", "rce"}, "curl": "curl -k https://app.example.com/admin"},
 	}))
@@ -71,7 +71,10 @@ func TestIntelListFindings(t *testing.T) {
 	s := mem.New()
 	pid := seedProject(t, s)
 
-	for _, v := range []struct{ val, sev string; tags []string }{
+	for _, v := range []struct {
+		val, sev string
+		tags     []string
+	}{
 		{"tpl-xss@https://a.example.com", "medium", []string{"xss"}},
 		{"tpl-rce@https://a.example.com", "critical", []string{"rce"}},
 		{"tpl-unauth@https://b.example.com", "high", []string{"unauth"}},

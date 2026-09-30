@@ -93,10 +93,9 @@ func (a *Adapter) Fuzz(ctx context.Context, q capability.FuzzQuery, emit func(ca
 		}
 		defer cleanup()
 		wordlist = wl
-	} else if !filepath.IsAbs(wordlist) {
-		// relative path: leave as-is (ffuf resolves from cwd); operators
-		// typically pass absolute paths in config.
 	}
+	// A relative wordlist path is left as-is: ffuf resolves it from the
+	// server cwd, and operators typically pass absolute paths in config.
 	threads := q.Rate
 	if threads <= 0 {
 		threads = a.cfg.Threads
@@ -177,6 +176,9 @@ func (a *Adapter) fuzzOne(ctx context.Context, root, wordlist, extensions, metho
 		args = append(args, "-H", k+": "+v)
 	}
 
+	// The binary path is operator config (resolved via LookPath/stat at
+	// adapter init); args are built programmatically — no shell involved.
+	// #nosec G204 -- config-gated path, args are programmatic
 	cmd := exec.CommandContext(ctx, a.cfg.BinaryPath, args...)
 	cmd.Env = append(os.Environ(), "FFUF_DISABLE_COLOR=1")
 	out, err := cmd.Output()

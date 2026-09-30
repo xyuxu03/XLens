@@ -312,13 +312,13 @@ type Observation struct {
 }
 
 type Endpoint struct {
-	ID          string    `json:"id"`
-	ProjectID   string    `json:"project_id"`
-	Method      string    `json:"method"`
-	URL         string    `json:"url"`
-	Params      []Param   `json:"params,omitempty"`
-	ContentType string    `json:"content_type,omitempty"`
-	StatusCode  int       `json:"status_code,omitempty"`
+	ID          string  `json:"id"`
+	ProjectID   string  `json:"project_id"`
+	Method      string  `json:"method"`
+	URL         string  `json:"url"`
+	Params      []Param `json:"params,omitempty"`
+	ContentType string  `json:"content_type,omitempty"`
+	StatusCode  int     `json:"status_code,omitempty"`
 	// AuthRequired marks endpoints that demand authentication (observed
 	// 401/403). Agents use it to skip unauthenticated endpoints or to focus
 	// auth-bypass testing; false means unknown or public.

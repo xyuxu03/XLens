@@ -6,8 +6,8 @@ import "strings"
 const (
 	PortPresetCommon  = "common"
 	PortPresetTop1000 = "top-1000"
-	PortPresetFull   = "full"
-	PortPresetCustom = "custom"
+	PortPresetFull    = "full"
+	PortPresetCustom  = "custom"
 )
 
 // CommonPorts is the curated red-team-focused port set (~75): web, remote

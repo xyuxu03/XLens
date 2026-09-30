@@ -135,6 +135,7 @@ func (r *EndpointRepo) CountEndpoints(ctx context.Context, q model.EndpointQuery
 
 func (r *EndpointRepo) ListEndpoints(ctx context.Context, q model.EndpointQuery) ([]*model.Endpoint, error) {
 	where, args := endpointWhere(q)
+	// #nosec G202 -- built from constant clauses + bound args only
 	sqlStr := endpointSelect + where
 	sqlStr += " ORDER BY url"
 	if q.Limit > 0 {

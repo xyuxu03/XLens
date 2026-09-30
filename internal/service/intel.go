@@ -40,16 +40,16 @@ func NewIntelService(queries *QueryService) *IntelService { return &IntelService
 // (severity-ranked), secrets, and the TLS certificate — everything an agent
 // needs to start exploitation without a second round of querying.
 type TargetCard struct {
-	Target       string             `json:"target"`        // normalized origin (scheme://host)
-	WebApp       *asset.Asset       `json:"webapp,omitempty"`
-	Technologies []string           `json:"technologies,omitempty"`
-	AuthRequired bool               `json:"auth_required"` // observed 401/403/WWW-Authenticate anywhere on the origin
-	Endpoints    []*model.Endpoint  `json:"endpoints"`
-	Findings     []*Finding         `json:"findings"`
-	Secrets      []*asset.Asset     `json:"secrets,omitempty"`
-	Certificate  *asset.Asset       `json:"certificate,omitempty"`
+	Target       string            `json:"target"` // normalized origin (scheme://host)
+	WebApp       *asset.Asset      `json:"webapp,omitempty"`
+	Technologies []string          `json:"technologies,omitempty"`
+	AuthRequired bool              `json:"auth_required"` // observed 401/403/WWW-Authenticate anywhere on the origin
+	Endpoints    []*model.Endpoint `json:"endpoints"`
+	Findings     []*Finding        `json:"findings"`
+	Secrets      []*asset.Asset    `json:"secrets,omitempty"`
+	Certificate  *asset.Asset      `json:"certificate,omitempty"`
 	// ValueScore is a 0-100 exploitability heuristic (see scoreTarget).
-	ValueScore int    `json:"value_score"`
+	ValueScore int `json:"value_score"`
 	// NextActions are curated "what to try" hints derived from the findings
 	// and the surface shape (see suggestActions).
 	NextActions []string `json:"next_actions,omitempty"`
@@ -111,11 +111,11 @@ type Finding struct {
 	TemplateID string   `json:"template_id"`
 	Name       string   `json:"name"`
 	Severity   string   `json:"severity"`
-	Host       string   `json:"host"`        // url/host the template matched
+	Host       string   `json:"host"` // url/host the template matched
 	Tags       []string `json:"tags,omitempty"`
-	CURL       string   `json:"curl,omitempty"`     // PoC reproducer
+	CURL       string   `json:"curl,omitempty"`      // PoC reproducer
 	Extracted  []string `json:"extracted,omitempty"` // template-extracted artifacts
-	NextAction string   `json:"next_action"`        // curated "what to try" hint
+	NextAction string   `json:"next_action"`         // curated "what to try" hint
 }
 
 // FindingsQuery filters the flattened finding list.

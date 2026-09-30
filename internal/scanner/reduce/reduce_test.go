@@ -86,11 +86,11 @@ func TestHTTP(t *testing.T) {
 // shift).
 func TestHTTPResponseHeaders(t *testing.T) {
 	hdr := map[string]string{
-		"Server":            "nginx/1.24.0",
-		"Www-Authenticate":  `Basic realm="admin"`,
-		"X-Powered-By":      "Express",
-		"Location":          "/login",
-		"Set-Cookie":        "present", // value never persisted
+		"Server":                    "nginx/1.24.0",
+		"Www-Authenticate":          `Basic realm="admin"`,
+		"X-Powered-By":              "Express",
+		"Location":                  "/login",
+		"Set-Cookie":                "present", // value never persisted
 		"Strict-Transport-Security": "max-age=31536000",
 	}
 	out := HTTP(capability.ProbeResult{

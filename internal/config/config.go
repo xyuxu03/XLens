@@ -155,9 +155,9 @@ type KatanaConfig struct {
 }
 
 type NaabuConfig struct {
-	ScanMode string `koanf:"scan_mode"`
-	Rate     int    `koanf:"rate"`
-	Retries  int    `koanf:"retries"`
+	ScanMode string        `koanf:"scan_mode"`
+	Rate     int           `koanf:"rate"`
+	Retries  int           `koanf:"retries"`
 	Timeout  time.Duration `koanf:"timeout"`
 	// PortPreset selects the default port coverage: common | top-1000 | full |
 	// custom. "common" (default) = the curated red-team port set (~75); the
