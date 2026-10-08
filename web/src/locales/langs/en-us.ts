@@ -277,9 +277,14 @@ const local: App.I18n.Schema = {
       },
       pwdLogin: {
         title: 'Password Login',
+        subtitle: 'Attack Surface Intelligence',
         rememberMe: 'Remember me',
         forgetPassword: 'Forget password?',
         register: 'Register',
+        needSetup: 'First deploy? Register admin',
+        accountPlaceholder: 'Account',
+        passwordInputPlaceholder: 'Password',
+        loginFailed: 'Login failed, please check username or password',
         otherAccountLogin: 'Other Account Login',
         otherLoginMode: 'Other Login Mode',
         superAdmin: 'Super Admin',
@@ -300,7 +305,11 @@ const local: App.I18n.Schema = {
       },
       register: {
         title: 'Register',
+        adminTitle: 'Register Admin Account',
+        firstDeployHint: 'First deploy: the account registered here becomes the super admin',
         firstUserHint: 'The first registered account becomes the system administrator (system_admin). Keep the password safe.',
+        backToLogin: 'Back to login',
+        registerFailed: 'Registration failed, please try again later',
         agreement: 'I have read and agree to',
         protocol: '《User Agreement》',
         policy: '《Privacy Policy》'

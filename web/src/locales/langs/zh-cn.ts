@@ -273,9 +273,14 @@ const local: App.I18n.Schema = {
       },
       pwdLogin: {
         title: '密码登录',
+        subtitle: '攻击面情报平台',
         rememberMe: '记住我',
         forgetPassword: '忘记密码？',
         register: '注册账号',
+        needSetup: '首次部署？注册管理员账号',
+        accountPlaceholder: '账号',
+        passwordInputPlaceholder: '密码',
+        loginFailed: '登录失败，请检查用户名或密码',
         otherAccountLogin: '其他账号登录',
         otherLoginMode: '其他登录方式',
         superAdmin: '超级管理员',
@@ -296,7 +301,11 @@ const local: App.I18n.Schema = {
       },
       register: {
         title: '注册账号',
+        adminTitle: '注册管理员账号',
+        firstDeployHint: '首次部署：此处注册的账号将成为超级管理员',
         firstUserHint: '首个注册账号将成为系统管理员（system_admin），请妥善保管密码。',
+        backToLogin: '返回登录',
+        registerFailed: '注册失败，请稍后重试',
         agreement: '我已经仔细阅读并接受',
         protocol: '《用户协议》',
         policy: '《隐私权政策》'

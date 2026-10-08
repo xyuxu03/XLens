@@ -29,6 +29,9 @@ export const useAuthStore = defineStore(SetupStoreId.Auth, () => {
 
   const token = ref('');
 
+/** Last login failure reason, surfaced by the login view (see login()). */
+const loginError = ref('');
+
   const userInfo: Api.Auth.UserInfo = reactive({
     userId: '',
     userName: '',
@@ -106,34 +109,44 @@ export const useAuthStore = defineStore(SetupStoreId.Auth, () => {
    */
   async function login(userName: string, password: string, redirect = true) {
     startLoading();
+    loginError.value = '';
 
-    const { data: loginToken, error } = await fetchLogin(userName, password);
+    try {
+      const { data: loginToken, error } = await fetchLogin(userName, password);
 
-    if (!error) {
+      if (error) {
+        // The request layer swallows 401 (treated as an expired session), so
+        // the login form would get no feedback on a wrong password. Surface
+        // the backend reason here and let the view toast it.
+        loginError.value = error?.response?.data?.error || error?.message || $t('page.login.pwdLogin.loginFailed');
+        throw new Error(loginError.value);
+      }
+
       const pass = await loginByToken(loginToken);
 
-      if (pass) {
-        // Check if the tab needs to be cleared
-        const isClear = checkTabClear();
-        let needRedirect = redirect;
-
-        if (isClear) {
-          // If the tab needs to be cleared,it means we don't need to redirect.
-          needRedirect = false;
-        }
-        await redirectFromLogin(needRedirect);
-
-        window.$notification?.success({
-          title: $t('page.login.common.loginSuccess'),
-          content: $t('page.login.common.welcomeBack', { userName: userInfo.userName }),
-          duration: 4500
-        });
+      if (!pass) {
+        loginError.value = $t('page.login.pwdLogin.loginFailed');
+        throw new Error(loginError.value);
       }
-    } else {
-      resetStore();
-    }
 
-    endLoading();
+      // Check if the tab needs to be cleared
+      const isClear = checkTabClear();
+      let needRedirect = redirect;
+
+      if (isClear) {
+        // If the tab needs to be cleared,it means we don't need to redirect.
+        needRedirect = false;
+      }
+      await redirectFromLogin(needRedirect);
+
+      window.$notification?.success({
+        title: $t('page.login.common.loginSuccess'),
+        content: $t('page.login.common.welcomeBack', { userName: userInfo.userName }),
+        duration: 4500
+      });
+    } finally {
+      endLoading();
+    }
   }
 
   async function loginByToken(loginToken: Api.Auth.LoginToken) {
@@ -238,19 +251,25 @@ export const useAuthStore = defineStore(SetupStoreId.Auth, () => {
 
     const { data: loginToken, error } = await fetchRegister(userName, password);
 
-    if (!error) {
-      const pass = await loginByToken(loginToken);
-
-      if (pass) {
-        await redirectFromLogin(true);
-
-        window.$notification?.success({
-          title: $t('page.login.common.loginSuccess'),
-          content: $t('page.login.common.welcomeBack', { userName: userInfo.userName }),
-          duration: 4500
-        });
-      }
+    if (error) {
+      endLoading();
+      throw new Error(error?.response?.data?.error || error?.message || $t('page.login.register.registerFailed'));
     }
+
+    const pass = await loginByToken(loginToken);
+
+    if (!pass) {
+      endLoading();
+      throw new Error($t('page.login.register.registerFailed'));
+    }
+
+    await redirectFromLogin(true);
+
+    window.$notification?.success({
+      title: $t('page.login.common.loginSuccess'),
+      content: $t('page.login.common.welcomeBack', { userName: userInfo.userName }),
+      duration: 4500
+    });
 
     endLoading();
   }
@@ -261,6 +280,7 @@ export const useAuthStore = defineStore(SetupStoreId.Auth, () => {
     isStaticSuper,
     isLogin,
     loginLoading,
+    loginError,
     isMockEnabled,
     resetStore,
     login,

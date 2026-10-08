@@ -15,8 +15,7 @@ const { toggleLoginModule } = useRouterPush();
 const { formRef, validate } = useNaiveForm();
 
 /**
- * First-boot wizard detection: when no system_admin exists yet, the next
- * registration becomes it (ADR 0007) — show the hint banner.
+ * 首次启动探测：尚无 system_admin 时，本次注册将成为它（ADR 0007）——展示提示横幅。
  */
 const firstUser = ref(false);
 
@@ -53,33 +52,28 @@ const registering = computed(() => authStore.loginLoading);
 
 async function handleSubmit() {
   await validate();
-  await authStore.register(model.userName, model.password);
+  try {
+    await authStore.register(model.userName, model.password);
+  } catch (e) {
+    window.$message?.error((e as Error)?.message || $t('common.error'));
+  }
 }
 </script>
 
 <template>
-  <NForm
-    ref="formRef"
-    :model="model"
-    :rules="rules"
-    size="large"
-    :show-label="false"
-    :show-feedback="false"
-    class="login-form"
-    @keyup.enter="handleSubmit"
-  >
-    <NAlert v-if="firstUser" type="info" :show-icon="false" class="mb-18px">
-      {{ $t('page.login.register.firstUserHint') }}
+  <NForm ref="formRef" :model="model" :rules="rules" size="large" :show-label="false" @keyup.enter="handleSubmit">
+    <NAlert v-if="firstUser" type="info" class="mb-16px" :bordered="false">
+      {{ $t('page.login.register.firstDeployHint') }}
     </NAlert>
     <NFormItem path="userName">
-      <NInput v-model:value="model.userName" :placeholder="$t('page.login.common.userNamePlaceholder')" />
+      <NInput v-model:value="model.userName" :placeholder="$t('page.login.pwdLogin.accountPlaceholder')" />
     </NFormItem>
     <NFormItem path="password">
       <NInput
         v-model:value="model.password"
         type="password"
         show-password-on="click"
-        :placeholder="$t('page.login.common.passwordPlaceholder')"
+        :placeholder="$t('page.login.pwdLogin.passwordInputPlaceholder')"
       />
     </NFormItem>
     <NFormItem path="confirmPassword">
@@ -92,17 +86,13 @@ async function handleSubmit() {
     </NFormItem>
     <NSpace vertical :size="18" class="w-full">
       <NButton type="primary" size="large" round block :loading="registering" @click="handleSubmit">
-        {{ $t('common.confirm') }}
+        {{ $t('page.login.register.adminTitle') }}
       </NButton>
       <NButton size="large" round block @click="toggleLoginModule('pwd-login')">
-        {{ $t('page.login.common.back') }}
+        {{ $t('page.login.register.backToLogin') }}
       </NButton>
     </NSpace>
   </NForm>
 </template>
 
-<style scoped>
-.login-form :deep(.n-form-item) {
-  margin-bottom: 12px;
-}
-</style>
+<style scoped></style>

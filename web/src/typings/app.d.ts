@@ -498,9 +498,14 @@ declare namespace App {
           };
           pwdLogin: {
             title: string;
+            subtitle: string;
             rememberMe: string;
             forgetPassword: string;
             register: string;
+            needSetup: string;
+            accountPlaceholder: string;
+            passwordInputPlaceholder: string;
+            loginFailed: string;
             otherAccountLogin: string;
             otherLoginMode: string;
             superAdmin: string;
@@ -521,7 +526,11 @@ declare namespace App {
           };
           register: {
             title: string;
+            adminTitle: string;
+            firstDeployHint: string;
             firstUserHint: string;
+            backToLogin: string;
+            registerFailed: string;
             agreement: string;
             protocol: string;
             policy: string;
