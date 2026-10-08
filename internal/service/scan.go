@@ -176,6 +176,8 @@ func (s *ScanService) Create(ctx context.Context, req CreateScanRequest) (*Creat
 			go preflightAuth(context.WithoutCancel(ctx), s.store, plan.Scan.ID, t, auth, s.log)
 		}
 	}
+	s.audit.Record(ctx, audit.ActionScanCreated, "scan", plan.Scan.ID,
+		fmt.Sprintf("pipeline=%s targets=%d", plan.Scan.Pipeline, len(plan.Targets)))
 	return &CreateScanResult{Scan: plan.Scan, Estimate: plan.Estimate, Skipped: skipped}, nil
 }
 

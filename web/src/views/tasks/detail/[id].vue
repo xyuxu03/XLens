@@ -6,6 +6,7 @@ import ScanAssetTable from '@/components/custom/scan-asset-table/index.vue';
 import {
   fetchGetScan,
   fetchScanResults,
+  fetchScanTargets,
   fetchScanEvents,
   fetchCancelScan,
   fetchPauseScan,
@@ -36,6 +37,8 @@ async function copyRawId() {
 const results = ref<Api.Scan.ScanResults | null>(null);
 const diff = ref<Api.Scan.ScanDiff | null>(null);
 const events = ref<Api.Event.ScanEvent[]>([]);
+/** the operator-entered input targets (for the 目标概览 field) */
+const inputTargets = ref<Api.Scan.TargetSetView | null>(null);
 const activeTab = ref('overview');
 let poll: ReturnType<typeof setInterval> | null = null;
 
@@ -44,15 +47,17 @@ const strategyTitles = ref<Record<string, string>>({});
 
 async function load() {
   loading.value = true;
-  const [scanRes, resRes, evRes, diffRes] = await Promise.all([
+  const [scanRes, resRes, evRes, diffRes, targetsRes] = await Promise.all([
     fetchGetScan(scanId),
     fetchScanResults(scanId),
     fetchScanEvents(scanId, 0, 300),
-    fetchScanDiff(scanId)
+    fetchScanDiff(scanId),
+    fetchScanTargets(scanId)
   ]);
   if (!scanRes.error && scanRes.data) detail.value = scanRes.data;
   if (!resRes.error && resRes.data) results.value = resRes.data;
   if (!diffRes.error && diffRes.data) diff.value = diffRes.data;
+  if (!targetsRes.error && targetsRes.data) inputTargets.value = targetsRes.data;
   if (!evRes.error && evRes.data) {
     // newest last for the timeline; cap the display list
     events.value = evRes.data.slice(-300);
@@ -154,10 +159,12 @@ const typeCounts = computed(() => {
   return [...map.entries()].map(([type, count]) => ({ type, count })).sort((a, b) => b.count - a.count);
 });
 
-/** target overview: the scan's root target (first domain/subdomain asset) */
+/** target overview: the operator-entered input targets, not a discovered asset */
 const target = computed(() => {
-  const d = assets.value.find(a => a.type === 'domain' || a.type === 'subdomain');
-  return d?.value || scanId;
+  const items = inputTargets.value?.targets ?? [];
+  if (items.length === 0) return scanId;
+  const first = items.slice(0, 3).map(t => t.value).join(', ');
+  return items.length > 3 ? `${first} +${items.length - 3}` : first;
 });
 
 const stageColumns = [

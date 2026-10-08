@@ -151,6 +151,20 @@ declare namespace Api {
       observations: Observation.Observation[];
     }
 
+    /** One raw target of a scan's target set. */
+    interface Target {
+      value: string;
+      [k: string]: any;
+    }
+
+    /** service.TargetSetView */
+    interface TargetSetView {
+      target_set: { id: string; count: number; [k: string]: any };
+      targets: Target[];
+      from_seq: number;
+      next_seq: number;
+    }
+
     interface ListScansParams extends Common.PaginatingParams {
       project_id?: string;
       /** single status filter (backend takes one `status` query param) */

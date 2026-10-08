@@ -101,7 +101,7 @@ func registerScanTools(s *mcp.Server, svc *service.Services) {
 	type scanIDIn struct {
 		ScanID string `json:"scan_id" jsonschema:"full id (scan_<uuid>) or its public seq number (e.g. \"1\")"`
 	}
-	mcp.AddTool(s, &mcp.Tool{Name: "get_scan", Description: "Get one scan/discovery run: status, per-stage progress, error. Poll this until terminal, then query the results (search_assets scan_id=… / list_findings / get_target_card)."},
+	mcp.AddTool(s, &mcp.Tool{Name: "get_scan", Description: "Get one scan/discovery run: status, per-stage progress, error. Poll this until terminal, then query the results (search_assets scan_id=… / list_findings / get_target_card). NOTE: progress.findings = count of ASSET records ingested by that run (subdomains/ips/urls/…), NOT vulnerabilities — vulnerability findings live in asset_counts.vulnerability and list_findings."},
 		func(ctx context.Context, req *mcp.CallToolRequest, in scanIDIn) (*mcp.CallToolResult, any, error) {
 			sc, err := scans.Get(ctx, in.ScanID)
 			if err != nil {

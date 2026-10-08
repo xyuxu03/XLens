@@ -175,6 +175,7 @@ func toProbeResult(r runner.Result) capability.ProbeResult {
 		JarmHash:        r.JarmHash,
 		FavIconHash:     r.FavIconMMH3,
 		ResponseHeaders: extractKeyHeaders(r.ResponseHeaders),
+		FinalURL:        r.FinalURL,
 	}
 	if r.TLSData != nil {
 		out.TLS = tlsFromClients(r.TLSData)

@@ -39,7 +39,9 @@ const (
 	ActionScopeUpdated   = "project_scope_updated"
 	ActionEgressUpdated  = "project_egress_updated"
 	ActionAuthUpdated    = "project_auth_updated"
+	ActionProjectCreated = "project_created"
 	ActionProjectDeleted = "project_deleted"
+	ActionScanCreated    = "scan_created"
 	ActionScanDeleted    = "scan_deleted"
 
 	ActionChannelCreated = "channel_created"

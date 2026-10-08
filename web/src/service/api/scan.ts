@@ -86,3 +86,8 @@ export function fetchAppendStage(id: string, stage: Partial<Api.Scan.Stage>) {
 export function fetchScanResults(id: string, limit = 500) {
   return request<Api.Scan.ScanResults>({ url: `/scans/${id}/results`, params: { limit } });
 }
+
+/** The scan's input target set (raw operator-entered targets). */
+export function fetchScanTargets(id: string, limit = 200) {
+  return request<Api.Scan.TargetSetView>({ url: `/scans/${id}/targets`, params: { limit } });
+}

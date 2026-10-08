@@ -46,13 +46,14 @@ const (
 	RelIssuedFor   Relation = "issued_for"
 	RelAnnouncedBy Relation = "announced_by"
 	RelProtectedBy Relation = "protected_by"
+	RelRedirectsTo Relation = "redirects_to"
 )
 
 func (r Relation) Valid() bool {
 	switch r {
 	case RelSubdomainOf, RelCnamesTo, RelResolvesTo, RelBindsOn, RelListensOn,
 		RelServedBy, RelBelongsTo, RelUsesTech, RelHasVuln, RelIssuedFor,
-		RelAnnouncedBy, RelProtectedBy:
+		RelAnnouncedBy, RelProtectedBy, RelRedirectsTo:
 		return true
 	}
 	return false

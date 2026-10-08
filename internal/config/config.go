@@ -242,7 +242,7 @@ func defaults() map[string]any {
 		"proxy.capture_enabled":               false,
 		"proxy.capture_listen":                "127.0.0.1:8888",
 		"proxy.capture_project":               "",
-		"engine.default_concurrency":          4,
+		"engine.default_concurrency":          8,
 		"engine.default_timeout":              15 * time.Minute,
 		"engine.default_max_attempts":         3,
 		"engine.rate.global_qps":              0,

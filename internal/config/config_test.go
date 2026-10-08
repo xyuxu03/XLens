@@ -22,7 +22,7 @@ func TestLoadDefaults(t *testing.T) {
 	c, err := Load("")
 	require.NoError(t, err)
 	require.Equal(t, "127.0.0.1:8080", c.Listen)
-	require.Equal(t, 4, c.Engine.DefaultConcurrency)
+	require.Equal(t, 8, c.Engine.DefaultConcurrency)
 	require.Equal(t, 15*time.Minute, c.Engine.DefaultTimeout)
 	// Audit P1-7: raw-TCP local-network backstop is on unless explicitly
 	// opted out — a yaml predating the key (deployed servers) must get it too.
@@ -44,7 +44,7 @@ func TestLoadFileOverride(t *testing.T) {
 	p := writeTemp(t, `
 listen: "0.0.0.0:9000"
 engine:
-  default_concurrency: 8
+  default_concurrency: 6
   capabilities:
     naabu:
       concurrency: 1
@@ -53,7 +53,7 @@ engine:
 	c, err := Load(p)
 	require.NoError(t, err)
 	require.Equal(t, "0.0.0.0:9000", c.Listen)
-	require.Equal(t, 8, c.Engine.DefaultConcurrency)
+	require.Equal(t, 6, c.Engine.DefaultConcurrency)
 	require.Equal(t, 30*time.Minute, c.Engine.Capabilities["naabu"].Timeout)
 
 	cc := c.Engine.For("naabu")
@@ -62,7 +62,7 @@ engine:
 	require.Equal(t, 3, cc.MaxAttempts)
 
 	unknown := c.Engine.For("nosuch")
-	require.Equal(t, 8, unknown.Concurrency)
+	require.Equal(t, 6, unknown.Concurrency)
 	require.Equal(t, 15*time.Minute, unknown.Timeout)
 }
 

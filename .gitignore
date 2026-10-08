@@ -33,3 +33,6 @@ internal/resources/assets/*
 
 # claude local config/skills
 .claude/
+
+# local run scratch (config/data/logs for local MCP testing)
+.local-run/

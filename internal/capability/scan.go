@@ -71,7 +71,11 @@ type ProbeResult struct {
 	// a host needs auth, what backend framework/version it runs, and whether
 	// it redirects — without re-probing.
 	ResponseHeaders map[string]string
-	TLS             *TLSResult
+	// FinalURL is the URL after all redirects (httpx -fr). Empty or equal to
+	// URL means no redirect happened. When it differs, the response fields
+	// above describe the FINAL hop while URL is the original redirector.
+	FinalURL string
+	TLS      *TLSResult
 }
 
 type HTTPProber interface {

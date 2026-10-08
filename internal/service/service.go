@@ -187,6 +187,7 @@ func (s *ProjectService) Create(ctx context.Context, req CreateProjectRequest) (
 	if err := s.projects.CreateProject(ctx, p); err != nil {
 		return nil, err
 	}
+	s.audit.Record(ctx, audit.ActionProjectCreated, "project", p.ID, p.Name)
 	return p, nil
 }
 

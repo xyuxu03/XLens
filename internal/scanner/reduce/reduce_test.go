@@ -80,6 +80,64 @@ func TestHTTP(t *testing.T) {
 	require.Empty(t, HTTP(capability.ProbeResult{}))
 }
 
+// TestHTTPRedirectAttribution: with follow_redirects on, httpx reports the
+// FINAL hop's status/title but keeps URL = the original request. The final
+// URL must become the asset (with status/headers/webapp), and the original
+// must be recorded as a redirector with a redirects_to edge — never a
+// mislabeled "200" on a 301 origin.
+func TestHTTPRedirectAttribution(t *testing.T) {
+	out := HTTP(capability.ProbeResult{
+		URL:          "https://ksyun.com/",
+		FinalURL:     "https://www.ksyun.com/",
+		HostIP:       "1.2.3.4",
+		Port:         "443",
+		Scheme:       "https",
+		StatusCode:   200,
+		Title:        "金山云-全球高品质云服务专家",
+		Technologies: []string{"Nginx"},
+	})
+
+	// final URL is the real asset, carrying the observed response
+	final := find(out, asset.TypeURL, "https://www.ksyun.com/")
+	require.NotNil(t, final)
+	require.Equal(t, 200, final.Attrs["status_code"])
+	require.Equal(t, "金山云-全球高品质云服务专家", final.Attrs["title"])
+	require.Equal(t, "https://ksyun.com/", final.Attrs["redirected_from"])
+
+	// webapp origin follows the final URL, not the redirector
+	require.NotNil(t, find(out, asset.TypeWebApp, "https://www.ksyun.com"))
+	require.Nil(t, find(out, asset.TypeWebApp, "https://ksyun.com"))
+
+	// redirector is marked + edged, never mislabeled with the final status
+	orig := find(out, asset.TypeURL, "https://ksyun.com/")
+	require.NotNil(t, orig)
+	require.Equal(t, "https://www.ksyun.com/", orig.Attrs["redirect_to"])
+	require.Nil(t, orig.Attrs["status_code"])
+	require.Contains(t, orig.Relations, asset.FindingRelation{
+		Relation: asset.RelRedirectsTo,
+		Target:   asset.Ref{Type: asset.TypeURL, Value: "https://www.ksyun.com/"},
+	})
+}
+
+// TestHTTPRedirectSelfLoop: FinalURL equal to URL (trailing-slash variants
+// included) is NOT a redirect — single asset, no redirector, no self-edge.
+func TestHTTPRedirectSelfLoop(t *testing.T) {
+	out := HTTP(capability.ProbeResult{
+		URL: "https://a.example.com/x", FinalURL: "https://a.example.com/x/",
+		StatusCode: 200,
+	})
+	require.NotNil(t, find(out, asset.TypeURL, "https://a.example.com/x"))
+	// no redirector asset with redirect_to, and no self-referencing edge
+	for _, f := range out {
+		if f.Type == asset.TypeURL {
+			require.Nil(t, f.Attrs["redirect_to"])
+			for _, rel := range f.Relations {
+				require.NotEqual(t, asset.RelRedirectsTo, rel.Relation)
+			}
+		}
+	}
+}
+
 // TestHTTPResponseHeaders: the recon-intelligence layer surfaces curated
 // response headers + auth signals on both the URL and the webapp origin so
 // agents can reason about backend/auth without re-probing (P0 of the intel

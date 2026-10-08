@@ -149,6 +149,20 @@ func HTTP(r capability.ProbeResult) []asset.Finding {
 	if r.URL == "" {
 		return nil
 	}
+	// Redirect attribution: with follow_redirects on, httpx reports the FINAL
+	// hop's status/title/headers but keeps URL = the original request. When
+	// FinalURL differs, the original URL is a redirector — the response
+	// belongs to the final URL, and the original gets only a redirect_to
+	// marker plus an edge to the final URL. Without this, a 301 origin like
+	// https://ksyun.com/ would be recorded as "200 <final title>", the final
+	// host (www.ksyun.com) would never become its own asset, and the
+	// redirect intel would be lost.
+	finalURL := strings.TrimSpace(r.FinalURL)
+	redirected := finalURL != "" && normalizeURLLoosely(finalURL) != normalizeURLLoosely(r.URL)
+	effURL := r.URL
+	if redirected {
+		effURL = finalURL
+	}
 	attrs := map[string]any{}
 	if r.StatusCode != 0 {
 		attrs["status_code"] = r.StatusCode
@@ -164,6 +178,9 @@ func HTTP(r capability.ProbeResult) []asset.Finding {
 	}
 	if r.CDN {
 		attrs["cdn"] = r.CDNName
+	}
+	if redirected {
+		attrs["redirected_from"] = r.URL
 	}
 	// Recon intelligence: surface the curated response headers on both the URL
 	// and the webapp so agents can see backend/auth signals without re-probing.
@@ -181,7 +198,7 @@ func HTTP(r capability.ProbeResult) []asset.Finding {
 	}
 	f := asset.Finding{
 		Type:   asset.TypeURL,
-		Value:  r.URL,
+		Value:  effURL,
 		Attrs:  attrs,
 		Source: "http_probe",
 	}
@@ -189,7 +206,7 @@ func HTTP(r capability.ProbeResult) []asset.Finding {
 
 	// webapp (canonical origin) — carry the headers/auth signal on the origin
 	// so the target-card / profile views surface them at the app level.
-	if origin, err := asset.NormalizeOrigin(r.URL); err == nil {
+	if origin, err := asset.NormalizeOrigin(effURL); err == nil {
 		wa := asset.Finding{Type: asset.TypeWebApp, Value: origin, Source: "http_probe"}
 		if len(r.ResponseHeaders) > 0 {
 			wa.Attrs = map[string]any{"headers": r.ResponseHeaders}
@@ -243,7 +260,30 @@ func HTTP(r capability.ProbeResult) []asset.Finding {
 		})
 	}
 	out = append(out, f)
+
+	// Redirector asset: the original URL, marked with where it sends callers
+	// (recovers the 3xx Location intel that follow_redirects hides) and edged
+	// to the final URL.
+	if redirected {
+		ra := asset.Finding{
+			Type:   asset.TypeURL,
+			Value:  r.URL,
+			Attrs:  map[string]any{"redirect_to": effURL},
+			Source: "http_probe",
+		}
+		ra.Relations = append(ra.Relations, asset.FindingRelation{
+			Relation: asset.RelRedirectsTo,
+			Target:   asset.Ref{Type: asset.TypeURL, Value: effURL},
+		})
+		out = append(out, ra)
+	}
 	return out
+}
+
+// normalizeURLLoosely compares URLs ignoring a single trailing slash, so
+// "https://host" and "https://host/" are treated as the same endpoint.
+func normalizeURLLoosely(u string) string {
+	return strings.TrimSuffix(strings.TrimSpace(u), "/")
 }
 
 // TLS reduces a TLS inspection result to a certificate asset (+issued_for host).

@@ -40,8 +40,11 @@ func New(cfg Config, log *slog.Logger) *Adapter {
 	if cfg.Retries <= 0 {
 		cfg.Retries = 2
 	}
+	// Timeout is the PER-PORT connect timeout, not the job budget (the job
+	// budget is enforced by the executor ctx). A minutes-scale value here
+	// makes every firewall-DROPped port stall the whole scan for minutes.
 	if cfg.Timeout <= 0 {
-		cfg.Timeout = 5 * time.Minute
+		cfg.Timeout = 3 * time.Second
 	}
 	if cfg.ScanType == "" {
 		cfg.ScanType = nrunner.ConnectScan
@@ -101,9 +104,9 @@ func (a *Adapter) Scan(ctx context.Context, q capability.PortScanQuery, emit fun
 	if q.Rate > 0 {
 		opts.Rate = q.Rate
 	}
-	if q.Timeout > 0 {
-		opts.Timeout = q.Timeout
-	}
+	// NOTE: q.Timeout (the stage/job budget) is deliberately NOT mapped onto
+	// naabu's per-port Timeout — that would turn every filtered port into a
+	// minutes-long stall. The job budget is enforced by ctx above.
 
 	var emitMu sync.Mutex
 	var emitErr error
