@@ -3,6 +3,7 @@ package exec
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"net/url"
@@ -845,8 +846,23 @@ func APIExtract(x capability.APIExtractor, base capability.ExtractQuery) *Execut
 		// rides the fetches so session-protected OpenAPI/GraphQL documents
 		// are reachable — same injection as http_probe/crawl/vuln_scan.
 		q.Headers = authHeaders(jp)
-		return x.Extract(ctx, q, func(res capability.ExtractCandidate) error { return em(res) },
+		// Bound the unbounded spec-fetch loop by the stage budget: api_extract
+		// issues one fetch per spec path × origin with a per-request timeout but
+		// no total budget, so a large/noisy crawl (e.g. http://ip:22 egress-
+		// proxy 502 artifacts that each stall the full request timeout) can run
+		// for minutes past the stage timeout — the worker's job kill is 4× the
+		// stage budget, so without this the operator's timeout is decoration. A
+		// deadline from OUR budget (parent ctx still alive) is partial success:
+		// findings already emitted stay, and the worker must not retry a job
+		// that did its best inside budget.
+		extractCtx, cancel := context.WithTimeout(ctx, jp.Timeout)
+		defer cancel()
+		err = x.Extract(extractCtx, q, func(res capability.ExtractCandidate) error { return em(res) },
 			func(res capability.SecretResult) error { return emSecret(res) })
+		if err != nil && errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil {
+			return nil
+		}
+		return err
 	}
 	return e
 }
