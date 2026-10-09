@@ -23,14 +23,28 @@ export function copyTextSync(text: string): boolean {
   document.body.appendChild(ta);
   ta.focus();
   ta.select();
+  // execCommand('copy') 在部分浏览器（HTTP 非安全上下文的 Firefox/Chrome）上
+  // 返回 true 但不实际写系统剪贴板。解法（XShell 实测可用）：注册 copy 事件
+  // handler，用 clipboardData.setData 显式写入——这是 copy 事件的底层机制，
+  // execCommand 只负责触发它。仍是同步调用栈，不丢用户手势。
+  let wrote = false;
+  const handler = (e: ClipboardEvent) => {
+    e.preventDefault();
+    e.clipboardData?.setData('text/plain', text);
+    wrote = true;
+  };
+  document.addEventListener('copy', handler, true);
   let ok = false;
   try {
     ok = document.execCommand('copy');
   } catch {
     ok = false;
   }
+  document.removeEventListener('copy', handler, true);
   document.body.removeChild(ta);
-  return ok;
+  // 事件写入成功 = 系统剪贴板确实被写了（比 execCommand 返回值更可信）；
+  // execCommand 返回 true 兜底（jsdom 等测试环境不派发 copy 事件）。
+  return ok || wrote;
 }
 
 /**

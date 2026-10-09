@@ -200,14 +200,14 @@ function confirmAndCreate() {
                   v-for="s in strategies"
                   :key="s.name"
                   class="cursor-pointer rounded-lg border p-3 transition-colors"
-                  :class="form.strategy === s.name ? 'border-primary bg-primary/5' : 'border-gray-200 hover:border-gray-300'"
+                  :class="form.strategy === s.name ? 'border-primary bg-primary/5' : 'border-[rgba(128,128,128,0.2)] hover:border-[rgba(128,128,128,0.25)]'"
                   @click="form.strategy = s.name"
                 >
                   <div class="flex items-center gap-2">
                     <SvgIcon :icon="smeta(s.name).icon" class="text-lg" :style="{ color: smeta(s.name).color }" />
                     <span class="text-sm font-medium">{{ s.title }}</span>
                   </div>
-                  <div class="mt-1 font-mono text-[10px] text-gray-400">{{ s.name }}</div>
+                  <div class="mt-1 font-mono text-[10px] opacity-60">{{ s.name }}</div>
                 </div>
               </div>
             </NFormItem>
@@ -259,7 +259,7 @@ function confirmAndCreate() {
                 <NFormItem v-if="form.strategy === 'vuln'" label="DAST 深度检测">
                   <div class="flex items-center gap-3">
                     <NSwitch v-model:value="advanced.dast" size="small" />
-                    <span class="text-xs text-gray-400">
+                    <span class="text-xs opacity-60">
                       {{ advanced.dast ? '追加 nuclei DAST/fuzzing 模板（sqli/xss/ssrf/ssti 等 251 个）并爬取带参 URL 做深度注入' : '关（仅精选未授权/暴露面/默认口令）' }}
                     </span>
                   </div>
@@ -267,7 +267,7 @@ function confirmAndCreate() {
                 <NFormItem label="子域爆破">
                   <div class="flex items-center gap-3">
                     <NSwitch v-model:value="advanced.brute" size="small" />
-                    <span class="text-xs text-gray-400">{{ advanced.brute ? '开' : '关' }}</span>
+                    <span class="text-xs opacity-60">{{ advanced.brute ? '开' : '关' }}</span>
                   </div>
                 </NFormItem>
               </NCollapseItem>
@@ -282,14 +282,14 @@ function confirmAndCreate() {
     </NGrid>
 
     <NModal v-model:show="confirmVisible" preset="dialog" type="warning" title="超出展开预算，确认继续？">
-      <div v-if="estimate" class="text-sm text-gray-600">
+      <div v-if="estimate" class="text-sm opacity-70">
         <p>
           该发现任务将展开为 <b class="tabular-nums">{{ formatCount(estimate.addresses) }}</b> 个地址 /
           <b class="tabular-nums">{{ formatCount(estimate.targets) }}</b> 个目标，预估时长
           <b>{{ formatNsDuration(estimate.est_duration) }}</b>。
         </p>
-        <p v-if="estimate.reasons?.length" class="mt-2 text-xs text-gray-500">{{ estimate.reasons.join('；') }}</p>
-        <p class="mt-2 text-xs text-gray-500">这是一个安全/法律约束的二次确认。</p>
+        <p v-if="estimate.reasons?.length" class="mt-2 text-xs opacity-70">{{ estimate.reasons.join('；') }}</p>
+        <p class="mt-2 text-xs opacity-70">这是一个安全/法律约束的二次确认。</p>
       </div>
       <template #action>
         <NButton @click="confirmVisible = false">取消</NButton>

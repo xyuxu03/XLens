@@ -13,7 +13,7 @@ const columns = [
     title: '属性',
     key: 'attrs',
     render: (row: Api.Asset.Asset) =>
-      h('span', { class: 'font-mono text-xs text-gray-500' }, row.attrs ? Object.entries(row.attrs).map(([k, v]) => `${k}=${String(v)}`).join(' ') : '—')
+      h('span', { class: 'font-mono text-xs opacity-70' }, row.attrs ? Object.entries(row.attrs).map(([k, v]) => `${k}=${String(v)}`).join(' ') : '—')
   },
   { title: '最近发现', key: 'last_seen', width: 120, render: (row: Api.Asset.Asset) => formatFromNow(row.last_seen) }
 ];

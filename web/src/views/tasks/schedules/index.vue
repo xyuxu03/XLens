@@ -147,7 +147,7 @@ const columns: DataTableColumns<Api.Schedule.Schedule> = [
     render: row =>
       h('div', {}, [
         h('div', { class: 'font-medium' }, row.name || '—'),
-        h('div', { class: 'font-mono text-xs text-gray-400' }, `#${row.seq} · ${projectName.value.get(row.project_id) || row.project_id}`)
+        h('div', { class: 'font-mono text-xs opacity-60' }, `#${row.seq} · ${projectName.value.get(row.project_id) || row.project_id}`)
       ])
   },
   {
@@ -219,8 +219,9 @@ const columns: DataTableColumns<Api.Schedule.Schedule> = [
           新建调度
         </NButton>
       </template>
-      <NDataTable :columns="columns" :data="rows" :loading="loading" :bordered="false" :row-key="r => r.id" />
-      <NEmpty v-if="!rows.length && !loading" class="py-10" description="还没有定时调度，点击右上角新建" />
+      <NDataTable :columns="columns" :data="rows" :loading="loading" :bordered="false" :row-key="r => r.id">
+        <template #empty><NEmpty description="还没有定时调度，点击右上角新建" /></template>
+      </NDataTable>
     </NCard>
 
     <NModal v-model:show="modal" preset="card" :title="editing ? '编辑调度' : '新建调度'" style="width: 620px">

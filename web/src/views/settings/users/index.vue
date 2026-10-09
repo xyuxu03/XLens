@@ -152,7 +152,7 @@ const columns = [
       <template #header-extra>
         <NButton type="primary" size="small" @click="showCreate = true">新建账号</NButton>
       </template>
-      <NDataTable :columns="columns" :data="users" :loading="loading" :row-key="(row: Api.User.User) => row.id" />
+      <NDataTable :columns="columns" :data="users" :loading="loading" :row-key="(row: Api.User.User) => row.id" :scroll-x="1020" />
     </NCard>
 
     <NModal v-model:show="showCreate" preset="card" title="新建账号" class="w-420px">

@@ -39,8 +39,8 @@ const sourceColor: Record<Api.Endpoint.EndpointSource, string> = {
   katana: 'text-blue-500',
   js: 'text-orange-500',
   form: 'text-yellow-500',
-  response: 'text-gray-500',
-  manual: 'text-gray-400'
+  response: 'opacity-70',
+  manual: 'opacity-60'
 };
 
 const columns = [
@@ -56,7 +56,7 @@ const columns = [
     key: 'params',
     width: 160,
     render: (row: Api.Endpoint.Endpoint) =>
-      h('span', { class: 'font-mono text-xs text-gray-500' }, row.params?.map(p => p.name).join(', ') || '—')
+      h('span', { class: 'font-mono text-xs opacity-70' }, row.params?.map(p => p.name).join(', ') || '—')
   },
   { title: '状态码', key: 'status_code', width: 80, render: (row: Api.Endpoint.Endpoint) => row.status_code || '—' },
   {

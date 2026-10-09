@@ -149,7 +149,7 @@ const columns: DataTableColumns<Api.Notify.Channel> = [
     render: row =>
       h('div', {}, [
         h('div', { class: 'font-medium' }, row.name),
-        h('div', { class: 'text-xs text-gray-400' }, `#${row.seq} · ${kindMeta[row.kind]?.label || row.kind}`)
+        h('div', { class: 'text-xs opacity-60' }, `#${row.seq} · ${kindMeta[row.kind]?.label || row.kind}`)
       ])
   },
   {
@@ -202,8 +202,9 @@ const columns: DataTableColumns<Api.Notify.Channel> = [
           新建渠道
         </NButton>
       </template>
-      <NDataTable :columns="columns" :data="rows" :loading="loading" :bordered="false" :row-key="r => r.id" />
-      <NEmpty v-if="!rows.length && !loading" class="py-10" description="还没有通知渠道，点击右上角新建" />
+      <NDataTable :columns="columns" :data="rows" :loading="loading" :bordered="false" :row-key="r => r.id">
+        <template #empty><NEmpty description="还没有通知渠道，点击右上角新建" /></template>
+      </NDataTable>
     </NCard>
 
     <NModal v-model:show="modal" preset="card" :title="editing ? '编辑渠道' : '新建渠道'" style="width: 560px">

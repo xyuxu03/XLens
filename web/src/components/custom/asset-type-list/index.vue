@@ -95,7 +95,7 @@ const columns = [
         'div',
         { class: 'flex flex-wrap gap-1' },
         row.attrs
-          ? Object.entries(row.attrs).map(([k, v]) => h('span', { class: 'rounded bg-gray-100 px-1.5 py-0.5 font-mono text-xs text-gray-500' }, `${k}: ${String(v)}`))
+          ? Object.entries(row.attrs).map(([k, v]) => h('span', { class: 'rounded bg-gray-100 px-1.5 py-0.5 font-mono text-xs opacity-70' }, `${k}: ${String(v)}`))
           : '—'
       )
   },

@@ -55,7 +55,7 @@ const columns: DataTableColumns<Api.Pipeline.Detail> = [
     title: '序号',
     key: 'seq',
     width: 70,
-    render: row => h('span', { class: 'font-mono text-gray-500' }, `#${row.pipeline.seq}`)
+    render: row => h('span', { class: 'font-mono opacity-70' }, `#${row.pipeline.seq}`)
   },
   {
     title: '名称',
@@ -79,7 +79,7 @@ const columns: DataTableColumns<Api.Pipeline.Detail> = [
         'div',
         { class: 'flex flex-wrap items-center gap-1' },
         row.pipeline.spec.stages.map(s =>
-          h('span', { class: 'rounded border border-gray-200 px-1.5 py-0.5 font-mono text-xs' }, s.capability)
+          h('span', { class: 'rounded border border-[rgba(128,128,128,0.2)] px-1.5 py-0.5 font-mono text-xs' }, s.capability)
         )
       )
   },
@@ -130,8 +130,9 @@ const columns: DataTableColumns<Api.Pipeline.Detail> = [
           新建 Pipeline
         </NButton>
       </template>
-      <NDataTable :columns="columns" :data="rows" :loading="loading" :bordered="false" :row-key="r => r.pipeline.id" />
-      <NEmpty v-if="!rows.length && !loading" class="py-10" description="还没有自定义 Pipeline，点击右上角新建" />
+      <NDataTable :columns="columns" :data="rows" :loading="loading" :bordered="false" :row-key="r => r.pipeline.id">
+        <template #empty><NEmpty description="还没有自定义 Pipeline，点击右上角新建" /></template>
+      </NDataTable>
     </NCard>
   </div>
 </template>

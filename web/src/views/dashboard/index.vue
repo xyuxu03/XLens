@@ -84,7 +84,7 @@ const recentScansColumns = [
           <NCard :bordered="false" class="card-wrapper">
             <div class="flex items-center justify-between">
               <div>
-                <div class="text-sm text-gray-400">{{ card.label }}</div>
+                <div class="text-sm opacity-60">{{ card.label }}</div>
                 <div class="mt-1 text-2xl font-semibold tabular-nums">{{ card.value }}</div>
               </div>
               <div class="flex h-12 w-12 items-center justify-center rounded-lg" :style="{ background: `${card.color}14`, color: card.color }">
@@ -105,9 +105,9 @@ const recentScansColumns = [
                     class="inline-block h-2 w-2 rounded-full"
                     :style="{ background: s.meta.color === 'info' ? '#2080f0' : s.meta.color === 'success' ? '#16a34a' : s.meta.color === 'error' ? '#dc2626' : s.meta.color === 'warning' ? '#d97706' : '#cbd5e1' }"
                   />
-                  <span class="text-gray-600">{{ s.meta.label }}</span>
+                  <span class="opacity-70">{{ s.meta.label }}</span>
                 </div>
-                <span class="font-mono tabular-nums text-gray-800">{{ s.count }}</span>
+                <span class="font-mono tabular-nums font-medium">{{ s.count }}</span>
               </div>
             </div>
             <NEmpty v-else class="h-56 flex-col-center" size="small" />
@@ -117,8 +117,8 @@ const recentScansColumns = [
           <NCard title="资产分布" :bordered="false" class="card-wrapper">
             <div v-if="assetTypeCounts.length" class="grid h-56 grid-cols-2 gap-x-6 gap-y-2 overflow-auto">
               <div v-for="item in assetTypeCounts" :key="item.type" class="flex items-center justify-between text-sm">
-                <span class="font-mono text-gray-600">{{ item.type }}</span>
-                <span class="tabular-nums text-gray-800">{{ item.count }}</span>
+                <span class="font-mono opacity-70">{{ item.type }}</span>
+                <span class="tabular-nums font-medium">{{ item.count }}</span>
               </div>
             </div>
             <NEmpty v-else class="h-56 flex-col-center" size="small" />

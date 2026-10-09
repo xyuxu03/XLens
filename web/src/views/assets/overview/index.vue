@@ -99,7 +99,7 @@ const columns = [
     width: 130,
     render: (row: Api.Asset.Asset) =>
       h('div', { class: 'flex items-center gap-2' }, [
-        h(SvgIcon, { icon: typeIcon[row.type] || 'mdi:circle-medium', class: 'text-base text-gray-400' }),
+        h(SvgIcon, { icon: typeIcon[row.type] || 'mdi:circle-medium', class: 'text-base opacity-60' }),
         h('span', { class: 'font-mono text-xs' }, row.type)
       ])
   },
@@ -108,9 +108,9 @@ const columns = [
     title: '属性',
     key: 'attrs',
     render: (row: Api.Asset.Asset) =>
-      h('span', { class: 'font-mono text-xs text-gray-500' }, row.attrs ? Object.keys(row.attrs).slice(0, 4).join(', ') : '—')
+      h('span', { class: 'font-mono text-xs opacity-70' }, row.attrs ? Object.keys(row.attrs).slice(0, 4).join(', ') : '—')
   },
-  { title: '项目', key: 'project_id', width: 120, render: (row: Api.Asset.Asset) => h('span', { class: 'text-xs text-gray-500' }, projectNames.value[row.project_id] || '—') },
+  { title: '项目', key: 'project_id', width: 120, render: (row: Api.Asset.Asset) => h('span', { class: 'text-xs opacity-70' }, projectNames.value[row.project_id] || '—') },
   { title: '最近发现', key: 'last_seen', width: 130, render: (row: Api.Asset.Asset) => formatFromNow(row.last_seen) },
   { title: '操作', key: 'actions', width: 80, render: (row: Api.Asset.Asset) => h('a', { class: 'text-sm text-primary', onClick: () => goProfile(row) }, '画像') }
 ];
@@ -127,9 +127,9 @@ const columns = [
             @click="() => { typeFilter = c.type; onFilter(); }"
           >
             <div class="flex items-center gap-2">
-              <SvgIcon :icon="typeIcon[c.type] || 'mdi:circle-medium'" class="text-xl text-gray-400" />
+              <SvgIcon :icon="typeIcon[c.type] || 'mdi:circle-medium'" class="text-xl opacity-60" />
               <div>
-                <div class="font-mono text-xs text-gray-400">{{ c.type }}</div>
+                <div class="font-mono text-xs opacity-60">{{ c.type }}</div>
                 <div class="text-lg font-semibold tabular-nums">{{ c.count }}</div>
               </div>
             </div>

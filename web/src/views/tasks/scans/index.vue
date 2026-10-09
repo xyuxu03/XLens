@@ -107,7 +107,7 @@ const columns = [
           showIndicator: false,
           class: 'flex-1'
         }),
-        h('span', { class: 'font-mono text-xs text-gray-500 tabular-nums' }, `${row.progress.done}/${row.progress.total_jobs}`)
+        h('span', { class: 'font-mono text-xs opacity-70 tabular-nums' }, `${row.progress.done}/${row.progress.total_jobs}`)
       ])
   },
   { title: '发现', key: 'findings', width: 70, render: (row: Api.Scan.Scan) => row.progress.findings },
@@ -174,7 +174,7 @@ const columns = [
           </NButton>
         </NSpace>
       </template>
-      <NDataTable :columns="columns" :data="scans" :loading="loading" :bordered="false" size="small" :single-line="false">
+      <NDataTable :columns="columns" :data="scans" :loading="loading" :bordered="false" size="small" :single-line="false" :scroll-x="1280">
         <template #empty><NEmpty description="暂无扫描任务" /></template>
       </NDataTable>
       <div v-if="total > PAGE" class="mt-3 flex justify-end">

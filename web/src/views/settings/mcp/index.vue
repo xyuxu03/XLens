@@ -153,7 +153,7 @@ const origin = computed(() => window.location.origin.replace(/\/$/, ''));
           </NButton>
           <NButton type="primary" size="small" :disabled="!config.token_store" @click="openCreate">签发 Token</NButton>
           <div class="flex items-center gap-2">
-            <span class="text-xs text-gray-400">{{ config.enabled ? '启用' : '停用' }}</span>
+            <span class="text-xs opacity-60">{{ config.enabled ? '启用' : '停用' }}</span>
             <NSwitch :value="config.enabled" :loading="switching" size="small" @update:value="toggleEnabled" />
           </div>
         </NSpace>
@@ -162,17 +162,17 @@ const origin = computed(() => window.location.origin.replace(/\/$/, ''));
       <!-- endpoint / 鉴权 / 计数 一行速览 -->
       <div class="mb-4 flex flex-wrap items-center gap-x-6 gap-y-2 text-xs">
         <div class="flex items-center gap-2">
-          <span class="text-gray-400">Streamable HTTP</span>
+          <span class="opacity-60">Streamable HTTP</span>
           <code class="rounded bg-gray-50 px-2 py-1 font-mono">{{ origin }}{{ config.mcp_path }}</code>
           <NButton size="tiny" quaternary @click="copyText(origin + config.mcp_path, 'URL')">复制</NButton>
         </div>
         <div class="flex items-center gap-2">
-          <span class="text-gray-400">鉴权</span>
+          <span class="opacity-60">鉴权</span>
           <NTag size="tiny" :bordered="false">Bearer</NTag>
-          <span class="text-gray-400">主 Token {{ config.master_token ? '已配置' : '未配置' }}</span>
+          <span class="opacity-60">主 Token {{ config.master_token ? '已配置' : '未配置' }}</span>
         </div>
         <div class="flex items-center gap-2">
-          <span class="text-gray-400">已签发 Token</span>
+          <span class="opacity-60">已签发 Token</span>
           <span class="font-mono tabular-nums">{{ tokens.length }}</span>
         </div>
       </div>
@@ -191,7 +191,7 @@ const origin = computed(() => window.location.origin.replace(/\/$/, ''));
     <!-- 签发对话框 -->
     <NModal v-model:show="createOpen" preset="card" title="签发 Token" class="w-420px" :mask-closable="false">
       <NInput v-model:value="newName" placeholder="用途标识，如 opencode" @keyup.enter="submitCreate" />
-      <div class="mt-8px text-xs text-gray-400">Token 用于 MCP 客户端鉴权，明文仅在签发后展示一次。</div>
+      <div class="mt-8px text-xs opacity-60">Token 用于 MCP 客户端鉴权，明文仅在签发后展示一次。</div>
       <template #footer>
         <NSpace justify="end">
           <NButton size="small" @click="createOpen = false">取消</NButton>

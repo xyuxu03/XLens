@@ -393,7 +393,7 @@ const errorList = computed(() => diagnostics.value.filter(d => d.severity === 'e
 <template>
   <div class="h-full flex flex-col overflow-hidden">
     <!-- toolbar -->
-    <div class="flex items-center justify-between border-b border-gray-100 px-4 py-2">
+    <div class="flex items-center justify-between border-b border-[rgba(128,128,128,0.15)] px-4 py-2">
       <div class="flex items-center gap-2">
         <NButton size="small" quaternary @click="router.push('/settings/pipelines')">
           <template #icon><SvgIcon icon="mdi:arrow-left" /></template>
@@ -414,8 +414,8 @@ const errorList = computed(() => diagnostics.value.filter(d => d.severity === 'e
 
     <div class="min-h-0 flex flex-1">
       <!-- capability palette -->
-      <div class="w-52 shrink-0 overflow-y-auto border-r border-gray-100 bg-gray-50/70 p-2">
-        <div class="mb-2 px-1 text-xs font-medium text-gray-400">能力（点击添加）</div>
+      <div class="w-52 shrink-0 overflow-y-auto border-r border-[rgba(128,128,128,0.15)] bg-gray-50/70 p-2">
+        <div class="mb-2 px-1 text-xs font-medium opacity-60">能力（点击添加）</div>
         <div
           v-for="c in capabilities"
           :key="c.name"
@@ -431,7 +431,7 @@ const errorList = computed(() => diagnostics.value.filter(d => d.severity === 'e
             </span>
             <span class="truncate font-mono text-xs font-medium">{{ c.name }}</span>
           </div>
-          <div class="mt-0.5 pl-6 text-[10px] text-gray-400">{{ c.input }} → {{ c.output || '终' }}</div>
+          <div class="mt-0.5 pl-6 text-[10px] opacity-60">{{ c.input }} → {{ c.output || '终' }}</div>
         </div>
       </div>
 
@@ -449,7 +449,7 @@ const errorList = computed(() => diagnostics.value.filter(d => d.severity === 'e
             <div
               class="group rounded-xl border-2 bg-white pb-2.5 shadow-sm transition-all hover:shadow-md"
               :class="[
-                data.kind === 'target' ? 'border-emerald-300' : selected === data.stage?.name ? 'border-primary shadow-md ring-2 ring-primary/15' : 'border-gray-200',
+                data.kind === 'target' ? 'border-emerald-300' : selected === data.stage?.name ? 'border-primary shadow-md ring-2 ring-primary/15' : 'border-[rgba(128,128,128,0.2)]',
                 data.error ? '!border-red-400' : ''
               ]"
               style="width: 184px"
@@ -461,7 +461,7 @@ const errorList = computed(() => diagnostics.value.filter(d => d.severity === 'e
                   </span>
                   <div class="min-w-0">
                     <div class="truncate font-mono text-xs font-medium text-emerald-700">target_set</div>
-                    <div class="text-[10px] text-gray-400">扫描目标集</div>
+                    <div class="text-[10px] opacity-60">扫描目标集</div>
                   </div>
                 </div>
               </template>
@@ -478,7 +478,7 @@ const errorList = computed(() => diagnostics.value.filter(d => d.severity === 'e
                       <span class="truncate font-mono text-xs font-medium">{{ data.stage.name }}</span>
                       <NTag v-if="data.stage.optional" size="tiny" :bordered="false">可选</NTag>
                     </div>
-                    <div class="truncate text-[10px] text-gray-500">{{ data.stage.capability }}</div>
+                    <div class="truncate text-[10px] opacity-70">{{ data.stage.capability }}</div>
                   </div>
                 </div>
                 <div v-if="data.stage.feedback?.enabled" class="px-2.5 text-[10px] text-blue-500">
@@ -494,7 +494,7 @@ const errorList = computed(() => diagnostics.value.filter(d => d.severity === 'e
       </div>
 
       <!-- property panel -->
-      <div class="w-80 shrink-0 overflow-y-auto border-l border-gray-100 bg-gray-50/70 p-3">
+      <div class="w-80 shrink-0 overflow-y-auto border-l border-[rgba(128,128,128,0.15)] bg-gray-50/70 p-3">
         <NEmpty v-if="!selectedStage" size="small" description="点击节点编辑属性" />
         <template v-else>
           <div class="mb-2 flex items-center justify-between">
@@ -525,7 +525,7 @@ const errorList = computed(() => diagnostics.value.filter(d => d.severity === 'e
 
           <!-- inputs -->
           <NDivider title-placement="left" class="!my-2">输入边</NDivider>
-          <div v-for="(inp, idx) in selectedStage.inputs" :key="idx" class="mb-2 rounded border border-gray-100 p-2">
+          <div v-for="(inp, idx) in selectedStage.inputs" :key="idx" class="mb-2 rounded border border-[rgba(128,128,128,0.15)] p-2">
             <div class="flex items-center gap-1">
               <NSelect
                 v-model:value="inp.from"
@@ -547,7 +547,7 @@ const errorList = computed(() => diagnostics.value.filter(d => d.severity === 'e
             </div>
             <div class="mt-1 flex items-center gap-2 text-xs">
               <NSwitch v-model:value="inp.feedback" size="small" @update:value="rebuildGraph" />
-              <span class="text-gray-500">反馈边</span>
+              <span class="opacity-70">反馈边</span>
             </div>
           </div>
           <NButton size="tiny" dashed block @click="addInput(selectedStage!)">+ 添加输入</NButton>
@@ -622,8 +622,8 @@ const errorList = computed(() => diagnostics.value.filter(d => d.severity === 'e
           <NDivider title-placement="left" class="!my-2">诊断</NDivider>
           <div v-for="(d, i) in diagnostics" :key="i" class="mb-1 rounded border-l-2 pl-2 text-xs" :class="d.severity === 'error' ? 'border-red-400' : 'border-amber-400'">
             <div class="font-medium">{{ d.stage ? `${d.stage} · ` : '' }}{{ d.field || d.code }}</div>
-            <div class="text-gray-500">{{ d.message }}</div>
-            <div v-if="d.candidates?.length" class="text-gray-400">候选：{{ d.candidates.join(', ') }}</div>
+            <div class="opacity-70">{{ d.message }}</div>
+            <div v-if="d.candidates?.length" class="opacity-60">候选：{{ d.candidates.join(', ') }}</div>
           </div>
         </template>
       </div>

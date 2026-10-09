@@ -169,7 +169,7 @@ const target = computed(() => {
 
 const stageColumns = [
   { title: 'Stage', key: 'name', width: 130, render: (row: Api.Scan.Stage) => h('span', { class: 'font-mono' }, row.name) },
-  { title: '能力', key: 'capability', width: 120, render: (row: Api.Scan.Stage) => h('span', { class: 'font-mono text-xs text-gray-500' }, row.capability) },
+  { title: '能力', key: 'capability', width: 120, render: (row: Api.Scan.Stage) => h('span', { class: 'font-mono text-xs opacity-70' }, row.capability) },
   {
     title: '状态',
     key: 'status',
@@ -240,17 +240,17 @@ function timelineText(e: Api.Event.ScanEvent) {
         <div class="flex items-start justify-between">
           <div>
             <div class="flex items-center gap-3">
-              <a class="text-sm text-gray-400 hover:text-primary" @click="router.back()">← 返回</a>
+              <a class="text-sm opacity-60 hover:text-primary" @click="router.back()">← 返回</a>
               <span v-if="scan" class="font-mono text-sm font-medium">ID {{ scan.seq }}</span>
               <NTag v-if="scan" size="small" :type="scanStatusMeta(scan.status).color" :bordered="false">
                 {{ scanStatusMeta(scan.status).label }}
               </NTag>
               <NButton v-if="scan" size="tiny" quaternary title="复制原始 ID" @click="copyRawId">
-                <span class="text-xs text-gray-400">⧉</span>
+                <span class="text-xs opacity-60">⧉</span>
               </NButton>
             </div>
             <div class="mt-2 text-lg font-medium">{{ strategyTitles[scan?.pipeline ?? ''] || scan?.pipeline || '—' }}</div>
-            <div class="mt-1 text-xs text-gray-400">创建于 {{ formatFromNow(scan?.created_at) }}</div>
+            <div class="mt-1 text-xs opacity-60">创建于 {{ formatFromNow(scan?.created_at) }}</div>
             <div v-if="scan?.error" class="mt-2 rounded bg-red-50 px-2 py-1 text-xs text-red-600">{{ scan.error }}</div>
           </div>
           <NSpace :size="8">
@@ -290,7 +290,7 @@ function timelineText(e: Api.Event.ScanEvent) {
                   />
                 </NTimeline>
                 <NEmpty v-if="!timeline.length" description="暂无发现事件" />
-                <div v-if="timeline.length > TIMELINE_MAX" class="pt-2 text-center text-xs text-gray-400">
+                <div v-if="timeline.length > TIMELINE_MAX" class="pt-2 text-center text-xs opacity-60">
                   仅显示最近 {{ TIMELINE_MAX }} 条（共 {{ timeline.length }} 条）
                 </div>
               </div>
@@ -312,8 +312,8 @@ function timelineText(e: Api.Event.ScanEvent) {
                 <NCard title="资产分布" :bordered="false" class="card-wrapper" size="small">
                   <div class="flex max-h-44 flex-col gap-1.5 overflow-auto">
                     <div v-for="c in typeCounts" :key="c.type" class="flex items-center justify-between text-sm">
-                      <span class="font-mono text-gray-600">{{ c.type }}</span>
-                      <span class="tabular-nums text-gray-800">{{ c.count }}</span>
+                      <span class="font-mono opacity-70">{{ c.type }}</span>
+                      <span class="tabular-nums font-medium">{{ c.count }}</span>
                     </div>
                     <NEmpty v-if="!typeCounts.length" size="small" />
                   </div>
@@ -324,10 +324,10 @@ function timelineText(e: Api.Event.ScanEvent) {
             <NCard title="扫描进度" :bordered="false" class="card-wrapper mt-4" size="small">
               <NProgress type="line" :percentage="progressPercent" :height="8" :border-radius="4" indicator-placement="inside" />
               <div class="mt-3 grid grid-cols-4 gap-4 text-sm">
-                <div><div class="text-gray-400">总数</div><div class="font-mono tabular-nums">{{ scan?.progress.total_jobs ?? 0 }}</div></div>
-                <div><div class="text-gray-400">完成</div><div class="font-mono tabular-nums text-green-600">{{ scan?.progress.done ?? 0 }}</div></div>
-                <div><div class="text-gray-400">运行中</div><div class="font-mono tabular-nums text-blue-500">{{ scan?.progress.running ?? 0 }}</div></div>
-                <div><div class="text-gray-400">失败</div><div class="font-mono tabular-nums text-red-500">{{ scan?.progress.failed ?? 0 }}</div></div>
+                <div><div class="opacity-60">总数</div><div class="font-mono tabular-nums">{{ scan?.progress.total_jobs ?? 0 }}</div></div>
+                <div><div class="opacity-60">完成</div><div class="font-mono tabular-nums text-green-600">{{ scan?.progress.done ?? 0 }}</div></div>
+                <div><div class="opacity-60">运行中</div><div class="font-mono tabular-nums text-blue-500">{{ scan?.progress.running ?? 0 }}</div></div>
+                <div><div class="opacity-60">失败</div><div class="font-mono tabular-nums text-red-500">{{ scan?.progress.failed ?? 0 }}</div></div>
               </div>
             </NCard>
 
@@ -340,35 +340,37 @@ function timelineText(e: Api.Event.ScanEvent) {
                 <template v-for="(st, i) in scan.spec_snapshot.stages" :key="st.name">
                   <div
                     class="flex items-center gap-1 rounded border px-2 py-1 text-xs"
-                    :class="st.optional ? 'border-dashed border-gray-300 text-gray-500' : 'border-gray-200 text-gray-700'"
+                    :class="st.optional ? 'border-dashed border-[rgba(128,128,128,0.25)] opacity-70' : 'border-[rgba(128,128,128,0.2)] opacity-70'"
                   >
                     <span class="font-mono">{{ st.name }}</span>
-                    <span class="text-gray-400">· {{ st.capability }}</span>
+                    <span class="opacity-60">· {{ st.capability }}</span>
                     <NTag v-if="st.feedback?.enabled" size="tiny" :bordered="false" type="info">反馈</NTag>
                   </div>
-                  <SvgIcon v-if="i < scan.spec_snapshot.stages.length - 1" icon="mdi:chevron-right" class="text-sm text-gray-300" />
+                  <SvgIcon v-if="i < scan.spec_snapshot.stages.length - 1" icon="mdi:chevron-right" class="text-sm opacity-40" />
                 </template>
               </div>
             </NCard>
 
             <NCard v-if="diff" title="本次新增资产" :bordered="false" class="card-wrapper mt-4" size="small">
               <template #header-extra>
-                <span class="text-xs text-gray-400">共 {{ diff.total }} 项（本次扫描首次发现）</span>
+                <span class="text-xs opacity-60">共 {{ diff.total }} 项（本次扫描首次发现）</span>
               </template>
               <NEmpty v-if="!diff.total" size="small" description="本次未发现新资产" />
               <template v-else>
                 <div class="mb-2 flex flex-wrap gap-2">
                   <NTag v-for="(n, t) in diff.by_type" :key="t" size="small" :bordered="false">{{ t }} · {{ n }}</NTag>
                 </div>
-                <div class="max-h-40 overflow-auto font-mono text-xs text-gray-600">
+                <div class="max-h-40 overflow-auto font-mono text-xs opacity-70">
                   <div v-for="a in diff.assets.slice(0, 100)" :key="a.id">{{ a.type }} {{ a.value }}</div>
-                  <div v-if="diff.assets.length > 100" class="text-gray-400">…共 {{ diff.assets.length }} 项</div>
+                  <div v-if="diff.assets.length > 100" class="opacity-60">…共 {{ diff.assets.length }} 项</div>
                 </div>
               </template>
             </NCard>
 
             <NCard title="Stage" :bordered="false" class="card-wrapper mt-4" size="small">
-              <NDataTable :columns="stageColumns" :data="stages" :loading="loading" :bordered="false" size="small" :single-line="false" />
+              <NDataTable :columns="stageColumns" :data="stages" :loading="loading" :bordered="false" size="small" :single-line="false">
+                <template #empty><NEmpty description="暂无 Stage 执行记录" /></template>
+              </NDataTable>
             </NCard>
           </div>
 
