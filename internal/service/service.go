@@ -55,10 +55,6 @@ type Services struct {
 	// DB-persisted). Nil when the store does not implement model.ProxyStore
 	// (minimal test stores).
 	Proxies *ProxyService
-	// Capture manages the embedded traffic-capture proxy (ADR 0012) at
-	// runtime: config lives in the settings KV, SetConfig starts/stops the
-	// listener live. Nil-safe; wired by main.
-	Capture *CaptureService
 	// ProxyConfigured reports whether a platform DEFAULT outbound proxy is
 	// set — resolved live (the pool is console-managed, changes apply
 	// without a restart); surfaced through /api/v1/capabilities so the

@@ -2,7 +2,6 @@
 import { h, onMounted, ref } from 'vue';
 import { useRoute } from 'vue-router';
 import {
-  NAlert,
   NButton,
   NForm,
   NFormItem,
@@ -11,7 +10,6 @@ import {
   NPopconfirm,
   NRadioButton,
   NRadioGroup,
-  NSelect,
   NSpace,
   NSwitch,
   NTag,
@@ -23,11 +21,7 @@ import {
   fetchUpdateProxy,
   fetchDeleteProxy,
   fetchGetDefaultProxy,
-  fetchSetDefaultProxy,
-  fetchGetCaptureConfig,
-  fetchUpdateCaptureConfig,
-  fetchDownloadCaptureCA,
-  fetchListProjects
+  fetchSetDefaultProxy
 } from '@/service/api';
 import { formatFromNow } from '@/utils/format';
 
@@ -46,10 +40,7 @@ async function load() {
   loading.value = false;
 }
 
-onMounted(() => {
-  load();
-  loadCapture();
-});
+onMounted(load);
 
 // ---------------------------------------------------------------------------
 // create / edit modal
@@ -158,62 +149,8 @@ async function setDefault(id: string) {
 }
 
 // ---------------------------------------------------------------------------
-// traffic capture proxy
+// proxy pool table
 // ---------------------------------------------------------------------------
-
-const capture = ref<Api.Proxy.CaptureConfig | null>(null);
-const captureForm = ref<Api.Proxy.SetCaptureConfig>({ enabled: false, listen: '127.0.0.1:8888', project: '' });
-const captureSaving = ref(false);
-const projectOptions = ref<{ label: string; value: string }[]>([]);
-
-async function loadCapture() {
-  const [capRes, projRes] = await Promise.all([fetchGetCaptureConfig(), fetchListProjects()]);
-  if (!capRes.error && capRes.data) {
-    capture.value = capRes.data;
-    captureForm.value = { enabled: capRes.data.enabled, listen: capRes.data.listen, project: capRes.data.project };
-  }
-  if (!projRes.error && projRes.data) {
-    projectOptions.value = projRes.data.map(p => ({ label: `${p.seq} · ${p.name}`, value: String(p.seq) }));
-  }
-}
-
-async function saveCapture() {
-  if (captureForm.value.enabled && !captureForm.value.project) {
-    message.warning('启用流量捕获需选择归因项目');
-    return;
-  }
-  captureSaving.value = true;
-  const { data, error } = await fetchUpdateCaptureConfig({
-    enabled: captureForm.value.enabled,
-    listen: captureForm.value.listen.trim(),
-    project: captureForm.value.project
-  });
-  captureSaving.value = false;
-  if (error) {
-    message.error(errText(error, '保存失败'));
-    if (data) capture.value = data;
-    return;
-  }
-  if (data) {
-    capture.value = data;
-    if (data.last_error) message.error(`配置已保存，但监听启动失败：${data.last_error}`);
-    else message.success(data.enabled ? '流量捕获已启用' : '流量捕获已停用');
-  }
-}
-
-async function downloadCA() {
-  const { data, error } = await fetchDownloadCaptureCA();
-  if (error || !data) {
-    message.error('下载失败（流量捕获需处于运行状态）');
-    return;
-  }
-  const url = URL.createObjectURL(data);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = 'xlens-capture-ca.pem';
-  a.click();
-  URL.revokeObjectURL(url);
-}
 
 const schemeTagType = (scheme: string) => {
   if (scheme === 'socks5') return 'success' as const;
@@ -364,76 +301,33 @@ const columns = [
           </template>
         </NDataTable>
       </NCard>
-
-      <!-- 流量捕获代理 -->
-      <NCard :bordered="false" class="card-wrapper">
-        <template #header>
-          <div class="flex items-center gap-2">
-            <span>流量捕获代理</span>
-            <NTag size="small" :bordered="false" :type="capture?.running ? 'success' : 'default'">
-              {{ capture?.running ? '运行中' : capture?.enabled ? '未运行' : '已停用' }}
-            </NTag>
-          </div>
-        </template>
-        <template #header-extra>
-          <span class="text-xs opacity-60">内嵌 MITM 代理：流经它的真实流量自动落入归因项目端点表</span>
-        </template>
-        <div class="grid grid-cols-1 gap-4 md:grid-cols-3">
-          <NFormItem label="启用">
-            <NSwitch v-model:value="captureForm.enabled" />
-          </NFormItem>
-          <NFormItem label="监听地址">
-            <NInput v-model:value="captureForm.listen" placeholder="127.0.0.1:8888" />
-          </NFormItem>
-          <NFormItem label="归因项目">
-            <NSelect
-              v-model:value="captureForm.project"
-              :options="projectOptions"
-              placeholder="选择捕获流量归属的项目"
-              filterable
-            />
-          </NFormItem>
-        </div>
-        <div class="flex items-center justify-between">
-          <div class="text-xs opacity-60">
-            浏览器/系统代理指向该地址后，真实浏览流量进入端点表；HTTPS 解密需
-            <a class="cursor-pointer text-primary" @click="downloadCA">下载根证书</a>
-            并加入信任库。
-          </div>
-          <NButton type="primary" size="small" :loading="captureSaving" @click="saveCapture">保存并应用</NButton>
-        </div>
-        <NAlert v-if="capture?.last_error" :bordered="false" type="error" class="mt-3 !text-xs">
-          {{ capture.last_error }}
-        </NAlert>
-        <div v-if="capture?.running" class="mt-3 flex gap-4 text-xs opacity-70">
-          <span>已捕获 {{ capture.captured }} 条</span>
-          <span>范围外丢弃 {{ capture.dropped }} 条</span>
-        </div>
-      </NCard>
     </NSpace>
-  </div>
 
-  <!-- create / edit modal -->
-  <NModal v-model:show="showForm" preset="card" :title="editingId ? '编辑代理' : '新增代理'" style="width: 480px" :bordered="false">
-    <NForm label-placement="left" label-width="72">
-      <NFormItem label="名称">
-        <NInput v-model:value="form.name" placeholder="如 clash / corp-egress" />
-      </NFormItem>
-      <NFormItem label="地址">
-        <NInput v-model:value="form.url" placeholder="http://127.0.0.1:7890 或 socks5://127.0.0.1:1080" />
-      </NFormItem>
-      <NFormItem label="备注">
-        <NInput v-model:value="form.note" placeholder="用途说明（可选）" />
-      </NFormItem>
-      <NFormItem label="启用">
-        <NSwitch v-model:value="form.enabled" />
-      </NFormItem>
-      <div class="flex justify-end gap-2">
-        <NButton @click="showForm = false">取消</NButton>
-        <NButton type="primary" :loading="saving" @click="submitForm">保存</NButton>
-      </div>
-    </NForm>
-  </NModal>
+    <!--
+ create / edit modal (must stay inside the single root: a multi-root
+         component breaks <Transition mode="out-in"> and blanks the router-view) 
+-->
+    <NModal v-model:show="showForm" preset="card" :title="editingId ? '编辑代理' : '新增代理'" style="width: 480px" :bordered="false">
+      <NForm label-placement="left" label-width="72">
+        <NFormItem label="名称">
+          <NInput v-model:value="form.name" placeholder="如 clash / corp-egress" />
+        </NFormItem>
+        <NFormItem label="地址">
+          <NInput v-model:value="form.url" placeholder="http://127.0.0.1:7890 或 socks5://127.0.0.1:1080" />
+        </NFormItem>
+        <NFormItem label="备注">
+          <NInput v-model:value="form.note" placeholder="用途说明（可选）" />
+        </NFormItem>
+        <NFormItem label="启用">
+          <NSwitch v-model:value="form.enabled" />
+        </NFormItem>
+        <div class="flex justify-end gap-2">
+          <NButton @click="showForm = false">取消</NButton>
+          <NButton type="primary" :loading="saving" @click="submitForm">保存</NButton>
+        </div>
+      </NForm>
+    </NModal>
+  </div>
 </template>
 
 <style scoped></style>

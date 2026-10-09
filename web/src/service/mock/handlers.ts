@@ -65,7 +65,7 @@ function projectHandlers(): HttpHandler[] {
   ];
 }
 
-/** Proxy pool + platform default + capture config (console-managed; no yaml). */
+/** Proxy pool + platform default (console-managed; no yaml). */
 function proxyHandlers(): HttpHandler[] {
   const one = (id: string) => fx.proxies.find(x => x.id === id);
   return [
@@ -119,19 +119,6 @@ function proxyHandlers(): HttpHandler[] {
       fx.defaultProxy.name = p?.name ?? '';
       fx.defaultProxy.url = p?.url ?? '';
       return ok(fx.defaultProxy);
-    }),
-    http.get(`${API}/capture/config`, () => ok(fx.captureConfig)),
-    http.put(`${API}/capture/config`, async ({ request }) => {
-      const body = (await request.json()) as Api.Proxy.SetCaptureConfig;
-      Object.assign(fx.captureConfig, {
-        enabled: body.enabled,
-        listen: body.listen,
-        project: body.project,
-        project_id: body.project,
-        running: body.enabled,
-        ca_ready: body.enabled
-      });
-      return ok(fx.captureConfig);
     })
   ];
 }

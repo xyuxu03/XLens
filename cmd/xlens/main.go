@@ -40,7 +40,6 @@ import (
 	"github.com/xyuxu/xlens/internal/auth"
 	"github.com/xyuxu/xlens/internal/capability"
 	"github.com/xyuxu/xlens/internal/config"
-	"github.com/xyuxu/xlens/internal/core/asset"
 	"github.com/xyuxu/xlens/internal/core/audit"
 	"github.com/xyuxu/xlens/internal/core/user"
 	"github.com/xyuxu/xlens/internal/dirs"
@@ -50,7 +49,6 @@ import (
 	"github.com/xyuxu/xlens/internal/scanner/cancel"
 	"github.com/xyuxu/xlens/internal/scanner/count"
 	"github.com/xyuxu/xlens/internal/scanner/exec"
-	"github.com/xyuxu/xlens/internal/scanner/merger"
 	"github.com/xyuxu/xlens/internal/scanner/model"
 	"github.com/xyuxu/xlens/internal/scanner/planner"
 	"github.com/xyuxu/xlens/internal/scanner/policy"
@@ -474,17 +472,6 @@ func buildRuntime(ctx context.Context, c *config.Config, layout *dirs.Layout, lo
 		go runSchedules(ctx, svc.Schedules, log)
 	}
 
-	// Traffic capture (ADR 0012): an embedded MITM forward proxy capturing
-	// live traffic into the attribution project's endpoint table. Console-
-	// managed (settings KV; the former yaml proxy.capture_*): Boot starts
-	// the listener when enabled, SetConfig starts/stops it at runtime. A
-	// start failure degrades to a logged error surfaced through
-	// /api/v1/capture/config instead of killing the platform boot.
-	capSvc := service.NewCaptureService(store, svc.Projects, captureStarter(store, layout, log), log).WithAudit(svc.Audit)
-	capSvc.Boot(ctx)
-	svc.Capture = capSvc
-	closers = append(closers, capSvc.Close)
-
 	mcpTokens := auth.NewMCPTokenService(store)
 
 	go func() {
@@ -536,38 +523,6 @@ func (rt *runtime) close(log *slog.Logger) {
 		fn()
 	}
 	_ = log
-}
-
-// captureStarter is the adapter glue for the service-layer capture manager
-// (the service layer cannot import the PD-carrying adapter, ADR 0012 §A.9):
-// it resolves the project scope and starts the MITM listener. The returned
-// runtime (the adapter's Service) satisfies Status/CAPEM/Close.
-func captureStarter(store *storage.Store, layout *dirs.Layout, log *slog.Logger) service.CaptureStarter {
-	caDir := filepath.Join(layout.Data, "capture-ca")
-	return func(proj *asset.Project, listen string) (service.CaptureRuntime, error) {
-		scope, err := merger.NewScope(proj.ScopeDomains, proj.ScopeCIDRs)
-		if err != nil {
-			return nil, fmt.Errorf("capture scope: %w", err)
-		}
-		if host, _, err := net.SplitHostPort(listen); err == nil && host != "127.0.0.1" && host != "localhost" && host != "::1" {
-			// The proxy itself has no authentication; non-loopback binding is an
-			// explicit operator choice with real exposure.
-			log.Warn("traffic capture listens on a non-loopback address — the proxy has NO authentication", "listen", listen)
-		}
-		cs, err := capture.New(capture.Config{
-			Listen:    listen,
-			CADir:     caDir,
-			ProjectID: proj.ID,
-			Scope:     scope,
-		}, store, log)
-		if err != nil {
-			return nil, err
-		}
-		if err := cs.Start(); err != nil {
-			return nil, fmt.Errorf("listen %s: %w", listen, err)
-		}
-		return cs, nil
-	}
 }
 
 // runServe assembles the runtime and serves REST/SSE + streamable-HTTP MCP

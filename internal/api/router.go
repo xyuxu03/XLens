@@ -78,11 +78,6 @@ func (r *Router) Mount(e *gin.Engine) {
 	api.GET("/pipelines", r.listPipelines)
 	api.GET("/capabilities", r.listCapabilities)
 	api.GET("/strategies", r.listStrategies)
-	// Traffic capture (ADR 0012): config is console-managed (settings KV,
-	// no yaml) — PUT starts/stops/restarts the listener live; the CA stays
-	// a read-only download.
-	api.GET("/capture/config", r.getCaptureConfig)
-	api.GET("/capture/ca", r.captureCA)
 	// Outbound-proxy pool: reads are open to every authenticated principal
 	// (project creation/scan views need the choices); writes are admin-only
 	// below.
@@ -180,9 +175,6 @@ func (r *Router) Mount(e *gin.Engine) {
 	userAdmin.PUT("/proxies/:id", r.updateProxy)
 	userAdmin.DELETE("/proxies/:id", r.deleteProxy)
 	userAdmin.PUT("/settings/proxy-default", r.setDefaultProxy)
-	// Traffic-capture proxy config (settings KV): enabling/disabling the
-	// MITM listener is an admin operation.
-	userAdmin.PUT("/capture/config", r.setCaptureConfig)
 }
 
 // auth accepts either the static master token (agent credential, full admin)
@@ -708,18 +700,6 @@ func (r *Router) listCapabilities(c *gin.Context) {
 		"vuln_configured":                r.svc.VulnConfigured,
 		"vuln_template_dirs":             r.svc.VulnTemplateDirs,
 	})
-}
-
-// captureCA serves the MITM root certificate (PEM) for installation into the
-// operator's browser trust store — HTTPS decryption requires it.
-func (r *Router) captureCA(c *gin.Context) {
-	pem, err := r.svc.Capture.CAPEM()
-	if err != nil {
-		mapError(c, err)
-		return
-	}
-	c.Header("Content-Disposition", `attachment; filename="xlens-capture-ca.pem"`)
-	c.Data(http.StatusOK, "application/x-pem-file", pem)
 }
 
 func (r *Router) listStrategies(c *gin.Context) {

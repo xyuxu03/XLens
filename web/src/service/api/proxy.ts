@@ -29,18 +29,3 @@ export function fetchUpdateProxy(id: string, data: Api.Proxy.CreateProxy) {
 export function fetchDeleteProxy(id: string) {
   return request<null>({ url: `/proxies/${id}`, method: 'delete' });
 }
-
-/** 流量捕获代理配置 + 运行状态 */
-export function fetchGetCaptureConfig() {
-  return request<Api.Proxy.CaptureConfig>({ url: '/capture/config' });
-}
-
-/** 保存流量捕获配置（启用/停用/换监听地址即时生效，无需重启） */
-export function fetchUpdateCaptureConfig(data: Api.Proxy.SetCaptureConfig) {
-  return request<Api.Proxy.CaptureConfig>({ url: '/capture/config', method: 'put', data });
-}
-
-/** 下载流量捕获 MITM 根证书（PEM，需监听运行中） */
-export function fetchDownloadCaptureCA() {
-  return request<Blob, 'blob'>({ url: '/capture/ca', responseType: 'blob' });
-}

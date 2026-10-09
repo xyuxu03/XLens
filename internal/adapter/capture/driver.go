@@ -42,9 +42,9 @@ type Driver struct {
 	caErr  error
 }
 
-// NewDriver builds the per-scan capture driver. caDir is shared with the
-// global capture service (same CA trust anchor, ADR 0012); the CA
-// materializes lazily on the first session.
+// NewDriver builds the per-scan capture driver. caDir is the CA trust anchor
+// (self-contained under <data>/capture-ca); the CA materializes lazily on the
+// first session.
 func NewDriver(caDir string, maxSessions int, log *slog.Logger) *Driver {
 	if maxSessions <= 0 {
 		maxSessions = DefaultMaxSessions
@@ -52,6 +52,7 @@ func NewDriver(caDir string, maxSessions int, log *slog.Logger) *Driver {
 	if log == nil {
 		log = slog.Default()
 	}
+	silenceProxifyDialogs()
 	return &Driver{caDir: caDir, log: log, sem: make(chan struct{}, maxSessions)}
 }
 
@@ -69,7 +70,7 @@ func (d *Driver) Session(upstream string, collect func(capability.CapturedReques
 		}
 		// certs.LoadCerts populates the package-global cert/key the MITM
 		// config reads (generates on first boot, 0600); process-global and
-		// idempotent — the global capture service loads the same dir.
+		// idempotent across sessions.
 		if err := certs.LoadCerts(d.caDir); err != nil {
 			d.caErr = err
 		}

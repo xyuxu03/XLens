@@ -46,28 +46,5 @@ declare namespace Api {
      * '<id>'    = that pool entry
      */
     type ProxySelection = string;
-
-    /** service.CaptureConfigView — capture proxy config + live status */
-    interface CaptureConfig {
-      enabled: boolean;
-      listen: string;
-      /** resolved project id (running) or the configured ref (stopped) */
-      project_id: string;
-      running: boolean;
-      ca_ready: boolean;
-      captured: number;
-      dropped: number;
-      /** the configured attribution ref (id or seq, as stored) */
-      project: string;
-      /** last start/apply failure ('' = healthy) */
-      last_error?: string;
-    }
-
-    /** service.SetCaptureConfigRequest */
-    interface SetCaptureConfig {
-      enabled: boolean;
-      listen: string;
-      project: string;
-    }
   }
 }

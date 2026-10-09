@@ -18,9 +18,4 @@ const (
 	// SettingProxyDefaultID is the platform-default proxy pool entry (""
 	// = no default → direct egress unless a project picks an entry).
 	SettingProxyDefaultID = "proxy.default_id"
-	// Traffic-capture proxy config (formerly yaml proxy.capture_*): the
-	// manager starts/stops the listener from these values at runtime.
-	SettingCaptureEnabled = "capture.enabled"
-	SettingCaptureListen  = "capture.listen"
-	SettingCaptureProject = "capture.project"
 )

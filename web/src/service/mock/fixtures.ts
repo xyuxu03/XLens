@@ -46,17 +46,6 @@ export const proxies: Api.Proxy.ProxyItem[] = [
 
 export const defaultProxy: Api.Proxy.DefaultProxy = { id: 'pxy-0001', name: 'clash', url: 'http://127.0.0.1:7890' };
 
-export const captureConfig: Api.Proxy.CaptureConfig = {
-  enabled: false,
-  listen: '127.0.0.1:8888',
-  project_id: '',
-  running: false,
-  ca_ready: false,
-  captured: 0,
-  dropped: 0,
-  project: ''
-};
-
 const scanProgress = (total: number, done: number, findings: number): Api.Scan.ScanProgress => ({
   total_jobs: total,
   queued: Math.max(0, total - done - 2),
