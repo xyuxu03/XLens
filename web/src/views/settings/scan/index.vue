@@ -1,18 +1,73 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue';
-import { fetchListPolicies, fetchListPipelines, fetchGetCapabilities } from '@/service/api';
+import {
+  fetchListPolicies,
+  fetchListPipelines,
+  fetchGetCapabilities,
+  fetchGetProxySettings,
+  fetchSetProxySettings,
+  fetchClearProxySettings
+} from '@/service/api';
 
 const loading = ref(false);
 const presets = ref<string[]>([]);
 const pipelines = ref<Api.Meta.PipelineInfo[]>([]);
 const capabilities = ref<Api.Meta.CapabilityInfo[]>([]);
 
+// ---- 全局代理（运行时覆盖，DB > yaml，新扫描立即生效）----
+const proxy = ref<Api.Settings.ProxySetting | null>(null);
+const proxyInput = ref('');
+const proxySaving = ref(false);
+const proxyErr = ref('');
+
+async function loadProxy() {
+  const { data } = await fetchGetProxySettings();
+  if (data) {
+    proxy.value = data;
+    proxyInput.value = data.source === 'override' ? data.url : '';
+  }
+}
+
+async function saveProxy() {
+  proxySaving.value = true;
+  proxyErr.value = '';
+  const { data, error } = await fetchSetProxySettings(proxyInput.value.trim());
+  proxySaving.value = false;
+  if (error) {
+    proxyErr.value = (error as { response?: { data?: { error?: string } } } | null)?.response?.data?.error || error.message || '保存失败';
+    return;
+  }
+  proxy.value = data ?? null;
+  window.$message?.success('已保存，新扫描立即生效');
+}
+
+async function clearProxy() {
+  const { data, error } = await fetchClearProxySettings();
+  if (!error && data) {
+    proxy.value = data;
+    proxyInput.value = '';
+    window.$message?.success('已清除覆盖，回退到 xlens.yaml 配置');
+  }
+}
+
+const proxySourceMeta = computed(() => {
+  switch (proxy.value?.source) {
+    case 'override':
+      return { label: '运行时覆盖', type: 'warning' as const };
+    case 'yaml':
+      return { label: 'xlens.yaml', type: 'info' as const };
+    default:
+      return { label: '未配置（直连）', type: 'default' as const };
+  }
+});
+
 async function load() {
   loading.value = true;
   const [polRes, pipeRes, capRes] = await Promise.all([
     fetchListPolicies(),
     fetchListPipelines(),
-    fetchGetCapabilities()
+    fetchGetCapabilities(),
+    loadProxy()
   ]);
   if (!polRes.error && polRes.data) presets.value = polRes.data.presets;
   if (!pipeRes.error && pipeRes.data) pipelines.value = pipeRes.data.pipelines;
@@ -44,6 +99,48 @@ function capOf(name: string) {
 <template>
   <div class="h-full overflow-y-auto p-4">
     <NSpace vertical :size="16">
+      <!-- 全局代理（运行时覆盖，新扫描立即生效） -->
+      <NCard :bordered="false" class="card-wrapper">
+        <template #header>
+          <div class="flex items-center gap-2">
+            <span>全局代理</span>
+            <NTag size="small" :bordered="false" :type="proxySourceMeta.type">{{ proxySourceMeta.label }}</NTag>
+          </div>
+        </template>
+        <template #header-extra>
+          <span v-if="proxy?.source === 'override'" class="text-xs text-gray-400">yaml 值: {{ proxy.yaml_url || '（空）' }}</span>
+        </template>
+        <div class="space-y-3">
+          <div class="text-sm text-gray-600">
+            当前生效：
+            <span class="font-mono">{{ proxy?.url || '直连（未配置代理）' }}</span>
+          </div>
+          <div class="flex items-center gap-2">
+            <NInput
+              v-model:value="proxyInput"
+              class="max-w-md"
+              placeholder="http://127.0.0.1:7890 或 socks5://127.0.0.1:1080（空 = 显式直连）"
+              clearable
+              @keyup.enter="saveProxy"
+            />
+            <NButton type="primary" :loading="proxySaving" @click="saveProxy">保存</NButton>
+            <NPopconfirm v-if="proxy?.source === 'override'" @positive-click="clearProxy">
+              <template #trigger>
+                <NButton>清除覆盖</NButton>
+              </template>
+              清除运行时覆盖，回退到 xlens.yaml 的 proxy.url？
+            </NPopconfirm>
+          </div>
+          <div v-if="proxyErr" class="text-sm text-error">{{ proxyErr }}</div>
+          <NAlert :bordered="false" type="info" class="!text-xs">
+            支持 http://、https://、socks5://。代理只在项目开启「经代理扫描」（use_proxy）后对该项目生效；
+            naabu 仅支持 socks5，dnsx/tlsx 不走代理。
+            <b>正在运行的扫描不受影响</b>（其策略快照已固化），新扫描立即使用新代理。
+            流量捕获代理（capture_*）的变更仍需重启服务。
+          </NAlert>
+        </div>
+      </NCard>
+
       <!-- 策略 Preset -->
       <NCard :bordered="false" class="card-wrapper">
         <template #header>策略 Preset</template>

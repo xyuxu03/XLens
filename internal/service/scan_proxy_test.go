@@ -143,3 +143,38 @@ func TestScanEnforcementSnapshot(t *testing.T) {
 		require.True(t, snap.Enforcement.Egress.DenyPrivate, "stage %s", stg.Name)
 	}
 }
+
+// TestScanProxyRuntimeOverride: the global proxy can change at runtime
+// (settings page, DB > yaml) without a restart; each NEW scan snapshots the
+// CURRENT effective proxy, and already-running scans keep theirs.
+func TestScanProxyRuntimeOverride(t *testing.T) {
+	st := mem.New()
+	ctx := context.Background()
+	proj := &asset.Project{ID: "p1", Name: "proxy-proj", EgressPolicy: map[string]any{"use_proxy": true}, CreatedAt: time.Now().UTC()}
+	require.NoError(t, st.CreateProject(ctx, proj))
+
+	current := "socks5://127.0.0.1:1080" // simulates the live settings value
+	svc := service.NewScanService(st, st, st, planner.New(nil), scheduler.New(st, queue.New(st), scheduler.Config{}, quietLog()), nil, current, quietLog())
+	svc.WithProxyProvider(func() string { return current })
+
+	mkScan := func() proxySnapshot {
+		res, err := svc.Create(ctx, service.CreateScanRequest{
+			ProjectID: "p1", Targets: []string{"example.com"}, Pipeline: "dns", Preset: "normal",
+		})
+		require.NoError(t, err)
+		var snap proxySnapshot
+		require.NoError(t, json.Unmarshal(res.Scan.Policy, &snap))
+		return snap
+	}
+
+	require.Equal(t, "socks5://127.0.0.1:1080", mkScan().ProxyURL)
+
+	// operator flips the proxy from the console; the provider sees the new
+	// value and the NEXT scan picks it up (no restart)
+	current = "http://corp-proxy:7890"
+	require.Equal(t, "http://corp-proxy:7890", mkScan().ProxyURL)
+
+	// provider empty = direct egress, even though the static yaml value is set
+	current = ""
+	require.Empty(t, mkScan().ProxyURL)
+}

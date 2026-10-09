@@ -433,3 +433,41 @@ func TestMCPTokenRoundtrip(t *testing.T) {
 	// Revoking again → not found.
 	require.ErrorIs(t, st.DeleteMCPToken(ctx, "mcptok_1"), user.ErrMCPTokenNotFound)
 }
+
+// TestSettingsOverrideRoundtrip: the runtime settings KV layer (migration
+// 0013) upserts, reads, and deletes overrides; a missing key reports set=false.
+func TestSettingsOverrideRoundtrip(t *testing.T) {
+	st, ctx := newStore(t)
+
+	// missing key → not set
+	_, set, err := st.GetSetting(ctx, "proxy.url")
+	require.NoError(t, err)
+	require.False(t, set)
+
+	// set → readable
+	require.NoError(t, st.SetSetting(ctx, "proxy.url", "socks5://127.0.0.1:1080"))
+	v, set, err := st.GetSetting(ctx, "proxy.url")
+	require.NoError(t, err)
+	require.True(t, set)
+	require.Equal(t, "socks5://127.0.0.1:1080", v)
+
+	// upsert overwrites
+	require.NoError(t, st.SetSetting(ctx, "proxy.url", "http://corp:7890"))
+	v, _, err = st.GetSetting(ctx, "proxy.url")
+	require.NoError(t, err)
+	require.Equal(t, "http://corp:7890", v)
+
+	// delete → falls back to not-set
+	require.NoError(t, st.DeleteSetting(ctx, "proxy.url"))
+	_, set, err = st.GetSetting(ctx, "proxy.url")
+	require.NoError(t, err)
+	require.False(t, set)
+
+	// independent keys don't collide
+	require.NoError(t, st.SetSetting(ctx, "a", "1"))
+	require.NoError(t, st.SetSetting(ctx, "b", "2"))
+	va, _, _ := st.GetSetting(ctx, "a")
+	vb, _, _ := st.GetSetting(ctx, "b")
+	require.Equal(t, "1", va)
+	require.Equal(t, "2", vb)
+}

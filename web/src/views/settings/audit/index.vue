@@ -34,7 +34,8 @@ const actionMeta: Record<string, { label: string; kind: 'success' | 'error' | 'w
   scan_deleted: { label: '删除扫描', kind: 'error' },
   channel_created: { label: '创建通知渠道', kind: 'info' },
   channel_updated: { label: '更新通知渠道', kind: 'warning' },
-  channel_deleted: { label: '删除通知渠道', kind: 'error' }
+  channel_deleted: { label: '删除通知渠道', kind: 'error' },
+  settings_proxy_updated: { label: '修改全局代理', kind: 'warning' }
 };
 const actionOptions = Object.entries(actionMeta).map(([value, m]) => ({ label: m.label, value }));
 

@@ -47,6 +47,8 @@ const (
 	ActionChannelCreated = "channel_created"
 	ActionChannelUpdated = "channel_updated"
 	ActionChannelDeleted = "channel_deleted"
+
+	ActionSettingsProxyUpdated = "settings_proxy_updated"
 )
 
 // Entry is one audit record.

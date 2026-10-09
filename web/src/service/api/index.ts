@@ -13,3 +13,4 @@ export * from './event';
 export * from './user';
 export * from './mcp';
 export * from './audit';
+export * from './settings';

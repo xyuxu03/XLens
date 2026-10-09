@@ -21,7 +21,7 @@ func registerMetaTools(s *mcp.Server, svc *service.Services) {
 		func(ctx context.Context, req *mcp.CallToolRequest, _ noneIn) (*mcp.CallToolResult, any, error) {
 			return toolOut(map[string]any{
 				"capabilities":                   service.ListCapabilities(),
-				"proxy_configured":               svc.ProxyConfigured,
+				"proxy_configured":               svc.ProxyConfigured(),
 				"subfinder_providers_configured": svc.SubfinderConfigured,
 				"vuln_configured":                svc.VulnConfigured,
 			}, nil)

@@ -51,13 +51,18 @@ type Services struct {
 	// Audit records security-relevant operations (批次 5). Nil when the
 	// store does not implement audit.Store; its methods are nil-safe.
 	Audit *AuditService
+	// Settings manages runtime settings overrides (global outbound proxy,
+	// DB > yaml, applied to new scans without restart). Nil when the store
+	// has no SettingsStore (minimal test stores).
+	Settings *SettingsService
 	// Capture is the traffic-capture runtime surface (ADR 0012); nil-safe,
 	// wired by main only when proxy.capture_enabled.
 	Capture *CaptureService
-	// ProxyConfigured reports whether a platform outbound proxy is set
-	// (ADR 0008); surfaced through /api/v1/capabilities so the console can
-	// present the per-project "scan via proxy" switch sensibly.
-	ProxyConfigured bool
+	// ProxyConfigured reports whether a platform outbound proxy is EFFECTIVELY
+	// set (ADR 0008) — resolved live because a runtime settings override can
+	// toggle it without a restart; surfaced through /api/v1/capabilities so
+	// the console can present the per-project "scan via proxy" switch sensibly.
+	ProxyConfigured func() bool
 	// SubfinderConfigured reports whether passive-source API credentials
 	// are available (P1-A); without them subdomain coverage is weak.
 	SubfinderConfigured bool
@@ -101,6 +106,20 @@ func New(store emitStore, projects asset.ProjectStore, queries asset.QueryStore,
 	if as, ok := store.(audit.Store); ok {
 		auditSvc = NewAuditService(as, log)
 	}
+	// Runtime settings overrides (DB > yaml): the global outbound proxy can
+	// change from the console without a restart — the ScanService reads the
+	// effective value through a provider at scan-creation time.
+	var settings *SettingsService
+	if ss, ok := store.(SettingsStore); ok {
+		settings = NewSettingsService(ss, proxyURL).WithAudit(auditSvc)
+		scans.WithProxyProvider(func() string {
+			v, err := settings.Proxy(context.Background())
+			if err != nil || v == nil {
+				return proxyURL
+			}
+			return v.URL
+		})
+	}
 	return &Services{
 		Projects:        NewProjectService(projects).WithDeleteGuards(store, notify).WithAudit(auditSvc),
 		Scans:           scans.WithAudit(auditSvc),
@@ -110,9 +129,21 @@ func New(store emitStore, projects asset.ProjectStore, queries asset.QueryStore,
 		OOB:             oob,
 		Pipelines:       pipelines,
 		Schedules:       schedules,
-		ProxyConfigured: proxyURL != "",
+		ProxyConfigured: func() bool { return proxyEffectiveConfigured(settings, proxyURL) },
 		Audit:           auditSvc,
+		Settings:        settings,
 	}
+}
+
+// proxyEffectiveConfigured resolves the live effective-proxy flag: a settings
+// override wins over the static yaml value.
+func proxyEffectiveConfigured(settings *SettingsService, yamlURL string) bool {
+	if settings != nil {
+		if v, err := settings.Proxy(context.Background()); err == nil && v != nil {
+			return v.URL != ""
+		}
+	}
+	return yamlURL != ""
 }
 
 // ---------------------------------------------------------------------------

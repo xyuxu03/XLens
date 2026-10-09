@@ -41,6 +41,11 @@ type ScanService struct {
 	// proxyURL is the platform-wide outbound proxy (ADR 0008); applied to a
 	// scan only when the project opts in via egress_policy.use_proxy.
 	proxyURL string
+	// proxyProvider overrides proxyURL when set: resolves the CURRENT
+	// effective proxy at scan-creation time (runtime settings override, DB >
+	// yaml — the settings page writes it, new scans pick it up without a
+	// restart). A provider returning "" means direct egress.
+	proxyProvider func() string
 	// now is the clock (M11d report timestamps); overridable for tests.
 	now func() time.Time
 	// pipelines (optional) resolves user-defined pipelines (ADR 0010) when
@@ -371,15 +376,33 @@ func enforcementFor(proj *asset.Project) *policy.Enforcement {
 	return en
 }
 
+// WithProxyProvider wires a runtime proxy resolver (settings override). When
+// set it replaces the static config proxyURL for every NEW scan; already
+// running jobs keep the proxy their policy snapshot carried.
+func (s *ScanService) WithProxyProvider(f func() string) *ScanService {
+	s.proxyProvider = f
+	return s
+}
+
+// effectiveProxy resolves the platform-wide outbound proxy: the runtime
+// provider (DB override > yaml) wins over the static startup value.
+func (s *ScanService) effectiveProxy() string {
+	if s.proxyProvider != nil {
+		return s.proxyProvider()
+	}
+	return s.proxyURL
+}
+
 // proxyFor resolves the effective outbound proxy for a scan: the platform
 // proxy applies only when the project opted in (egress_policy.use_proxy) and
 // a platform proxy is configured (ADR 0008).
 func (s *ScanService) proxyFor(proj *asset.Project) string {
-	if s.proxyURL == "" {
+	url := s.effectiveProxy()
+	if url == "" {
 		return ""
 	}
 	if v, ok := proj.EgressPolicy["use_proxy"].(bool); ok && v {
-		return s.proxyURL
+		return url
 	}
 	return ""
 }

@@ -167,6 +167,11 @@ func (r *Router) Mount(e *gin.Engine) {
 	userAdmin.DELETE("/mcp/token/:id", r.mcpDeleteToken)
 	// Audit log (批次 5): security-relevant operations, system_admin-only.
 	userAdmin.GET("/audit-logs", r.listAuditLogs)
+	// Runtime settings overrides (global outbound proxy, DB > yaml): reading
+	// is system_admin-only like the rest of the admin surface.
+	userAdmin.GET("/settings/proxy", r.getProxySettings)
+	userAdmin.PUT("/settings/proxy", r.setProxySettings)
+	userAdmin.DELETE("/settings/proxy", r.clearProxySettings)
 }
 
 // auth accepts either the static master token (agent credential, full admin)
@@ -687,7 +692,7 @@ func (r *Router) listPipelines(c *gin.Context) {
 func (r *Router) listCapabilities(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{
 		"capabilities":                   service.ListCapabilities(),
-		"proxy_configured":               r.svc.ProxyConfigured,
+		"proxy_configured":               r.svc.ProxyConfigured(),
 		"subfinder_providers_configured": r.svc.SubfinderConfigured,
 		"vuln_configured":                r.svc.VulnConfigured,
 	})
