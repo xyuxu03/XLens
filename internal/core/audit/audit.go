@@ -48,7 +48,11 @@ const (
 	ActionChannelUpdated = "channel_updated"
 	ActionChannelDeleted = "channel_deleted"
 
-	ActionSettingsProxyUpdated = "settings_proxy_updated"
+	ActionProxyCreated        = "proxy_created"
+	ActionProxyUpdated        = "proxy_updated"
+	ActionProxyDeleted        = "proxy_deleted"
+	ActionProxyDefaultUpdated = "proxy_default_updated"
+	ActionCaptureUpdated      = "capture_updated" // #nosec G101 -- action name, not a credential
 )
 
 // Entry is one audit record.

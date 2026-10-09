@@ -9,8 +9,11 @@ declare namespace Api {
     type EgressPolicy = {
       deny_private?: boolean;
       deny_metadata?: boolean;
-      /** route scan traffic through the platform proxy (ADR 0008) */
-      use_proxy?: boolean;
+      /**
+       * outbound proxy selection: '' = platform default, 'direct' = explicit
+       * direct egress, or a proxy pool entry id (设置 → 代理)
+       */
+      proxy_id?: Api.Proxy.ProxySelection;
       allow_cidrs?: string[];
       deny_cidrs?: string[];
       [key: string]: unknown;

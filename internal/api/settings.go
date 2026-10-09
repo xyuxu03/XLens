@@ -2,46 +2,26 @@ package api
 
 import (
 	"net/http"
-	"strings"
 
 	"github.com/gin-gonic/gin"
+
+	"github.com/xyuxu/xlens/internal/service"
 )
 
-// getProxySettings returns the effective global outbound proxy: the runtime
-// override (DB) when set, else the yaml value — with its source so the
-// console can show what the override is shadowing.
-func (r *Router) getProxySettings(c *gin.Context) {
-	if r.svc.Settings == nil {
-		response(c, gin.H{"error": "settings store unavailable"}, nil, http.StatusServiceUnavailable)
-		return
-	}
-	v, err := r.svc.Settings.Proxy(c.Request.Context())
-	response(c, v, err, http.StatusOK)
+// getCaptureConfig reports the traffic-capture proxy config + live status
+// (ADR 0012; the config is console-managed — formerly yaml proxy.capture_*).
+func (r *Router) getCaptureConfig(c *gin.Context) {
+	c.JSON(http.StatusOK, r.svc.Capture.Config(c.Request.Context()))
 }
 
-// setProxySettings stores the override. An empty url is a valid override
-// meaning "direct egress" (shadows a yaml proxy); DELETE resumes the yaml.
-func (r *Router) setProxySettings(c *gin.Context) {
-	if r.svc.Settings == nil {
-		response(c, gin.H{"error": "settings store unavailable"}, nil, http.StatusServiceUnavailable)
-		return
-	}
-	var req struct {
-		URL string `json:"url"`
-	}
+// setCaptureConfig persists and applies the capture config live (admin):
+// enable starts the MITM listener, disable stops it, listen/project changes
+// restart it.
+func (r *Router) setCaptureConfig(c *gin.Context) {
+	var req service.SetCaptureConfigRequest
 	if !bind(c, &req) {
 		return
 	}
-	v, err := r.svc.Settings.SetProxy(c.Request.Context(), strings.TrimSpace(req.URL))
-	response(c, v, err, http.StatusOK)
-}
-
-// clearProxySettings removes the override; the yaml value resumes.
-func (r *Router) clearProxySettings(c *gin.Context) {
-	if r.svc.Settings == nil {
-		response(c, gin.H{"error": "settings store unavailable"}, nil, http.StatusServiceUnavailable)
-		return
-	}
-	v, err := r.svc.Settings.ClearProxy(c.Request.Context())
+	v, err := r.svc.Capture.SetConfig(c.Request.Context(), req)
 	response(c, v, err, http.StatusOK)
 }

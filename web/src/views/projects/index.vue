@@ -2,7 +2,13 @@
 import { h, onMounted, ref } from 'vue';
 import { NButton, NPopconfirm } from 'naive-ui';
 import { useRoute, useRouter } from 'vue-router';
-import { fetchListProjects, fetchCreateProject, fetchDeleteProject, fetchGetCapabilities } from '@/service/api';
+import {
+  fetchListProjects,
+  fetchCreateProject,
+  fetchDeleteProject,
+  fetchListProxies,
+  fetchGetDefaultProxy
+} from '@/service/api';
 import { formatFromNow } from '@/utils/format';
 
 const route = useRoute();
@@ -10,35 +16,60 @@ const router = useRouter();
 const loading = ref(false);
 const projects = ref<Api.Project.Project[]>([]);
 const showCreate = ref(false);
-const createForm = ref({ name: '', useProxy: false });
+const createForm = ref({ name: '', proxyId: '' });
 
-/** platform proxy availability (ADR 0008): gates the per-project switch */
-const proxyConfigured = ref(false);
+/** proxy pool + platform default: the per-project selection source (设置 → 代理) */
+const proxies = ref<Api.Proxy.ProxyItem[]>([]);
+const defaultProxy = ref<Api.Proxy.DefaultProxy>({ id: '', name: '', url: '' });
 
 async function load() {
   loading.value = true;
-  const [{ data, error }, caps] = await Promise.all([fetchListProjects(), loadCaps()]);
-  if (!error && data) projects.value = data;
-  proxyConfigured.value = caps;
+  const [projRes, listRes, defRes] = await Promise.all([fetchListProjects(), fetchListProxies(), fetchGetDefaultProxy()]);
+  if (!projRes.error && projRes.data) projects.value = projRes.data;
+  if (!listRes.error && listRes.data) proxies.value = listRes.data.proxies ?? [];
+  if (!defRes.error && defRes.data) defaultProxy.value = defRes.data;
   loading.value = false;
 }
 
-async function loadCaps() {
-  const { data, error } = await fetchGetCapabilities();
-  return !error && data ? data.proxy_configured : false;
+onMounted(load);
+
+/** proxy_id → display label (project table) */
+function proxyLabel(egress?: Api.Project.EgressPolicy) {
+  const pid = egress?.proxy_id ?? '';
+  if (pid === 'direct') return '直连';
+  if (!pid) return defaultProxy.value.url ? `默认（${defaultProxy.value.name}）` : '默认（直连）';
+  const p = proxies.value.find(x => x.id === pid);
+  return p ? p.name : `未知代理`;
 }
 
-onMounted(load);
+/** create-modal select options: direct / platform default / enabled pool entries */
+const proxyOptions = () => {
+  const opts = [
+    {
+      label: defaultProxy.value.url ? `平台默认（${defaultProxy.value.name}）` : '平台默认（未设置，直连）',
+      value: ''
+    },
+    { label: '直连（绕过平台默认）', value: 'direct' }
+  ];
+  for (const p of proxies.value.filter(x => x.enabled)) {
+    opts.push({ label: `${p.name} · ${p.url}`, value: p.id });
+  }
+  return opts;
+};
 
 async function submitCreate() {
   if (!createForm.value.name.trim()) return;
   const { error } = await fetchCreateProject({
     name: createForm.value.name.trim(),
-    egress_policy: createForm.value.useProxy ? { use_proxy: true, deny_private: true, deny_metadata: true } : { deny_private: true, deny_metadata: true }
+    egress_policy: {
+      proxy_id: createForm.value.proxyId,
+      deny_private: true,
+      deny_metadata: true
+    }
   });
   if (!error) {
     showCreate.value = false;
-    createForm.value = { name: '', useProxy: false };
+    createForm.value = { name: '', proxyId: '' };
     load();
   }
 }
@@ -52,11 +83,10 @@ const columns = [
       h('a', { class: 'font-medium text-primary hover:underline', onClick: () => router.push(`/project-detail/${row.seq}`) }, row.name)
   },
   {
-    title: '经代理扫描',
+    title: '出站代理',
     key: 'egress',
-    width: 110,
-    render: (row: Api.Project.Project) =>
-      row.egress_policy?.use_proxy ? '是' : '否'
+    width: 150,
+    render: (row: Api.Project.Project) => proxyLabel(row.egress_policy)
   },
   { title: '创建', key: 'created_at', width: 140, render: (row: Api.Project.Project) => formatFromNow(row.created_at) },
   {
@@ -123,6 +153,7 @@ async function removeProject(row: Api.Project.Project) {
         size="small"
         :single-line="false"
         :min-height="420"
+        :scroll-x="1060"
       >
         <template #empty>
           <NEmpty description="暂无项目" size="large" class="py-12" />
@@ -135,15 +166,14 @@ async function removeProject(row: Api.Project.Project) {
         <NFormItem label="项目名称">
           <NInput v-model:value="createForm.name" placeholder="项目名称" @keyup.enter="submitCreate" />
         </NFormItem>
-        <div class="flex items-center justify-between rounded-lg border border-gray-100 px-3 py-2">
-          <div>
-            <div class="text-sm">经代理扫描</div>
-            <div class="text-xs text-gray-400">
-              {{ proxyConfigured ? '该项目扫描流量经平台代理出站（隐藏真实 IP）' : '需在服务端 xlens.yaml 配置 proxy.url 后可用' }}
-            </div>
-          </div>
-          <NSwitch v-model:value="createForm.useProxy" :disabled="!proxyConfigured" />
-        </div>
+        <NFormItem label="出站代理">
+          <NSelect
+            v-model:value="createForm.proxyId"
+            :options="proxyOptions()"
+            placeholder="扫描流量经哪个代理出站"
+          />
+          <div class="text-xs opacity-60">未显式选择时使用平台默认代理；代理池在「设置 → 代理」维护</div>
+        </NFormItem>
         <div class="flex justify-end gap-2">
           <NButton @click="showCreate = false">取消</NButton>
           <NButton type="primary" :disabled="!createForm.name.trim()" @click="submitCreate">创建</NButton>

@@ -39,7 +39,7 @@ func TestViewerSecretMaskingSQLite(t *testing.T) {
 	tm, err := auth.NewTokenManager([]byte("masking-secret-0123456789abcdef00"), time.Hour, 24*time.Hour)
 	require.NoError(t, err)
 	authSvc := auth.NewService(store, tm, nil)
-	svc := service.New(store, store, store, planner.New(mapcidr.New()), nil, nil, nil, "", nil)
+	svc := service.New(store, store, store, planner.New(mapcidr.New()), nil, nil, nil, nil)
 
 	gin.SetMode(gin.TestMode)
 	router := gin.New()

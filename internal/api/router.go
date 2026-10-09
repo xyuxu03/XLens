@@ -78,10 +78,17 @@ func (r *Router) Mount(e *gin.Engine) {
 	api.GET("/pipelines", r.listPipelines)
 	api.GET("/capabilities", r.listCapabilities)
 	api.GET("/strategies", r.listStrategies)
-	// Traffic capture (ADR 0012): read-only runtime surface. The capture
-	// proxy itself is config-gated (proxy.capture_enabled), not REST-driven.
-	api.GET("/capture/config", r.captureConfig)
+	// Traffic capture (ADR 0012): config is console-managed (settings KV,
+	// no yaml) — PUT starts/stops/restarts the listener live; the CA stays
+	// a read-only download.
+	api.GET("/capture/config", r.getCaptureConfig)
 	api.GET("/capture/ca", r.captureCA)
+	// Outbound-proxy pool: reads are open to every authenticated principal
+	// (project creation/scan views need the choices); writes are admin-only
+	// below.
+	api.GET("/proxies", r.listProxies)
+	api.GET("/proxies/:id", r.getProxy)
+	api.GET("/settings/proxy-default", r.getDefaultProxy)
 	// Custom pipelines (ADR 0010): write ops are admin/master (viewers are
 	// blocked from non-GET by the auth middleware).
 	api.GET("/converters", r.listConverters)
@@ -167,11 +174,15 @@ func (r *Router) Mount(e *gin.Engine) {
 	userAdmin.DELETE("/mcp/token/:id", r.mcpDeleteToken)
 	// Audit log (批次 5): security-relevant operations, system_admin-only.
 	userAdmin.GET("/audit-logs", r.listAuditLogs)
-	// Runtime settings overrides (global outbound proxy, DB > yaml): reading
-	// is system_admin-only like the rest of the admin surface.
-	userAdmin.GET("/settings/proxy", r.getProxySettings)
-	userAdmin.PUT("/settings/proxy", r.setProxySettings)
-	userAdmin.DELETE("/settings/proxy", r.clearProxySettings)
+	// Outbound-proxy pool management (console-configured; no yaml): writes
+	// are system_admin-only like the rest of the admin surface.
+	userAdmin.POST("/proxies", r.createProxy)
+	userAdmin.PUT("/proxies/:id", r.updateProxy)
+	userAdmin.DELETE("/proxies/:id", r.deleteProxy)
+	userAdmin.PUT("/settings/proxy-default", r.setDefaultProxy)
+	// Traffic-capture proxy config (settings KV): enabling/disabling the
+	// MITM listener is an admin operation.
+	userAdmin.PUT("/capture/config", r.setCaptureConfig)
 }
 
 // auth accepts either the static master token (agent credential, full admin)
@@ -695,13 +706,8 @@ func (r *Router) listCapabilities(c *gin.Context) {
 		"proxy_configured":               r.svc.ProxyConfigured(),
 		"subfinder_providers_configured": r.svc.SubfinderConfigured,
 		"vuln_configured":                r.svc.VulnConfigured,
+		"vuln_template_dirs":             r.svc.VulnTemplateDirs,
 	})
-}
-
-// captureConfig reports the embedded traffic-capture proxy state (ADR 0012).
-// Nil-safe: the feature off surfaces as {enabled: false}.
-func (r *Router) captureConfig(c *gin.Context) {
-	c.JSON(http.StatusOK, r.svc.Capture.Status())
 }
 
 // captureCA serves the MITM root certificate (PEM) for installation into the

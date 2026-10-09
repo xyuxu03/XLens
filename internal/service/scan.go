@@ -38,14 +38,12 @@ type ScanService struct {
 	// planning, so the expansion estimate/confirmation flow covers them
 	// (architecture §8.6).
 	asn capability.ASNResolver
-	// proxyURL is the platform-wide outbound proxy (ADR 0008); applied to a
-	// scan only when the project opts in via egress_policy.use_proxy.
-	proxyURL string
-	// proxyProvider overrides proxyURL when set: resolves the CURRENT
-	// effective proxy at scan-creation time (runtime settings override, DB >
-	// yaml — the settings page writes it, new scans pick it up without a
-	// restart). A provider returning "" means direct egress.
-	proxyProvider func() string
+	// proxies (optional) resolves the outbound proxy for a scan from the
+	// project's egress_policy.proxy_id and the platform default pool entry
+	// (ADR 0008 successor: the pool is DB-managed, console-configurable).
+	// Resolved at scan-creation time — pool changes apply to new scans
+	// without a restart; nil = direct egress (minimal test setups).
+	proxies *ProxyService
 	// now is the clock (M11d report timestamps); overridable for tests.
 	now func() time.Time
 	// pipelines (optional) resolves user-defined pipelines (ADR 0010) when
@@ -56,11 +54,11 @@ type ScanService struct {
 	log   *slog.Logger
 }
 
-// NewScanService builds a ScanService. proxyURL is the platform outbound
-// proxy from config (may be empty).
+// NewScanService builds a ScanService. The outbound proxy comes from the
+// proxy pool via WithProxies (absent = direct egress).
 func NewScanService(store emitStore, projects asset.ProjectStore, queries asset.QueryStore,
-	pl *planner.Planner, sch *scheduler.Scheduler, asn capability.ASNResolver, proxyURL string, log *slog.Logger) *ScanService {
-	return &ScanService{store: store, projects: projects, queries: queries, planner: pl, sch: sch, asn: asn, proxyURL: proxyURL, log: log, now: time.Now}
+	pl *planner.Planner, sch *scheduler.Scheduler, asn capability.ASNResolver, log *slog.Logger) *ScanService {
+	return &ScanService{store: store, projects: projects, queries: queries, planner: pl, sch: sch, asn: asn, log: log, now: time.Now}
 }
 
 // WithClock overrides the clock (report timestamps; tests).
@@ -335,7 +333,7 @@ func (s *ScanService) plan(ctx context.Context, req CreateScanRequest) (*planner
 		Override:    override,
 		Confirm:     req.Confirm,
 		Origin:      origin,
-		ProxyURL:    s.proxyFor(proj),
+		ProxyURL:    s.proxyFor(ctx, proj),
 		Enforcement: enforcementFor(proj),
 		Auth:        authFromProject(proj),
 	})
@@ -376,33 +374,33 @@ func enforcementFor(proj *asset.Project) *policy.Enforcement {
 	return en
 }
 
-// WithProxyProvider wires a runtime proxy resolver (settings override). When
-// set it replaces the static config proxyURL for every NEW scan; already
-// running jobs keep the proxy their policy snapshot carried.
-func (s *ScanService) WithProxyProvider(f func() string) *ScanService {
-	s.proxyProvider = f
+// WithProxies wires the proxy-pool service (platform default + per-project
+// selection). When set, every NEW scan resolves its outbound proxy through
+// the pool; already-running jobs keep the proxy their policy snapshot
+// carried.
+func (s *ScanService) WithProxies(p *ProxyService) *ScanService {
+	s.proxies = p
 	return s
 }
 
-// effectiveProxy resolves the platform-wide outbound proxy: the runtime
-// provider (DB override > yaml) wins over the static startup value.
-func (s *ScanService) effectiveProxy() string {
-	if s.proxyProvider != nil {
-		return s.proxyProvider()
-	}
-	return s.proxyURL
-}
-
-// proxyFor resolves the effective outbound proxy for a scan: the platform
-// proxy applies only when the project opted in (egress_policy.use_proxy) and
-// a platform proxy is configured (ADR 0008).
-func (s *ScanService) proxyFor(proj *asset.Project) string {
-	url := s.effectiveProxy()
-	if url == "" {
+// proxyFor resolves the effective outbound proxy for a scan from the
+// project's egress_policy.proxy_id selection: "" = platform default,
+// "direct" = explicit direct, "<id>" = that pool entry (ADR 0008 successor).
+func (s *ScanService) proxyFor(ctx context.Context, proj *asset.Project) string {
+	if s.proxies == nil {
 		return ""
 	}
-	if v, ok := proj.EgressPolicy["use_proxy"].(bool); ok && v {
-		return url
+	return s.proxies.ResolveEffective(ctx, proxyIDOf(proj))
+}
+
+// proxyIDOf extracts the project's proxy selection (missing/invalid → ""
+// = inherit the platform default).
+func proxyIDOf(proj *asset.Project) string {
+	if proj.EgressPolicy == nil {
+		return ""
+	}
+	if v, ok := proj.EgressPolicy["proxy_id"].(string); ok {
+		return v
 	}
 	return ""
 }

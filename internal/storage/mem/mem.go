@@ -2,6 +2,7 @@ package mem
 
 import (
 	"context"
+	"fmt"
 	"sort"
 	"strings"
 	"sync"
@@ -54,7 +55,9 @@ type Store struct {
 	events   map[string][]*model.ScanEvent
 	eventSeq int64
 
-	audit []*audit.Entry
+	audit    []*audit.Entry
+	proxies  map[string]*model.Proxy
+	settings map[string]string
 }
 
 func New() *Store {
@@ -81,6 +84,8 @@ func New() *Store {
 		outputs:        map[string][]*model.StageOutput{},
 		cursors:        map[string]int64{},
 		events:         map[string][]*model.ScanEvent{},
+		proxies:        map[string]*model.Proxy{},
+		settings:       map[string]string{},
 	}
 }
 
@@ -1761,6 +1766,99 @@ func (s *Store) ValidateMCPToken(_ context.Context, tokenHash string) (*user.MCP
 	return cloneMCPToken(s.mcpTokens[id]), nil
 }
 
+// ---------------------------------------------------------------------------
+// Proxy pool + runtime settings KV
+// ---------------------------------------------------------------------------
+
+func cloneProxy(p *model.Proxy) *model.Proxy { cp := *p; return &cp }
+
+func (s *Store) CreateProxy(_ context.Context, p *model.Proxy) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, dup := s.proxies[p.ID]; dup {
+		return nil // idempotent create, mirrors project repo
+	}
+	for _, other := range s.proxies {
+		if other.Name == p.Name {
+			return errDupName(p.Name)
+		}
+	}
+	s.proxies[p.ID] = cloneProxy(p)
+	return nil
+}
+
+func (s *Store) GetProxy(_ context.Context, id string) (*model.Proxy, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	p, ok := s.proxies[id]
+	if !ok {
+		return nil, model.ErrNotFound
+	}
+	return cloneProxy(p), nil
+}
+
+func (s *Store) ListProxies(_ context.Context) ([]*model.Proxy, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	out := make([]*model.Proxy, 0, len(s.proxies))
+	for _, p := range s.proxies {
+		out = append(out, cloneProxy(p))
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	return out, nil
+}
+
+func (s *Store) UpdateProxy(_ context.Context, p *model.Proxy) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, ok := s.proxies[p.ID]; !ok {
+		return model.ErrNotFound
+	}
+	for id, other := range s.proxies {
+		if id != p.ID && other.Name == p.Name {
+			return errDupName(p.Name)
+		}
+	}
+	s.proxies[p.ID] = cloneProxy(p)
+	return nil
+}
+
+func (s *Store) DeleteProxy(_ context.Context, id string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, ok := s.proxies[id]; !ok {
+		return model.ErrNotFound
+	}
+	delete(s.proxies, id)
+	return nil
+}
+
+// errDupName mirrors the SQLite UNIQUE(name) constraint failure.
+func errDupName(name string) error {
+	return fmt.Errorf("UNIQUE constraint failed: proxy.name = %s", name)
+}
+
+func (s *Store) GetSetting(_ context.Context, key string) (value string, set bool, err error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	v, ok := s.settings[key]
+	return v, ok, nil
+}
+
+func (s *Store) SetSetting(_ context.Context, key, value string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.settings[key] = value
+	return nil
+}
+
+func (s *Store) DeleteSetting(_ context.Context, key string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.settings, key)
+	return nil
+}
+
 // Compile-time interface conformance checks.
 var (
 	_ asset.Store        = (*Store)(nil)
@@ -1771,4 +1869,5 @@ var (
 	_ model.CursorStore  = (*Store)(nil)
 	_ user.Store         = (*Store)(nil)
 	_ user.MCPTokenStore = (*Store)(nil)
+	_ model.ProxyStore   = (*Store)(nil)
 )

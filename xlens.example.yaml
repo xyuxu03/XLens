@@ -17,19 +17,11 @@ database:
 events:
   retention_days: 30
 
-# 平台统一出站代理（ADR 0008）：http:// | https:// | socks5://；留空 = 直连。
-# 项目级开关在 egress_policy.use_proxy（新建项目/项目详情中设置）。
+# 出站代理与流量捕获已改为平台配置（无 yaml）：代理池在「设置 → 代理」页面
+# 增删并设平台默认；项目在 egress_policy.proxy_id 选择代理（留空 = 平台默认，
+# "direct" = 直连）；流量捕获代理（原 proxy.capture_*）也在该页面启停。
 # 引擎矩阵：httpx/katana/nuclei 支持 http+socks5；naabu 仅 socks5；
 # subfinder 仅 http（被动源 API）；DNS 解析(dnsx)与 TLS 握手(tlsx)不走代理。
-proxy:
-  url: ""
-  # 流量捕获代理（Phase 2，ADR 0012）：内嵌 proxify MITM 正向代理，
-  # 流经它的真实流量自动落入归因项目的端点表（authoritative 置信度）。
-  # 默认关闭；启用时 capture_project 必填（项目需先创建，否则启动失败）。
-  # HTTPS 解密需把 GET /api/v1/capture/ca 下载的根证书装入浏览器信任库。
-  capture_enabled: false
-  capture_listen: "127.0.0.1:8888"
-  capture_project: ""
 
 engine:
   default_concurrency: 4

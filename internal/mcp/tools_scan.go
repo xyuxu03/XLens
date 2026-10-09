@@ -19,7 +19,7 @@ func registerProjectTools(s *mcp.Server, svc *service.Services) {
 		Name         string         `json:"name" jsonschema:"project name"`
 		ScopeDomains []string       `json:"scope_domains,omitempty"`
 		ScopeCIDRs   []string       `json:"scope_cidrs,omitempty"`
-		EgressPolicy map[string]any `json:"egress_policy,omitempty"`
+		EgressPolicy map[string]any `json:"egress_policy,omitempty" jsonschema:"egress policy: {deny_private: bool, deny_metadata: bool, proxy_id: '' (platform default) | 'direct' | a proxy pool entry id, allow_cidrs: [...], deny_cidrs: [...]} — see list_proxies for pool entries"`
 		Auth         map[string]any `json:"auth,omitempty" jsonschema:"optional HTTP auth for behind-login assets: {headers: {Authorization: 'Bearer …'}, cookies: 'session=…; token=…'} — applied to http_probe/crawl/vuln_scan"`
 	}
 	mcp.AddTool(s, &mcp.Tool{Name: "create_project", Description: "Create a project (scope + egress + optional auth). Do this first: every scan and query is scoped to a project. Pass auth.headers/auth.cookies to reach session-protected assets."},

@@ -35,7 +35,11 @@ const actionMeta: Record<string, { label: string; kind: 'success' | 'error' | 'w
   channel_created: { label: '创建通知渠道', kind: 'info' },
   channel_updated: { label: '更新通知渠道', kind: 'warning' },
   channel_deleted: { label: '删除通知渠道', kind: 'error' },
-  settings_proxy_updated: { label: '修改全局代理', kind: 'warning' }
+  proxy_created: { label: '新增代理', kind: 'info' },
+  proxy_updated: { label: '更新代理', kind: 'warning' },
+  proxy_deleted: { label: '删除代理', kind: 'error' },
+  proxy_default_updated: { label: '设置默认代理', kind: 'warning' },
+  capture_updated: { label: '修改流量捕获', kind: 'warning' }
 };
 const actionOptions = Object.entries(actionMeta).map(([value, m]) => ({ label: m.label, value }));
 
@@ -138,7 +142,7 @@ const columns: DataTableColumns<Api.Audit.LogEntry> = [
             { class: 'text-12px break-all', title: row.object_id },
             `${row.object_type}:${row.object_id && row.object_id.length > 18 ? `${row.object_id.slice(0, 8)}…` : row.object_id}`
           )
-        : h('span', { class: 'text-gray-400' }, '—')
+        : h('span', { class: 'opacity-60' }, '—')
   },
   { title: '详情', key: 'detail', minWidth: 200, render: row => h('span', { class: 'text-12px break-all' }, row.detail || '—') },
   { title: '来源 IP', key: 'ip', width: 120, render: row => row.ip || '—' }

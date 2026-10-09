@@ -86,7 +86,7 @@ func newRuntimeBuild(t *testing.T, token string, build func(*storage.Store) map[
 	go func() { _ = sch.Run(runCtx) }()
 	go func() { _ = wpool.Run(runCtx) }()
 
-	svc := service.New(store, store, store, planner.New(mapcidr.New()), sch, nil, nil, "", nil)
+	svc := service.New(store, store, store, planner.New(mapcidr.New()), sch, nil, nil, nil)
 
 	gin.SetMode(gin.TestMode)
 	router := gin.New()
@@ -357,7 +357,7 @@ func TestAuthRegisterBootstrap(t *testing.T) {
 	tm, err := auth.NewTokenManager([]byte("e2e-secret-0123456789abcdef0123456789"), time.Hour, 24*time.Hour)
 	require.NoError(t, err)
 	authSvc := auth.NewService(store, tm, nil)
-	svc := service.New(store, store, store, planner.New(mapcidr.New()), nil, nil, nil, "", nil)
+	svc := service.New(store, store, store, planner.New(mapcidr.New()), nil, nil, nil, nil)
 
 	gin.SetMode(gin.TestMode)
 	router := gin.New()
@@ -492,7 +492,7 @@ func TestMCPTokenConsoleFlow(t *testing.T) {
 	require.NoError(t, err)
 	authSvc := auth.NewService(store, tm, nil)
 	mcpTokens := auth.NewMCPTokenService(store)
-	svc := service.New(store, store, store, planner.New(mapcidr.New()), nil, nil, nil, "", nil)
+	svc := service.New(store, store, store, planner.New(mapcidr.New()), nil, nil, nil, nil)
 
 	gin.SetMode(gin.TestMode)
 	router := gin.New()

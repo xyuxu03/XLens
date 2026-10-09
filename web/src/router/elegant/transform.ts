@@ -190,6 +190,7 @@ const routeMap: RouteMap = {
   "settings_mcp": "/settings/mcp",
   "settings_notifications": "/settings/notifications",
   "settings_pipelines": "/settings/pipelines",
+  "settings_proxy": "/settings/proxy",
   "settings_scan": "/settings/scan",
   "settings_users": "/settings/users",
   "tasks": "/tasks",

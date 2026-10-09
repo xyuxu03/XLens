@@ -28,6 +28,7 @@ type Store struct {
 	*NotifyRepo
 	*AuditRepo
 	*SettingsRepo
+	*ProxyRepo
 }
 
 // NewStore builds the composed store over a shared database handle.
@@ -49,6 +50,7 @@ func NewStore(db *sql.DB) *Store {
 		NotifyRepo:      NewNotifyRepo(db),
 		AuditRepo:       NewAuditRepo(db),
 		SettingsRepo:    NewSettingsRepo(db),
+		ProxyRepo:       NewProxyRepo(db),
 	}
 }
 

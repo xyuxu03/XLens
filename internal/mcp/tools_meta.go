@@ -39,4 +39,24 @@ func registerMetaTools(s *mcp.Server, svc *service.Services) {
 			}
 			return toolOut(out, nil)
 		})
+
+	// Proxy pool (console-managed): agents read the pool to pick a
+	// egress_policy.proxy_id for projects (writes stay on the console REST
+	// surface).
+	mcp.AddTool(s, &mcp.Tool{Name: "list_proxies", Description: "List the outbound-proxy pool (console-managed) with the platform default, for use as egress_policy.proxy_id in create_project: '' = platform default, 'direct' = direct egress, or a proxy id from this list."},
+		func(ctx context.Context, req *mcp.CallToolRequest, _ noneIn) (*mcp.CallToolResult, any, error) {
+			if svc.Proxies == nil {
+				return toolOut(map[string]any{"proxies": []any{}, "default": map[string]any{}}, nil)
+			}
+			out := map[string]any{}
+			ps, err := svc.Proxies.List(ctx)
+			if err != nil {
+				return toolOut(nil, err)
+			}
+			out["proxies"] = ps
+			if d, derr := svc.Proxies.Default(ctx); derr == nil && d != nil {
+				out["default"] = d
+			}
+			return toolOut(out, nil)
+		})
 }

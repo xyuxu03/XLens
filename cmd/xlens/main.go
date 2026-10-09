@@ -40,6 +40,7 @@ import (
 	"github.com/xyuxu/xlens/internal/auth"
 	"github.com/xyuxu/xlens/internal/capability"
 	"github.com/xyuxu/xlens/internal/config"
+	"github.com/xyuxu/xlens/internal/core/asset"
 	"github.com/xyuxu/xlens/internal/core/audit"
 	"github.com/xyuxu/xlens/internal/core/user"
 	"github.com/xyuxu/xlens/internal/dirs"
@@ -398,7 +399,7 @@ func buildRuntime(ctx context.Context, c *config.Config, layout *dirs.Layout, lo
 	if err != nil {
 		log.Warn("asn resolver disabled", "err", err)
 	}
-	execs, closers, vulnConfigured, err2 := buildExecutors(c, layout, store, rateCtl, asnAd, log)
+	execs, closers, vulnConfigured, vulnTemplateDirs, err2 := buildExecutors(c, layout, store, rateCtl, asnAd, log)
 	if err2 != nil {
 		rateCtl.Close()
 		_ = db.Close()
@@ -451,7 +452,7 @@ func buildRuntime(ctx context.Context, c *config.Config, layout *dirs.Layout, lo
 		LeaseTTL: 60 * time.Second,
 	}, log).WithCancels(reg)
 
-	svc := service.New(store, store, store, pl, sch, asnResolver, oob, c.Proxy.URL, log)
+	svc := service.New(store, store, store, pl, sch, asnResolver, oob, log)
 	svc.SubfinderConfigured = subfinder.ProvidersConfigured(c.Adapters.Subfinder.ProviderConfig)
 	if !svc.SubfinderConfigured {
 		// Subdomain coverage is the root of the whole discovery chain; weak
@@ -464,6 +465,7 @@ func buildRuntime(ctx context.Context, c *config.Config, layout *dirs.Layout, lo
 				"or drop the file at ~/.config/projectdiscovery/provider-config.yaml")
 	}
 	svc.VulnConfigured = vulnConfigured
+	svc.VulnTemplateDirs = vulnTemplateDirs
 	if ns, ok := any(store).(model.NotifyStore); ok {
 		svc.Notifications = service.NewNotificationService(ns, store, svc.Scans, c.Notify.ConsoleURL, log).WithAudit(svc.Audit)
 		go svc.Notifications.Run(ctx)
@@ -473,18 +475,15 @@ func buildRuntime(ctx context.Context, c *config.Config, layout *dirs.Layout, lo
 	}
 
 	// Traffic capture (ADR 0012): an embedded MITM forward proxy capturing
-	// live traffic into the attribution project's endpoint table. Opt-in
-	// (proxy.capture_enabled); boot fails on an unresolvable capture
-	// project — the operator must create it first (fail-fast, no silent
-	// drops).
-	if c.Proxy.CaptureEnabled {
-		cs, err := startCapture(ctx, c, layout, store, svc, log)
-		if err != nil {
-			return nil, fmt.Errorf("traffic capture: %w", err)
-		}
-		svc.Capture = service.NewCaptureService(cs)
-		closers = append(closers, cs.Close)
-	}
+	// live traffic into the attribution project's endpoint table. Console-
+	// managed (settings KV; the former yaml proxy.capture_*): Boot starts
+	// the listener when enabled, SetConfig starts/stops it at runtime. A
+	// start failure degrades to a logged error surfaced through
+	// /api/v1/capture/config instead of killing the platform boot.
+	capSvc := service.NewCaptureService(store, svc.Projects, captureStarter(store, layout, log), log).WithAudit(svc.Audit)
+	capSvc.Boot(ctx)
+	svc.Capture = capSvc
+	closers = append(closers, capSvc.Close)
 
 	mcpTokens := auth.NewMCPTokenService(store)
 
@@ -539,43 +538,36 @@ func (rt *runtime) close(log *slog.Logger) {
 	_ = log
 }
 
-// startCapture resolves the attribution project, builds the capture service
-// (CA load/generate on first boot) and starts the MITM listener (ADR 0012).
-func startCapture(ctx context.Context, c *config.Config, layout *dirs.Layout, store *storage.Store, svc *service.Services, log *slog.Logger) (*capture.Service, error) {
-	projID, err := svc.Projects.ResolveID(ctx, c.Proxy.CaptureProject)
-	if err != nil {
-		return nil, fmt.Errorf("resolve capture project %q: %w", c.Proxy.CaptureProject, err)
+// captureStarter is the adapter glue for the service-layer capture manager
+// (the service layer cannot import the PD-carrying adapter, ADR 0012 §A.9):
+// it resolves the project scope and starts the MITM listener. The returned
+// runtime (the adapter's Service) satisfies Status/CAPEM/Close.
+func captureStarter(store *storage.Store, layout *dirs.Layout, log *slog.Logger) service.CaptureStarter {
+	caDir := filepath.Join(layout.Data, "capture-ca")
+	return func(proj *asset.Project, listen string) (service.CaptureRuntime, error) {
+		scope, err := merger.NewScope(proj.ScopeDomains, proj.ScopeCIDRs)
+		if err != nil {
+			return nil, fmt.Errorf("capture scope: %w", err)
+		}
+		if host, _, err := net.SplitHostPort(listen); err == nil && host != "127.0.0.1" && host != "localhost" && host != "::1" {
+			// The proxy itself has no authentication; non-loopback binding is an
+			// explicit operator choice with real exposure.
+			log.Warn("traffic capture listens on a non-loopback address — the proxy has NO authentication", "listen", listen)
+		}
+		cs, err := capture.New(capture.Config{
+			Listen:    listen,
+			CADir:     caDir,
+			ProjectID: proj.ID,
+			Scope:     scope,
+		}, store, log)
+		if err != nil {
+			return nil, err
+		}
+		if err := cs.Start(); err != nil {
+			return nil, fmt.Errorf("listen %s: %w", listen, err)
+		}
+		return cs, nil
 	}
-	proj, err := svc.Projects.Get(ctx, projID)
-	if err != nil {
-		return nil, fmt.Errorf("load capture project: %w", err)
-	}
-	scope, err := merger.NewScope(proj.ScopeDomains, proj.ScopeCIDRs)
-	if err != nil {
-		return nil, fmt.Errorf("capture scope: %w", err)
-	}
-	if host, _, err := net.SplitHostPort(c.Proxy.CaptureListen); err == nil && host != "127.0.0.1" && host != "localhost" && host != "::1" {
-		// The proxy itself has no authentication; non-loopback binding is an
-		// explicit operator choice with real exposure.
-		log.Warn("traffic capture listens on a non-loopback address — the proxy has NO authentication", "listen", c.Proxy.CaptureListen)
-	}
-	cs, err := capture.New(capture.Config{
-		Listen:    c.Proxy.CaptureListen,
-		CADir:     filepath.Join(layout.Data, "capture-ca"),
-		ProjectID: projID,
-		Scope:     scope,
-	}, store, log)
-	if err != nil {
-		return nil, err
-	}
-	if err := cs.Start(); err != nil {
-		return nil, fmt.Errorf("listen %s: %w", c.Proxy.CaptureListen, err)
-	}
-	log.Info("traffic capture enabled",
-		"listen", c.Proxy.CaptureListen, "project", proj.Name,
-		"ca_dir", filepath.Join(layout.Data, "capture-ca"),
-		"hint", "install the CA via GET /api/v1/capture/ca to decrypt HTTPS")
-	return cs, nil
 }
 
 // runServe assembles the runtime and serves REST/SSE + streamable-HTTP MCP
@@ -720,7 +712,7 @@ func runMCP(args []string) {
 // queries derived from the platform config. PD parameters never cross this
 // boundary (architecture §12). asnAd is shared with the service layer (AS
 // pre-resolution for scan_asn).
-func buildExecutors(c *config.Config, layout *dirs.Layout, outputs exec.OutputStore, rateCtl *rate.Controller, asnAd *asn.Adapter, log *slog.Logger) (map[string]model.Executor, []func(), bool, error) {
+func buildExecutors(c *config.Config, layout *dirs.Layout, outputs exec.OutputStore, rateCtl *rate.Controller, asnAd *asn.Adapter, log *slog.Logger) (map[string]model.Executor, []func(), bool, []string, error) {
 	var closers []func()
 
 	subAd := subfinder.New(subfinder.Config{
@@ -735,7 +727,7 @@ func buildExecutors(c *config.Config, layout *dirs.Layout, outputs exec.OutputSt
 		Timeout:     c.Adapters.DNSX.Timeout,
 	}, log)
 	if err != nil {
-		return nil, nil, false, err
+		return nil, nil, false, nil, err
 	}
 	// Optional massdns bulk accelerator (ADR 0012 §B): opt-in via
 	// adapters.brute.massdns_path; batches ≥ 200 names route through the
@@ -748,7 +740,7 @@ func buildExecutors(c *config.Config, layout *dirs.Layout, outputs exec.OutputSt
 	httpAd := httpx.New(httpx.Config{}, log)
 	tlsAd, err := tlsx.New(tlsx.Config{}, log)
 	if err != nil {
-		return nil, nil, false, err
+		return nil, nil, false, nil, err
 	}
 	portAd := naabu.New(naabu.Config{
 		ScanType: c.Adapters.Naabu.ScanMode,
@@ -899,7 +891,7 @@ func buildExecutors(c *config.Config, layout *dirs.Layout, outputs exec.OutputSt
 		delete(execs, "fuzz")
 		log.Info("ffuf not configured; fuzz stage disabled (set adapters.ffuf.binary_path to enable)")
 	}
-	return execs, closers, vulnConfigured, nil
+	return execs, closers, vulnConfigured, templateDirs, nil
 }
 
 // execCaps extracts the capability names from the executors map as a set for

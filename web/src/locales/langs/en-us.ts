@@ -252,6 +252,7 @@ const local: App.I18n.Schema = {
     profile: 'Asset Profile',
     settings: 'Settings',
     settings_scan: 'Scan Settings',
+    settings_proxy: 'Proxies',
     settings_pipelines: 'Orchestration',
     settings_notifications: 'Notifications',
     'pipeline-editor': 'Edit Pipeline',

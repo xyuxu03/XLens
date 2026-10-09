@@ -471,3 +471,46 @@ func TestSettingsOverrideRoundtrip(t *testing.T) {
 	require.Equal(t, "1", va)
 	require.Equal(t, "2", vb)
 }
+
+// TestProxyPoolRoundtrip: the proxy pool table (migration 0014) CRUDs
+// pool entries; name uniqueness is enforced at the service layer.
+func TestProxyPoolRoundtrip(t *testing.T) {
+	st, ctx := newStore(t)
+
+	p := &model.Proxy{
+		ID: "pxy_1", Name: "clash", URL: "socks5://127.0.0.1:7890",
+		Scheme: "socks5", Enabled: true, Note: "local",
+		CreatedAt: time.Now().UTC(), UpdatedAt: time.Now().UTC(),
+	}
+	require.NoError(t, st.CreateProxy(ctx, p))
+
+	got, err := st.GetProxy(ctx, "pxy_1")
+	require.NoError(t, err)
+	require.Equal(t, "clash", got.Name)
+	require.Equal(t, "socks5://127.0.0.1:7890", got.URL)
+	require.True(t, got.Enabled)
+	require.Equal(t, "local", got.Note)
+
+	// update roundtrip
+	got.Name, got.URL, got.Enabled = "clash-v2", "http://10.0.0.2:7890", false
+	got.UpdatedAt = time.Now().UTC()
+	require.NoError(t, st.UpdateProxy(ctx, got))
+	got, err = st.GetProxy(ctx, "pxy_1")
+	require.NoError(t, err)
+	require.Equal(t, "clash-v2", got.Name)
+	require.False(t, got.Enabled)
+
+	// list
+	p2 := &model.Proxy{ID: "pxy_2", Name: "aaa", URL: "http://x:1", Scheme: "http", Enabled: true, CreatedAt: time.Now().UTC(), UpdatedAt: time.Now().UTC()}
+	require.NoError(t, st.CreateProxy(ctx, p2))
+	list, err := st.ListProxies(ctx)
+	require.NoError(t, err)
+	require.Len(t, list, 2)
+	require.Equal(t, "aaa", list[0].Name, "ordered by name")
+
+	// delete + not-found paths
+	require.NoError(t, st.DeleteProxy(ctx, "pxy_1"))
+	_, err = st.GetProxy(ctx, "pxy_1")
+	require.ErrorIs(t, err, model.ErrNotFound)
+	require.ErrorIs(t, st.DeleteProxy(ctx, "pxy_1"), model.ErrNotFound)
+}

@@ -25,6 +25,11 @@ export function fetchUpdateProjectAuth(id: string, data: Api.Project.UpdateProje
   return request<Api.Project.Project>({ url: `/projects/${id}/auth`, method: 'patch', data });
 }
 
+/** update project egress policy (PATCH /projects/:id/egress) */
+export function fetchUpdateProjectEgress(id: string, egressPolicy: Api.Project.EgressPolicy) {
+  return request<Api.Project.Project>({ url: `/projects/${id}/egress`, method: 'patch', data: { egress_policy: egressPolicy } });
+}
+
 /** delete project (DELETE /projects/:id) — cascades assets/scans/schedules */
 export function fetchDeleteProject(id: string) {
   return request<null>({ url: `/projects/${id}`, method: 'delete' });

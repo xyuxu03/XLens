@@ -2,7 +2,6 @@ package config
 
 import (
 	"fmt"
-	"net"
 	"os"
 	"strings"
 	"time"
@@ -12,8 +11,6 @@ import (
 	"github.com/knadh/koanf/providers/env"
 	"github.com/knadh/koanf/providers/file"
 	koanf "github.com/knadh/koanf/v2"
-
-	"github.com/xyuxu/xlens/internal/netx"
 )
 
 type Config struct {
@@ -23,7 +20,6 @@ type Config struct {
 	Log      LogConfig      `koanf:"log"`
 	Database DatabaseConfig `koanf:"database"`
 	Events   EventsConfig   `koanf:"events"`
-	Proxy    ProxyConfig    `koanf:"proxy"`
 	Engine   EngineConfig   `koanf:"engine"`
 	Policy   PolicyConfig   `koanf:"policy"`
 	Auth     AuthConfig     `koanf:"auth"`
@@ -36,25 +32,6 @@ type Config struct {
 // console base used to build scan links in messages (empty = no link).
 type NotifyConfig struct {
 	ConsoleURL string `koanf:"console_url"`
-}
-
-// ProxyConfig holds the platform-wide outbound proxy (ADR 0008). Projects
-// opt in per-scan via egress_policy.use_proxy; the engines that can honor a
-// proxy carry it in their per-job query (see ADR for the capability matrix).
-type ProxyConfig struct {
-	// URL is the proxy address: http://, https:// or socks5:// (empty =
-	// direct egress).
-	URL string `koanf:"url"`
-	// Capture gates the embedded traffic-capture proxy (ADR 0012): a MITM
-	// forward proxy (proxify) capturing live traffic into the project's
-	// endpoint table. Defaults keep it off.
-	CaptureEnabled bool `koanf:"capture_enabled"`
-	// CaptureListen is the capture proxy bind address (loopback default —
-	// the proxy itself has no authentication).
-	CaptureListen string `koanf:"capture_listen"`
-	// CaptureProject is the attribution project (id or public seq) for
-	// captured endpoints; required when capture is enabled.
-	CaptureProject string `koanf:"capture_project"`
 }
 
 // EventsConfig holds scan_event retention. Events are diagnostic/replay
@@ -238,10 +215,6 @@ func defaults() map[string]any {
 		"log.format":                          "text",
 		"database.path":                       "",
 		"events.retention_days":               30,
-		"proxy.url":                           "",
-		"proxy.capture_enabled":               false,
-		"proxy.capture_listen":                "127.0.0.1:8888",
-		"proxy.capture_project":               "",
 		"engine.default_concurrency":          8,
 		"engine.default_timeout":              15 * time.Minute,
 		"engine.default_max_attempts":         3,
@@ -298,20 +271,6 @@ func (c *Config) validate() error {
 	// database.path may be empty: boot resolves it to <data>/xlens.db.
 	if c.Events.RetentionDays < 0 {
 		return fmt.Errorf("events.retention_days must be >= 0")
-	}
-	if err := netx.Validate(c.Proxy.URL); err != nil {
-		return fmt.Errorf("proxy.url: %w", err)
-	}
-	if c.Proxy.CaptureEnabled {
-		if c.Proxy.CaptureListen == "" {
-			return fmt.Errorf("proxy.capture_listen is empty (capture enabled)")
-		}
-		if _, _, err := net.SplitHostPort(c.Proxy.CaptureListen); err != nil {
-			return fmt.Errorf("proxy.capture_listen: %w", err)
-		}
-		if strings.TrimSpace(c.Proxy.CaptureProject) == "" {
-			return fmt.Errorf("proxy.capture_project is required when proxy.capture_enabled is true")
-		}
 	}
 	if p := c.Adapters.Brute.MassdnsPath; p != "" {
 		if fi, err := os.Stat(p); err != nil || fi.IsDir() || fi.Mode()&0o111 == 0 {

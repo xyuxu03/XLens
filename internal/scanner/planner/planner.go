@@ -39,7 +39,7 @@ type Request struct {
 	Origin      string
 	// ProxyURL is the effective outbound proxy for the scan (empty = direct
 	// egress). The service layer derives it from the project's
-	// egress_policy.use_proxy and the platform proxy config (ADR 0008).
+	// egress_policy.proxy_id selection and the proxy pool (platform default).
 	ProxyURL string
 	// Auth is the project's HTTP auth material (headers/cookies) applied to
 	// web-facing capabilities. The service layer reads it from the project's

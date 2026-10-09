@@ -39,7 +39,7 @@ func TestAuditLogSQLite(t *testing.T) {
 	tm, err := auth.NewTokenManager([]byte("audit-secret-0123456789abcdef001"), time.Hour, 24*time.Hour)
 	require.NoError(t, err)
 	authSvc := auth.NewService(store, tm, nil)
-	svc := service.New(store, store, store, planner.New(mapcidr.New()), nil, nil, nil, "", nil)
+	svc := service.New(store, store, store, planner.New(mapcidr.New()), nil, nil, nil, nil)
 	// Channels CRUD records audit entries too; wire the notification service
 	// (main does this post-New when the store supports NotifyStore).
 	svc.Notifications = service.NewNotificationService(store, store, svc.Scans, "", nil).WithAudit(svc.Audit)

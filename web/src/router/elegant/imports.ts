@@ -40,6 +40,7 @@ export const views: Record<LastLevelRouteKey, RouteComponent | (() => Promise<Ro
   settings_mcp: () => import("@/views/settings/mcp/index.vue"),
   settings_notifications: () => import("@/views/settings/notifications/index.vue"),
   settings_pipelines: () => import("@/views/settings/pipelines/index.vue"),
+  settings_proxy: () => import("@/views/settings/proxy/index.vue"),
   settings_scan: () => import("@/views/settings/scan/index.vue"),
   settings_users: () => import("@/views/settings/users/index.vue"),
   tasks_detail: () => import("@/views/tasks/detail/[id].vue"),

@@ -44,6 +44,7 @@ declare module "@elegant-router/types" {
     "settings_mcp": "/settings/mcp";
     "settings_notifications": "/settings/notifications";
     "settings_pipelines": "/settings/pipelines";
+    "settings_proxy": "/settings/proxy";
     "settings_scan": "/settings/scan";
     "settings_users": "/settings/users";
     "tasks": "/tasks";
@@ -136,6 +137,7 @@ declare module "@elegant-router/types" {
     | "settings_mcp"
     | "settings_notifications"
     | "settings_pipelines"
+    | "settings_proxy"
     | "settings_scan"
     | "settings_users"
     | "tasks_detail"

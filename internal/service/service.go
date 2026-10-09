@@ -51,17 +51,18 @@ type Services struct {
 	// Audit records security-relevant operations (批次 5). Nil when the
 	// store does not implement audit.Store; its methods are nil-safe.
 	Audit *AuditService
-	// Settings manages runtime settings overrides (global outbound proxy,
-	// DB > yaml, applied to new scans without restart). Nil when the store
-	// has no SettingsStore (minimal test stores).
-	Settings *SettingsService
-	// Capture is the traffic-capture runtime surface (ADR 0012); nil-safe,
-	// wired by main only when proxy.capture_enabled.
+	// Proxies manages the platform outbound-proxy pool (console-configured,
+	// DB-persisted). Nil when the store does not implement model.ProxyStore
+	// (minimal test stores).
+	Proxies *ProxyService
+	// Capture manages the embedded traffic-capture proxy (ADR 0012) at
+	// runtime: config lives in the settings KV, SetConfig starts/stops the
+	// listener live. Nil-safe; wired by main.
 	Capture *CaptureService
-	// ProxyConfigured reports whether a platform outbound proxy is EFFECTIVELY
-	// set (ADR 0008) — resolved live because a runtime settings override can
-	// toggle it without a restart; surfaced through /api/v1/capabilities so
-	// the console can present the per-project "scan via proxy" switch sensibly.
+	// ProxyConfigured reports whether a platform DEFAULT outbound proxy is
+	// set — resolved live (the pool is console-managed, changes apply
+	// without a restart); surfaced through /api/v1/capabilities so the
+	// console can present per-project proxy options sensibly.
 	ProxyConfigured func() bool
 	// SubfinderConfigured reports whether passive-source API credentials
 	// are available (P1-A); without them subdomain coverage is weak.
@@ -73,21 +74,24 @@ type Services struct {
 	// console can disable the vuln strategy with guidance instead of
 	// letting a scan succeed vacuously.
 	VulnConfigured bool
+	// VulnTemplateDirs are the resolved nuclei template directories that
+	// VulnConfigured was derived from — surfaced via /capabilities so the
+	// console can show WHERE templates were found (or where to drop them).
+	VulnTemplateDirs []string
 }
 
 // New wires all services. asn (optional) pre-resolves AS-prefixed targets
 // into CIDR targets before planning (architecture §8.6); oob (optional)
-// manages interactsh sessions; proxyURL is the platform outbound proxy
-// (ADR 0008, may be empty).
+// manages interactsh sessions.
 func New(store emitStore, projects asset.ProjectStore, queries asset.QueryStore,
-	pl *planner.Planner, sch *scheduler.Scheduler, asn capability.ASNResolver, oob *OOBService, proxyURL string, log *slog.Logger) *Services {
+	pl *planner.Planner, sch *scheduler.Scheduler, asn capability.ASNResolver, oob *OOBService, log *slog.Logger) *Services {
 	if log == nil {
 		log = slog.Default()
 	}
 	if oob == nil {
 		oob = NewOOBService(nil, log)
 	}
-	scans := NewScanService(store, projects, queries, pl, sch, asn, proxyURL, log)
+	scans := NewScanService(store, projects, queries, pl, sch, asn, log)
 	querySvc := NewQueryService(queries, store)
 	var pipelines *PipelineService
 	if ps, ok := store.(model.PipelineStore); ok {
@@ -106,22 +110,21 @@ func New(store emitStore, projects asset.ProjectStore, queries asset.QueryStore,
 	if as, ok := store.(audit.Store); ok {
 		auditSvc = NewAuditService(as, log)
 	}
-	// Runtime settings overrides (DB > yaml): the global outbound proxy can
-	// change from the console without a restart — the ScanService reads the
-	// effective value through a provider at scan-creation time.
-	var settings *SettingsService
-	if ss, ok := store.(SettingsStore); ok {
-		settings = NewSettingsService(ss, proxyURL).WithAudit(auditSvc)
-		scans.WithProxyProvider(func() string {
-			v, err := settings.Proxy(context.Background())
-			if err != nil || v == nil {
-				return proxyURL
-			}
-			return v.URL
-		})
+	// Outbound-proxy pool (console-managed, DB-persisted): the ScanService
+	// resolves each scan's proxy from the pool at scan-creation time — pool
+	// changes apply to new scans without a restart — and the ProjectService
+	// validates egress_policy.proxy_id references against it.
+	var proxies *ProxyService
+	if ps, ok := store.(model.ProxyStore); ok {
+		var settings SettingsStore
+		if ss, ok := store.(SettingsStore); ok {
+			settings = ss
+		}
+		proxies = NewProxyService(ps, settings, projects, log).WithAudit(auditSvc)
+		scans.WithProxies(proxies)
 	}
 	return &Services{
-		Projects:        NewProjectService(projects).WithDeleteGuards(store, notify).WithAudit(auditSvc),
+		Projects:        NewProjectService(projects).WithDeleteGuards(store, notify).WithAudit(auditSvc).WithProxies(proxies),
 		Scans:           scans.WithAudit(auditSvc),
 		Queries:         querySvc,
 		Profiles:        NewProfileService(queries),
@@ -129,21 +132,10 @@ func New(store emitStore, projects asset.ProjectStore, queries asset.QueryStore,
 		OOB:             oob,
 		Pipelines:       pipelines,
 		Schedules:       schedules,
-		ProxyConfigured: func() bool { return proxyEffectiveConfigured(settings, proxyURL) },
+		Proxies:         proxies,
+		ProxyConfigured: func() bool { return proxies != nil && proxies.DefaultConfigured(context.Background()) },
 		Audit:           auditSvc,
-		Settings:        settings,
 	}
-}
-
-// proxyEffectiveConfigured resolves the live effective-proxy flag: a settings
-// override wins over the static yaml value.
-func proxyEffectiveConfigured(settings *SettingsService, yamlURL string) bool {
-	if settings != nil {
-		if v, err := settings.Proxy(context.Background()); err == nil && v != nil {
-			return v.URL != ""
-		}
-	}
-	return yamlURL != ""
 }
 
 // ---------------------------------------------------------------------------
@@ -161,6 +153,9 @@ type ProjectService struct {
 	// audit records scope/egress/auth changes and deletions (批次 5);
 	// nil-safe.
 	audit *AuditService
+	// proxies validates egress_policy.proxy_id references against the pool;
+	// nil = format check only.
+	proxies *ProxyService
 }
 
 // WithDeleteGuards wires the stores the delete path needs.
@@ -174,6 +169,13 @@ func (s *ProjectService) WithDeleteGuards(scans model.ScanStore, notify model.No
 // deletions (批次 5).
 func (s *ProjectService) WithAudit(a *AuditService) *ProjectService {
 	s.audit = a
+	return s
+}
+
+// WithProxies wires the proxy-pool service for egress_policy.proxy_id
+// validation (nil = references are format-checked only).
+func (s *ProjectService) WithProxies(p *ProxyService) *ProjectService {
+	s.proxies = p
 	return s
 }
 
@@ -199,7 +201,7 @@ func (s *ProjectService) Create(ctx context.Context, req CreateProjectRequest) (
 	if _, err := merger.NewScope(req.ScopeDomains, req.ScopeCIDRs); err != nil {
 		return nil, errValidation(err.Error())
 	}
-	if err := validateEgress(req.EgressPolicy); err != nil {
+	if err := validateEgress(ctx, req.EgressPolicy, s.proxies); err != nil {
 		return nil, err
 	}
 	p := &asset.Project{
@@ -278,7 +280,7 @@ func (s *ProjectService) List(ctx context.Context) ([]*asset.Project, error) {
 // for the audit detail: booleans and list lengths only, no CIDR payloads.
 func egressSummary(egress map[string]any) string {
 	parts := make([]string, 0, len(egress))
-	for _, k := range []string{"deny_private", "deny_metadata", "use_proxy"} {
+	for _, k := range []string{"deny_private", "deny_metadata", "proxy_id"} {
 		if v, ok := egress[k]; ok {
 			parts = append(parts, fmt.Sprintf("%s=%v", k, v))
 		}
@@ -343,9 +345,9 @@ func (s *ProjectService) UpdateScope(ctx context.Context, id string, domains, ci
 }
 
 // UpdateEgress replaces a project's egress policy (deny_private /
-// deny_metadata / use_proxy / allow_cidrs / deny_cidrs).
+// deny_metadata / proxy_id / allow_cidrs / deny_cidrs).
 func (s *ProjectService) UpdateEgress(ctx context.Context, id string, egress map[string]any) (*asset.Project, error) {
-	if err := validateEgress(egress); err != nil {
+	if err := validateEgress(ctx, egress, s.proxies); err != nil {
 		return nil, err
 	}
 	p, err := resolveProjectRef(ctx, s.projects, id)
@@ -441,16 +443,26 @@ func validateAuth(auth map[string]any) (map[string]any, error) {
 	return out, nil
 }
 
-// validateEgress checks the known keys and that CIDR lists parse.
-func validateEgress(egress map[string]any) error {
+// validateEgress checks the known keys, that CIDR lists parse, and that
+// proxy_id references a real pool entry ("" = platform default, "direct" =
+// explicit direct egress).
+func validateEgress(ctx context.Context, egress map[string]any, proxies *ProxyService) error {
 	if egress == nil {
 		return nil
 	}
 	for k := range egress {
 		switch k {
-		case "deny_private", "deny_metadata", "use_proxy":
+		case "deny_private", "deny_metadata":
 			if _, ok := egress[k].(bool); !ok {
 				return errValidation("egress." + k + " must be a boolean")
+			}
+		case "proxy_id":
+			v, ok := egress[k].(string)
+			if !ok {
+				return errValidation("egress.proxy_id must be a string")
+			}
+			if err := ValidateProxyID(ctx, proxies, v); err != nil {
+				return err
 			}
 		case "allow_cidrs", "deny_cidrs":
 			for _, raw := range stringSliceOf(egress[k]) {

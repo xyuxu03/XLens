@@ -15,11 +15,47 @@ export const projects: Api.Project.Project[] = [
     name: 'Demo Corp Recon',
     scope_domains: ['demo.corp'],
     scope_cidrs: [],
-    egress_policy: { deny_private: true, deny_metadata: true },
+    egress_policy: { deny_private: true, deny_metadata: true, proxy_id: '' },
     config: {},
     created_at: iso(-1000 * 60 * 60 * 24 * 30)
   }
 ];
+
+export const proxies: Api.Proxy.ProxyItem[] = [
+  {
+    id: 'pxy-0001',
+    name: 'clash',
+    url: 'http://127.0.0.1:7890',
+    scheme: 'http',
+    enabled: true,
+    note: '本地 Clash 出口',
+    created_at: iso(-1000 * 60 * 60 * 24 * 10),
+    updated_at: iso(-1000 * 60 * 60 * 24)
+  },
+  {
+    id: 'pxy-0002',
+    name: 'corp-egress',
+    url: 'socks5://10.0.0.8:1080',
+    scheme: 'socks5',
+    enabled: false,
+    note: '公司出口（维护中）',
+    created_at: iso(-1000 * 60 * 60 * 24 * 20),
+    updated_at: iso(-1000 * 60 * 60 * 48)
+  }
+];
+
+export const defaultProxy: Api.Proxy.DefaultProxy = { id: 'pxy-0001', name: 'clash', url: 'http://127.0.0.1:7890' };
+
+export const captureConfig: Api.Proxy.CaptureConfig = {
+  enabled: false,
+  listen: '127.0.0.1:8888',
+  project_id: '',
+  running: false,
+  ca_ready: false,
+  captured: 0,
+  dropped: 0,
+  project: ''
+};
 
 const scanProgress = (total: number, done: number, findings: number): Api.Scan.ScanProgress => ({
   total_jobs: total,

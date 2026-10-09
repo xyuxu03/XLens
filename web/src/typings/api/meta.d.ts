@@ -75,10 +75,14 @@ declare namespace Api {
     /** GET /capabilities response */
     interface CapabilitiesResponse {
       capabilities: CapabilityInfo[];
-      /** platform proxy.url is configured (ADR 0008) */
+      /** a platform DEFAULT proxy is configured (设置 → 代理) */
       proxy_configured: boolean;
       /** passive-source API credentials available (false = weak subdomain coverage) */
       subfinder_providers_configured: boolean;
+      /** nuclei templates available (false = vuln_scan disabled) */
+      vuln_configured?: boolean;
+      /** resolved nuclei template directories (empty = where to drop a release) */
+      vuln_template_dirs?: string[];
     }
 
     /** service.Profile: subject + assets grouped by type (all five profile queries share this shape) */

@@ -274,7 +274,7 @@ export const generatedRoutes: GeneratedRoute[] = [
           title: 'settings_audit',
           i18nKey: 'route.settings_audit',
           icon: 'mdi:shield-account-outline',
-          order: 5
+          order: 6
         }
       },
       {
@@ -285,7 +285,7 @@ export const generatedRoutes: GeneratedRoute[] = [
           title: 'settings_mcp',
           i18nKey: 'route.settings_mcp',
           icon: 'mdi:console-network-outline',
-          order: 4
+          order: 5
         }
       },
       {
@@ -296,7 +296,7 @@ export const generatedRoutes: GeneratedRoute[] = [
           title: 'settings_notifications',
           i18nKey: 'route.settings_notifications',
           icon: 'mdi:bell-outline',
-          order: 3
+          order: 4
         }
       },
       {
@@ -307,6 +307,17 @@ export const generatedRoutes: GeneratedRoute[] = [
           title: 'settings_pipelines',
           i18nKey: 'route.settings_pipelines',
           icon: 'mdi:sitemap-outline',
+          order: 3
+        }
+      },
+      {
+        name: 'settings_proxy',
+        path: '/settings/proxy',
+        component: 'view.settings_proxy',
+        meta: {
+          title: 'settings_proxy',
+          i18nKey: 'route.settings_proxy',
+          icon: 'mdi:proxy',
           order: 2
         }
       },

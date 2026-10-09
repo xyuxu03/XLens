@@ -248,6 +248,7 @@ const local: App.I18n.Schema = {
     profile: '资产画像',
     settings: '设置',
     settings_scan: '扫描设置',
+    settings_proxy: '代理设置',
     settings_pipelines: '扫描编排',
     settings_notifications: '通知渠道',
     'pipeline-editor': '编辑Pipeline',

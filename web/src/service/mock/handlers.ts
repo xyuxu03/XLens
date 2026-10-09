@@ -54,6 +54,84 @@ function projectHandlers(): HttpHandler[] {
       p.scope_domains = body.scope_domains || [];
       p.scope_cidrs = body.scope_cidrs || [];
       return ok(p);
+    }),
+    http.patch(`${API}/projects/:id/egress`, async ({ params, request }) => {
+      const p = fx.projects.find(x => x.id === params.id);
+      if (!p) return notFound();
+      const body = (await request.json()) as { egress_policy: Api.Project.EgressPolicy };
+      p.egress_policy = body.egress_policy || { deny_private: true, deny_metadata: true };
+      return ok(p);
+    })
+  ];
+}
+
+/** Proxy pool + platform default + capture config (console-managed; no yaml). */
+function proxyHandlers(): HttpHandler[] {
+  const one = (id: string) => fx.proxies.find(x => x.id === id);
+  return [
+    http.get(`${API}/proxies`, () => ok({ proxies: fx.proxies })),
+    http.get(`${API}/proxies/:id`, ({ params }) => {
+      const p = one(String(params.id));
+      return p ? ok(p) : notFound();
+    }),
+    http.post(`${API}/proxies`, async ({ request }) => {
+      const body = (await request.json()) as Api.Proxy.CreateProxy;
+      if (!body.name || !body.url) return HttpResponse.json({ error: 'name and url are required' }, { status: 422 });
+      const p: Api.Proxy.ProxyItem = {
+        id: `pxy-${Date.now()}`,
+        name: body.name,
+        url: body.url,
+        scheme: body.url.split('://')[0] || 'http',
+        enabled: body.enabled ?? true,
+        note: body.note ?? '',
+        created_at: new Date().toISOString(),
+        updated_at: new Date().toISOString()
+      };
+      fx.proxies.push(p);
+      return created(p);
+    }),
+    http.put(`${API}/proxies/:id`, async ({ params, request }) => {
+      const p = one(String(params.id));
+      if (!p) return notFound();
+      const body = (await request.json()) as Api.Proxy.CreateProxy;
+      Object.assign(p, {
+        name: body.name ?? p.name,
+        url: body.url ?? p.url,
+        scheme: (body.url ?? p.url).split('://')[0] || p.scheme,
+        enabled: body.enabled ?? p.enabled,
+        note: body.note ?? p.note,
+        updated_at: new Date().toISOString()
+      });
+      return ok(p);
+    }),
+    http.delete(`${API}/proxies/:id`, ({ params }) => {
+      const i = fx.proxies.findIndex(x => x.id === params.id);
+      if (i < 0) return notFound();
+      fx.proxies.splice(i, 1);
+      return new HttpResponse(null, { status: 204 });
+    }),
+    http.get(`${API}/settings/proxy-default`, () => ok(fx.defaultProxy)),
+    http.put(`${API}/settings/proxy-default`, async ({ request }) => {
+      const body = (await request.json()) as { id: string };
+      const p = fx.proxies.find(x => x.id === body.id);
+      // mutate the exported object (import bindings are read-only)
+      fx.defaultProxy.id = p?.id ?? '';
+      fx.defaultProxy.name = p?.name ?? '';
+      fx.defaultProxy.url = p?.url ?? '';
+      return ok(fx.defaultProxy);
+    }),
+    http.get(`${API}/capture/config`, () => ok(fx.captureConfig)),
+    http.put(`${API}/capture/config`, async ({ request }) => {
+      const body = (await request.json()) as Api.Proxy.SetCaptureConfig;
+      Object.assign(fx.captureConfig, {
+        enabled: body.enabled,
+        listen: body.listen,
+        project: body.project,
+        project_id: body.project,
+        running: body.enabled,
+        ca_ready: body.enabled
+      });
+      return ok(fx.captureConfig);
     })
   ];
 }
@@ -390,6 +468,7 @@ export function setupMockHandlers(): HttpHandler[] {
     ...assetHandlers(),
     ...endpointHandlers(),
     ...metaHandlers(),
-    ...profileHandlers()
+    ...profileHandlers(),
+    ...proxyHandlers()
   ];
 }

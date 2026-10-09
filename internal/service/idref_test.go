@@ -18,7 +18,7 @@ import (
 
 func newScanSvc(st *mem.Store) *service.ScanService {
 	return service.NewScanService(st, st, st, planner.New(nil),
-		scheduler.New(st, queue.New(st), scheduler.Config{}, quietLog()), nil, "", quietLog())
+		scheduler.New(st, queue.New(st), scheduler.Config{}, quietLog()), nil, quietLog())
 }
 
 // TestProjectDualAddressing: projects resolve by full id and public seq.

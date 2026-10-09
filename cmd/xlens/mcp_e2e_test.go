@@ -201,10 +201,10 @@ func TestMCPToolCount(t *testing.T) {
 		"discover_assets", "create_scan", "get_scan", "list_scans", "cancel_scan",
 		"search_assets", "get_asset_graph", "get_profile", "search_endpoints",
 		"get_target_card", "list_findings", "list_high_value_targets",
-		"list_strategies", "list_capabilities", "list_pipelines",
+		"list_strategies", "list_capabilities", "list_pipelines", "list_proxies",
 		"oob_new_session", "oob_get_interactions",
 	}
-	require.ElementsMatch(t, want, names, "MCP surface must stay focused (20 tools)")
+	require.ElementsMatch(t, want, names, "MCP surface must stay focused (21 tools)")
 }
 
 func mcpScanExecs() map[string]model.Executor {
