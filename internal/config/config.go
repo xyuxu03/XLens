@@ -233,7 +233,7 @@ func defaults() map[string]any {
 	return map[string]any{
 		"listen":                              "127.0.0.1:8080",
 		"token":                               "",
-		"data_dir":                            "", // empty = platform standard dirs (ADR 0007)
+		"data_dir":                            "", // empty = executable-side ./{config,data,logs,cache}
 		"log.level":                           "info",
 		"log.format":                          "text",
 		"database.path":                       "",

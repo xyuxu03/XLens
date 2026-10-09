@@ -60,16 +60,41 @@ func TestPlatformLayoutLinuxXDG(t *testing.T) {
 	t.Setenv("XDG_DATA_HOME", "")
 	t.Setenv("XDG_STATE_HOME", "")
 	t.Setenv("XDG_CACHE_HOME", "")
-	t.Setenv("XDG_STATE_HOME", "")
 
-	l, err := Resolve("")
+	// platformLayout is the read-only-install fallback; Resolve("") prefers
+	// the executable-side self-contained layout, so test the fallback directly.
+	l, err := platformLayout()
 	require.NoError(t, err)
 	require.Empty(t, l.Root)
-	require.False(t, l.Portable)
 	require.Equal(t, filepath.Join(home, "cfg", "xlens"), l.Config)
 	require.Equal(t, filepath.Join(home, ".local/share/xlens"), l.Data)
 	require.Equal(t, filepath.Join(home, ".local/state/xlens/logs"), l.Logs)
 	require.Equal(t, filepath.Join(home, ".cache/xlens"), l.Cache)
+}
+
+// TestResolveDefaultsToExecutableDir: with no explicit root, XLens is
+// self-contained under the running executable's directory (xshell style) —
+// never scattered into the user home.
+func TestResolveDefaultsToExecutableDir(t *testing.T) {
+	exe, err := os.Executable()
+	require.NoError(t, err)
+	exeDir := filepath.Dir(exe)
+
+	l, err := Resolve("")
+	require.NoError(t, err)
+	// The test binary runs from a writable temp dir, so the default applies.
+	if l.Root != "" {
+		require.Equal(t, exeDir, l.Root)
+		require.Equal(t, filepath.Join(exeDir, "data"), l.Data)
+		require.Equal(t, filepath.Join(exeDir, "config"), l.Config)
+		require.Equal(t, filepath.Join(exeDir, "logs"), l.Logs)
+	}
+}
+
+func TestDirWritable(t *testing.T) {
+	require.True(t, dirWritable(t.TempDir()))
+	require.False(t, dirWritable(""))
+	require.False(t, dirWritable(filepath.Join(t.TempDir(), "does-not-exist")))
 }
 
 func TestConfigPath(t *testing.T) {

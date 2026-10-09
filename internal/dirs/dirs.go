@@ -1,15 +1,23 @@
 // Package dirs resolves the XLens runtime directories (config / data / logs /
-// cache) following each platform's conventions, with an explicit-override and
-// a portable layout. See ADR 0007.
+// cache). XLens is a single-binary, self-contained tool: by default all four
+// directories live UNDER THE EXECUTABLE'S OWN DIRECTORY, so dropping the
+// binary anywhere yields a self-contained <dir>/{config,data,logs,cache} —
+// never scattered into the user's home (~/.config, ~/.local/share) or system
+// paths (/var/lib). This matches the sibling Xshell product's project-dir
+// style and keeps the tool portable / snapshottable as one tree.
 //
 // Resolution order for the root:
 //  1. explicit root: --data-dir flag > XLEN_DATA_DIR env > data_dir in config
-//  2. portable mode: config/ directory or xlens.yaml beside the executable
-//  3. platform standard directories
+//  2. portable marker beside the executable (config/ or xlens.yaml) — kept
+//     for backward compatibility, identical result to the default below
+//  3. executable directory (the default)
 //
-// With an explicit or portable root, all four directories live under it:
+// With an explicit/portable/default root, all four directories live under it:
 //
 //	<root>/config  <root>/data  <root>/logs  <root>/cache
+//
+// The platform-standard layout (XDG / %AppData% / ~/Library) is only used as
+// a last-resort fallback when the executable directory is not writable.
 package dirs
 
 import (
@@ -21,8 +29,8 @@ import (
 
 // Layout is the resolved runtime directory set.
 type Layout struct {
-	// Root is the explicit/portable root ("" for platform-standard layout,
-	// where each directory lives in its own platform location).
+	// Root is the explicit/portable/default root ("" for the platform-standard
+	// fallback, where each directory lives in its own platform location).
 	Root     string
 	Config   string
 	Data     string
@@ -47,11 +55,14 @@ func Resolve(explicitRoot string) (*Layout, error) {
 		}
 		return layoutUnder(abs, false), nil
 	}
-	if root, ok, err := portableRoot(); err != nil {
-		return nil, err
-	} else if ok {
-		return layoutUnder(root, true), nil
+	// Default: self-contained under the executable's own directory (xshell
+	// style). A portable marker beside the binary resolves to the same place.
+	if exeDir, err := ExecDir(); err == nil {
+		if IsPortableRoot(exeDir) || dirWritable(exeDir) {
+			return layoutUnder(exeDir, true), nil
+		}
 	}
+	// Last resort: platform-standard directories (read-only install dirs).
 	return platformLayout()
 }
 
@@ -81,18 +92,22 @@ func ExecDir() (string, error) {
 	return filepath.Dir(exe), nil
 }
 
-// portableRoot reports whether the executable directory contains a config/
-// directory or an xlens.yaml (portable distribution marker).
-func portableRoot() (string, bool, error) {
-	exe, err := os.Executable()
+// dirWritable reports whether dir can host the runtime tree (create/append a
+// probe file). Used to decide the default executable-side root: a writable
+// install directory gets the self-contained layout; a read-only one (e.g.
+// /usr/bin on a locked-down host) falls back to platform-standard dirs.
+func dirWritable(dir string) bool {
+	if dir == "" {
+		return false
+	}
+	f, err := os.CreateTemp(dir, ".xlens-write-probe-*")
 	if err != nil {
-		return "", false, err
+		return false
 	}
-	root := filepath.Dir(exe)
-	if IsPortableRoot(root) {
-		return root, true, nil
-	}
-	return "", false, nil
+	name := f.Name()
+	_ = f.Close()
+	_ = os.Remove(name)
+	return true
 }
 
 // IsPortableRoot reports whether dir carries a portable-distribution marker

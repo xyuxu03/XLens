@@ -21,19 +21,20 @@ func GenerateToken() (string, error) {
 // directory when no config file exists. Keep keys in sync with defaults().
 const defaultTemplate = `# XLens 配置（首次启动自动生成）
 # 位置优先级：--config > <config 目录>/xlens.yaml > 运行目录 xlens.yaml
-# 运行目录（config/data/logs/cache）默认使用平台标准位置；
-# 可用 --data-dir / XLEN_DATA_DIR / 下方 data_dir 显式收拢到一处，
-# 或在二进制旁放置 config/ 目录进入便携模式（见 ADR 0007）。
+# 运行目录（config/data/logs/cache）默认就在可执行文件所在目录下，
+# 自包含、可整体搬迁。仅当该目录不可写时才回退到平台标准位置；
+# 也可用 --data-dir / XLEN_DATA_DIR / 下方 data_dir 显式指定。
 
 # HTTP 监听地址（REST + SSE + MCP 同端口）
 listen: "127.0.0.1:8080"
 
 # 静态 master/Agent 凭据（Web 登录页"访问令牌"输入的就是它；
-# 账号密码登录请用 xlens user add 创建账号）
+# 账号密码登录请在首次登录页面注册，或用 xlens user add 创建账号）
 token: "%s"
 
-# 运行数据目录：留空 = 平台标准目录；填写则全部目录收拢到该路径下
-# data_dir: "/var/lib/xlens"
+# 运行根目录：留空 = 可执行文件所在目录（config/data/logs/cache 全在其下）；
+# 填写则收拢到该路径，例如 data_dir: "./data" 或 "/opt/xlens"
+# data_dir: "./data"
 
 log:
   level: "info"
@@ -41,7 +42,7 @@ log:
 
 # 数据库：内嵌 SQLite（唯一存储引擎），默认位于 <data 目录>/xlens.db
 # database:
-#   path: "/var/lib/xlens/xlens.db"
+#   path: "./data/xlens.db"
 
 # 平台统一出站代理（ADR 0008）：http:// | https:// | socks5://；留空 = 直连。
 # 项目在 egress_policy.use_proxy 开启后，扫描流量经代理出站（隐藏真实 IP）。

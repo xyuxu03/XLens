@@ -1,8 +1,9 @@
 listen: "127.0.0.1:8080"
 token: "change-me"
-# 运行目录：留空 = 平台标准目录（Linux ~/.config|~/.local/share|~/.local/state|~/.cache）；
-# 填写则 config/data/logs/cache 全部收拢到该路径；二进制旁有 config/ 目录则进入便携模式
-# data_dir: "/var/lib/xlens"
+# 运行目录：留空 = 可执行文件所在目录下的 config/data/logs/cache（自包含、
+# 可整体搬迁；仅当该目录不可写时回退到平台标准位置）。
+# 填写则收拢到该路径，例如 "./data" 或 "/opt/xlens"
+# data_dir: "./data"
 
 log:
   level: "info"

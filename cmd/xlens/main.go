@@ -104,10 +104,11 @@ func usage() {
 	fmt.Fprintln(os.Stderr, "           --config FILE (explicit config file)")
 }
 
-// boot assembles the runtime environment per ADR 0007: resolve the directory
-// layout (explicit root > portable > platform standard), locate or generate
-// the config, and start dual-writer (stderr + rotating file) logging. args is
-// the flag slice of the running mode (may be nil for the bare web run).
+// boot assembles the runtime environment: resolve the directory layout
+// (explicit root > portable marker > executable-side default > platform
+// fallback), locate or generate the config, and start dual-writer (stderr +
+// rotating file) logging. args is the flag slice of the running mode (may be
+// nil for the bare web run).
 func boot(fs *flag.FlagSet, args []string) (*config.Config, *dirs.Layout, *slog.Logger, func()) {
 	cfgFlag := fs.String("config", "", "config file (default: <config dir>/xlens.yaml, then ./xlens.yaml)")
 	dataDirFlag := fs.String("data-dir", "", "root for config/data/logs/cache (overrides portable/platform layout)")
@@ -145,26 +146,12 @@ func boot(fs *flag.FlagSet, args []string) (*config.Config, *dirs.Layout, *slog.
 		}
 		c = loaded
 	} else {
-		// First run with no config anywhere: release the yaml beside the
-		// binary (portable, Spring-Boot-style project directory) when that
-		// directory is writable — config/, data/, logs/, cache/ all live
-		// there from then on. Otherwise fall back to the resolved layout
-		// (XDG or --data-dir), whose failure carries the writable-root hint.
+		// First run with no config anywhere: release the yaml into the
+		// resolved layout's config dir (the executable-side self-contained
+		// ./config by default) when that directory is writable. Otherwise
+		// fall back to the resolved layout, whose failure carries the
+		// writable-root hint.
 		target := layout.ConfigPath()
-		if !layout.Portable && explicit == "" {
-			if binDir, berr := dirs.ExecDir(); berr == nil {
-				cfgDir := filepath.Join(binDir, "config")
-				if err := os.MkdirAll(cfgDir, 0o750); err == nil {
-					if probe, perr := os.CreateTemp(cfgDir, ".write-probe*"); perr == nil {
-						name := probe.Name()
-						_ = probe.Close()
-						_ = os.Remove(name)
-						layout = dirs.LayoutUnder(binDir, true)
-						target = layout.ConfigPath()
-					}
-				}
-			}
-		}
 		// Console output only — the token must not land in the log file.
 		if token, err := config.WriteDefault(target); err == nil {
 			fmt.Printf("xlens: 首次启动，已生成配置 %s\nxlens: master token: %s\n", target, token)
@@ -186,9 +173,10 @@ func boot(fs *flag.FlagSet, args []string) (*config.Config, *dirs.Layout, *slog.
 		}
 	}
 
-	// config data_dir acts as the explicit root when no stronger override
-	// and no portable marker applied.
-	if explicit == "" && !layout.Portable && c.DataDir != "" {
+	// config data_dir acts as an explicit root when no flag/env override was
+	// given (the executable-side default is a fallback, not a user choice, so
+	// an explicit data_dir in the yaml still wins over it).
+	if explicit == "" && c.DataDir != "" {
 		if re, err := dirs.Resolve(c.DataDir); err == nil {
 			layout = re
 		}
