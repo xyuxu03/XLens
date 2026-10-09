@@ -21,10 +21,6 @@ data/
 internal/webui/dist/*
 !internal/webui/dist/.placeholder
 
-# embedded nuclei template bundle (respack overwrites at release)
-internal/resources/assets/*
-!internal/resources/assets/.placeholder
-
 # opencode local config/skills
 .opencode/
 

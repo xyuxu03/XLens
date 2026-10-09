@@ -46,7 +46,6 @@ import (
 	"github.com/xyuxu/xlens/internal/discovery"
 	"github.com/xyuxu/xlens/internal/logging"
 	xlmcp "github.com/xyuxu/xlens/internal/mcp"
-	"github.com/xyuxu/xlens/internal/resources"
 	"github.com/xyuxu/xlens/internal/scanner/cancel"
 	"github.com/xyuxu/xlens/internal/scanner/count"
 	"github.com/xyuxu/xlens/internal/scanner/exec"
@@ -913,23 +912,18 @@ func execCaps(execs map[string]model.Executor) map[string]struct{} {
 	return caps
 }
 
-// resolveNucleiTemplateDirs implements the four-level template-directory
-// resolution so vuln_scan never silently runs with zero templates (the P0
-// "empty success" trap — a bare `go build` has no embedded bundle, and the old
-// code only logged a Warn before proceeding). Returns the merged directory
-// list and whether any templates are actually available.
+// resolveNucleiTemplateDirs resolves the nuclei template directories so
+// vuln_scan never silently runs with zero templates (the P0 "empty success"
+// trap — a bare checkout has no templates, and the old code only logged a
+// Warn before proceeding). Returns the merged directory list and whether any
+// templates are actually available.
 //
-// Priority (each level may contribute; directories are deduped):
-//  1. adapters.nuclei.template_dirs — explicit operator config (e.g. a local
-//     nuclei-templates checkout; nuclei loads recursively so subdirs work).
-//  2. user template dir — adapters.nuclei.user_template_dir, or the default
-//     convention <data>/resources/nuclei-templates/ when that exists and
-//     contains at least one .yaml (lets operators drop templates without
-//     touching config).
-//  3. embedded bundle — resources.Ensure (release build packs a tarball).
-//  4. none — loud Error with actionable guidance; vulnConfigured=false so
-//     /capabilities and MCP can mark the vuln capability unavailable instead
-//     of letting a vuln scan return an empty result set.
+// Single config knob: adapters.nuclei.template_dirs. Empty = the default
+// convention path <data>/nuclei-templates/. nuclei loads recursively, so a
+// full nuclei-templates release (http/ dns/ dast/ ... subdirs) dropped into
+// that path works with no config edit. If the resolved directories hold no
+// .yaml/.yml, vulnConfigured=false so /capabilities and MCP can mark the vuln
+// capability unavailable instead of letting a vuln scan return an empty set.
 func resolveNucleiTemplateDirs(c *config.Config, layout *dirs.Layout, log *slog.Logger) ([]string, bool) {
 	var dirs []string
 	seen := make(map[string]struct{})
@@ -945,47 +939,21 @@ func resolveNucleiTemplateDirs(c *config.Config, layout *dirs.Layout, log *slog.
 		dirs = append(dirs, d)
 	}
 
-	// Level 1: explicit config (operator's chosen path, e.g. a full
-	// nuclei-templates checkout — subdirs are loaded recursively by the SDK).
-	for _, d := range c.Adapters.Nuclei.TemplateDirs {
-		add(d)
+	// Explicit config wins; otherwise fall back to <data>/nuclei-templates.
+	configured := c.Adapters.Nuclei.TemplateDirs
+	if len(configured) == 0 {
+		configured = []string{filepath.Join(layout.Data, "nuclei-templates")}
 	}
-
-	// Level 2: user template directory (configured, or the default convention
-	// path when it exists and holds templates). This lets an operator copy a
-	// nuclei-templates release into <data>/resources/nuclei-templates/ with no
-	// config edit; the recursive load walks its http/ dns/ dast/ ... subdirs.
-	userDir := c.Adapters.Nuclei.UserTemplateDir
-	if userDir == "" {
-		userDir = filepath.Join(layout.Data, "resources", "nuclei-templates")
-	}
-	if hasYAMLFiles(userDir) {
-		add(userDir)
-		if c.Adapters.Nuclei.UserTemplateDir == "" {
-			log.Info("nuclei user templates auto-discovered", "dir", userDir)
-		} else {
-			log.Info("nuclei user templates configured", "dir", userDir)
+	for _, d := range configured {
+		if hasYAMLFiles(d) {
+			add(d)
 		}
 	}
 
-	// Level 3: embedded bundle (release build). Only when nothing above
-	// contributed, so an operator's explicit dirs are not shadowed.
 	if len(dirs) == 0 {
-		if released, err := resources.Ensure(layout.Data); err != nil {
-			log.Warn("template release failed", "err", err)
-		} else if released != "" {
-			add(released)
-			b := resources.Inspect()
-			log.Info("embedded nuclei templates released", "dir", released, "version", b.Version, "size_mb", b.Size/1024/1024)
-		}
-	}
-
-	// Level 4: none available — loud error so the operator notices now, not
-	// after a vuln scan returns zero findings.
-	if len(dirs) == 0 {
-		log.Error("nuclei has NO templates — vuln_scan will return zero findings",
-			"hint", "copy a nuclei-templates release into <data>/resources/nuclei-templates/ (nuclei loads subdirs recursively), "+
-				"or set adapters.nuclei.template_dirs to a checkout path, or build with `make release` to embed the bundle")
+		log.Error("nuclei has NO templates — vuln_scan is disabled",
+			"hint", "drop a nuclei-templates release into "+filepath.Join(layout.Data, "nuclei-templates")+
+				" (nuclei loads subdirs recursively), or set adapters.nuclei.template_dirs to a checkout path")
 		return nil, false
 	}
 	log.Info("nuclei templates resolved", "dirs", dirs)

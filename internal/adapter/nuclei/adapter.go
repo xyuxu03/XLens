@@ -200,7 +200,7 @@ func (a *Adapter) Scan(ctx context.Context, q capability.VulnScanQuery, emit fun
 		dirs = a.cfg.TemplateDirs
 	}
 	if len(dirs) == 0 {
-		return fmt.Errorf("no template directories configured (adapters.nuclei.template_dirs / make release)")
+		return fmt.Errorf("no nuclei templates configured (adapters.nuclei.template_dirs, or drop them into <data>/nuclei-templates/)")
 	}
 	severities := q.Severities
 	if len(severities) == 0 && a.cfg.Severities != "" {

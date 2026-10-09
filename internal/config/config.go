@@ -122,6 +122,12 @@ type FfufConfig struct {
 }
 
 type NucleiConfig struct {
+	// TemplateDirs are the nuclei template directories (each loaded
+	// recursively, so a full nuclei-templates checkout with http/ dns/ dast/
+	// ... subdirs works as-is). Empty = the default convention path
+	// <data>/nuclei-templates/. If the resolved directories hold no
+	// templates, vuln_scan is disabled (vuln_configured=false) instead of
+	// silently returning zero findings.
 	TemplateDirs         []string      `koanf:"template_dirs"`
 	Severities           string        `koanf:"severities"`
 	Tags                 []string      `koanf:"tags"`
@@ -129,12 +135,6 @@ type NucleiConfig struct {
 	HostThreads          int           `koanf:"host_threads"`
 	Timeout              time.Duration `koanf:"timeout"`
 	RestrictLocalNetwork bool          `koanf:"restrict_local_network"`
-	// UserTemplateDir is an optional external template directory scanned at
-	// boot and merged into the nuclei engine pool. Empty = the default
-	// convention path <data>/resources/nuclei-templates/. nuclei loads
-	// templates recursively, so a full nuclei-templates checkout (with its
-	// http/ dns/ dast/ ... subdirs) works as-is — no flattening needed.
-	UserTemplateDir string `koanf:"user_template_dir"`
 }
 
 type KatanaConfig struct {

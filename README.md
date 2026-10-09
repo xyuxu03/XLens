@@ -8,7 +8,7 @@ Domain → Subdomain → IP → Port → Service → URL → Technology/Certific
                  └── TLS SAN 反哺 ←──┘
 ```
 
-> **状态**：单二进制（内嵌 SQLite + Vue + nuclei 模板），web 单模式入口，首启注册即 system_admin。`make all` 全绿，CI 覆盖前后端，E2E 通过。
+> **状态**：单二进制（内嵌 SQLite + Vue），web 单模式入口，首启注册即 system_admin。`make all` 全绿，CI 覆盖前后端，E2E 通过。nuclei 模板为外部目录（`adapters.nuclei.template_dirs` 或默认 `<data>/nuclei-templates/`）。
 
 ## 入口
 

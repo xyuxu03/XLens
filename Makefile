@@ -8,12 +8,12 @@ PNPM := corepack pnpm@10.17.1
 VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 LDFLAGS := -s -w -X github.com/xyuxu/xlens/internal/version.Version=$(VERSION)
 
-# nuclei templates source directory (reference checkout) for `make release`.
-TMPL_SRC ?= $(HOME)/workspace/参考/优秀项目/扫描器/nuclei-templates-main
+# nuclei templates are NOT embedded: set adapters.nuclei.template_dirs in
+# xlens.yaml, or drop a nuclei-templates release into <data>/nuclei-templates/.
 
 export PATH := $(HOME)/tools/go/bin:$(HOME)/go/bin:$(PATH)
 
-.PHONY: all build release release-web release-templates lint vet test run clean tidy build-syn ci
+.PHONY: all build release release-web lint vet test run clean tidy build-syn ci
 
 all: lint test build
 
@@ -30,9 +30,9 @@ ci: lint test build
 build:
 	CGO_ENABLED=0 $(GO) build -trimpath -ldflags="$(LDFLAGS)" -o $(BIN) ./cmd/xlens
 
-## release: the real single binary — Vue console + nuclei templates embedded,
-## pure-Go static build.
-release: release-web release-templates
+## release: the real single binary — Vue console embedded, pure-Go static build
+## (nuclei templates are external: <data>/nuclei-templates or template_dirs).
+release: release-web
 	CGO_ENABLED=0 $(GO) build -trimpath -ldflags="$(LDFLAGS)" -o $(BIN) ./cmd/xlens
 	@ls -l $(BIN) | awk '{printf "%s  %.0f MB\n", $$9, $$5/1024/1024}'
 
@@ -41,9 +41,6 @@ release-web:
 	rm -rf internal/webui/dist
 	cp -r web/dist internal/webui/dist
 	@printf 'not-built\n' > internal/webui/dist/.placeholder
-
-release-templates:
-	$(GO) run ./tools/respack --src "$(TMPL_SRC)"
 
 vet:
 	$(GO) vet $(PKG)

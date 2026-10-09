@@ -17,7 +17,7 @@ func registerMetaTools(s *mcp.Server, svc *service.Services) {
 			return toolOut(listOut("strategies", service.ListStrategies()), nil)
 		})
 
-	mcp.AddTool(s, &mcp.Tool{Name: "list_capabilities", Description: "Platform readiness flags + capability registry. Check vuln_configured (false = nuclei has no templates — vuln strategy yields nothing) and subfinder_providers_configured (false = weak subdomain coverage) BEFORE running discovery; report missing prerequisites to the operator instead of burning a scan."},
+	mcp.AddTool(s, &mcp.Tool{Name: "list_capabilities", Description: "Platform readiness flags + capability registry. Check vuln_configured (false = nuclei has no templates — set adapters.nuclei.template_dirs or drop them into <data>/nuclei-templates/, else vuln strategy yields nothing) and subfinder_providers_configured (false = weak subdomain coverage) BEFORE running discovery; report missing prerequisites to the operator instead of burning a scan."},
 		func(ctx context.Context, req *mcp.CallToolRequest, _ noneIn) (*mcp.CallToolResult, any, error) {
 			return toolOut(map[string]any{
 				"capabilities":                   service.ListCapabilities(),

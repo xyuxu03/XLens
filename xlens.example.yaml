@@ -67,15 +67,13 @@ adapters:
     resolvers: []
     concurrency: 16
   nuclei:
-    # 模板来源（四级优先级，自动合并去重；nuclei 递归加载子目录，http/ dns/ dast/ 等无需 flatten）：
-    #   1. template_dirs：显式配置，如指向本地 nuclei-templates 检出版（83MB 全集）
-    #   2. user_template_dir：外部用户模板目录（留空 = 约定路径 <data>/resources/nuclei-templates/）
-    #      把官方 nuclei-templates 整个目录拷进去即可免配置生效
-    #   3. 内嵌 bundle（make release 构建才打包；裸 go build/make build 没有）
-    #   4. 都没有 → 启动 Error 日志 + vuln_configured=false（前端/MCP 会禁用 vuln 策略并给指引，
-    #      不再静默跑空漏洞扫描）
+    # 模板目录（nuclei 递归加载子目录，http/ dns/ dast/ 等无需 flatten）。
+    # 留空 = 默认 <data>/nuclei-templates/；把官方 nuclei-templates 整个目录
+    # 拷进去即可免配置生效。也可显式指向本地检出版：
+    #   template_dirs: ["/opt/nuclei-templates"]
+    # 解析后若一个模板都没有 → 启动 Error 日志 + vuln_configured=false
+    #（前端/MCP 禁用 vuln 策略并给指引，不静默跑空漏洞扫描）
     template_dirs: []
-    user_template_dir: ""
     severities: ""
     tags: []
     template_threads: 25
