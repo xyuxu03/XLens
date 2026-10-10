@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -300,6 +301,16 @@ func toVulnResult(e *output.ResultEvent) capability.VulnResult {
 		Type:        e.Type,
 		CURLCommand: e.CURLCommand,
 		Extracted:   e.ExtractedResults,
+		// 漏洞详情字段（P0）
+		Description: e.Info.Description,
+		TemplateURL: e.TemplateURL,
+		MatcherName: e.MatcherName,
+		Request:     truncateDump(e.Request, 8192),
+		Response:    truncateDump(e.Response, 8192),
+	}
+	// MatchedAt 为空时用 URL 兜底
+	if out.MatchedAt == "" && e.URL != "" {
+		out.MatchedAt = e.URL
 	}
 	out.Severity = strings.ToLower(e.Info.SeverityHolder.Severity.String())
 	for _, t := range strings.Split(e.Info.Tags.String(), ",") {
@@ -307,5 +318,35 @@ func toVulnResult(e *output.ResultEvent) capability.VulnResult {
 			out.Tags = append(out.Tags, t)
 		}
 	}
+	// 参考链接
+	if e.Info.Reference != nil {
+		for _, r := range e.Info.Reference.ToSlice() {
+			if r != "" {
+				out.Reference = append(out.Reference, r)
+			}
+		}
+	}
+	// 分类信息（CVSS/CVE/CWE）
+	if e.Info.Classification != nil {
+		if cves := e.Info.Classification.CVEID.ToSlice(); len(cves) > 0 {
+			out.CVEID = strings.Join(cves, ", ")
+		}
+		if cwes := e.Info.Classification.CWEID.ToSlice(); len(cwes) > 0 {
+			out.CWEID = strings.Join(cwes, ", ")
+		}
+		if e.Info.Classification.CVSSScore > 0 {
+			out.CVSSScore = strconv.FormatFloat(float64(e.Info.Classification.CVSSScore), 'f', 1, 32)
+		}
+	}
 	return out
+}
+
+// truncateDump caps request/response dumps to avoid bloating SQLite attrs.
+// nuclei dumps can be large; 8KB is enough to see the evidence without
+// unbounded storage growth.
+func truncateDump(s string, max int) string {
+	if len(s) <= max {
+		return s
+	}
+	return s[:max] + "\n... (truncated, " + strconv.Itoa(len(s)) + " bytes total)"
 }

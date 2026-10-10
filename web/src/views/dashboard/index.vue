@@ -24,7 +24,7 @@ async function load() {
 onMounted(load);
 
 const metricCards = computed(() => [
-  { label: '扫描总数', value: scans.value.length, icon: 'mdi:radar', color: '#646cff' },
+  { label: '扫描总数', value: scans.value.length, icon: 'mdi:radar', color: '#0ea5e9' },
   { label: '运行中', value: scans.value.filter(s => s.status === 'running').length, icon: 'mdi:play-circle', color: '#2080f0' },
   { label: '资产总数', value: assets.value.length, icon: 'mdi:database', color: '#16a34a' },
   { label: '漏洞发现', value: assets.value.filter(a => a.type === 'vulnerability').length, icon: 'mdi:shield-alert', color: '#dc2626' }
@@ -47,7 +47,7 @@ const scanStatusCounts = computed(() => {
 const recentScans = computed(() => scans.value.slice(0, 8));
 
 const recentScansColumns = [
-  { title: 'ID', key: 'id', width: 130, render: (row: Api.Scan.Scan) => h('span', { class: 'font-mono text-xs' }, row.id) },
+  { title: 'ID', key: 'seq', width: 70, render: (row: Api.Scan.Scan) => h('span', { class: 'font-mono font-medium tabular-nums' }, `#${row.seq}`) },
   { title: 'Pipeline', key: 'pipeline', width: 140, render: (row: Api.Scan.Scan) => h('span', { class: 'font-mono' }, row.pipeline) },
   {
     title: '状态',

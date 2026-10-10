@@ -10,13 +10,14 @@ const loading = ref(false);
 const endpoints = ref<Api.Endpoint.Endpoint[]>([]);
 const page = ref(1);
 const total = ref(0);
-const PAGE = 100;
+const pageSizes = [50, 100, 200];
+const pageSize = ref(100);
 
 async function load() {
   loading.value = true;
   const { data, error } = await fetchListEndpointsPaged({
-    limit: PAGE,
-    offset: (page.value - 1) * PAGE
+    limit: pageSize.value,
+    offset: (page.value - 1) * pageSize.value
   });
   if (!error && data) {
     endpoints.value = data.items ?? [];
@@ -84,27 +85,41 @@ const columns = [
 </script>
 
 <template>
-  <div class="h-full p-4">
-    <NCard :bordered="false" class="card-wrapper">
-      <template #header>
-        <div class="flex items-center gap-2">
-          <SvgIcon :icon="route.meta.icon" :local-icon="route.meta.localIcon" class="text-xl" />
-          <span class="text-base font-medium">端点 / API</span>
-        </div>
-      </template>
-      <template #header-extra>
-        <NButton size="small" @click="load">
-          <template #icon><SvgIcon icon="mdi:refresh" /></template>
-          刷新
-        </NButton>
-      </template>
-      <NDataTable :columns="columns" :data="endpoints" :loading="loading" :bordered="false" size="small" :single-line="false">
+  <div class="flex-col h-full gap-12px">
+    <!-- 标题栏：标题 + 刷新（XShell 三段式） -->
+    <div class="flex-y-center gap-12px shrink-0">
+      <span class="flex-y-center gap-8px text-16px font-600 shrink-0">
+        <SvgIcon :icon="route.meta.icon" :local-icon="route.meta.localIcon" class="text-20px" />
+        端点 / API
+      </span>
+      <div class="flex-1" />
+      <NButton size="small" @click="load" class="shrink-0">
+        <template #icon><SvgIcon icon="mdi:refresh" /></template>
+        刷新
+      </NButton>
+    </div>
+
+    <!-- 表格区撑满剩余高度 -->
+    <div class="card-wrapper flex-1 min-h-0 overflow-hidden bg-container">
+      <NDataTable
+        :columns="columns"
+        :data="endpoints"
+        :loading="loading"
+        :bordered="false"
+        size="small"
+        :single-line="false"
+        flex-height
+        class="h-full"
+      >
         <template #empty><NEmpty description="暂无端点" /></template>
       </NDataTable>
-      <div v-if="total > PAGE" class="mt-3 flex justify-end">
-        <NPagination v-model:page="page" :item-count="total" :page-size="PAGE" size="small" @update:page="load" />
-      </div>
-    </NCard>
+    </div>
+
+    <div class="flex-y-center gap-8px shrink-0">
+      <NPagination v-model:page="page" v-model:page-size="pageSize" :item-count="total" :page-sizes="pageSizes" show-size-picker @update:page-size="page = 1; load()">
+        <template #prefix>共 {{ total }} 条</template>
+      </NPagination>
+    </div>
   </div>
 </template>
 

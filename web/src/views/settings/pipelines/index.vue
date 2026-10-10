@@ -9,6 +9,7 @@ import {
   fetchListCustomPipelines
 } from '@/service/api';
 import { copyToClipboard } from '@/utils/clipboard';
+import { useTablePage } from '@/composables/useTablePage';
 
 const router = useRouter();
 const loading = ref(false);
@@ -22,6 +23,8 @@ async function load() {
 }
 
 onMounted(load);
+
+const { page, pageSize, paged, total, pageSizes } = useTablePage(() => rows.value);
 
 function toEditor(ref_: string | number) {
   router.push(`/pipeline-editor/${ref_}`);
@@ -116,24 +119,39 @@ const columns: DataTableColumns<Api.Pipeline.Detail> = [
 </script>
 
 <template>
-  <div class="h-full overflow-y-auto p-4">
-    <NCard :bordered="false" class="card-wrapper">
-      <template #header>
-        <div class="flex items-center gap-2">
-          <SvgIcon icon="mdi:sitemap-outline" class="text-primary" />
-          <span>自定义 Pipeline</span>
-        </div>
-      </template>
-      <template #header-extra>
-        <NButton type="primary" size="small" @click="toEditor('new')">
-          <template #icon><SvgIcon icon="mdi:plus" /></template>
-          新建 Pipeline
-        </NButton>
-      </template>
-      <NDataTable :columns="columns" :data="rows" :loading="loading" :bordered="false" :row-key="r => r.pipeline.id">
+  <div class="flex-col h-full gap-12px">
+    <div class="flex-y-center gap-12px shrink-0">
+      <span class="flex-y-center gap-8px text-16px font-600 shrink-0">
+        <SvgIcon icon="mdi:sitemap-outline" />
+        自定义 Pipeline
+      </span>
+      <div class="flex-1" />
+      <NButton type="primary" size="small" @click="toEditor('new')" class="shrink-0">
+        <template #icon><SvgIcon icon="mdi:plus" /></template>
+        新建 Pipeline
+      </NButton>
+    </div>
+
+    <div class="card-wrapper flex-1 min-h-0 overflow-hidden bg-container">
+      <NDataTable
+        :columns="columns"
+        :data="paged"
+        :loading="loading"
+        :bordered="false"
+        :row-key="r => r.pipeline.id"
+        flex-height
+        class="h-full"
+      >
         <template #empty><NEmpty description="还没有自定义 Pipeline，点击右上角新建" /></template>
       </NDataTable>
-    </NCard>
+    </div>
+
+    <div class="flex-y-center gap-8px shrink-0">
+      <div class="flex-1" />
+      <NPagination v-model:page="page" v-model:page-size="pageSize" :item-count="total" :page-sizes="pageSizes" show-size-picker>
+        <template #prefix>共 {{ total }} 条</template>
+      </NPagination>
+    </div>
   </div>
 </template>
 

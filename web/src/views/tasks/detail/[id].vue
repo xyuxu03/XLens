@@ -47,22 +47,26 @@ const strategyTitles = ref<Record<string, string>>({});
 
 async function load() {
   loading.value = true;
-  const [scanRes, resRes, evRes, diffRes, targetsRes] = await Promise.all([
-    fetchGetScan(scanId),
+  // Prioritized: scan detail first (renders the page), then heavy queries
+  // (results/diff/events) in parallel — but don't let them block the UI.
+  const scanRes = await fetchGetScan(scanId);
+  if (!scanRes.error && scanRes.data) detail.value = scanRes.data;
+  loading.value = false;
+  // Heavy queries in background — each has its own timeout tolerance.
+  // Use Promise.allSettled so one failing doesn't mask the others.
+  Promise.allSettled([
     fetchScanResults(scanId),
     fetchScanEvents(scanId, 0, 300),
     fetchScanDiff(scanId),
     fetchScanTargets(scanId)
-  ]);
-  if (!scanRes.error && scanRes.data) detail.value = scanRes.data;
-  if (!resRes.error && resRes.data) results.value = resRes.data;
-  if (!diffRes.error && diffRes.data) diff.value = diffRes.data;
-  if (!targetsRes.error && targetsRes.data) inputTargets.value = targetsRes.data;
-  if (!evRes.error && evRes.data) {
-    // newest last for the timeline; cap the display list
-    events.value = evRes.data.slice(-300);
-  }
-  loading.value = false;
+  ]).then(([resRes, evRes, diffRes, targetsRes]) => {
+    if (resRes.status === 'fulfilled' && !resRes.value.error && resRes.value.data) results.value = resRes.value.data;
+    if (diffRes.status === 'fulfilled' && !diffRes.value.error && diffRes.value.data) diff.value = diffRes.value.data;
+    if (targetsRes.status === 'fulfilled' && !targetsRes.value.error && targetsRes.value.data) inputTargets.value = targetsRes.value.data;
+    if (evRes.status === 'fulfilled' && !evRes.value.error && evRes.value.data) {
+      events.value = evRes.value.data.slice(-300);
+    }
+  });
   // Live progress while the scan runs (the raw event stream was removed from
   // the UI; a light poll keeps progress/stage tables fresh).
   const st = detail.value?.status;
@@ -235,36 +239,26 @@ function timelineText(e: Api.Event.ScanEvent) {
 <template>
   <div class="h-full p-4">
     <NSpace vertical :size="16">
-      <!-- header -->
-      <NCard :bordered="false" class="card-wrapper">
-        <div class="flex items-start justify-between">
-          <div>
-            <div class="flex items-center gap-3">
-              <a class="text-sm opacity-60 hover:text-primary" @click="router.back()">← 返回</a>
-              <span v-if="scan" class="font-mono text-sm font-medium">ID {{ scan.seq }}</span>
-              <NTag v-if="scan" size="small" :type="scanStatusMeta(scan.status).color" :bordered="false">
-                {{ scanStatusMeta(scan.status).label }}
-              </NTag>
-              <NButton v-if="scan" size="tiny" quaternary title="复制原始 ID" @click="copyRawId">
-                <span class="text-xs opacity-60">⧉</span>
-              </NButton>
-            </div>
-            <div class="mt-2 text-lg font-medium">{{ strategyTitles[scan?.pipeline ?? ''] || scan?.pipeline || '—' }}</div>
-            <div class="mt-1 text-xs opacity-60">创建于 {{ formatFromNow(scan?.created_at) }}</div>
-            <div v-if="scan?.error" class="mt-2 rounded bg-red-50 px-2 py-1 text-xs text-red-600">{{ scan.error }}</div>
-          </div>
-          <NSpace :size="8">
-            <NButton v-if="scan?.status === 'running'" size="small" type="warning" @click="doAction('pause')">暂停</NButton>
-            <NButton v-if="scan?.status === 'paused'" size="small" type="info" @click="doAction('resume')">恢复</NButton>
-            <NButton v-if="scan?.status === 'failed'" size="small" type="warning" @click="doAction('retry')">重试</NButton>
-            <NButton v-if="scan && ['running', 'paused', 'pending'].includes(scan.status)" size="small" type="error" @click="doAction('cancel')">取消</NButton>
-            <NDropdown :options="exportOptions" trigger="click" @select="exportReport">
-              <NButton size="small" :loading="exporting" title="导出扫描报告（Markdown / JSON / HTML）">导出报告</NButton>
-            </NDropdown>
-            <NButton size="small" @click="load">刷新</NButton>
-          </NSpace>
+      <!-- action bar (compact, no header card) -->
+      <div class="flex items-center justify-between">
+        <div class="flex items-center gap-3">
+          <a class="text-sm opacity-60 hover:text-primary" @click="router.back()">← 返回</a>
+          <NTag v-if="scan" size="small" :type="scanStatusMeta(scan.status).color" :bordered="false">
+            {{ scanStatusMeta(scan.status).label }}
+          </NTag>
+          <span v-if="scan?.error" class="rounded bg-red-50 px-2 py-0.5 text-xs text-red-600">{{ scan.error }}</span>
         </div>
-      </NCard>
+        <NSpace :size="8">
+          <NButton v-if="scan?.status === 'running'" size="small" type="warning" @click="doAction('pause')">暂停</NButton>
+          <NButton v-if="scan?.status === 'paused'" size="small" type="info" @click="doAction('resume')">恢复</NButton>
+          <NButton v-if="scan?.status === 'failed'" size="small" type="warning" @click="doAction('retry')">重试</NButton>
+          <NButton v-if="scan && ['running', 'paused', 'pending'].includes(scan.status)" size="small" type="error" @click="doAction('cancel')">取消</NButton>
+          <NDropdown :options="exportOptions" trigger="click" @select="exportReport">
+            <NButton size="small" :loading="exporting" title="导出扫描报告（Markdown / JSON / HTML）">导出报告</NButton>
+          </NDropdown>
+          <NButton size="small" @click="load">刷新</NButton>
+        </NSpace>
+      </div>
 
       <!-- tabs -->
       <NCard :bordered="false" class="card-wrapper">
@@ -349,22 +343,6 @@ function timelineText(e: Api.Event.ScanEvent) {
                   <SvgIcon v-if="i < scan.spec_snapshot.stages.length - 1" icon="mdi:chevron-right" class="text-sm opacity-40" />
                 </template>
               </div>
-            </NCard>
-
-            <NCard v-if="diff" title="本次新增资产" :bordered="false" class="card-wrapper mt-4" size="small">
-              <template #header-extra>
-                <span class="text-xs opacity-60">共 {{ diff.total }} 项（本次扫描首次发现）</span>
-              </template>
-              <NEmpty v-if="!diff.total" size="small" description="本次未发现新资产" />
-              <template v-else>
-                <div class="mb-2 flex flex-wrap gap-2">
-                  <NTag v-for="(n, t) in diff.by_type" :key="t" size="small" :bordered="false">{{ t }} · {{ n }}</NTag>
-                </div>
-                <div class="max-h-40 overflow-auto font-mono text-xs opacity-70">
-                  <div v-for="a in diff.assets.slice(0, 100)" :key="a.id">{{ a.type }} {{ a.value }}</div>
-                  <div v-if="diff.assets.length > 100" class="opacity-60">…共 {{ diff.assets.length }} 项</div>
-                </div>
-              </template>
             </NCard>
 
             <NCard title="Stage" :bordered="false" class="card-wrapper mt-4" size="small">

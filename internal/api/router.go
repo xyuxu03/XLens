@@ -727,7 +727,7 @@ func (r *Router) listCustomPipelines(c *gin.Context) {
 	if !r.pipelineStoreReady(c) {
 		return
 	}
-	list, err := r.svc.Pipelines.List(c.Request.Context(), c.Query("project_id"))
+	list, err := r.svc.Pipelines.List(c.Request.Context(), r.resolvePID(c))
 	response(c, list, err, http.StatusOK)
 }
 
@@ -832,7 +832,7 @@ func (r *Router) listSchedules(c *gin.Context) {
 	if !r.scheduleStoreReady(c) {
 		return
 	}
-	list, err := r.svc.Schedules.List(c.Request.Context(), c.Query("project_id"))
+	list, err := r.svc.Schedules.List(c.Request.Context(), r.resolvePID(c))
 	response(c, list, err, http.StatusOK)
 }
 
@@ -920,7 +920,7 @@ func (r *Router) listChannels(c *gin.Context) {
 	if !r.notifyStoreReady(c) {
 		return
 	}
-	list, err := r.svc.Notifications.List(c.Request.Context(), c.Query("project_id"))
+	list, err := r.svc.Notifications.List(c.Request.Context(), r.resolvePID(c))
 	response(c, list, err, http.StatusOK)
 }
 
@@ -998,7 +998,7 @@ func (r *Router) createDiscovery(c *gin.Context) {
 }
 
 func (r *Router) listDiscoveries(c *gin.Context) {
-	scans, err := r.svc.Scans.ListDiscoveries(c.Request.Context(), c.Query("project_id"), intQuery(c, "limit", 100))
+	scans, err := r.svc.Scans.ListDiscoveries(c.Request.Context(), r.resolvePID(c), intQuery(c, "limit", 100))
 	response(c, scans, err, http.StatusOK)
 }
 
@@ -1030,7 +1030,7 @@ func (r *Router) estimateScan(c *gin.Context) {
 
 func (r *Router) listScans(c *gin.Context) {
 	q := model.ScanQuery{
-		ProjectID: c.Query("project_id"),
+		ProjectID: r.resolvePID(c),
 		Limit:     intQuery(c, "limit", 100),
 		Offset:    intQuery(c, "offset", 0),
 	}
@@ -1173,9 +1173,19 @@ func (r *Router) listAssets(c *gin.Context) {
 		Search:    c.Query("search"),
 		Tag:       c.Query("tag"),
 		ScanID:    c.Query("scan_id"),
+		Severity:  c.Query("severity"),
 		Since:     timeQuery(c, "since"),
 		Limit:     intQuery(c, "limit", 200),
 		Offset:    intQuery(c, "offset", 0),
+	}
+	// Resolve project_id: the frontend may pass a public seq number (e.g.
+	// "1") or the full UUID (proj_xxx). The storage layer expects the UUID,
+	// so resolve the seq form via the project service (dual addressing, same
+	// as scans).
+	if q.ProjectID != "" {
+		if pid, err := r.svc.Projects.ResolveID(c.Request.Context(), q.ProjectID); err == nil && pid != "" {
+			q.ProjectID = pid
+		}
 	}
 	// Comma-separated types (e.g. type=url,webapp,service) — the project
 	// detail tabs fetch one merged, paginated list per tab.
@@ -1216,7 +1226,13 @@ func (r *Router) listAssets(c *gin.Context) {
 }
 
 func (r *Router) assetTypeCounts(c *gin.Context) {
-	counts, err := r.svc.Queries.CountAssetsByType(c.Request.Context(), c.Query("project_id"))
+	pid := c.Query("project_id")
+	if pid != "" {
+		if resolved, err := r.svc.Projects.ResolveID(c.Request.Context(), pid); err == nil && resolved != "" {
+			pid = resolved
+		}
+	}
+	counts, err := r.svc.Queries.CountAssetsByType(c.Request.Context(), pid)
 	response(c, counts, err, http.StatusOK)
 }
 
@@ -1239,9 +1255,23 @@ func (r *Router) getAssetGraph(c *gin.Context) {
 	response(c, g, err, http.StatusOK)
 }
 
+// resolvePID resolves a project_id query parameter from a public seq number
+// to the full UUID the storage layer expects. Returns "" when the param is
+// empty or unresolvable (the query then runs unscoped).
+func (r *Router) resolvePID(c *gin.Context) string {
+	pid := c.Query("project_id")
+	if pid == "" {
+		return ""
+	}
+	if resolved, err := r.svc.Projects.ResolveID(c.Request.Context(), pid); err == nil && resolved != "" {
+		return resolved
+	}
+	return pid
+}
+
 func (r *Router) listEndpoints(c *gin.Context) {
 	q := model.EndpointQuery{
-		ProjectID: c.Query("project_id"),
+		ProjectID: r.resolvePID(c),
 		Method:    c.Query("method"),
 		Search:    c.Query("search"),
 		Source:    c.Query("source"),
@@ -1287,17 +1317,17 @@ func (r *Router) getEndpoint(c *gin.Context) {
 }
 
 func (r *Router) listURLs(c *gin.Context) {
-	urls, err := r.svc.Queries.ListURLs(c.Request.Context(), c.Query("project_id"), intQuery(c, "limit", 500))
+	urls, err := r.svc.Queries.ListURLs(c.Request.Context(), r.resolvePID(c), intQuery(c, "limit", 500))
 	response(c, urls, err, http.StatusOK)
 }
 
 func (r *Router) listAPIs(c *gin.Context) {
-	apis, err := r.svc.Queries.ListAPIs(c.Request.Context(), c.Query("project_id"), intQuery(c, "limit", 500))
+	apis, err := r.svc.Queries.ListAPIs(c.Request.Context(), r.resolvePID(c), intQuery(c, "limit", 500))
 	response(c, apis, err, http.StatusOK)
 }
 
 func (r *Router) webappAPIs(c *gin.Context) {
-	apis, err := r.svc.Queries.WebAppAPIs(c.Request.Context(), c.Query("project_id"), c.Query("origin"), intQuery(c, "limit", 500))
+	apis, err := r.svc.Queries.WebAppAPIs(c.Request.Context(), r.resolvePID(c), c.Query("origin"), intQuery(c, "limit", 500))
 	response(c, apis, err, http.StatusOK)
 }
 
@@ -1306,27 +1336,27 @@ func (r *Router) webappAPIs(c *gin.Context) {
 // ---------------------------------------------------------------------------
 
 func (r *Router) domainProfile(c *gin.Context) {
-	p, err := r.svc.Profiles.DomainProfile(c.Request.Context(), c.Query("project_id"), c.Query("root"), intQuery(c, "limit", 500))
+	p, err := r.svc.Profiles.DomainProfile(c.Request.Context(), r.resolvePID(c), c.Query("root"), intQuery(c, "limit", 500))
 	response(c, p, err, http.StatusOK)
 }
 
 func (r *Router) ipProfile(c *gin.Context) {
-	p, err := r.svc.Profiles.IPProfile(c.Request.Context(), c.Query("project_id"), c.Query("ip"), intQuery(c, "limit", 500))
+	p, err := r.svc.Profiles.IPProfile(c.Request.Context(), r.resolvePID(c), c.Query("ip"), intQuery(c, "limit", 500))
 	response(c, p, err, http.StatusOK)
 }
 
 func (r *Router) cidrProfile(c *gin.Context) {
-	p, err := r.svc.Profiles.CIDRProfile(c.Request.Context(), c.Query("project_id"), c.Query("cidr"), intQuery(c, "limit", 500))
+	p, err := r.svc.Profiles.CIDRProfile(c.Request.Context(), r.resolvePID(c), c.Query("cidr"), intQuery(c, "limit", 500))
 	response(c, p, err, http.StatusOK)
 }
 
 func (r *Router) webappProfile(c *gin.Context) {
-	p, err := r.svc.Profiles.WebAppProfile(c.Request.Context(), c.Query("project_id"), c.Query("origin"), intQuery(c, "limit", 500))
+	p, err := r.svc.Profiles.WebAppProfile(c.Request.Context(), r.resolvePID(c), c.Query("origin"), intQuery(c, "limit", 500))
 	response(c, p, err, http.StatusOK)
 }
 
 func (r *Router) serviceProfile(c *gin.Context) {
-	p, err := r.svc.Profiles.ServiceProfile(c.Request.Context(), c.Query("project_id"), c.Query("service"), intQuery(c, "limit", 500))
+	p, err := r.svc.Profiles.ServiceProfile(c.Request.Context(), r.resolvePID(c), c.Query("service"), intQuery(c, "limit", 500))
 	response(c, p, err, http.StatusOK)
 }
 

@@ -408,7 +408,7 @@ const errorList = computed(() => diagnostics.value.filter(d => d.severity === 'e
         <NButton size="small" :loading="validating" @click="validate">校验</NButton>
         <NButton size="small" @click="openRun">运行</NButton>
         <NButton size="small" @click="exportYAML">导出 YAML</NButton>
-        <NButton size="small" type="primary" :loading="saving" @click="save">保存</NButton>
+        <NButton type="primary" :loading="saving" @click="save">保存</NButton>
       </NSpace>
     </div>
 
@@ -502,12 +502,12 @@ const errorList = computed(() => diagnostics.value.filter(d => d.severity === 'e
             <NButton size="tiny" type="error" quaternary @click="removeStage(selectedStage.name)">删除阶段</NButton>
           </div>
 
-          <NForm label-placement="left" label-width="72" size="small">
+          <NForm label-placement="top" :show-feedback="false" size="small">
             <NFormItem label="名称">
               <NInput :value="selectedStage.name" @update:value="v => renameStage(selectedStage!, v)" />
             </NFormItem>
             <NFormItem label="能力">
-              <NInput :value="selectedStage.capability" disabled />
+              <NInput :value="selectedStage.capability" disabled  size="small" />
             </NFormItem>
             <NFormItem label="可选">
               <NSwitch v-model:value="selectedStage.optional" />
@@ -562,7 +562,7 @@ const errorList = computed(() => diagnostics.value.filter(d => d.severity === 'e
             <span class="text-xs">启用反馈循环</span>
           </div>
           <template v-if="selectedStage.feedback?.enabled">
-            <NForm label-placement="left" label-width="72" size="small" class="mt-2">
+            <NForm label-placement="top" :show-feedback="false" size="small" class="mt-2">
               <NFormItem label="最大轮次">
                 <NInputNumber v-model:value="selectedStage.feedback!.max_rounds" :min="0" style="width: 100%" />
               </NFormItem>
@@ -575,7 +575,7 @@ const errorList = computed(() => diagnostics.value.filter(d => d.severity === 'e
           <!-- options -->
           <NDivider title-placement="left" class="!my-2">能力选项</NDivider>
           <NEmpty v-if="!capInfo(selectedStage.capability)?.options?.length" size="tiny" description="无可覆盖选项" />
-          <NForm v-else label-placement="left" label-width="96" size="small">
+          <NForm v-else label-placement="top" :show-feedback="false" size="small">
             <NFormItem v-for="opt in capInfo(selectedStage.capability)!.options" :key="opt.name" :label="opt.name">
               <NSwitch
                 v-if="opt.kind === 'bool'"
@@ -604,7 +604,7 @@ const errorList = computed(() => diagnostics.value.filter(d => d.severity === 'e
 
           <!-- execution -->
           <NDivider title-placement="left" class="!my-2">执行覆盖</NDivider>
-          <NForm label-placement="left" label-width="96" size="small">
+          <NForm label-placement="top" :show-feedback="false" size="small">
             <NFormItem label="并发">
               <NInputNumber :value="getExec(selectedStage!, 'concurrency') as number" :min="0" style="width: 100%" @update:value="(v: number | null) => setExec(selectedStage!, 'concurrency', v ?? undefined)" />
             </NFormItem>
@@ -631,12 +631,12 @@ const errorList = computed(() => diagnostics.value.filter(d => d.severity === 'e
 
     <!-- run modal -->
     <NModal v-model:show="runModal" preset="card" title="运行 Pipeline" style="width: 560px">
-      <NForm label-placement="top" size="small">
+      <NForm label-placement="top" size="small":show-feedback="false">>
         <NFormItem label="项目">
           <NSelect v-model:value="runProject" :options="projects.map(p => ({ label: p.name, value: p.id }))" placeholder="选择项目" />
         </NFormItem>
         <NFormItem label="目标（每行一个）">
-          <NInput v-model:value="runTargets" type="textarea" :rows="5" placeholder="example.com&#10;1.2.3.0/24" />
+          <NInput v-model:value="runTargets" type="textarea" :rows="5" placeholder="example.com&#10;1.2.3.0/24"  size="small" />
         </NFormItem>
         <NFormItem label="速度档位">
           <NSelect v-model:value="runPreset" :options="['stealth', 'normal', 'aggressive', 'custom'].map(x => ({ label: x, value: x }))" />

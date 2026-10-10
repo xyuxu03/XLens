@@ -16,6 +16,7 @@ import {
   fetchUpdateSchedule
 } from '@/service/api';
 import { formatFromNow } from '@/utils/format';
+import { useTablePage } from '@/composables/useTablePage';
 
 const router = useRouter();
 const loading = ref(false);
@@ -43,6 +44,8 @@ async function load() {
 }
 
 onMounted(load);
+
+const { page, pageSize, paged, total, pageSizes } = useTablePage(() => rows.value);
 
 const projectName = computed(() => new Map(projects.value.map(p => [p.id, p.name])));
 
@@ -205,32 +208,47 @@ const columns: DataTableColumns<Api.Schedule.Schedule> = [
 </script>
 
 <template>
-  <div class="h-full overflow-y-auto p-4">
-    <NCard :bordered="false" class="card-wrapper">
-      <template #header>
-        <div class="flex items-center gap-2">
-          <SvgIcon icon="mdi:calendar-clock-outline" class="text-primary" />
-          <span>定时调度</span>
-        </div>
-      </template>
-      <template #header-extra>
-        <NButton type="primary" size="small" @click="openCreate">
-          <template #icon><SvgIcon icon="mdi:plus" /></template>
-          新建调度
-        </NButton>
-      </template>
-      <NDataTable :columns="columns" :data="rows" :loading="loading" :bordered="false" :row-key="r => r.id">
+  <div class="flex-col h-full gap-12px">
+    <div class="flex-y-center gap-12px shrink-0">
+      <span class="flex-y-center gap-8px text-16px font-600 shrink-0">
+        <SvgIcon icon="mdi:calendar-clock-outline" />
+        定时调度
+      </span>
+      <div class="flex-1" />
+      <NButton type="primary" size="small" @click="openCreate" class="shrink-0">
+        <template #icon><SvgIcon icon="mdi:plus" /></template>
+        新建调度
+      </NButton>
+    </div>
+
+    <div class="card-wrapper flex-1 min-h-0 overflow-hidden bg-container">
+      <NDataTable
+        :columns="columns"
+        :data="paged"
+        :loading="loading"
+        :bordered="false"
+        :row-key="r => r.id"
+        flex-height
+        class="h-full"
+      >
         <template #empty><NEmpty description="还没有定时调度，点击右上角新建" /></template>
       </NDataTable>
-    </NCard>
+    </div>
+
+    <div class="flex-y-center gap-8px shrink-0">
+      <div class="flex-1" />
+      <NPagination v-model:page="page" v-model:page-size="pageSize" :item-count="total" :page-sizes="pageSizes" show-size-picker>
+        <template #prefix>共 {{ total }} 条</template>
+      </NPagination>
+    </div>
 
     <NModal v-model:show="modal" preset="card" :title="editing ? '编辑调度' : '新建调度'" style="width: 620px">
-      <NForm label-placement="top" size="small">
+      <NForm label-placement="top" size="small":show-feedback="false">>
         <NFormItem label="项目">
-          <NSelect v-model:value="form.project_id" :options="projects.map(p => ({ label: `${p.seq} · ${p.name}`, value: p.id }))" />
+          <NSelect v-model:value="form.project_id" :options="projects.map(p => ({ label: p.name, value: p.id }))" />
         </NFormItem>
         <NFormItem label="名称（可选）">
-          <NInput v-model:value="form.name" placeholder="调度名称" />
+          <NInput v-model:value="form.name" placeholder="调度名称"  size="small" />
         </NFormItem>
         <NFormItem label="扫描源">
           <NRadioGroup v-model:value="form.source" size="small">
@@ -242,15 +260,15 @@ const columns: DataTableColumns<Api.Schedule.Schedule> = [
           <NSelect v-model:value="form.strategy" :options="strategies.map(s => ({ label: s.title, value: s.name }))" />
         </NFormItem>
         <NFormItem v-else label="Pipeline">
-          <NSelect v-model:value="form.pipeline" :options="pipelineOptions" />
+          <NSelect v-model:value="form.pipeline" :options="pipelineOptions"  size="small" />
         </NFormItem>
         <NFormItem label="目标（每行一个）">
-          <NInput v-model:value="form.targets" type="textarea" :rows="4" class="font-mono" placeholder="example.com" />
+          <NInput v-model:value="form.targets" type="textarea" :rows="4" class="font-mono" placeholder="example.com"  size="small" />
         </NFormItem>
         <NGrid :x-gap="12" cols="2">
           <NGi>
             <NFormItem label="Cron 表达式">
-              <NInput v-model:value="form.cron" class="font-mono" placeholder="0 3 * * *（每日 03:00）" />
+              <NInput v-model:value="form.cron" class="font-mono" placeholder="0 3 * * *（每日 03:00）"  size="small" />
             </NFormItem>
           </NGi>
           <NGi>

@@ -108,13 +108,11 @@ function syncEgressForm() {
 }
 
 const proxyOptions = () => {
-  const opts = [
-    {
-      label: defaultProxy.value.url ? `平台默认（${defaultProxy.value.name}）` : '平台默认（未设置，直连）',
-      value: ''
-    },
-    { label: '直连（绕过平台默认）', value: 'direct' }
-  ];
+  const opts = [];
+  if (defaultProxy.value.url) {
+    opts.push({ label: `平台默认（${defaultProxy.value.name}）`, value: '' });
+  }
+  opts.push({ label: '直连', value: 'direct' });
   for (const p of proxies.value.filter(x => x.enabled)) {
     opts.push({ label: `${p.name} · ${p.url}`, value: p.id });
   }
@@ -237,7 +235,7 @@ const activeTab = ref('root');
           </NFormItem>
         </div>
         <div class="flex justify-end">
-          <NButton size="small" type="primary" :loading="egressSaving" @click="saveEgress">保存出网策略</NButton>
+          <NButton type="primary" :loading="egressSaving" @click="saveEgress">保存出网策略</NButton>
         </div>
       </NCard>
 
@@ -265,7 +263,7 @@ const activeTab = ref('root');
           </div>
         </div>
         <div class="mt-3 flex justify-end">
-          <NButton size="small" type="primary" :loading="authSaving" @click="saveAuth">保存认证配置</NButton>
+          <NButton type="primary" :loading="authSaving" @click="saveAuth">保存认证配置</NButton>
         </div>
       </NCard>
 

@@ -1,72 +1,68 @@
 package ffuf
 
-// DefaultWordlist is the embedded common-paths wordlist (~250 entries) used
-// when adapters.ffuf.wordlist is empty. It covers the highest-signal paths a
-// red team checks first: admin/config panels, well-known endpoints, common
-// frameworks, backup files, and API/doc surfaces. Operators wanting deeper
+import (
+	_ "embed"
+	"os"
+	"strings"
+)
+
+// wordlist.txt is the embedded directory/content fuzzing wordlist (~1.3k
+// entries, sourced from ARL's file_top_2000 dictionary). This replaces the
+// prior ~250-entry curated set, adding actuator/env, .git/config, swagger-ui,
+// backup files, and other high-signal paths ARL covers. Using //go:embed keeps
+// the single-binary deployment form intact.
+//
+//go:embed wordlist.txt
+var embeddedWordlistRaw []byte
+
+// embeddedWordlist is parsed once from the embedded file on first use.
+var embeddedWordlist = parseEmbeddedWordlist()
+
+// parseEmbeddedWordlist splits the embedded wordlist into entries (one per
+// line, comments/blank lines skipped).
+func parseEmbeddedWordlist() []string {
+	var out []string
+	for _, line := range strings.Split(string(embeddedWordlistRaw), "\n") {
+		w := strings.TrimSpace(line)
+		if w == "" || strings.HasPrefix(w, "#") {
+			continue
+		}
+		out = append(out, w)
+	}
+	return out
+}
+
+// DefaultWordlist returns the embedded common-paths wordlist (~1.3k entries:
+// admin/config panels, well-known endpoints, backup files, actuator, swagger,
+// API/doc surfaces, framework-specific paths). Operators wanting deeper
 // coverage point adapters.ffuf.wordlist at a SecLists file.
 //
 // Entries have no leading slash; ffuf substitutes them into the FUZZ keyword
 // of "<root>/FUZZ".
 func DefaultWordlist() []string {
-	return []string{
-		// admin / config panels
-		"admin", "admin/", "administrator", "admin/login", "admin/index",
-		"admin.php", "admin.html", "admin/admin", "admin/config",
-		"manager", "manager/html", "console", "panel", "dashboard",
-		"wp-admin", "wp-admin/login.php", "wp-login.php",
-		"phpmyadmin", "phpMyAdmin", "pma", "mysql", "adminer.php",
-		// config / env / backup
-		".env", "config", "config.php", "config.json", "config.yaml",
-		"configuration", "conf", "settings", "settings.php", "settings.json",
-		"backup", "backup.zip", "backup.tar.gz", "backup.sql", "db.sql",
-		"dump.sql", "data.sql", "database.sql",
-		".git", ".git/config", ".git/HEAD", ".git/index",
-		".svn", ".svn/entries", ".hg", ".bzr",
-		".DS_Store", "web.config", "robots.txt", "sitemap.xml", "sitemap.txt",
-		"crossdomain.xml", "clientaccesspolicy.xml",
-		// well-known
-		".well-known", ".well-known/security.txt", ".well-known/openid-configuration",
-		".well-known/openid-configuration", "security.txt",
-		// api / docs
-		"api", "api/v1", "api/v2", "api/v3", "api/login", "api/users",
-		"api/swagger", "api/swagger.json", "api-docs", "api-docs.json",
-		"swagger", "swagger.json", "swagger-ui", "swagger-ui.html",
-		"openapi.json", "v1/api-docs", "graphql", "graphiql",
-		"docs", "redoc", "help",
-		// auth / login
-		"login", "login.php", "login.html", "signin", "sign-in",
-		"register", "signup", "sign-up", "oauth", "oauth/authorize",
-		"auth", "auth/login", "sso", "saml", "saml/login",
-		// common frameworks / apps
-		"index.php", "index.html", "index.htm", "default.html",
-		"info.php", "phpinfo.php", "test.php", "test.html",
-		"status", "status.php", "health", "healthz", "healthcheck",
-		"metrics", "metrics/prometheus", "actuator", "actuator/health",
-		"actuator/env", "actuator/heapdump", "actuator/mappings",
-		"jmx-console", "jolokia", "hawt.io",
-		"struts", "struts2", "ognl",
-		"jenkins", "jenkins/script", "jenkins/manage",
-		"grafana", "grafana/login", "kibana", "kibana/app/kibana",
-		"elasticsearch", "solr", "solr/admin",
-		"nacos", "nacos/v1/auth/users", "eureka", "consul", "consul/ui",
-		"zookeeper", "zookeeper/stat",
-		"druid", "druid/index.html",
-		"swagger-ui/index.html", "v2/api-docs", "v3/api-docs",
-		// file / upload
-		"upload", "upload.php", "uploads", "files", "file.php",
-		"media", "images", "img", "static", "assets",
-		// dev / debug
-		"debug", "debug.php", "trace", "trace.php", "var",
-		"phpmailer", "test", "demo", "example", "sample",
-		// server status
-		"server-status", "server-info", "status/",
-		// cgi / cgi-bin
-		"cgi-bin", "cgi-bin/php", "cgi-bin/php5", "cgi-bin/sh",
-		// misc high-signal
-		"old", "new", "tmp", "temp", "cache", "log", "logs",
-		"log.txt", "logs.txt", "error.log", "access.log",
-		"favicon.ico", "robots.txt", "crossdomain.xml",
-		"WEB-INF/web.xml", "META-INF", "WEB-INF",
+	out := make([]string, len(embeddedWordlist))
+	copy(out, embeddedWordlist)
+	return out
+}
+
+// LoadWordlist loads a custom wordlist from path, falling back to the embedded
+// default when path is empty or the file yields no entries.
+func LoadWordlist(path string) ([]string, error) {
+	if path == "" {
+		return DefaultWordlist(), nil
 	}
+	b, err := os.ReadFile(path) // #nosec G304 -- operator config path
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	for _, line := range strings.Split(string(b), "\n") {
+		if w := strings.TrimSpace(line); w != "" && !strings.HasPrefix(w, "#") {
+			out = append(out, w)
+		}
+	}
+	if len(out) == 0 {
+		return DefaultWordlist(), nil
+	}
+	return out, nil
 }

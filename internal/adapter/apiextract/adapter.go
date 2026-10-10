@@ -96,7 +96,7 @@ func (a *Adapter) clientFor(proxyURL string, headers map[string]string) (*http.C
 	return newClient(a.cfg.Timeout, headerTransport{base: base, headers: headers}), nil
 }
 
-func (a *Adapter) Extract(ctx context.Context, q capability.ExtractQuery, endpoints func(capability.ExtractCandidate) error, secrets func(capability.SecretResult) error) error {
+func (a *Adapter) Extract(ctx context.Context, q capability.ExtractQuery, endpoints func(capability.ExtractCandidate) error, secrets func(capability.SecretResult) error, domains func(capability.DomainResult) error) error {
 	client, err := a.clientFor(q.Proxy, q.Headers)
 	if err != nil {
 		return err
@@ -125,6 +125,14 @@ func (a *Adapter) Extract(ctx context.Context, q capability.ExtractQuery, endpoi
 			if err := secrets(capability.SecretResult{Kind: s.Kind, Value: s.Value, From: s.From, Context: s.Context}); err != nil {
 				return err
 			}
+		}
+	}
+	// JS subdomain harvesting (P2-1, ARL WebInfoHunter equivalent): always
+	// mine domains from JS bodies — newly discovered subdomains feed back
+	// into the resolve stage via a feedback edge, growing the asset graph.
+	for _, d := range extract.RunDomains(ctx, client, req) {
+		if err := domains(capability.DomainResult{Host: d.Host, From: d.From}); err != nil {
+			return err
 		}
 	}
 	return ctx.Err()

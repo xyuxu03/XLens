@@ -64,8 +64,19 @@ type SecretResult struct {
 	Context string `json:"context,omitempty"`
 }
 
+// DomainResult is one subdomain candidate mined from JS/HTML bodies (the
+// XLens equivalent of ARL's WebInfoHunter domain extraction). The Host is a
+// fully-qualified subdomain discovered in page/JS content; From is the asset
+// URL it was mined from. These are fed back into the resolve stage via a
+// feedback edge, growing the asset graph beyond passive sources + brute.
+type DomainResult struct {
+	Host string `json:"host"`
+	From string `json:"from,omitempty"`
+}
+
 // APIExtractor mines endpoint/API candidates (M6 extractor registry) and,
 // when the query gates secrets on, secret candidates from the same bodies.
+// Domain candidates are always mined alongside (JS subdomain harvesting).
 type APIExtractor interface {
-	Extract(ctx context.Context, q ExtractQuery, endpoints func(ExtractCandidate) error, secrets func(SecretResult) error) error
+	Extract(ctx context.Context, q ExtractQuery, endpoints func(ExtractCandidate) error, secrets func(SecretResult) error, domains func(DomainResult) error) error
 }

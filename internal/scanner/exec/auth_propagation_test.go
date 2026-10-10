@@ -40,7 +40,7 @@ func (c *capturingVuln) Scan(_ context.Context, q capability.VulnScanQuery, emit
 	c.q = q
 	return emit(capability.VulnResult{TemplateID: "t", Name: "n", Severity: "info", Host: "example.com"})
 }
-func (c *capturingExtractor) Extract(_ context.Context, q capability.ExtractQuery, endpoints func(capability.ExtractCandidate) error, _ func(capability.SecretResult) error) error {
+func (c *capturingExtractor) Extract(_ context.Context, q capability.ExtractQuery, endpoints func(capability.ExtractCandidate) error, _ func(capability.SecretResult) error, _ func(capability.DomainResult) error) error {
 	c.q = q
 	return nil
 }

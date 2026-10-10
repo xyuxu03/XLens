@@ -24,6 +24,7 @@ import {
   fetchSetDefaultProxy
 } from '@/service/api';
 import { formatFromNow } from '@/utils/format';
+import { useTablePage } from '@/composables/useTablePage';
 
 const route = useRoute();
 const message = useMessage();
@@ -41,6 +42,8 @@ async function load() {
 }
 
 onMounted(load);
+
+const { page, pageSize, paged, total, pageSizes } = useTablePage(() => proxies.value);
 
 // ---------------------------------------------------------------------------
 // create / edit modal
@@ -243,80 +246,82 @@ const columns = [
 </script>
 
 <template>
-  <div class="h-full overflow-y-auto p-4">
-    <NSpace vertical :size="16">
-      <!-- 代理池 -->
-      <NCard :bordered="false" class="card-wrapper">
-        <template #header>
-          <div class="flex items-center gap-2">
-            <SvgIcon :icon="route.meta.icon" :local-icon="route.meta.localIcon" class="text-xl" />
-            <span class="text-base font-medium">代理池</span>
-            <NTooltip trigger="hover" placement="bottom-start" style="max-width: 380px">
-              <template #trigger>
-                <SvgIcon icon="mdi:help-circle-outline" class="cursor-pointer text-base opacity-50 transition-opacity hover:opacity-90" />
-              </template>
-              支持 http://、https://、socks5://。项目在「新建项目 / 项目详情」里选择代理（不选 = 平台默认，直连 =
-              显式直连）；naabu 仅支持 socks5，dnsx/tlsx 不走代理。
-              <br />
-              正在运行的扫描不受影响（其策略快照已固化），新扫描立即生效。
-            </NTooltip>
-          </div>
+  <div class="flex-col h-full gap-12px">
+    <!-- 标题栏：标题 + 默认代理提示 + 操作（XShell 三段式） -->
+    <div class="flex-y-center gap-12px shrink-0 flex-wrap">
+      <span class="flex-y-center gap-8px text-16px font-600 shrink-0">
+        <SvgIcon :icon="route.meta.icon" :local-icon="route.meta.localIcon" class="text-20px" />
+        代理池
+      </span>
+      <NTooltip trigger="hover" placement="bottom-start" style="max-width: 380px">
+        <template #trigger>
+          <SvgIcon icon="mdi:help-circle-outline" class="cursor-pointer text-base opacity-50 transition-opacity hover:opacity-90" />
         </template>
-        <template #header-extra>
-          <NSpace :size="12">
-            <NButton size="small" @click="load">
-              <template #icon><SvgIcon icon="mdi:refresh" /></template>
-              刷新
-            </NButton>
-            <NButton size="small" type="primary" @click="openCreate">
-              <template #icon><SvgIcon icon="mdi:plus" /></template>
-              新增代理
-            </NButton>
-          </NSpace>
+        支持 http://、https://、socks5://。项目在「新建项目 / 项目详情」里选择代理（不选 = 平台默认，直连 =
+        显式直连）；naabu 仅支持 socks5，dnsx/tlsx 不走代理。
+        <br />
+        正在运行的扫描不受影响（其策略快照已固化），新扫描立即生效。
+      </NTooltip>
+      <template v-if="defaultProxy.id">
+        <span class="text-sm opacity-70">
+          当前默认：<span class="font-mono">{{ defaultProxy.url }}</span>
+        </span>
+        <NButton size="tiny" quaternary type="warning" :loading="settingDefault" @click="setDefault('')">
+          清除默认
+        </NButton>
+      </template>
+      <div class="flex-1" />
+      <NSpace :size="12" class="shrink-0" :wrap="false">
+        <NButton size="small" @click="load">
+          <template #icon><SvgIcon icon="mdi:refresh" /></template>
+          刷新
+        </NButton>
+        <NButton size="small" type="primary" @click="openCreate">
+          <template #icon><SvgIcon icon="mdi:plus" /></template>
+          新增代理
+        </NButton>
+      </NSpace>
+    </div>
+
+    <div class="card-wrapper flex-1 min-h-0 overflow-hidden bg-container">
+      <NDataTable
+        :columns="columns"
+        :data="paged"
+        :loading="loading"
+        :bordered="false"
+        size="small"
+        :single-line="false"
+        :scroll-x="1374"
+        flex-height
+        class="h-full"
+      >
+        <template #empty>
+          <NEmpty description="暂无代理，点击右上角「新增代理」" size="large" class="py-12" />
         </template>
-        <div class="mb-3 flex items-center gap-2 text-sm opacity-70">
-          <span>
-            当前默认：
-            <span class="font-mono">{{ defaultProxy.url || '未设置（直连）' }}</span>
-          </span>
-          <NButton v-if="defaultProxy.id" size="tiny" quaternary type="warning" :loading="settingDefault" @click="setDefault('')">
-            清除默认
-          </NButton>
-          <span class="text-xs opacity-60">
-            未显式选择代理的项目使用默认代理；默认未设/停用时直连
-          </span>
-        </div>
-        <NDataTable
-          :columns="columns"
-          :data="proxies"
-          :loading="loading"
-          :bordered="false"
-          size="small"
-          :single-line="false"
-          :scroll-x="1374"
-          :min-height="240"
-        >
-          <template #empty>
-            <NEmpty description="暂无代理，点击右上角「新增代理」" size="large" class="py-12" />
-          </template>
-        </NDataTable>
-      </NCard>
-    </NSpace>
+      </NDataTable>
+    </div>
+
+    <div class="flex-y-center gap-8px shrink-0">
+      <div class="flex-1" />
+      <NPagination v-model:page="page" v-model:page-size="pageSize" :item-count="total" :page-sizes="pageSizes" show-size-picker>
+        <template #prefix>共 {{ total }} 条</template>
+      </NPagination>
+    </div>
 
     <!--
  create / edit modal (must stay inside the single root: a multi-root
          component breaks <Transition mode="out-in"> and blanks the router-view) 
 -->
     <NModal v-model:show="showForm" preset="card" :title="editingId ? '编辑代理' : '新增代理'" style="width: 480px" :bordered="false">
-      <NForm label-placement="left" label-width="72">
+      <NForm label-placement="top" :show-feedback="false">
         <NFormItem label="名称">
-          <NInput v-model:value="form.name" placeholder="如 clash / corp-egress" />
+          <NInput v-model:value="form.name" placeholder="如 clash / corp-egress"  size="small" />
         </NFormItem>
         <NFormItem label="地址">
-          <NInput v-model:value="form.url" placeholder="http://127.0.0.1:7890 或 socks5://127.0.0.1:1080" />
+          <NInput v-model:value="form.url" placeholder="http://127.0.0.1:7890 或 socks5://127.0.0.1:1080"  size="small" />
         </NFormItem>
         <NFormItem label="备注">
-          <NInput v-model:value="form.note" placeholder="用途说明（可选）" />
+          <NInput v-model:value="form.note" placeholder="用途说明（可选）"  size="small" />
         </NFormItem>
         <NFormItem label="启用">
           <NSwitch v-model:value="form.enabled" />

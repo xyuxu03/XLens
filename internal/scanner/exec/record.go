@@ -33,6 +33,9 @@ func toRecords(capName string, result any) []json.RawMessage {
 	case "crawl":
 		r := result.(capability.CrawlResult)
 		return marshal1(model.CrawlRecord{URL: r.URL, Method: r.Method, StatusCode: r.StatusCode})
+	case "domain_extract":
+		r := result.(capability.DomainResult)
+		return marshal1(model.DomainRecord{Host: r.Host, From: r.From})
 	case "traffic_capture":
 		// Two views share the sink (ADR 0013): the crawler's link
 		// discovery and the MITM-observed exchange — both reduce to

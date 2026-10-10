@@ -26,7 +26,7 @@ const presetMeta: Record<string, { desc: string; icon: string; color: string; ex
   stealth: { desc: '低速、低频、低并发，适合敏感目标', icon: 'mdi:incognito', color: '#64748b', exec: '低 QPS/PPS · 高延迟' },
   normal: { desc: '默认均衡策略', icon: 'mdi:scale-balance', color: '#16a34a', exec: '中等 QPS/PPS' },
   aggressive: { desc: '高并发、高频率，追求速度', icon: 'mdi:flash', color: '#d97706', exec: '高 QPS/PPS · 全端口' },
-  custom: { desc: '请求级 override 自定义策略', icon: 'mdi:tune-variant', color: '#646cff', exec: '由请求指定' }
+  custom: { desc: '请求级 override 自定义策略', icon: 'mdi:tune-variant', color: '#0ea5e9', exec: '由请求指定' }
 };
 
 function pmeta(name: string) {

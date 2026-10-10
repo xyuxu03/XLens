@@ -37,7 +37,7 @@ const estimate = ref<Api.Policy.ExpansionEstimate | null>(null);
 const creating = ref(false);
 const confirmVisible = ref(false);
 
-const projectOptions = computed(() => projects.value.map(p => ({ label: `${p.seq} · ${p.name}`, value: p.id })));
+const projectOptions = computed(() => projects.value.map(p => ({ label: p.name, value: p.id })));
 const presetOptions = computed(() => presets.value.map(p => ({ label: p, value: p })));
 
 const currentStrategy = computed(() => strategies.value.find(s => s.name === form.strategy));

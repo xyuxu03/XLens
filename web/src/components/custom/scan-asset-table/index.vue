@@ -26,7 +26,7 @@ const columns = [
     :bordered="false"
     size="small"
     :single-line="false"
-    :pagination="assets.length > 20 ? { pageSize: 20 } : false"
+    :pagination="assets.length > 50 ? { pageSize: 50, pageSizes: [50, 100, 200], showSizePicker: true } : false"
   >
     <template #empty><NEmpty description="暂无该类型资产" /></template>
   </NDataTable>

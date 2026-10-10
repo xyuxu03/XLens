@@ -447,6 +447,20 @@ func (s *Store) assetMatches(q asset.AssetQuery, a *asset.Asset) bool {
 	if q.Search != "" && !strings.Contains(a.Value, q.Search) {
 		return false
 	}
+	if q.Severity != "" {
+		sev, _ := a.Attrs["severity"].(string)
+		sev = strings.ToLower(sev)
+		matched := false
+		for _, s := range strings.Split(q.Severity, ",") {
+			if strings.TrimSpace(strings.ToLower(s)) == sev {
+				matched = true
+				break
+			}
+		}
+		if !matched {
+			return false
+		}
+	}
 	if q.Since != nil && a.FirstSeen.Before(*q.Since) {
 		return false
 	}

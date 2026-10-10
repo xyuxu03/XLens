@@ -152,46 +152,46 @@ onMounted(load);
 </script>
 
 <template>
-  <div class="h-full p-4">
-    <NCard :bordered="false" class="card-wrapper">
-      <template #header>
-        <div class="flex items-center gap-2">
-          <SvgIcon :icon="route.meta.icon" :local-icon="route.meta.localIcon" class="text-xl" />
-          <span>审计日志</span>
-        </div>
-      </template>
-      <template #header-extra>
-        <div class="flex items-center gap-2">
-          <NSelect
-            v-model:value="action"
-            :options="actionOptions"
-            clearable
-            placeholder="动作"
-            size="small"
-            class="w-150px"
-            @update:value="pagination.page = 1; load()"
-          />
-          <NInput
-            v-model:value="actor"
-            placeholder="操作者"
-            size="small"
-            class="w-140px"
-            clearable
-            @keyup-enter="pagination.page = 1; load()"
-            @clear="pagination.page = 1; load()"
-          />
-          <NDatePicker
-            v-model:value="range"
-            type="datetimerange"
-            clearable
-            size="small"
-            class="w-320px"
-            @update:value="pagination.page = 1; load()"
-          />
-          <NButton size="small" quaternary @click="resetFilters">重置</NButton>
-          <NButton size="small" type="primary" @click="load">刷新</NButton>
-        </div>
-      </template>
+  <div class="flex-col h-full gap-12px">
+    <div class="flex-y-center gap-12px shrink-0 flex-wrap">
+      <span class="flex-y-center gap-8px text-16px font-600 shrink-0">
+        <SvgIcon :icon="route.meta.icon" :local-icon="route.meta.localIcon" class="text-20px" />
+        审计日志
+      </span>
+      <NSelect
+        v-model:value="action"
+        :options="actionOptions"
+        clearable
+        placeholder="动作"
+        size="small"
+        class="w-150px shrink-0"
+        @update:value="pagination.page = 1; load()"
+      />
+      <NInput
+        v-model:value="actor"
+        placeholder="操作者"
+        size="small"
+        class="w-140px shrink-0"
+        clearable
+        @keyup-enter="pagination.page = 1; load()"
+        @clear="pagination.page = 1; load()"
+      />
+      <NDatePicker
+        v-model:value="range"
+        type="datetimerange"
+        clearable
+        size="small"
+        class="w-320px shrink-0"
+        @update:value="pagination.page = 1; load()"
+      />
+      <div class="flex-1" />
+      <NSpace :size="8" class="shrink-0" :wrap="false">
+        <NButton size="small" quaternary @click="resetFilters">重置</NButton>
+        <NButton size="small" type="primary" @click="load">刷新</NButton>
+      </NSpace>
+    </div>
+
+    <div class="card-wrapper flex-1 min-h-0 overflow-hidden bg-container">
       <NDataTable
         :columns="columns"
         :data="entries"
@@ -200,8 +200,10 @@ onMounted(load);
         :pagination="pagination"
         remote
         :scroll-x="1000"
+        flex-height
+        class="h-full"
       />
-    </NCard>
+    </div>
   </div>
 </template>
 

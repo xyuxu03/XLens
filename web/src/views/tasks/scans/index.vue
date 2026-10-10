@@ -15,11 +15,12 @@ const projectFilter = ref<string>((route.query.project_id as string) || '');
 const projects = ref<Api.Project.Project[]>([]);
 const page = ref(1);
 const total = ref(0);
-const PAGE = 50;
+const pageSizes = [50, 100, 200];
+const pageSize = ref(50);
 
 async function load() {
   loading.value = true;
-  const params: Api.Scan.ListScansParams = { limit: PAGE, offset: (page.value - 1) * PAGE };
+  const params: Api.Scan.ListScansParams = { limit: pageSize.value, offset: (page.value - 1) * pageSize.value };
   if (statusFilter.value) params.status = statusFilter.value;
   if (projectFilter.value) params.project_id = projectFilter.value;
   const { data, error } = await fetchListScansPaged(params);
@@ -152,35 +153,48 @@ const columns = [
 </script>
 
 <template>
-  <div class="h-full p-4">
-    <NCard :bordered="false" class="card-wrapper">
-      <template #header>
-        <div class="flex items-center gap-2">
-          <SvgIcon :icon="route.meta.icon" :local-icon="route.meta.localIcon" class="text-xl" />
-          <span class="text-base font-medium">扫描任务</span>
-        </div>
-      </template>
-      <template #header-extra>
-        <NSpace :size="12" align="center">
-          <NSelect v-model:value="projectFilter" :options="projectOptions" size="small" placeholder="项目筛选" style="width: 180px" @update:value="reload" />
-          <NSelect v-model:value="statusFilter" :options="statusOptions" size="small" placeholder="状态筛选" style="width: 140px" @update:value="reload" />
-          <NButton size="small" @click="load">
-            <template #icon><SvgIcon icon="mdi:refresh" /></template>
-            刷新
-          </NButton>
-          <NButton size="small" type="primary" @click="router.push('/tasks/new')">
-            <template #icon><SvgIcon icon="mdi:plus" /></template>
-            新建发现
-          </NButton>
-        </NSpace>
-      </template>
-      <NDataTable :columns="columns" :data="scans" :loading="loading" :bordered="false" size="small" :single-line="false" :scroll-x="1280">
+  <div class="flex-col h-full gap-12px">
+    <div class="flex-y-center gap-12px shrink-0 flex-wrap">
+      <span class="flex-y-center gap-8px text-16px font-600 shrink-0">
+        <SvgIcon :icon="route.meta.icon" :local-icon="route.meta.localIcon" class="text-20px" />
+        扫描任务
+      </span>
+      <NSelect v-model:value="projectFilter" :options="projectOptions" size="small" placeholder="项目筛选" style="width: 180px" class="shrink-0" @update:value="reload" />
+      <NSelect v-model:value="statusFilter" :options="statusOptions" size="small" placeholder="状态筛选" style="width: 140px" class="shrink-0" @update:value="reload" />
+      <div class="flex-1" />
+      <NSpace :size="12" class="shrink-0" :wrap="false">
+        <NButton size="small" @click="load">
+          <template #icon><SvgIcon icon="mdi:refresh" /></template>
+          刷新
+        </NButton>
+        <NButton size="small" type="primary" @click="router.push('/tasks/new')">
+          <template #icon><SvgIcon icon="mdi:plus" /></template>
+          新建发现
+        </NButton>
+      </NSpace>
+    </div>
+
+    <div class="card-wrapper flex-1 min-h-0 overflow-hidden bg-container">
+      <NDataTable
+        :columns="columns"
+        :data="scans"
+        :loading="loading"
+        :bordered="false"
+        size="small"
+        :single-line="false"
+        flex-height
+        class="h-full"
+        :scroll-x="1280"
+      >
         <template #empty><NEmpty description="暂无扫描任务" /></template>
       </NDataTable>
-      <div v-if="total > PAGE" class="mt-3 flex justify-end">
-        <NPagination v-model:page="page" :item-count="total" :page-size="PAGE" size="small" @update:page="load" />
-      </div>
-    </NCard>
+    </div>
+
+    <div class="flex-y-center gap-8px shrink-0">
+      <NPagination v-model:page="page" v-model:page-size="pageSize" :item-count="total" :page-sizes="pageSizes" show-size-picker @update:page-size="page = 1; load()">
+        <template #prefix>共 {{ total }} 条</template>
+      </NPagination>
+    </div>
   </div>
 </template>
 

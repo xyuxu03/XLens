@@ -4,6 +4,7 @@ import { useRoute } from 'vue-router';
 import { NButton, NModal, NForm, NFormItem, NInput, NSelect, NTag, useMessage } from 'naive-ui';
 import type { FormInst } from 'naive-ui';
 import { fetchListUsers, fetchCreateUser, fetchPatchUser } from '@/service/api';
+import { useTablePage } from '@/composables/useTablePage';
 import { formatFromNow } from '@/utils/format';
 
 const route = useRoute();
@@ -33,6 +34,8 @@ async function load() {
 }
 
 onMounted(load);
+
+const { page, pageSize, paged, total, pageSizes } = useTablePage(() => users.value);
 
 // ---------------------------------------------------------------------------
 // create
@@ -141,34 +144,49 @@ const columns = [
 </script>
 
 <template>
-  <div class="h-full p-4">
-    <NCard :bordered="false" class="card-wrapper">
-      <template #header>
-        <div class="flex items-center gap-2">
-          <SvgIcon :icon="route.meta.icon" :local-icon="route.meta.localIcon" class="text-xl" />
-          <span>账号管理</span>
-        </div>
-      </template>
-      <template #header-extra>
-        <NButton type="primary" size="small" @click="showCreate = true">新建账号</NButton>
-      </template>
-      <NDataTable :columns="columns" :data="users" :loading="loading" :row-key="(row: Api.User.User) => row.id" :scroll-x="1020" />
-    </NCard>
+  <div class="flex-col h-full gap-12px">
+    <div class="flex-y-center gap-12px shrink-0">
+      <span class="flex-y-center gap-8px text-16px font-600 shrink-0">
+        <SvgIcon :icon="route.meta.icon" :local-icon="route.meta.localIcon" class="text-20px" />
+        账号管理
+      </span>
+      <div class="flex-1" />
+      <NButton type="primary" size="small" @click="showCreate = true" class="shrink-0">新建账号</NButton>
+    </div>
+
+    <div class="card-wrapper flex-1 min-h-0 overflow-hidden bg-container">
+      <NDataTable
+        :columns="columns"
+        :data="paged"
+        :loading="loading"
+        :row-key="(row: Api.User.User) => row.id"
+        :scroll-x="1020"
+        flex-height
+        class="h-full"
+      />
+    </div>
+
+    <div class="flex-y-center gap-8px shrink-0">
+      <div class="flex-1" />
+      <NPagination v-model:page="page" v-model:page-size="pageSize" :item-count="total" :page-sizes="pageSizes" show-size-picker>
+        <template #prefix>共 {{ total }} 条</template>
+      </NPagination>
+    </div>
 
     <NModal v-model:show="showCreate" preset="card" title="新建账号" class="w-420px">
-      <NForm ref="createRef" :model="createForm" label-placement="left" label-width="72">
+      <NForm ref="createRef" :model="createForm" label-placement="top" :show-feedback="false">
         <NFormItem label="用户名" path="username" :rule="{ required: true, message: '请输入用户名' }">
-          <NInput v-model:value="createForm.username" placeholder="用户名" />
+          <NInput v-model:value="createForm.username" placeholder="用户名"  size="small" />
         </NFormItem>
         <NFormItem label="密码" path="password" :rule="{ required: true, message: '请输入密码（至少 8 位）' }">
-          <NInput v-model:value="createForm.password" type="password" show-password-on="click" placeholder="至少 8 位" />
+          <NInput v-model:value="createForm.password" type="password" show-password-on="click" placeholder="至少 8 位"  size="small" />
         </NFormItem>
         <NFormItem label="角色" path="role">
-          <NSelect v-model:value="createForm.role" :options="roleOptions" />
+          <NSelect v-model:value="createForm.role" :options="roleOptions"  size="small" />
         </NFormItem>
         <div class="flex justify-end gap-2">
-          <NButton size="small" @click="showCreate = false">取消</NButton>
-          <NButton size="small" type="primary" @click="submitCreate">创建</NButton>
+          <NButton @click="showCreate = false">取消</NButton>
+          <NButton type="primary" @click="submitCreate">创建</NButton>
         </div>
       </NForm>
     </NModal>

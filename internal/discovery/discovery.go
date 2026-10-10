@@ -42,11 +42,21 @@ type Params struct {
 	Dast bool `json:"dast,omitempty"`
 }
 
-// DefaultVulnTags are the curated nuclei tag presets for the vuln strategy:
-// unauthorized access + exposure/misconfig surface + default credentials
-// (corpus-sized 2026-09: unauth≈355, exposure≈153, misconfig≈16,
-// default-login≈13 templates of 14132).
-var DefaultVulnTags = []string{"unauth", "exposure", "misconfig", "default-login"}
+// DefaultVulnTags are the curated nuclei tag presets for the vuln strategy.
+// Broadened (2026-10): previously only unauth/exposure/misconfig/default-login
+// (~537/14132 templates), which excluded CVE templates and tech/discovery
+// detection — actuator endpoints, Spring CVEs, etc. were silently skipped.
+// Now includes cve (the bulk of ARL's `-tags cve` coverage) plus takeover
+// (subdomain takeover). An empty slice = no tag filter = run all templates.
+var DefaultVulnTags = []string{
+	"cve", "unauth", "exposure", "misconfig", "default-login", "takeover",
+}
+
+// DefaultVulnSeverities are the default severity levels for the vuln strategy.
+// Matches ARL's `-severity low,medium,high,critical` — info-severity pure
+// fingerprint/detection templates are excluded to keep noise down, but all
+// real vulnerability severities are covered. Empty = no severity filter.
+var DefaultVulnSeverities = []string{"low", "medium", "high", "critical"}
 
 // Strategy describes one discovery strategy.
 type Strategy struct {
@@ -128,6 +138,7 @@ var strategies = map[string]Strategy{
 						{From: "subdomain", Convert: "subdomain_records_to_resolve_names"},
 						{From: "brute", Convert: "subdomain_records_to_resolve_names"},
 						fb("tls", "tls_records_to_resolve_names"),
+						fb("api", "domain_records_to_resolve_names"),
 					}},
 					{Name: "http", Capability: pipeline.CapHTTPProbe, Feedback: pol(p, d), Inputs: []pipeline.InputEdge{
 						fb("resolve", "resolve_records_to_probe_targets"),
@@ -191,7 +202,7 @@ var strategies = map[string]Strategy{
 	"full": {
 		Name:        "full",
 		Title:       "全面资产发现",
-		Description: "子域名枚举 + 主动子域爆破 → DNS → 端口 → 协议指纹 + HTTP/TLS → 爬取/Endpoint/API/JS 秘密 + 证书 SAN 反哺 + ASN 扩展（可选）",
+		Description: "子域名枚举 + 主动子域爆破 → DNS → 端口 → 协议指纹 + HTTP/TLS → 爬取/Endpoint/API/JS 秘密 + 证书 SAN 反哺 + ASN 扩展（可选）→ 存活 Web 资产上运行 nuclei 漏洞扫描（CVE/未授权/暴露面/默认口令/子域接管）",
 		Defaults:    Params{MaxRounds: 4, MaxJobsPerStage: 2000},
 		build: func(p Params) pipeline.Template {
 			d := Params{MaxRounds: 4, MaxJobsPerStage: 2000}
@@ -207,6 +218,7 @@ var strategies = map[string]Strategy{
 						{From: "subdomain", Convert: "subdomain_records_to_resolve_names"},
 						{From: "brute", Convert: "subdomain_records_to_resolve_names"},
 						fb("tls", "tls_records_to_resolve_names"),
+						fb("api", "domain_records_to_resolve_names"),
 					}},
 					{Name: "port", Capability: pipeline.CapPortScan, Feedback: pol(p, d), Inputs: []pipeline.InputEdge{
 						{From: pipeline.TargetSetSource, Convert: "targets_to_port_targets"},
@@ -229,6 +241,13 @@ var strategies = map[string]Strategy{
 					}},
 					{Name: "fuzz", Capability: pipeline.CapFuzz, Optional: true, Feedback: pol(p, d), Inputs: []pipeline.InputEdge{
 						fb("http", "probe_records_to_fuzz_roots"),
+					}},
+					// Vulnerability scan (nuclei): runs the broadened tag set
+					// (cve/unauth/exposure/misconfig/default-login/takeover) on
+					// live probed web assets. Optional — disabled when nuclei
+					// templates are not configured (vuln_configured=false).
+					{Name: "vuln", Capability: pipeline.CapVulnScan, Optional: true, Feedback: pol(p, d), Inputs: []pipeline.InputEdge{
+						fb("http", "probe_records_to_vuln_targets"),
 					}},
 					{Name: "asn", Capability: pipeline.CapASNResolve, Optional: true, Inputs: []pipeline.InputEdge{
 						{From: "resolve", Convert: "resolve_records_to_asn_targets"},
@@ -267,7 +286,7 @@ var strategies = map[string]Strategy{
 	"vuln": {
 		Name:        "vuln",
 		Title:       "漏洞发现",
-		Description: "子域名枚举 + 主动子域爆破 → DNS → HTTP 直探 → 存活 Web 资产上运行 nuclei 精选模板（未授权/暴露面/默认口令，高级面板可自选 tag 与 severity；dast=true 追加 DAST/fuzzing 模板并用爬取到的带参 URL 做深度注入检测）；证书 SAN 反哺扩展",
+		Description: "子域名枚举 + 主动子域爆破 → DNS → HTTP 直探 → 存活 Web 资产上运行 nuclei 漏洞扫描（CVE/未授权/暴露面/默认口令/子域接管；高级面板可自选 tag 与 severity；dast=true 追加 DAST/fuzzing 模板并用爬取到的带参 URL 做深度注入检测）；证书 SAN 反哺扩展",
 		Defaults:    Params{MaxRounds: 2, MaxJobsPerStage: 200},
 		build: func(p Params) pipeline.Template {
 			d := Params{MaxRounds: 2, MaxJobsPerStage: 200}

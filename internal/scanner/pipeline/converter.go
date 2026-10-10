@@ -108,6 +108,7 @@ func init() {
 	register(Converter{Name: "probe_records_to_vuln_targets", From: InputProbeRecords, To: InputVulnTargets, Fn: probeRecordsToVulnTargets})
 	register(Converter{Name: "crawl_records_to_vuln_targets", From: InputCrawlRecords, To: InputVulnTargets, Fn: crawlRecordsToVulnTargets})
 	register(Converter{Name: "tls_records_to_resolve_names", From: InputTLSRecords, To: InputResolveNames, Fn: tlsRecordsToResolveNames})
+	register(Converter{Name: "domain_records_to_resolve_names", From: InputDomainRecords, To: InputResolveNames, Fn: domainRecordsToResolveNames})
 	register(Converter{Name: "resolve_records_to_probe_targets", From: InputResolveRecords, To: InputProbeTargets, Fn: resolveRecordsToProbeTargets})
 	register(Converter{Name: "resolve_records_to_tls_hosts", From: InputResolveRecords, To: InputTLSHosts, Fn: resolveRecordsToTLSHosts})
 }
@@ -339,7 +340,10 @@ func probeRecordsToCrawlRoots(items []json.RawMessage) ([]json.RawMessage, error
 	}
 	var out []model.CrawlRoot
 	for _, r := range recs {
-		if r.URL != "" && r.StatusCode > 0 {
+		// Skip 5xx (gateway errors / dead hosts returning a default page)
+		// and 000 (no response) — crawling a 502 page yields zero useful
+		// endpoints and wastes a crawl budget slot.
+		if r.URL != "" && r.StatusCode > 0 && r.StatusCode < 500 {
 			out = append(out, model.CrawlRoot{URL: r.URL})
 		}
 	}
@@ -353,7 +357,10 @@ func probeRecordsToFuzzRoots(items []json.RawMessage) ([]json.RawMessage, error)
 	}
 	var out []model.FuzzRoot
 	for _, r := range recs {
-		if r.URL != "" && r.StatusCode > 0 {
+		// Skip 5xx (gateway errors / dead hosts) and 000 (no response) —
+		// fuzzing a 502 error page produces massive false positives because
+		// every path returns the same error body with a 200-ish code.
+		if r.URL != "" && r.StatusCode > 0 && r.StatusCode < 500 {
 			out = append(out, model.FuzzRoot{URL: r.URL})
 		}
 	}
@@ -367,7 +374,12 @@ func probeRecordsToVulnTargets(items []json.RawMessage) ([]json.RawMessage, erro
 	}
 	var out []model.VulnTarget
 	for _, r := range recs {
-		if r.URL != "" && r.StatusCode > 0 {
+		// Skip 5xx (gateway errors / dead hosts) and 000 (no response).
+		// Running nuclei against a 502 error page is the #1 source of
+		// false positives: the error body matches thousands of exposure
+		// templates that look for "generic 200 response with keywords".
+		// 401/403 are kept — auth-bypass / default-login templates need them.
+		if r.URL != "" && r.StatusCode > 0 && r.StatusCode < 500 {
 			out = append(out, model.VulnTarget{Target: r.URL})
 		}
 	}
@@ -386,7 +398,8 @@ func crawlRecordsToVulnTargets(items []json.RawMessage) ([]json.RawMessage, erro
 	var out []model.VulnTarget
 	seen := make(map[string]bool, len(recs))
 	for _, r := range recs {
-		if r.URL == "" || r.StatusCode <= 0 || seen[r.URL] {
+		// Skip 5xx (gateway errors) — same rationale as probeRecordsToVulnTargets.
+		if r.URL == "" || r.StatusCode <= 0 || r.StatusCode >= 500 || seen[r.URL] {
 			continue
 		}
 		seen[r.URL] = true
@@ -421,6 +434,29 @@ func tlsRecordsToResolveNames(items []json.RawMessage) ([]json.RawMessage, error
 			add(san)
 		}
 		add(r.CN)
+	}
+	return encodeAll(out)
+}
+
+// domainRecordsToResolveNames turns JS-mined domain records (from the
+// api_extract stage's domain harvesting) back into resolve names — the WIH
+// domain feedback edge (P2-1, ARL WebInfoHunter equivalent). Newly discovered
+// subdomains from JS content are fed back into the resolve stage, growing
+// the asset graph beyond passive sources and brute force.
+func domainRecordsToResolveNames(items []json.RawMessage) ([]json.RawMessage, error) {
+	recs, err := decodeAll[model.DomainRecord](items)
+	if err != nil {
+		return nil, err
+	}
+	seen := map[string]bool{}
+	var out []model.ResolveName
+	for _, r := range recs {
+		name := strings.ToLower(strings.TrimSpace(strings.TrimSuffix(r.Host, ".")))
+		if name == "" || seen[name] {
+			continue
+		}
+		seen[name] = true
+		out = append(out, model.ResolveName{Name: name})
 	}
 	return encodeAll(out)
 }

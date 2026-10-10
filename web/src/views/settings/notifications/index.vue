@@ -11,6 +11,7 @@ import {
   fetchUpdateChannel
 } from '@/service/api';
 import { formatFromNow } from '@/utils/format';
+import { useTablePage } from '@/composables/useTablePage';
 
 const loading = ref(false);
 const rows = ref<Api.Notify.Channel[]>([]);
@@ -29,6 +30,8 @@ async function load() {
 }
 
 onMounted(load);
+
+const { page, pageSize, paged, total, pageSizes } = useTablePage(() => rows.value);
 
 const kindMeta: Record<string, { label: string; icon: string }> = {
   webhook: { label: 'Webhook', icon: 'mdi:webhook' },
@@ -188,35 +191,50 @@ const columns: DataTableColumns<Api.Notify.Channel> = [
 </script>
 
 <template>
-  <div class="h-full overflow-y-auto p-4">
-    <NCard :bordered="false" class="card-wrapper">
-      <template #header>
-        <div class="flex items-center gap-2">
-          <SvgIcon icon="mdi:bell-outline" class="text-primary" />
-          <span>通知渠道</span>
-        </div>
-      </template>
-      <template #header-extra>
-        <NButton type="primary" size="small" @click="openCreate">
-          <template #icon><SvgIcon icon="mdi:plus" /></template>
-          新建渠道
-        </NButton>
-      </template>
-      <NDataTable :columns="columns" :data="rows" :loading="loading" :bordered="false" :row-key="r => r.id">
+  <div class="flex-col h-full gap-12px">
+    <div class="flex-y-center gap-12px shrink-0">
+      <span class="flex-y-center gap-8px text-16px font-600 shrink-0">
+        <SvgIcon icon="mdi:bell-outline" />
+        通知渠道
+      </span>
+      <div class="flex-1" />
+      <NButton type="primary" size="small" @click="openCreate" class="shrink-0">
+        <template #icon><SvgIcon icon="mdi:plus" /></template>
+        新建渠道
+      </NButton>
+    </div>
+
+    <div class="card-wrapper flex-1 min-h-0 overflow-hidden bg-container">
+      <NDataTable
+        :columns="columns"
+        :data="paged"
+        :loading="loading"
+        :bordered="false"
+        :row-key="r => r.id"
+        flex-height
+        class="h-full"
+      >
         <template #empty><NEmpty description="还没有通知渠道，点击右上角新建" /></template>
       </NDataTable>
-    </NCard>
+    </div>
+
+    <div class="flex-y-center gap-8px shrink-0">
+      <div class="flex-1" />
+      <NPagination v-model:page="page" v-model:page-size="pageSize" :item-count="total" :page-sizes="pageSizes" show-size-picker>
+        <template #prefix>共 {{ total }} 条</template>
+      </NPagination>
+    </div>
 
     <NModal v-model:show="modal" preset="card" :title="editing ? '编辑渠道' : '新建渠道'" style="width: 560px">
-      <NForm label-placement="top" size="small">
+      <NForm label-placement="top" size="small":show-feedback="false">>
         <NFormItem label="名称">
-          <NInput v-model:value="form.name" placeholder="如：SRC 告警群" />
+          <NInput v-model:value="form.name" placeholder="如：SRC 告警群"  size="small" />
         </NFormItem>
         <NFormItem label="类型">
           <NSelect v-model:value="form.kind" :options="kindsCatalog.map(k => ({ label: kindMeta[k]?.label || k, value: k }))" />
         </NFormItem>
         <NFormItem v-for="[key, label, secret, required] in configFields" :key="key" :label="label" :required="required">
-          <NInput v-model:value="form.config[key]" :type="secret ? 'password' : 'text'" :show-password-on="secret ? 'click' : undefined" />
+          <NInput v-model:value="form.config[key]" :type="secret ? 'password' : 'text'" :show-password-on="secret ? 'click' : undefined"  size="small" />
         </NFormItem>
         <NFormItem label="订阅事件">
           <NCheckboxGroup v-model:value="form.events">

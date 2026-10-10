@@ -73,6 +73,8 @@ declare namespace Api {
       /** 仅返回 first_seen >= since 的资产（如 "24h"、"7d" 或 RFC3339） */
       since?: string;
       search?: string;
+      /** vulnerability severity filter (critical,high,medium,low,info); comma-separated for multiple */
+      severity?: string;
     }
 
     /** asset graph: node + edges + peers (service.AssetGraph) */

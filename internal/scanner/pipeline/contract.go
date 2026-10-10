@@ -48,6 +48,7 @@ const (
 	InputCrawlRecords     InputKind = "crawl_records"
 	InputVulnTargets      InputKind = "vuln_targets"
 	InputFuzzRoots        InputKind = "fuzz_roots"
+	InputDomainRecords    InputKind = "domain_records"
 )
 
 // Contract is a capability's self-declared typed input/output contract.
@@ -84,7 +85,7 @@ var capabilities = map[string]CapabilityInfo{
 	CapCrawl: {Name: CapCrawl, Phase: 1, Contract: Contract{
 		Input: InputCrawlRoots, Output: InputCrawlRecords, Assets: []asset.Type{asset.TypeURL, asset.TypeEndpoint}}},
 	CapAPIExtract: {Name: CapAPIExtract, Phase: 1, Contract: Contract{
-		Input: InputCrawlRecords, Output: "", Assets: []asset.Type{asset.TypeEndpoint}}},
+		Input: InputCrawlRecords, Output: InputDomainRecords, Assets: []asset.Type{asset.TypeEndpoint, asset.TypeSubdomain}}},
 	CapVulnScan: {Name: CapVulnScan, Phase: 1, Contract: Contract{
 		Input: InputVulnTargets, Output: "", Assets: []asset.Type{asset.TypeVulnerability}}},
 	CapServiceFP: {Name: CapServiceFP, Phase: 1, Contract: Contract{

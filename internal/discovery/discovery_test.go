@@ -122,7 +122,32 @@ func TestVulnStrategyShape(t *testing.T) {
 	require.False(t, caps[pipeline.CapPortScan], "vuln strategy probes web ports directly")
 	require.True(t, caps[pipeline.CapVulnScan], "vuln stage present")
 	require.NotEmpty(t, DefaultVulnTags, "curated tag presets required")
-	require.Contains(t, DefaultVulnTags, "unauth")
+	require.Contains(t, DefaultVulnTags, "cve", "cve tag must be included for CVE coverage")
+	require.NotEmpty(t, DefaultVulnSeverities, "default severities required")
+}
+
+// TestFullStrategyHasVulnStage: the full strategy must include a vuln_scan
+// stage so a one-click full discovery also runs nuclei (P0 fix — previously
+// full had 11 stages but no vuln, so the most comprehensive strategy scanned
+// zero vulnerabilities).
+func TestFullStrategyHasVulnStage(t *testing.T) {
+	tmpl, err := Template("full", Params{})
+	require.NoError(t, err)
+	var vuln *pipeline.StageTemplate
+	for i, st := range tmpl.Stages {
+		if st.Capability == pipeline.CapVulnScan {
+			vuln = &tmpl.Stages[i]
+		}
+	}
+	require.NotNil(t, vuln, "full strategy must include a vuln_scan stage")
+	// The vuln stage must consume probed web assets (live URLs), not raw targets.
+	var fromHTTP bool
+	for _, e := range vuln.Inputs {
+		if e.From == "http" {
+			fromHTTP = true
+		}
+	}
+	require.True(t, fromHTTP, "full strategy vuln stage must consume http probe records")
 }
 
 // TestParamsTagsOverride: user tag selection lands in the params (the service
@@ -173,12 +198,14 @@ func TestNoBruteDropsStage(t *testing.T) {
 }
 
 // TestLoadBruteWords: the embedded default wordlist loads without a path and
-// a custom file replaces it.
+// a custom file replaces it. The embedded dictionary must be large enough for
+// real-world subdomain bruteforcing (ARL-class ~19k entries).
 func TestLoadBruteWords(t *testing.T) {
 	embedded, err := LoadBruteWords("")
 	require.NoError(t, err)
 	require.NotEmpty(t, embedded)
 	require.Contains(t, embedded, "api")
+	require.Greater(t, len(embedded), 10000, "embedded wordlist must be >10k for adequate coverage")
 
 	path := t.TempDir() + "/words.txt"
 	require.NoError(t, os.WriteFile(path, []byte("# comment\n\ncustom1\nCustom2  \n"), 0o600))

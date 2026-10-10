@@ -238,7 +238,6 @@ const local: App.I18n.Schema = {
     tasks_scans: 'Scans',
     tasks_detail: 'Scan Detail',
     assets: 'Assets',
-    assets_overview: 'Overview',
     assets_domains: 'Domains',
     assets_ips: 'IP / CIDR',
     assets_ports: 'Ports',

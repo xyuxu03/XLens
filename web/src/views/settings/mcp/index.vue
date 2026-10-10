@@ -12,6 +12,7 @@ import {
 } from '@/service/api';
 import { formatFromNow } from '@/utils/format';
 import { copyToClipboard } from '@/utils/clipboard';
+import { useTablePage } from '@/composables/useTablePage';
 
 const route = useRoute();
 const message = useMessage();
@@ -36,6 +37,8 @@ async function load() {
 }
 
 onMounted(load);
+
+const { page, pageSize, paged, total, pageSizes } = useTablePage(() => tokens.value);
 
 async function toggleEnabled(v: boolean) {
   switching.value = true;
@@ -134,30 +137,28 @@ const origin = computed(() => window.location.origin.replace(/\/$/, ''));
 </script>
 
 <template>
-  <div class="h-full overflow-y-auto p-4">
-    <!-- 单 Card：服务状态 + 凭证管理（Xshell 范式） -->
-    <NCard :bordered="false" class="card-wrapper">
-      <template #header>
+  <div class="flex-col h-full gap-12px">
+    <!-- 标题栏：标题 + 状态 + 操作（XShell 三段式） -->
+    <div class="flex-y-center gap-12px shrink-0 flex-wrap">
+      <span class="flex-y-center gap-8px text-16px font-600 shrink-0">
+        <SvgIcon :icon="route.meta.icon" :local-icon="route.meta.localIcon" class="text-20px" />
+        MCP 服务与凭证
+      </span>
+      <NTag size="small" :type="config.enabled ? 'success' : 'default'" :bordered="false" class="shrink-0">
+        {{ config.enabled ? '已启用' : '已停用' }}
+      </NTag>
+      <div class="flex-1" />
+      <NSpace :wrap="false" align="center" :size="8" class="shrink-0">
+        <NButton v-if="checkedKeys.length" size="small" @click="revokeSelected">
+          吊销选中 ({{ checkedKeys.length }})
+        </NButton>
+        <NButton type="primary" size="small" :disabled="!config.token_store" @click="openCreate">签发 Token</NButton>
         <div class="flex items-center gap-2">
-          <SvgIcon :icon="route.meta.icon" :local-icon="route.meta.localIcon" class="text-xl" />
-          <span class="text-base font-medium">MCP 服务与凭证</span>
-          <NTag size="small" :type="config.enabled ? 'success' : 'default'" :bordered="false">
-            {{ config.enabled ? '已启用' : '已停用' }}
-          </NTag>
+          <span class="text-xs opacity-60">{{ config.enabled ? '启用' : '停用' }}</span>
+          <NSwitch :value="config.enabled" :loading="switching" size="small" @update:value="toggleEnabled" />
         </div>
-      </template>
-      <template #header-extra>
-        <NSpace :wrap="false" align="center" :size="8">
-          <NButton v-if="checkedKeys.length" size="small" @click="revokeSelected">
-            吊销选中 ({{ checkedKeys.length }})
-          </NButton>
-          <NButton type="primary" size="small" :disabled="!config.token_store" @click="openCreate">签发 Token</NButton>
-          <div class="flex items-center gap-2">
-            <span class="text-xs opacity-60">{{ config.enabled ? '启用' : '停用' }}</span>
-            <NSwitch :value="config.enabled" :loading="switching" size="small" @update:value="toggleEnabled" />
-          </div>
-        </NSpace>
-      </template>
+      </NSpace>
+    </div>
 
       <!-- endpoint / 鉴权 / 计数 一行速览 -->
       <div class="mb-4 flex flex-wrap items-center gap-x-6 gap-y-2 text-xs">
@@ -177,16 +178,27 @@ const origin = computed(() => window.location.origin.replace(/\/$/, ''));
         </div>
       </div>
 
+    <!-- 表格区撑满剩余高度 -->
+    <div class="card-wrapper flex-1 min-h-0 overflow-hidden bg-container">
       <NDataTable
         v-model:checked-row-keys="checkedKeys"
         :columns="columns"
-        :data="tokens"
+        :data="paged"
         :loading="loading"
         :row-key="(row: Api.MCP.TokenRow) => row.id"
+        flex-height
+        class="h-full"
       >
         <template #empty><NEmpty description="暂无 Token，点击「签发 Token」为 Agent 创建凭证" /></template>
       </NDataTable>
-    </NCard>
+    </div>
+
+    <div class="flex-y-center gap-8px shrink-0">
+      <div class="flex-1" />
+      <NPagination v-model:page="page" v-model:page-size="pageSize" :item-count="total" :page-sizes="pageSizes" show-size-picker>
+        <template #prefix>共 {{ total }} 条</template>
+      </NPagination>
+    </div>
 
     <!-- 签发对话框 -->
     <NModal v-model:show="createOpen" preset="card" title="签发 Token" class="w-420px" :mask-closable="false">
@@ -194,8 +206,8 @@ const origin = computed(() => window.location.origin.replace(/\/$/, ''));
       <div class="mt-8px text-xs opacity-60">Token 用于 MCP 客户端鉴权，明文仅在签发后展示一次。</div>
       <template #footer>
         <NSpace justify="end">
-          <NButton size="small" @click="createOpen = false">取消</NButton>
-          <NButton size="small" type="primary" :loading="creating" @click="submitCreate">签发</NButton>
+          <NButton @click="createOpen = false">取消</NButton>
+          <NButton type="primary" :loading="creating" @click="submitCreate">签发</NButton>
         </NSpace>
       </template>
     </NModal>
@@ -211,15 +223,15 @@ const origin = computed(() => window.location.origin.replace(/\/$/, ''));
     >
       <template v-if="created">
         <NAlert type="warning" :show-icon="true" class="mb-16px" title="请立即复制保存，关闭后凭证明文将无法再次查看" />
-        <NForm :show-feedback="false" label-placement="top">
+        <NForm :show-feedback="false" label-placement="top" size="small">
           <NFormItem label="Bearer Token">
             <NInputGroup>
-              <NInput :value="created.token" readonly />
+              <NInput :value="created.token" readonly  size="small" />
               <NButton @click="copyText(created.token, 'Token')">复制</NButton>
             </NInputGroup>
           </NFormItem>
           <NFormItem label="opencode 配置片段 (~/.config/opencode/opencode.json)">
-            <NInput :value="created.opencode_config" type="textarea" :rows="8" readonly />
+            <NInput :value="created.opencode_config" type="textarea" :rows="8" readonly  size="small" />
             <NButton class="mt-8px" type="primary" @click="copyText(created.opencode_config, 'opencode 配置')">
               复制配置片段
             </NButton>

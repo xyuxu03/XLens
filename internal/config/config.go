@@ -228,6 +228,15 @@ func defaults() map[string]any {
 		"adapters.katana.known_files":         "all",
 		"adapters.katana.form_extraction":     true,
 		"adapters.katana.scrape_js_responses": true,
+		// Default free passive subdomain sources (no API key required).
+		// These run even without a provider-config, restoring subdomain
+		// recall to ARL-class levels. Paid sources (fofa/quake/zoomeye/
+		// hunter) are NOT included — add them via provider-config if needed.
+		"adapters.subfinder.sources": []string{
+			"crtsh", "alienvault", "certspotter", "rapiddns",
+			"hackertarget", "waybackarchive", "commoncrawl",
+			"anubis", "urlscan", "bufferover",
+		},
 		// nuclei templates must not reach private/loopback/link-local hosts by
 		// default (audit P1-7); explicit opt-out via yaml.
 		"adapters.nuclei.restrict_local_network": true,

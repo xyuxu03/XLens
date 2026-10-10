@@ -160,6 +160,8 @@ func (a *Adapter) fuzzOne(ctx context.Context, root, wordlist, extensions, metho
 		"-method", method,
 		"-noninteractive",
 		"-quiet", // suppress the live progress banner
+		"-ac",    // auto-calibration: filters soft-404 responses (ARL fileLeak equivalent — sends a random nonexistent path, matches similar responses as false positives)
+		"-acc",   // auto-calibration clusters: group similar responses to catch variant soft-404s
 	}
 	if extensions != "" {
 		args = append(args, "-e", extensions)

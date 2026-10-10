@@ -1,5 +1,6 @@
 /bin/xlens
 /xlens
+/xlens-dev
 dist/
 *.exe
 *.test

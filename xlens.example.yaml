@@ -53,7 +53,20 @@ adapters:
     # （格式见 subfinder 文档），或放 ~/.config/projectdiscovery/provider-config.yaml
     # 常用 key：chaos / virustotal / shodan / github / securitytrails / censys
     provider_config: ""
-    sources: []
+    # 免费被动子域源（无需 API key，已设为默认）。这些源即使不配
+    # provider-config 也会运行，保证子域召回达到 ARL 级别。付费源
+    #（fofa/quake/zoomeye/hunter）不含在此 — 如需请配 provider-config。
+    sources:
+      - crtsh           # Certificate Transparency
+      - alienvault      # OTX
+      - certspotter     # CT logs
+      - rapiddns        # 免费实时 DNS
+      - hackertarget    # 免费 API
+      - waybackarchive  # Wayback Machine
+      - commoncrawl     # Common Crawl
+      - anubis          # 免费子域
+      - urlscan         # 免费公开
+      - bufferover      # 免费公开
     exclude_sources: []
   dnsx:
     resolvers: []

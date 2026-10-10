@@ -263,10 +263,11 @@ func (s *ScanService) plan(ctx context.Context, req CreateScanRequest) (*planner
 			return nil, nil, errValidation(err.Error())
 		}
 		tmplPtr = &tmpl
-		// The vuln strategy carries its nuclei tag selection in the scan's
-		// capability options (ADR 0008 job snapshot): user Tags override the
-		// curated presets; merged into any explicit policy override.
-		if req.Strategy == "vuln" {
+		// The vuln strategy (and the full strategy's vuln stage) carries its
+		// nuclei tag selection in the scan's capability options (ADR 0008
+		// job snapshot): user Tags override the curated presets; merged into
+		// any explicit policy override.
+		if req.Strategy == "vuln" || req.Strategy == "full" {
 			tags := dp.Tags
 			if len(tags) == 0 {
 				tags = discovery.DefaultVulnTags
@@ -277,6 +278,10 @@ func (s *ScanService) plan(ctx context.Context, req CreateScanRequest) (*planner
 			if dp.Dast {
 				tags = appendTag(tags, "dast")
 			}
+			severities := dp.Severities
+			if len(severities) == 0 {
+				severities = discovery.DefaultVulnSeverities
+			}
 			var ov policy.ScanPolicy
 			if len(req.Override) > 0 && !bytes.Equal(bytes.TrimSpace(req.Override), []byte("null")) {
 				if err := json.Unmarshal(req.Override, &ov); err != nil {
@@ -284,9 +289,7 @@ func (s *ScanService) plan(ctx context.Context, req CreateScanRequest) (*planner
 				}
 			}
 			ov.Capability.Vuln.Tags = tags
-			if len(dp.Severities) > 0 {
-				ov.Capability.Vuln.Severities = dp.Severities
-			}
+			ov.Capability.Vuln.Severities = severities
 			if b, err := json.Marshal(ov); err == nil {
 				req.Override = b
 			}

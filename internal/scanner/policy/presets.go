@@ -12,7 +12,7 @@ var presets = map[string]ScanPolicy{
 		Name: PresetStealth,
 		Execution: map[string]ExecutionPolicy{
 			"subdomain":           {Concurrency: 1, Timeout: 2 * time.Minute, Retry: 1, BatchSize: 1},
-			"generate":            {Concurrency: 1, Timeout: time.Minute, Retry: 0, BatchSize: 5000},
+			"generate":            {Concurrency: 2, Timeout: 10 * time.Minute, Retry: 0, BatchSize: 50000},
 			"resolve":             {Concurrency: 25, QPS: 50, Timeout: 5 * time.Second, Retry: 1, BatchSize: 50, Delay: 200 * time.Millisecond},
 			"port_scan":           {Concurrency: 4, PPS: 300, Timeout: 10 * time.Minute, Retry: 1, BatchSize: 1, Delay: 500 * time.Millisecond},
 			"http_probe":          {Concurrency: 25, QPS: 50, Timeout: 10 * time.Second, Retry: 1, BatchSize: 25, Delay: 200 * time.Millisecond},
@@ -32,7 +32,7 @@ var presets = map[string]ScanPolicy{
 		Name: PresetNormal,
 		Execution: map[string]ExecutionPolicy{
 			"subdomain":           {Concurrency: 2, Timeout: 5 * time.Minute, Retry: 2, BatchSize: 1},
-			"generate":            {Concurrency: 2, Timeout: 2 * time.Minute, Retry: 0, BatchSize: 10000},
+			"generate":            {Concurrency: 4, Timeout: 10 * time.Minute, Retry: 0, BatchSize: 50000},
 			"resolve":             {Concurrency: 200, QPS: 1000, Timeout: 5 * time.Second, Retry: 2, BatchSize: 200},
 			"port_scan":           {Concurrency: 20, PPS: 2000, Timeout: 10 * time.Minute, Retry: 2, BatchSize: 1},
 			"http_probe":          {Concurrency: 100, QPS: 500, Timeout: 10 * time.Second, Retry: 2, BatchSize: 100},

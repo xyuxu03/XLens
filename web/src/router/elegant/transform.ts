@@ -172,7 +172,6 @@ const routeMap: RouteMap = {
   "assets_endpoints": "/assets/endpoints",
   "assets_findings": "/assets/findings",
   "assets_ips": "/assets/ips",
-  "assets_overview": "/assets/overview",
   "assets_ports": "/assets/ports",
   "assets_secrets": "/assets/secrets",
   "assets_services": "/assets/services",

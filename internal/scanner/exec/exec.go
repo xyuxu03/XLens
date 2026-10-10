@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/url"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -653,6 +654,15 @@ func Generate(g capability.SubdomainGenerator, base capability.GeneratorQuery) *
 				hosts = append(hosts, n.Name)
 			}
 		}
+		// ARL-style high-frequency prefix extraction (P1-3): when the
+		// operator has not supplied an explicit wordlist, derive extra
+		// bruteforce words from the first label of already-discovered
+		// subdomains (e.g. api.dev.example.com → "dev"). The top-N most
+		// common labels are added to the alterx payloads, so discovered
+		// patterns like "dev", "sit", "uat" propagate to sibling domains.
+		if len(q.Words) == 0 {
+			q.Words = highFreqPrefixes(q.Samples, 50)
+		}
 		if err := e.throttle(ctx, job, hosts); err != nil {
 			return err
 		}
@@ -663,6 +673,59 @@ func Generate(g capability.SubdomainGenerator, base capability.GeneratorQuery) *
 		return g.Generate(ctx, q, func(candidate string) error { return em(candidate) })
 	}
 	return e
+}
+
+// highFreqPrefixes extracts the most common first-level labels from a set of
+// subdomain names (ARL AltDNS._fetch_domains approach). For "api.dev.example.com"
+// it extracts "api" (the first label). Returns the top-N labels, lowercased and
+// deduped. This is only used when the operator hasn't set an explicit wordlist.
+func highFreqPrefixes(samples []string, topN int) []string {
+	counts := make(map[string]int)
+	for _, s := range samples {
+		s = strings.ToLower(strings.TrimSpace(s))
+		if s == "" {
+			continue
+		}
+		// Take the first label (before the first dot).
+		dot := strings.IndexByte(s, '.')
+		if dot <= 0 {
+			continue
+		}
+		label := s[:dot]
+		if len(label) < 2 || len(label) > 20 {
+			continue // skip single-char and absurdly long labels
+		}
+		counts[label]++
+	}
+	if len(counts) == 0 {
+		return nil
+	}
+	// Sort by frequency descending, take top-N.
+	type kv struct {
+		k string
+		v int
+	}
+	sorted := make([]kv, 0, len(counts))
+	for k, v := range counts {
+		sorted = append(sorted, kv{k, v})
+	}
+	// Simple selection of top-N by frequency (avoiding sort.Slice for
+	// determinism — sort by freq desc then name asc).
+	for i := 0; i < len(sorted); i++ {
+		for j := i + 1; j < len(sorted); j++ {
+			if sorted[j].v > sorted[i].v || (sorted[j].v == sorted[i].v && sorted[j].k < sorted[i].k) {
+				sorted[i], sorted[j] = sorted[j], sorted[i]
+			}
+		}
+	}
+	if topN > len(sorted) {
+		topN = len(sorted)
+	}
+	out := make([]string, 0, topN)
+	for i := 0; i < topN; i++ {
+		out = append(out, sorted[i].k)
+	}
+	return out
 }
 
 // TrafficCapture builds the Executor for the traffic_capture capability
@@ -836,6 +899,13 @@ func APIExtract(x capability.APIExtractor, base capability.ExtractQuery) *Execut
 		if err != nil {
 			return err
 		}
+		// Domain harvesting sink (P2-1): mined subdomains from JS bodies
+		// are emitted as "domain_extract" records; a pipeline converter
+		// feeds them back to the resolve stage (feedback edge).
+		emDomain, err := e.sink(ctx, job, "domain_extract", emit)
+		if err != nil {
+			return err
+		}
 		gp, gpRelease, err := guardProxyURL(g, jp.ProxyURL)
 		if err != nil {
 			return err
@@ -858,7 +928,8 @@ func APIExtract(x capability.APIExtractor, base capability.ExtractQuery) *Execut
 		extractCtx, cancel := context.WithTimeout(ctx, jp.Timeout)
 		defer cancel()
 		err = x.Extract(extractCtx, q, func(res capability.ExtractCandidate) error { return em(res) },
-			func(res capability.SecretResult) error { return emSecret(res) })
+			func(res capability.SecretResult) error { return emSecret(res) },
+			func(res capability.DomainResult) error { return emDomain(res) })
 		if err != nil && errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil {
 			return nil
 		}

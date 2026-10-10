@@ -13,7 +13,7 @@ import (
 	"github.com/xyuxu/xlens/internal/capability"
 )
 
-const defaultLimit = 10000
+const defaultLimit = 500000
 
 type Adapter struct {
 	log *slog.Logger

@@ -308,10 +308,18 @@ func (s *Scheduler) finishCancelling(ctx context.Context, sc *model.Scan, stages
 }
 
 // depsSettled reports whether all dependencies are terminal.
+// Optional (best-effort) dependencies do NOT block downstream stages: if
+// a dep is Optional, the downstream can start as soon as the non-optional
+// deps are settled. This prevents a slow brute/generate stage from blocking
+// the entire resolve→http→vuln chain when passive subdomain sources already
+// produced results (the brute outputs arrive later via the feedback edge).
 func depsSettled(st *model.Stage, byName map[string]*model.Stage) bool {
 	for _, d := range st.Deps {
 		dep, ok := byName[d]
 		if !ok {
+			continue
+		}
+		if dep.Optional {
 			continue
 		}
 		if !dep.Status.Terminal() {

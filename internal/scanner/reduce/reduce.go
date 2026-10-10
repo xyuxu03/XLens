@@ -57,6 +57,29 @@ func Subdomain(r capability.Subdomain) []asset.Finding {
 	return []asset.Finding{f}
 }
 
+// DomainExtract (P2-1, ARL WebInfoHunter equivalent) reduces a JS-mined
+// subdomain to a Subdomain finding with source "js_domain". The domain is
+// also a stage output fed back to resolve via a feedback edge.
+func DomainExtract(r capability.DomainResult) []asset.Finding {
+	host := strings.ToLower(strings.TrimSpace(r.Host))
+	if host == "" {
+		return nil
+	}
+	f := asset.Finding{
+		Type:   asset.TypeSubdomain,
+		Value:  host,
+		Attrs:  map[string]any{"source": "js_domain"},
+		Source: "js_domain",
+	}
+	if parent, err := publicsuffix.EffectiveTLDPlusOne(host); err == nil && !strings.EqualFold(parent, host) {
+		f.Relations = append(f.Relations, asset.FindingRelation{
+			Relation: asset.RelSubdomainOf,
+			Target:   asset.Ref{Type: asset.TypeDomain, Value: parent},
+		})
+	}
+	return []asset.Finding{f}
+}
+
 // Resolve reduces a DNS resolution result to a subdomain + its IPs (+CDN).
 // Wildcard DNS hits are dropped: a name that only resolves because its
 // parent zone answers everything (checked via a random label probe) is not

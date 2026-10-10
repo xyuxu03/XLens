@@ -54,6 +54,9 @@ type AssetQuery struct {
 	// ScanID filters assets observed by a given scan (via observation table).
 	ScanID string
 	Search string
+	// Severity filters vulnerability assets by their attrs.severity field
+	// (e.g. "high", "critical"). Comma-separated for multiple.
+	Severity string
 	// Since filters to assets first seen at or after the given time (new-asset
 	// diff, M11).
 	Since  *time.Time

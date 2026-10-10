@@ -34,6 +34,10 @@ func init() {
 	// secret_extract candidates become Secret assets (kind + value + the
 	// webapp they were mined from).
 	Register("secret_extract", func(a any) []asset.Finding { return Secret(a.(capability.SecretResult)) })
+	// domain_extract (P2-1, ARL WebInfoHunter equivalent): subdomains mined
+	// from JS/HTML content become Subdomain findings with source "js_domain".
+	// They are also stage outputs fed back to resolve via a feedback edge.
+	Register("domain_extract", func(a any) []asset.Finding { return DomainExtract(a.(capability.DomainResult)) })
 	// fuzz (ffuf): each matched path becomes a candidate Endpoint finding
 	// (source=fuzz, confidence=candidate — a non-error status is not proof
 	// the endpoint is interesting, only that it exists) plus a URL finding
@@ -167,17 +171,60 @@ func Vuln(r capability.VulnResult) []asset.Finding {
 		return nil
 	}
 	attrs := map[string]any{
-		"name":     r.Name,
-		"severity": strings.ToLower(r.Severity),
+		"name":        r.Name,
+		"severity":    strings.ToLower(r.Severity),
+		"template_id": r.TemplateID,
+	}
+	if r.Type != "" {
+		attrs["type"] = r.Type
 	}
 	if len(r.Tags) > 0 {
 		attrs["tags"] = r.Tags
+	}
+	// 触发 URL（matched_url 优先，兜底用 Host）
+	matched := r.MatchedAt
+	if matched == "" {
+		matched = r.Host
+	}
+	if matched != "" {
+		attrs["matched_url"] = matched
 	}
 	if r.CURLCommand != "" {
 		attrs["curl"] = r.CURLCommand
 	}
 	if len(r.Extracted) > 0 {
 		attrs["extracted"] = r.Extracted
+	}
+	if r.IP != "" {
+		attrs["ip"] = r.IP
+	}
+	// 漏洞详情（P0：让用户认识漏洞）
+	if r.Description != "" {
+		attrs["description"] = r.Description
+	}
+	if len(r.Reference) > 0 {
+		attrs["reference"] = r.Reference
+	}
+	if r.CVEID != "" {
+		attrs["cve"] = r.CVEID
+	}
+	if r.CWEID != "" {
+		attrs["cwe"] = r.CWEID
+	}
+	if r.CVSSScore != "" {
+		attrs["cvss"] = r.CVSSScore
+	}
+	if r.TemplateURL != "" {
+		attrs["template_url"] = r.TemplateURL
+	}
+	if r.MatcherName != "" {
+		attrs["matcher"] = r.MatcherName
+	}
+	if r.Request != "" {
+		attrs["request"] = r.Request
+	}
+	if r.Response != "" {
+		attrs["response"] = r.Response
 	}
 	f := asset.Finding{
 		Type:   asset.TypeVulnerability,

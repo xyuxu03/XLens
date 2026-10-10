@@ -10,6 +10,7 @@ import {
   fetchGetDefaultProxy
 } from '@/service/api';
 import { formatFromNow } from '@/utils/format';
+import { useTablePage } from '@/composables/useTablePage';
 
 const route = useRoute();
 const router = useRouter();
@@ -33,24 +34,24 @@ async function load() {
 
 onMounted(load);
 
+const { page, pageSize, paged, total, pageSizes } = useTablePage(() => projects.value);
+
 /** proxy_id → display label (project table) */
 function proxyLabel(egress?: Api.Project.EgressPolicy) {
   const pid = egress?.proxy_id ?? '';
   if (pid === 'direct') return '直连';
-  if (!pid) return defaultProxy.value.url ? `默认（${defaultProxy.value.name}）` : '默认（直连）';
+  if (!pid) return defaultProxy.value.url ? `默认（${defaultProxy.value.name}）` : '直连';
   const p = proxies.value.find(x => x.id === pid);
   return p ? p.name : `未知代理`;
 }
 
-/** create-modal select options: direct / platform default / enabled pool entries */
+/** create-modal select options: direct / platform default (when set) / enabled pool entries */
 const proxyOptions = () => {
-  const opts = [
-    {
-      label: defaultProxy.value.url ? `平台默认（${defaultProxy.value.name}）` : '平台默认（未设置，直连）',
-      value: ''
-    },
-    { label: '直连（绕过平台默认）', value: 'direct' }
-  ];
+  const opts = [];
+  if (defaultProxy.value.url) {
+    opts.push({ label: `平台默认（${defaultProxy.value.name}）`, value: '' });
+  }
+  opts.push({ label: '直连', value: 'direct' });
   for (const p of proxies.value.filter(x => x.enabled)) {
     opts.push({ label: `${p.name} · ${p.url}`, value: p.id });
   }
@@ -125,44 +126,52 @@ async function removeProject(row: Api.Project.Project) {
 </script>
 
 <template>
-  <div class="h-full p-4">
-    <NCard :bordered="false" class="card-wrapper">
-      <template #header>
-        <div class="flex items-center gap-2">
-          <SvgIcon :icon="route.meta.icon" :local-icon="route.meta.localIcon" class="text-xl" />
-          <span class="text-base font-medium">项目</span>
-        </div>
-      </template>
-      <template #header-extra>
-        <NSpace :size="12">
-          <NButton size="small" @click="load">
-            <template #icon><SvgIcon icon="mdi:refresh" /></template>
-            刷新
-          </NButton>
-          <NButton size="small" type="primary" @click="showCreate = true">
-            <template #icon><SvgIcon icon="mdi:plus" /></template>
-            新建项目
-          </NButton>
-        </NSpace>
-      </template>
+  <div class="flex-col h-full gap-12px">
+    <div class="flex-y-center gap-12px shrink-0">
+      <span class="flex-y-center gap-8px text-16px font-600 shrink-0">
+        <SvgIcon :icon="route.meta.icon" :local-icon="route.meta.localIcon" class="text-20px" />
+        项目
+      </span>
+      <div class="flex-1" />
+      <NSpace :size="12" class="shrink-0" :wrap="false">
+        <NButton size="small" @click="load">
+          <template #icon><SvgIcon icon="mdi:refresh" /></template>
+          刷新
+        </NButton>
+        <NButton size="small" type="primary" @click="showCreate = true">
+          <template #icon><SvgIcon icon="mdi:plus" /></template>
+          新建项目
+        </NButton>
+      </NSpace>
+    </div>
+
+    <div class="card-wrapper flex-1 min-h-0 overflow-hidden bg-container">
       <NDataTable
         :columns="columns"
-        :data="projects"
+        :data="paged"
         :loading="loading"
         :bordered="false"
         size="small"
         :single-line="false"
-        :min-height="420"
+        flex-height
+        class="h-full"
         :scroll-x="1060"
       >
         <template #empty>
           <NEmpty description="暂无项目" size="large" class="py-12" />
         </template>
       </NDataTable>
-    </NCard>
+    </div>
+
+    <div class="flex-y-center gap-8px shrink-0">
+      <div class="flex-1" />
+      <NPagination v-model:page="page" v-model:page-size="pageSize" :item-count="total" :page-sizes="pageSizes" show-size-picker>
+        <template #prefix>共 {{ total }} 条</template>
+      </NPagination>
+    </div>
 
     <NModal v-model:show="showCreate" preset="card" title="新建项目" style="width: 480px" :bordered="false">
-      <NSpace vertical :size="18">
+      <NForm label-placement="top" :show-feedback="false" size="small" class="flex flex-col gap-16px">
         <NFormItem label="项目名称">
           <NInput v-model:value="createForm.name" placeholder="项目名称" @keyup.enter="submitCreate" />
         </NFormItem>
@@ -172,13 +181,12 @@ async function removeProject(row: Api.Project.Project) {
             :options="proxyOptions()"
             placeholder="扫描流量经哪个代理出站"
           />
-          <div class="text-xs opacity-60">未显式选择时使用平台默认代理；代理池在「设置 → 代理」维护</div>
         </NFormItem>
         <div class="flex justify-end gap-2">
           <NButton @click="showCreate = false">取消</NButton>
           <NButton type="primary" :disabled="!createForm.name.trim()" @click="submitCreate">创建</NButton>
         </div>
-      </NSpace>
+      </NForm>
     </NModal>
   </div>
 </template>

@@ -234,7 +234,6 @@ const local: App.I18n.Schema = {
     tasks_scans: '扫描任务',
     tasks_detail: '扫描详情',
     assets: '资产管理',
-    assets_overview: '资产总览',
     assets_domains: '域名',
     assets_ips: 'IP / CIDR',
     assets_ports: '端口',

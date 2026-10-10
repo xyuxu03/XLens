@@ -174,6 +174,21 @@ func (r *AssetRepo) CountAssets(ctx context.Context, q asset.AssetQuery) (int, e
 	if q.Search != "" {
 		add("value LIKE ?", "%"+q.Search+"%")
 	}
+	if q.Severity != "" {
+		sevs := strings.Split(q.Severity, ",")
+		var orClauses []string
+		for _, s := range sevs {
+			s = strings.TrimSpace(strings.ToLower(s))
+			if s == "" {
+				continue
+			}
+			orClauses = append(orClauses, "json_extract(attrs, '$.severity') = ?")
+			args = append(args, s)
+		}
+		if len(orClauses) > 0 {
+			add("(" + strings.Join(orClauses, " OR ") + ")")
+		}
+	}
 	if q.Since != nil {
 		add("first_seen >= ?", formatTime(*q.Since))
 	}
@@ -240,6 +255,23 @@ func (r *AssetRepo) ListAssets(ctx context.Context, q asset.AssetQuery) ([]*asse
 	}
 	if q.Search != "" {
 		add("value LIKE ?", "%"+q.Search+"%")
+	}
+	if q.Severity != "" {
+		// Severity is stored in attrs JSON as "severity": "high".
+		// SQLite json_extract handles this. Comma-separated values become OR.
+		sevs := strings.Split(q.Severity, ",")
+		var orClauses []string
+		for _, s := range sevs {
+			s = strings.TrimSpace(strings.ToLower(s))
+			if s == "" {
+				continue
+			}
+			orClauses = append(orClauses, "json_extract(attrs, '$.severity') = ?")
+			args = append(args, s)
+		}
+		if len(orClauses) > 0 {
+			add("(" + strings.Join(orClauses, " OR ") + ")")
+		}
 	}
 	if q.Since != nil {
 		add("first_seen >= ?", formatTime(*q.Since))

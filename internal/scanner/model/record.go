@@ -99,6 +99,15 @@ type CrawlRecord struct {
 	StatusCode int    `json:"status_code,omitempty"`
 }
 
+// DomainRecord is a subdomain candidate mined from JS/HTML content (the
+// XLens equivalent of ARL's WebInfoHunter domain extraction). These records
+// are emitted by the api_extract stage and fed back to the resolve stage
+// via a feedback edge, growing the asset graph beyond passive sources.
+type DomainRecord struct {
+	Host string `json:"host"`
+	From string `json:"from,omitempty"`
+}
+
 // VulnTarget is a url/host to vulnerability-scan.
 type VulnTarget struct {
 	Target string `json:"target"`

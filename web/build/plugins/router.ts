@@ -30,7 +30,7 @@ export function setupElegantRouter() {
       const hiddenRoutes: Partial<Record<RouteKey, RouteKey>> = {
         tasks_detail: 'tasks_scans',
         'project-detail': 'projects',
-        profile: 'assets_overview',
+        profile: 'assets_domains',
         'iframe-page': 'dashboard',
         'pipeline-editor': 'settings_pipelines'
       };
@@ -44,7 +44,6 @@ export function setupElegantRouter() {
         tasks_scans: 'mdi:clipboard-list-outline',
         tasks_schedules: 'mdi:calendar-clock-outline',
         assets: 'mdi:database-outline',
-        assets_overview: 'mdi:apps',
         assets_domains: 'mdi:domain',
         assets_ips: 'mdi:ip-outline',
         assets_ports: 'mdi:ethernet-cable',
@@ -77,8 +76,6 @@ export function setupElegantRouter() {
         settings_notifications: 3,
         settings_mcp: 4,
         settings_audit: 5,
-        // asset menu order: overview first, then the recon-pipeline order
-        assets_overview: 1,
         assets_domains: 2,
         assets_ips: 3,
         assets_ports: 4,

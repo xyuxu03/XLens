@@ -221,6 +221,16 @@ type VulnResult struct {
 	Type        string
 	CURLCommand string
 	Extracted   []string
+	// 漏洞详情（P0：让用户"认识"漏洞，而不是只看到一个 template_id）
+	Description string   // 模板的 description 字段
+	Reference   []string // 参考链接（CVE/GitHub/厂商公告）
+	CVEID       string   // CVE 编号
+	CWEID       string   // CWE 编号
+	CVSSScore   string   // CVSS 分数
+	TemplateURL string  // 模板源码链接（nuclei-templates 仓库）
+	MatcherName string  // 命中的匹配器名称
+	Request     string  // 完整请求转储（截断）
+	Response    string  // 完整响应转储（截断）
 }
 
 type VulnerabilityScanner interface {

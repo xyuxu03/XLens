@@ -661,7 +661,7 @@ func (rootCrawler) Crawl(_ context.Context, q capability.CrawlQuery, emit func(c
 
 type recordExtractor struct{}
 
-func (recordExtractor) Extract(_ context.Context, q capability.ExtractQuery, emit func(capability.ExtractCandidate) error, _ func(capability.SecretResult) error) error {
+func (recordExtractor) Extract(_ context.Context, q capability.ExtractQuery, emit func(capability.ExtractCandidate) error, _ func(capability.SecretResult) error, _ func(capability.DomainResult) error) error {
 	for _, r := range q.Records {
 		if !strings.Contains(r.URL, "/api/") {
 			continue
