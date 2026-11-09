@@ -20,6 +20,10 @@ export function fetchUpdateProjectScope(id: string, data: Api.Project.UpdateProj
   return request<Api.Project.Project>({ url: `/projects/${id}/scope`, method: 'patch', data });
 }
 
+export function fetchUpdateProjectGroup(id: string, group: string) {
+  return request<Api.Project.Project>({ url: `/projects/${id}/group`, method: 'patch', data: { group } });
+}
+
 /** update project auth material (PATCH /projects/:id/auth) */
 export function fetchUpdateProjectAuth(id: string, data: Api.Project.UpdateProjectAuth) {
   return request<Api.Project.Project>({ url: `/projects/${id}/auth`, method: 'patch', data });

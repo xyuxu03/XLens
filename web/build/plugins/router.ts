@@ -26,67 +26,47 @@ export function setupElegantRouter() {
 
       const constantRoutes: RouteKey[] = ['login', '403', '404', '500'];
 
-      /** hidden detail pages: key → menu key to activate */
+      /**
+       * ARL-style flat IA: exactly nine visible top-level menus.
+       * Detail / editor pages stay hidden but highlight their parent menu.
+       */
       const hiddenRoutes: Partial<Record<RouteKey, RouteKey>> = {
-        tasks_detail: 'tasks_scans',
-        'project-detail': 'projects',
-        profile: 'assets_domains',
+        'group-detail': 'groups',
+        'scan-detail': 'tasks',
+        'task-new': 'tasks',
+        profile: 'asset-search',
         'iframe-page': 'dashboard',
-        'pipeline-editor': 'settings_pipelines'
+        'pipeline-editor': 'pipelines'
       };
 
       const iconMap: Partial<Record<RouteKey, string>> = {
         dashboard: 'mdi:view-dashboard-outline',
-        projects: 'mdi:folder-outline',
-        'project-detail': 'mdi:folder-open-outline',
+        groups: 'mdi:folder-outline',
         tasks: 'mdi:radar',
-        tasks_new: 'mdi:plus-box-multiple-outline',
-        tasks_scans: 'mdi:clipboard-list-outline',
-        tasks_schedules: 'mdi:calendar-clock-outline',
-        assets: 'mdi:database-outline',
-        assets_domains: 'mdi:domain',
-        assets_ips: 'mdi:ip-outline',
-        assets_ports: 'mdi:ethernet-cable',
-        assets_services: 'mdi:web',
-        assets_webapps: 'mdi:application',
-        assets_endpoints: 'mdi:api',
-        assets_certificates: 'mdi:certificate',
-        assets_technologies: 'mdi:chip',
-        assets_findings: 'mdi:shield-alert-outline',
-        assets_secrets: 'mdi:key-outline',
-        settings: 'mdi:cog-outline',
-        settings_scan: 'mdi:tune-vertical',
-        settings_pipelines: 'mdi:sitemap-outline',
-        settings_notifications: 'mdi:bell-outline',
-        settings_mcp: 'mdi:console-network-outline',
-        settings_audit: 'mdi:shield-account-outline'
+        'asset-search': 'mdi:magnify-scan',
+        schedules: 'mdi:calendar-clock-outline',
+        policies: 'mdi:tune-vertical',
+        rules: 'mdi:library-outline',
+        pipelines: 'mdi:sitemap-outline',
+        mcp: 'mdi:console-network-outline',
+        'system-settings': 'mdi:cog-outline'
       };
 
       const orderMap: Partial<Record<RouteKey, number>> = {
         dashboard: 1,
-        projects: 2,
+        groups: 2,
         tasks: 3,
-        assets: 4,
-        settings: 5,
-        tasks_new: 1,
-        tasks_scans: 2,
-        tasks_schedules: 3,
-        settings_scan: 1,
-        settings_pipelines: 2,
-        settings_notifications: 3,
-        settings_mcp: 4,
-        settings_audit: 5,
-        assets_domains: 2,
-        assets_ips: 3,
-        assets_ports: 4,
-        assets_services: 5,
-        assets_webapps: 6,
-        assets_endpoints: 7,
-        assets_certificates: 8,
-        assets_technologies: 9,
-        assets_findings: 10,
-        assets_secrets: 11
+        'asset-search': 4,
+        schedules: 5,
+        policies: 6,
+        rules: 7,
+        pipelines: 8,
+        mcp: 9,
+        'system-settings': 10
       };
+
+      /** primary list views stay alive across tab switches (ARL tab memory) */
+      const keepAliveRoutes: RouteKey[] = ['groups', 'tasks', 'asset-search', 'schedules'];
 
       const meta: Partial<RouteMeta> = {
         title: key,
@@ -111,6 +91,10 @@ export function setupElegantRouter() {
 
       if (orderMap[key]) {
         meta.order = orderMap[key];
+      }
+
+      if (keepAliveRoutes.includes(key)) {
+        meta.keepAlive = true;
       }
 
       return meta;

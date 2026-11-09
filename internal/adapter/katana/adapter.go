@@ -77,13 +77,20 @@ var silenceOnce sync.Once
 // knownFilesMode resolves the crawl known-files mode: the job-level value
 // (per-scan overlay) wins, then the adapter config, then "all".
 func knownFilesMode(job, cfg string) string {
+	value := cfg
 	if job != "" {
-		return job
+		value = job
 	}
-	if cfg != "" {
-		return cfg
+	switch value {
+	case "off", "none":
+		return ""
+	case "robots", "robotstxt":
+		return "robotstxt"
+	case "sitemap", "sitemapxml":
+		return "sitemapxml"
+	default:
+		return "all"
 	}
-	return "all"
 }
 
 func New(cfg Config, log *slog.Logger) *Adapter {
@@ -135,11 +142,12 @@ func (a *Adapter) Crawl(ctx context.Context, q capability.CrawlQuery, emit func(
 		NoScope:      false,
 		// Endpoint surface (audit P0-B): known files (robots.txt/sitemap
 		// and friends), form extraction, and JS-body endpoint scraping.
-		KnownFiles:        knownFilesMode(q.KnownFiles, a.cfg.KnownFiles),
-		FormExtraction:    q.FormExtraction || a.cfg.FormExtraction,
-		ScrapeJSResponses: q.ScrapeJSResponses || a.cfg.ScrapeJSResponses,
-		Context:           ctx,
-		OnResult:          func(result output.Result) {},
+		KnownFiles:             knownFilesMode(q.KnownFiles, a.cfg.KnownFiles),
+		FormExtraction:         q.FormExtraction || a.cfg.FormExtraction,
+		ScrapeJSResponses:      q.ScrapeJSResponses || a.cfg.ScrapeJSResponses,
+		ScrapeJSLuiceResponses: q.ScrapeJSResponses || a.cfg.ScrapeJSResponses,
+		Context:                ctx,
+		OnResult:               func(result output.Result) {},
 		// Authenticated crawling: extra request headers (incl. Cookie) so
 		// session-protected pages and their JS are reachable.
 		CustomHeaders: goflags.StringSlice(capability.HeaderPairs(q.Headers)),
@@ -175,6 +183,14 @@ func (a *Adapter) Crawl(ctx context.Context, q capability.CrawlQuery, emit func(
 		if result.Response != nil {
 			cr.StatusCode = result.Response.StatusCode
 			cr.Technologies = result.Response.Technologies
+			if len(result.Response.Forms) > 0 {
+				cr.Forms = make([]capability.CrawlForm, 0, len(result.Response.Forms))
+				for _, form := range result.Response.Forms {
+					cr.Forms = append(cr.Forms, capability.CrawlForm{
+						Method: form.Method, Action: form.Action, Enctype: form.Enctype, Parameters: form.Parameters,
+					})
+				}
+			}
 		}
 		if err := emit(cr); err != nil {
 			emitErr = err

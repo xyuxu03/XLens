@@ -14,6 +14,49 @@ type OutputRepo struct {
 
 func NewOutputRepo(db *sql.DB) *OutputRepo { return &OutputRepo{db: db} }
 
+// AppendStageOutputs persists a batch of stage outputs inside one transaction
+// (one fsync instead of one per record — the generate capability emits tens
+// of thousands of brute candidates per job). Order is preserved; seq values
+// stay monotonic per stage because inserts are serialized by SQLite writes.
+func (r *OutputRepo) AppendStageOutputs(ctx context.Context, batch []*model.StageOutput) (int64, error) {
+	if len(batch) == 0 {
+		return 0, nil
+	}
+	if len(batch) == 1 {
+		return r.AppendStageOutput(ctx, batch[0])
+	}
+	tx, err := r.db.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, err
+	}
+	stmt, err := tx.PrepareContext(ctx, `
+INSERT INTO stage_output (stage_id, scan_id, record, created_at)
+VALUES (?, ?, ?, ?)`)
+	if err != nil {
+		_ = tx.Rollback()
+		return 0, err
+	}
+	defer stmt.Close()
+	var last int64
+	for _, o := range batch {
+		res, err := stmt.ExecContext(ctx, o.StageID, o.ScanID, rawJSON(o.Record), formatTime(o.CreatedAt))
+		if err != nil {
+			_ = tx.Rollback()
+			return 0, err
+		}
+		id, err := res.LastInsertId()
+		if err != nil {
+			_ = tx.Rollback()
+			return 0, err
+		}
+		last = id
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, err
+	}
+	return last, nil
+}
+
 func (r *OutputRepo) AppendStageOutput(ctx context.Context, o *model.StageOutput) (int64, error) {
 	res, err := r.db.ExecContext(ctx, `
 INSERT INTO stage_output (stage_id, scan_id, record, created_at)

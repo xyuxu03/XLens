@@ -257,7 +257,10 @@ func resolveRecordsToPortTargets(items []json.RawMessage) ([]json.RawMessage, er
 	for _, r := range recs {
 		for _, ip := range r.IPs {
 			if ip != "" {
-				out = append(out, model.PortTarget{Host: ip})
+				// Carry the resolved name alongside the IP: the port scan
+				// runs against the IP, but probe/TLS stages need the name
+				// for SNI and Host-header correctness.
+				out = append(out, model.PortTarget{Host: ip, Name: r.Name})
 			}
 		}
 	}
@@ -290,8 +293,15 @@ func portRecordsToProbeTargets(items []json.RawMessage) ([]json.RawMessage, erro
 		if r.IP == "" || r.Port <= 0 {
 			continue
 		}
+		// Prefer the DNS name over the bare IP: https://name:port carries
+		// proper SNI and Host headers, while https://IP:port fails the TLS
+		// handshake on name-vhost deployments and drops the site entirely.
+		host := r.Host
+		if host == "" {
+			host = r.IP
+		}
 		for _, scheme := range SchemesForPort(r.Port, r.TLS) {
-			out = append(out, model.ProbeTarget{URL: hostPortURL(scheme, r.IP, r.Port)})
+			out = append(out, model.ProbeTarget{URL: hostPortURL(scheme, host, r.Port)})
 		}
 	}
 	return encodeAll(out)
@@ -310,7 +320,13 @@ func portRecordsToTLSHosts(items []json.RawMessage) ([]json.RawMessage, error) {
 		if !r.TLS && !isTLSPort(r.Port) {
 			continue
 		}
-		out = append(out, model.TLSHost{Host: r.IP, Port: r.Port})
+		// Prefer the DNS name for TLS SNI; bare-IP handshakes fail on
+		// name-vhost deployments and yield no certificate (→ no SANs).
+		host := r.Host
+		if host == "" {
+			host = r.IP
+		}
+		out = append(out, model.TLSHost{Host: host, Port: r.Port})
 	}
 	return encodeAll(out)
 }

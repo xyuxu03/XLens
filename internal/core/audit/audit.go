@@ -35,6 +35,7 @@ const (
 	ActionMCPTokenIssued   = "mcp_token_issued"   // #nosec G101 -- action name, not a credential
 	ActionMCPTokenRevoked  = "mcp_token_revoked"  // #nosec G101 -- action name, not a credential
 	ActionMCPTokensToggled = "mcp_tokens_toggled" // #nosec G101 -- action name, not a credential
+	ActionMCPToolCall      = "mcp_tool_call"
 
 	ActionScopeUpdated   = "project_scope_updated"
 	ActionEgressUpdated  = "project_egress_updated"

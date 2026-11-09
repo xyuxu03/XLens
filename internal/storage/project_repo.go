@@ -53,6 +53,7 @@ func scanProject(row *sql.Rows) (*asset.Project, error) {
 	p.ScopeCIDRs = stringSlice(cidrsRaw)
 	p.EgressPolicy = attrs(egressRaw)
 	p.Config = attrs(configRaw)
+	p.Group, _ = p.Config["group"].(string)
 	p.CreatedAt = parseTime(createdRaw)
 	return &p, nil
 }

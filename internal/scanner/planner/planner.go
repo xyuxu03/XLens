@@ -32,11 +32,14 @@ type Request struct {
 	Template *pipeline.Template
 	// Spec is the resolved pipeline spec snapshot (ADR 0010): stamped onto
 	// the scan for replay/clone/review.
-	Spec        json.RawMessage
-	Override    *policy.ScanPolicy
-	Confirm     bool
-	TargetSetID string
-	Origin      string
+	Spec json.RawMessage
+	// PolicyDefault is a stored project policy overlay. It takes precedence
+	// over the builtin preset but remains below the per-request Override.
+	PolicyDefault *policy.ScanPolicy
+	Override      *policy.ScanPolicy
+	Confirm       bool
+	TargetSetID   string
+	Origin        string
 	// ProxyURL is the effective outbound proxy for the scan (empty = direct
 	// egress). The service layer derives it from the project's
 	// egress_policy.proxy_id selection and the proxy pool (platform default).
@@ -102,7 +105,7 @@ func (p *Planner) Plan(req Request) (*Plan, error) {
 	if err := pipeline.ValidateTemplate(tmpl); err != nil {
 		return nil, err
 	}
-	pol, err := policy.Resolve(req.Preset, nil, req.Override)
+	pol, err := policy.ResolveWithPolicyDefault(req.Preset, req.PolicyDefault, nil, req.Override)
 	if err != nil {
 		return nil, err
 	}

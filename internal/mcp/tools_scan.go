@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"reflect"
+	"time"
 
 	mcp "github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -22,7 +23,7 @@ func registerProjectTools(s *mcp.Server, svc *service.Services) {
 		EgressPolicy map[string]any `json:"egress_policy,omitempty" jsonschema:"egress policy: {deny_private: bool, deny_metadata: bool, proxy_id: '' (platform default) | 'direct' | a proxy pool entry id, allow_cidrs: [...], deny_cidrs: [...]} — see list_proxies for pool entries"`
 		Auth         map[string]any `json:"auth,omitempty" jsonschema:"optional HTTP auth for behind-login assets: {headers: {Authorization: 'Bearer …'}, cookies: 'session=…; token=…'} — applied to http_probe/crawl/vuln_scan"`
 	}
-	mcp.AddTool(s, &mcp.Tool{Name: "create_project", Description: "Create a project (scope + egress + optional auth). Do this first: every scan and query is scoped to a project. Pass auth.headers/auth.cookies to reach session-protected assets."},
+	mcp.AddTool(s, catalogTool("create_project"),
 		func(ctx context.Context, req *mcp.CallToolRequest, in createProjectIn) (*mcp.CallToolResult, any, error) {
 			p, err := svc.Projects.Create(ctx, service.CreateProjectRequest{
 				Name: in.Name, ScopeDomains: in.ScopeDomains, ScopeCIDRs: in.ScopeCIDRs, EgressPolicy: in.EgressPolicy, Auth: in.Auth,
@@ -31,7 +32,7 @@ func registerProjectTools(s *mcp.Server, svc *service.Services) {
 		})
 
 	type listProjectsIn struct{}
-	mcp.AddTool(s, &mcp.Tool{Name: "list_projects", Description: "List all projects."},
+	mcp.AddTool(s, catalogTool("list_projects"),
 		func(ctx context.Context, req *mcp.CallToolRequest, _ listProjectsIn) (*mcp.CallToolResult, any, error) {
 			ps, err := svc.Projects.List(ctx)
 			return toolOut(listOut("projects", ps), err)
@@ -40,7 +41,7 @@ func registerProjectTools(s *mcp.Server, svc *service.Services) {
 	type projectIDIn struct {
 		ProjectID string `json:"project_id" jsonschema:"full id (proj_<uuid>) or its public seq number (e.g. \"1\")"`
 	}
-	mcp.AddTool(s, &mcp.Tool{Name: "delete_project", Description: "Delete a project and everything it owns (assets, endpoints, scans). Rejected while it has active scans — cancel them first."},
+	mcp.AddTool(s, catalogTool("delete_project"),
 		func(ctx context.Context, req *mcp.CallToolRequest, in projectIDIn) (*mcp.CallToolResult, any, error) {
 			return toolOut(statusOK("deleted"), svc.Projects.Delete(ctx, in.ProjectID))
 		})
@@ -65,7 +66,7 @@ func registerScanTools(s *mcp.Server, svc *service.Services) {
 		Preset    string                   `json:"preset,omitempty" jsonschema:"stealth|normal|aggressive|custom"`
 		Params    *service.DiscoveryParams `json:"params,omitempty" jsonschema:"advanced: max_rounds, max_jobs_per_stage, tags (vuln: nuclei tags, default curated unauth/exposure), severities, no_brute, dast"`
 	}
-	mcp.AddTool(s, &mcp.Tool{Name: "discover_assets", Description: "ONE-BUTTON RECON — prefer this over create_scan. Give targets + a strategy (subdomain|web|network|full|tls|vuln); XLens expands the asset graph itself (event-driven, scope-guarded, budget-bounded). vuln runs curated nuclei tags on live web assets. Returns the run handle (then poll get_scan), or an estimate requiring confirm=true."},
+	mcp.AddTool(s, catalogTool("discover_assets"),
 		func(ctx context.Context, req *mcp.CallToolRequest, in discoverAssetsIn) (*mcp.CallToolResult, any, error) {
 			r := service.CreateScanRequest{
 				ProjectID: in.ProjectID, Name: in.Name, Targets: in.Targets,
@@ -90,7 +91,7 @@ func registerScanTools(s *mcp.Server, svc *service.Services) {
 		Confirm   bool            `json:"confirm,omitempty" jsonschema:"set true to confirm an over-budget expansion estimate"`
 		Override  json.RawMessage `json:"override,omitempty" jsonschema:"strict policy override; unknown fields are rejected"`
 	}
-	mcp.AddTool(s, &mcp.Tool{Name: "create_scan", Description: "Create a scan from raw targets and an explicit pipeline (builtin or custom). Use only when discover_assets' strategies don't fit (single capability, custom chain). Returns the scan handle, or an estimate requiring confirm=true."},
+	mcp.AddTool(s, catalogTool("create_scan"),
 		func(ctx context.Context, req *mcp.CallToolRequest, in createScanIn) (*mcp.CallToolResult, any, error) {
 			return toolOut(scans.Create(ctx, service.CreateScanRequest{
 				ProjectID: in.ProjectID, Name: in.Name, Targets: in.Targets,
@@ -101,19 +102,53 @@ func registerScanTools(s *mcp.Server, svc *service.Services) {
 	type scanIDIn struct {
 		ScanID string `json:"scan_id" jsonschema:"full id (scan_<uuid>) or its public seq number (e.g. \"1\")"`
 	}
-	mcp.AddTool(s, &mcp.Tool{Name: "get_scan", Description: "Get one scan/discovery run: status, per-stage progress, error. Poll this until terminal, then query the results (search_assets scan_id=… / list_findings / get_target_card). NOTE: progress.findings = count of ASSET records ingested by that run (subdomains/ips/urls/…), NOT vulnerabilities — vulnerability findings live in asset_counts.vulnerability and list_findings."},
+	mcp.AddTool(s, catalogTool("get_scan"),
 		func(ctx context.Context, req *mcp.CallToolRequest, in scanIDIn) (*mcp.CallToolResult, any, error) {
-			sc, err := scans.Get(ctx, in.ScanID)
-			if err != nil {
-				return toolOut(nil, err)
+			out, err := scanStatusOutput(ctx, scans, in.ScanID)
+			return toolOut(out, err)
+		})
+
+	type waitScanIn struct {
+		ScanID     string `json:"scan_id" jsonschema:"full id (scan_<uuid>) or its public seq number (e.g. \"1\")"`
+		TimeoutSec int    `json:"timeout_sec,omitempty" jsonschema:"maximum seconds to wait (default 30, max 120); on timeout returns the latest state with timed_out=true"`
+	}
+	mcp.AddTool(s, catalogTool("wait_scan"),
+		func(ctx context.Context, req *mcp.CallToolRequest, in waitScanIn) (*mcp.CallToolResult, any, error) {
+			timeout := time.Duration(in.TimeoutSec) * time.Second
+			if in.TimeoutSec <= 0 {
+				timeout = 30 * time.Second
 			}
-			// Attach the per-type asset counts so one call tells the agent both
-			// the state AND the yield (replaces the old get_discovery tool).
-			out := map[string]any{"scan": sc}
-			if sum, serr := scans.Summary(ctx, in.ScanID); serr == nil && sum != nil {
-				out["asset_counts"] = sum.AssetCounts
+			if timeout > 120*time.Second {
+				timeout = 120 * time.Second
 			}
-			return toolOut(out, nil)
+			deadline := time.NewTimer(timeout)
+			defer deadline.Stop()
+			ticker := time.NewTicker(500 * time.Millisecond)
+			defer ticker.Stop()
+			for {
+				out, err := scanStatusOutput(ctx, scans, in.ScanID)
+				if err != nil {
+					return toolOut(nil, err)
+				}
+				terminal := false
+				switch sc := out["scan"].(type) {
+				case *model.Scan:
+					terminal = sc.Status.Terminal()
+				case *service.ScanDetail:
+					terminal = sc.Status.Terminal()
+				}
+				if terminal {
+					return toolOut(out, nil)
+				}
+				select {
+				case <-ctx.Done():
+					return toolOut(nil, ctx.Err())
+				case <-deadline.C:
+					out["timed_out"] = true
+					return toolOut(out, nil)
+				case <-ticker.C:
+				}
+			}
 		})
 
 	type listScansIn struct {
@@ -121,7 +156,7 @@ func registerScanTools(s *mcp.Server, svc *service.Services) {
 		Status    string `json:"status,omitempty" jsonschema:"pending|running|pausing|paused|cancelling|completed|failed|cancelled"`
 		Limit     int    `json:"limit,omitempty"`
 	}
-	mcp.AddTool(s, &mcp.Tool{Name: "list_scans", Description: "List scans/discovery runs, newest first."},
+	mcp.AddTool(s, catalogTool("list_scans"),
 		func(ctx context.Context, req *mcp.CallToolRequest, in listScansIn) (*mcp.CallToolResult, any, error) {
 			pid, err := svc.Projects.ResolveID(ctx, in.ProjectID)
 			if err != nil {
@@ -135,7 +170,7 @@ func registerScanTools(s *mcp.Server, svc *service.Services) {
 			return toolOut(listOut("scans", lst), err)
 		})
 
-	mcp.AddTool(s, &mcp.Tool{Name: "cancel_scan", Description: "Cancel a running scan (interrupt in-flight jobs, cancel queued). To redo a failed scan, simply create a new one."},
+	mcp.AddTool(s, catalogTool("cancel_scan"),
 		func(ctx context.Context, req *mcp.CallToolRequest, in scanIDIn) (*mcp.CallToolResult, any, error) {
 			return toolOut(statusOK("cancelled"), scans.Cancel(ctx, in.ScanID))
 		})
@@ -144,6 +179,18 @@ func registerScanTools(s *mcp.Server, svc *service.Services) {
 // ---------------------------------------------------------------------------
 // shared helpers (used across the mcp package)
 // ---------------------------------------------------------------------------
+
+func scanStatusOutput(ctx context.Context, scans *service.ScanService, id string) (map[string]any, error) {
+	sc, err := scans.Get(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]any{"scan": sc}
+	if sum, serr := scans.Summary(ctx, id); serr == nil && sum != nil {
+		out["asset_counts"] = sum.AssetCounts
+	}
+	return out, nil
+}
 
 func statusOK(status string) map[string]string { return map[string]string{"status": status} }
 

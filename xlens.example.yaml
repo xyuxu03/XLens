@@ -1,5 +1,15 @@
 listen: "127.0.0.1:8080"
 token: "change-me"
+
+# 可选：控制台与 REST API 的 HTTP Basic Auth（默认关闭）。
+# REST/MCP 的 Bearer 会话继续走原认证；公网部署必须在 HTTPS 反向代理后使用。
+# 也可用 XLENS_HTTP_AUTH__ENABLED / __USERNAME / __PASSWORD 环境变量覆盖。
+http_auth:
+  enabled: false
+  username: ""
+  password: ""
+  realm: "Restricted"
+
 # 运行目录：留空 = 可执行文件所在目录下的 config/data/logs/cache（自包含、
 # 可整体搬迁；仅当该目录不可写时回退到平台标准位置）。
 # 填写则收拢到该路径，例如 "./data" 或 "/opt/xlens"
@@ -89,10 +99,14 @@ adapters:
     rate_limit: 150
     concurrency: 10
     # 打点增强（默认开）：known_files=爬 robots.txt/sitemap.xml 等入口文件；
-    # form_extraction=表单/输入项提取为端点；scrape_js_responses=从 JS 响应体刮端点
+    # form_extraction=表单/输入项提取为端点；scrape_js_responses=同时启用
+    # JS 正则与 jsluice AST 端点分析，结果携带来源与参数进入资产账本。
     known_files: "all"
     form_extraction: true
     scrape_js_responses: true
+    # headless 浏览器爬取（JS 渲染，SPA 路由可见）。默认关闭：需要本机
+    # 装有 Chrome/Chromium，缺失时自动回退标准爬虫（Warn 提示）。
+    headless: false
   naabu:
     scan_mode: "c"
     rate: 1000
@@ -114,7 +128,6 @@ adapters:
     # 可选 massdns 批量解析加速器（ADR 0012 §B）：配置外部 massdns 二进制
     # 路径后，≥200 名的解析批量经它跑（命中集仍走 dnsx 补全 CNAME/CDN/
     # 泛解析）；留空 = 纯 Go 原生路径（默认，保持单二进制形态）。
-    massdns_path: ""
   ffuf:
     # ffuf 二进制路径（exec 方式接入，同 massdns 模式）。留空 = fuzz 能力
     # 关闭（web/full 策略的 optional fuzz 阶段 no-op，不影响其他功能）。
@@ -129,14 +142,3 @@ adapters:
     threads: 40
     # 每个根的最大耗时；0 = 30s
     timeout: "30s"
-  katana:
-    # headless 浏览器爬取（JS 渲染，SPA 路由可见）。默认关闭：需要本机
-    # 装有 Chrome/Chromium，缺失时自动回退标准爬虫（Warn 提示）。
-    headless: false
-
-oob:
-  enabled: false
-  server_url: ""
-  token: ""
-  poll_interval: "5s"
-  session_ttl: "1h"

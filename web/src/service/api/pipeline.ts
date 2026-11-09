@@ -1,5 +1,5 @@
 import { getAuthorization } from '../request/shared';
-import { request } from '../request';
+import { request, xlensBaseURL } from '../request';
 
 /** list user-defined pipelines (GET /pipelines/custom, ?project_id=) */
 export function fetchListCustomPipelines(params?: { project_id?: string }) {
@@ -40,12 +40,23 @@ export function fetchListConverters() {
 export async function fetchExportPipelineYAML(ref: string): Promise<string> {
   // The endpoint returns text/yaml; the shared request wrapper is JSON-only,
   // so fetch it directly with the same bearer token.
-  const base = (import.meta.env.VITE_SERVICE_BASE_URL || '').replace(/\/$/, '');
-  const res = await fetch(`${base}/api/v1/pipelines/custom/${encodeURIComponent(ref)}/export`, {
+  const res = await fetch(`${xlensBaseURL}/pipelines/custom/${encodeURIComponent(ref)}/export`, {
     headers: { Authorization: getAuthorization() ?? '' }
   });
   if (!res.ok) {
     throw new Error(await res.text());
   }
   return res.text();
+}
+
+/** import a pipeline from raw YAML (POST /pipelines/import, text/yaml body) */
+export async function fetchImportPipeline(yaml: string): Promise<void> {
+  const res = await fetch(`${xlensBaseURL}/pipelines/import`, {
+    method: 'POST',
+    headers: { Authorization: getAuthorization() ?? '', 'Content-Type': 'application/yaml' },
+    body: yaml
+  });
+  if (!res.ok) {
+    throw new Error(await res.text());
+  }
 }

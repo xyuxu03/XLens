@@ -3,6 +3,7 @@ package storage
 import (
 	"context"
 	"database/sql"
+	"sort"
 	"strings"
 
 	"github.com/xyuxu/xlens/internal/core/asset"
@@ -145,17 +146,36 @@ func (r *AssetRepo) GetAsset(ctx context.Context, id string) (*asset.Asset, erro
 	return assets[0], nil
 }
 
-// CountAssets returns the total number of assets matching the query
-// (pagination envelope, ADR 0009 M5.1).
-func (r *AssetRepo) CountAssets(ctx context.Context, q asset.AssetQuery) (int, error) {
+// assetWhere builds the shared list/count predicate. Attribute JSON paths are
+// selected only from the core allow-list; values always use placeholders.
+func assetWhere(q asset.AssetQuery) ([]string, []any) {
 	var where []string
 	var args []any
 	add := func(clause string, vals ...any) {
-		args = append(args, vals...)
 		where = append(where, clause)
+		args = append(args, vals...)
+	}
+	if !q.IncludeSuppressed {
+		add(`NOT EXISTS (
+			SELECT 1 FROM finding_suppression fs
+			WHERE fs.enabled = 1
+			  AND (fs.project_id = '' OR fs.project_id = asset.project_id)
+			  AND fs.template_id = json_extract(asset.attrs, '$.template_id')
+			  AND (fs.matcher = '' OR fs.matcher = json_extract(asset.attrs, '$.matcher'))
+			  AND (fs.target = '' OR instr(asset.value, fs.target) > 0
+			       OR instr(COALESCE(json_extract(asset.attrs, '$.matched_url'), ''), fs.target) > 0)
+		)`)
 	}
 	if q.ProjectID != "" {
 		add("project_id = ?", q.ProjectID)
+	}
+	if len(q.IDs) > 0 {
+		ph := make([]string, len(q.IDs))
+		for i, id := range q.IDs {
+			ph[i] = "?"
+			args = append(args, id)
+		}
+		add("id IN (" + strings.Join(ph, ",") + ")")
 	}
 	if len(q.Types) > 0 {
 		ph := make([]string, len(q.Types))
@@ -173,6 +193,38 @@ func (r *AssetRepo) CountAssets(ctx context.Context, q asset.AssetQuery) (int, e
 	}
 	if q.Search != "" {
 		add("value LIKE ?", "%"+q.Search+"%")
+	}
+	if q.Source != "" {
+		add("source = ?", q.Source)
+	}
+	keys := make([]string, 0, len(q.Attrs))
+	for key := range q.Attrs {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	for _, key := range keys {
+		value := strings.TrimSpace(q.Attrs[key])
+		if value == "" || !asset.AttrFilterAllowed(key) {
+			continue
+		}
+		add("CAST(json_extract(attrs, '$."+key+"') AS TEXT) LIKE ? ESCAPE '\\'", "%"+likeEscape(value)+"%")
+	}
+	if len(q.StatusCodes) > 0 {
+		ph := make([]string, len(q.StatusCodes))
+		vals := make([]any, len(q.StatusCodes))
+		for i, code := range q.StatusCodes {
+			ph[i] = "?"
+			vals[i] = code
+		}
+		in := strings.Join(ph, ",")
+		add("(json_extract(attrs, '$.status_code') IN ("+in+") OR json_extract(attrs, '$.status') IN ("+in+"))", append(vals, vals...)...)
+	}
+	if q.AuthRequired != nil {
+		v := 0
+		if *q.AuthRequired {
+			v = 1
+		}
+		add("json_extract(attrs, '$.auth_required') = ?", v)
 	}
 	if q.Severity != "" {
 		sevs := strings.Split(q.Severity, ",")
@@ -192,6 +244,21 @@ func (r *AssetRepo) CountAssets(ctx context.Context, q asset.AssetQuery) (int, e
 	if q.Since != nil {
 		add("first_seen >= ?", formatTime(*q.Since))
 	}
+	if q.LastSeenSince != nil {
+		add("last_seen >= ?", formatTime(*q.LastSeenSince))
+	}
+	return where, args
+}
+
+func likeEscape(s string) string {
+	r := strings.NewReplacer("\\", "\\\\", "%", "\\%", "_", "\\_")
+	return r.Replace(s)
+}
+
+// CountAssets returns the total number of assets matching the query
+// (pagination envelope, ADR 0009 M5.1).
+func (r *AssetRepo) CountAssets(ctx context.Context, q asset.AssetQuery) (int, error) {
+	where, args := assetWhere(q)
 	sqlStr := "SELECT count(*) FROM asset"
 	if len(where) > 0 {
 		sqlStr += " WHERE " + strings.Join(where, " AND ")
@@ -229,53 +296,34 @@ func (r *AssetRepo) CountAssetsByType(ctx context.Context, projectID string) (ma
 	return out, rows.Err()
 }
 
+// CountAssetsByTypeQuery applies the same filters as ListAssets before
+// grouping, used by source-specific dimensions such as WIH.
+func (r *AssetRepo) CountAssetsByTypeQuery(ctx context.Context, q asset.AssetQuery) (map[asset.Type]int, error) {
+	where, args := assetWhere(q)
+	sqlStr := "SELECT type, count(*) FROM asset"
+	if len(where) > 0 {
+		sqlStr += " WHERE " + strings.Join(where, " AND ")
+	}
+	sqlStr += " GROUP BY type"
+	rows, err := r.db.QueryContext(ctx, sqlStr, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	out := map[asset.Type]int{}
+	for rows.Next() {
+		var typ string
+		var n int
+		if err := rows.Scan(&typ, &n); err != nil {
+			return nil, err
+		}
+		out[asset.Type(typ)] = n
+	}
+	return out, rows.Err()
+}
+
 func (r *AssetRepo) ListAssets(ctx context.Context, q asset.AssetQuery) ([]*asset.Asset, error) {
-	var where []string
-	var args []any
-	add := func(clause string, vals ...any) {
-		args = append(args, vals...)
-		where = append(where, clause)
-	}
-	if q.ProjectID != "" {
-		add("project_id = ?", q.ProjectID)
-	}
-	if len(q.Types) > 0 {
-		ph := make([]string, len(q.Types))
-		for i, t := range q.Types {
-			ph[i] = "?"
-			args = append(args, string(t))
-		}
-		add("type IN (" + strings.Join(ph, ",") + ")")
-	}
-	if q.Tag != "" {
-		add("EXISTS (SELECT 1 FROM json_each(tags) WHERE value = ?)", q.Tag)
-	}
-	if q.ScanID != "" {
-		add("EXISTS (SELECT 1 FROM observation o WHERE o.scan_id = ? AND o.subject_type = asset.type AND o.subject_value = asset.value)", q.ScanID)
-	}
-	if q.Search != "" {
-		add("value LIKE ?", "%"+q.Search+"%")
-	}
-	if q.Severity != "" {
-		// Severity is stored in attrs JSON as "severity": "high".
-		// SQLite json_extract handles this. Comma-separated values become OR.
-		sevs := strings.Split(q.Severity, ",")
-		var orClauses []string
-		for _, s := range sevs {
-			s = strings.TrimSpace(strings.ToLower(s))
-			if s == "" {
-				continue
-			}
-			orClauses = append(orClauses, "json_extract(attrs, '$.severity') = ?")
-			args = append(args, s)
-		}
-		if len(orClauses) > 0 {
-			add("(" + strings.Join(orClauses, " OR ") + ")")
-		}
-	}
-	if q.Since != nil {
-		add("first_seen >= ?", formatTime(*q.Since))
-	}
+	where, args := assetWhere(q)
 	sqlStr := assetSelect
 	if len(where) > 0 {
 		sqlStr += " WHERE " + strings.Join(where, " AND ")
@@ -334,4 +382,67 @@ WHERE e.src_id = ? OR e.dst_id = ?`, assetID, assetID)
 		return nil, nil, err
 	}
 	return edges, neighbors, nil
+}
+
+// UpdateAssetTags applies tag additions/removals (result-governance tags:
+// 待测试 / 入口 / 自定义) and returns the refreshed asset.
+func (r *AssetRepo) UpdateAssetTags(ctx context.Context, id string, add, remove []string) (*asset.Asset, error) {
+	a, err := r.GetAsset(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	set := map[string]struct{}{}
+	for _, t := range a.Tags {
+		set[t] = struct{}{}
+	}
+	for _, t := range remove {
+		delete(set, t)
+	}
+	for _, t := range add {
+		if t = strings.TrimSpace(t); t != "" {
+			set[t] = struct{}{}
+		}
+	}
+	tags := make([]string, 0, len(set))
+	for t := range set {
+		tags = append(tags, t)
+	}
+	if _, err := r.db.ExecContext(ctx, `UPDATE asset SET tags = ? WHERE id = ?`, mustJSON(tags), id); err != nil {
+		return nil, err
+	}
+	a.Tags = tags
+	return a, nil
+}
+
+// DeleteAssets removes assets by id along with any edges touching them.
+func (r *AssetRepo) DeleteAssets(ctx context.Context, ids []string) (int, error) {
+	if len(ids) == 0 {
+		return 0, nil
+	}
+	ph := make([]string, len(ids))
+	args := make([]any, len(ids))
+	for i, id := range ids {
+		ph[i] = "?"
+		args[i] = id
+	}
+	in := strings.Join(ph, ",")
+	// the edge statement references the id list twice (src + dst)
+	edgeArgs := append(append([]any{}, args...), args...)
+	n := 0
+	err := immediateTx(ctx, r.db, func(conn *sql.Conn) error {
+		if _, err := conn.ExecContext(ctx, `DELETE FROM edge WHERE src_id IN (`+in+`) OR dst_id IN (`+in+`)`, edgeArgs...); err != nil { //nolint:gosec // placeholders only
+			return err
+		}
+		res, err := conn.ExecContext(ctx, `DELETE FROM asset WHERE id IN (`+in+`)`, args...) //nolint:gosec // placeholders only
+		if err != nil {
+			return err
+		}
+		aff, err := res.RowsAffected()
+		if err != nil {
+			return err
+		}
+		n = int(aff)
+		return nil
+	})
+	return n, err
 }

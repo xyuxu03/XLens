@@ -301,6 +301,18 @@ func (s *Scheduler) finishCancelling(ctx context.Context, sc *model.Scan, stages
 			}
 		}
 	}
+	// Refresh the progress snapshot to the terminal state so /summary no
+	// longer reports stale queued/running counts after a cancel (the old
+	// snapshot stayed at the last running-state values, confusing operators
+	// who saw "queued: 17" on a cancelled scan).
+	if err := s.store.UpdateScanProgress(ctx, sc.ID, model.ScanProgress{
+		TotalJobs: counts.Total,
+		Done:      counts.Done,
+		Failed:    counts.Failed,
+		Cancelled: counts.Cancelled + counts.Queued + counts.Leased + counts.Running,
+	}); err != nil {
+		return err
+	}
 	if err := s.store.UpdateScanStatus(ctx, sc.ID, model.ScanCancelled, ""); err != nil {
 		return err
 	}

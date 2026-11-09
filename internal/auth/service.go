@@ -175,6 +175,9 @@ type Principal struct {
 	IsAgent  bool      // static config token (master credential)
 	UserID   string
 	Username string
+	// Agent-token authorization metadata (nil AllowedTools = all tools).
+	MCPTokenID   string
+	AllowedTools []string
 }
 
 // Admin reports whether the principal may write (admin or system_admin).

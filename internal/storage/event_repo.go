@@ -3,6 +3,7 @@ package storage
 import (
 	"context"
 	"database/sql"
+	"strings"
 	"time"
 
 	"github.com/xyuxu/xlens/internal/scanner/model"
@@ -73,6 +74,59 @@ func (r *EventRepo) ListEventsSince(ctx context.Context, seq int64, limit int) (
 		args = append(args, limit)
 		sqlStr += " LIMIT ?"
 	}
+	rows, err := r.db.QueryContext(ctx, sqlStr, args...)
+	if err != nil {
+		return nil, err
+	}
+	return collect(rows, scanEventRow)
+}
+
+// RecentEvents returns the global event feed newest-first. beforeSeq is an
+// exclusive backwards cursor; zero starts at the newest row. eventType is an
+// optional exact type filter. Payload fields are preserved for the API viewer,
+// which is responsible for role-specific redaction.
+func (r *EventRepo) RecentEvents(ctx context.Context, beforeSeq int64, limit int, eventType string) ([]*model.ScanEvent, error) {
+	return r.listGlobalEvents(ctx, beforeSeq, 0, limit, eventType, true)
+}
+
+// LatestEvents returns the global event feed oldest-first after the exclusive
+// sinceSeq cursor, allowing incremental polling without replaying old rows.
+func (r *EventRepo) LatestEvents(ctx context.Context, sinceSeq int64, limit int, eventType string) ([]*model.ScanEvent, error) {
+	return r.listGlobalEvents(ctx, 0, sinceSeq, limit, eventType, false)
+}
+
+func (r *EventRepo) listGlobalEvents(ctx context.Context, beforeSeq, sinceSeq int64, limit int, eventType string, newestFirst bool) ([]*model.ScanEvent, error) {
+	if limit <= 0 {
+		limit = 20
+	}
+	if limit > 200 {
+		limit = 200
+	}
+	where := []string{}
+	args := []any{}
+	if beforeSeq > 0 {
+		where = append(where, "seq < ?")
+		args = append(args, beforeSeq)
+	}
+	if sinceSeq > 0 {
+		where = append(where, "seq > ?")
+		args = append(args, sinceSeq)
+	}
+	if eventType = strings.TrimSpace(eventType); eventType != "" {
+		where = append(where, "type = ?")
+		args = append(args, eventType)
+	}
+	sqlStr := `SELECT seq, scan_id, type, payload, created_at FROM scan_event`
+	if len(where) > 0 {
+		sqlStr += " WHERE " + strings.Join(where, " AND ")
+	}
+	if newestFirst {
+		sqlStr += " ORDER BY seq DESC"
+	} else {
+		sqlStr += " ORDER BY seq"
+	}
+	sqlStr += " LIMIT ?"
+	args = append(args, limit)
 	rows, err := r.db.QueryContext(ctx, sqlStr, args...)
 	if err != nil {
 		return nil, err

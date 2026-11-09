@@ -18,6 +18,8 @@ type Asset struct {
 type Project struct {
 	ID   string `json:"id"`
 	Name string `json:"name"`
+	// Group is the optional ARL-style parent group stored in Config["group"].
+	Group string `json:"group,omitempty"`
 	// Seq is the human-friendly display/addressing sequence (1, 2, …): the
 	// UI shows it as the ID and public APIs/MCP accept it wherever the full
 	// id is accepted (dual addressing); the UUID id remains the stable key.

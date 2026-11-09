@@ -3,6 +3,8 @@ package extract
 import (
 	"context"
 	"net/http"
+	"net/url"
+	"sort"
 	"strings"
 )
 
@@ -27,6 +29,7 @@ func (e KatanaExtractor) Extract(ctx context.Context, client *http.Client, req R
 		if err := emit(Candidate{
 			Method:     method,
 			URL:        r.URL,
+			Params:     queryParams(r.URL),
 			StatusCode: r.StatusCode,
 			Source:     SourceKatana,
 			Confidence: ConfidenceCandidate,
@@ -66,6 +69,26 @@ func (e JSStaticExtractor) Extract(ctx context.Context, client *http.Client, req
 		}
 	}
 	return ctx.Err()
+}
+
+func queryParams(rawURL string) []Param {
+	parsed, err := url.Parse(rawURL)
+	if err != nil {
+		return nil
+	}
+	query := parsed.Query()
+	names := make([]string, 0, len(query))
+	for name := range query {
+		if name != "" {
+			names = append(names, name)
+		}
+	}
+	sort.Strings(names)
+	params := make([]Param, 0, len(names))
+	for _, name := range names {
+		params = append(params, Param{Name: name, In: "query"})
+	}
+	return params
 }
 
 func isStaticAsset(u string) bool {

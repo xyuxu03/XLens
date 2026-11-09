@@ -325,6 +325,21 @@ func TestObservationEndpointEvent(t *testing.T) {
 	require.Equal(t, 401, eps[0].StatusCode)
 	require.Len(t, eps[0].Params, 1)
 
+	// A later weak observation without params must not erase authoritative
+	// evidence collected from OpenAPI or an earlier crawl.
+	ep.Params = nil
+	ep.ContentType = ""
+	ep.Source = "response"
+	ep.Confidence = "weak"
+	require.NoError(t, st.UpsertEndpoint(ctx, ep))
+	eps, err = st.ListEndpoints(ctx, model.EndpointQuery{ProjectID: pid})
+	require.NoError(t, err)
+	require.Len(t, eps[0].Params, 1)
+	require.Equal(t, "q", eps[0].Params[0].Name)
+	require.Equal(t, "authoritative", eps[0].Confidence)
+	require.Equal(t, "openapi", eps[0].Source)
+	require.Equal(t, "application/json", eps[0].ContentType)
+
 	seq1, err := st.AppendEvent(ctx, &model.ScanEvent{ScanID: scanID, Type: "scan.started", CreatedAt: now})
 	require.NoError(t, err)
 	_, err = st.AppendEvent(ctx, &model.ScanEvent{ScanID: scanID, Type: "stage.started", Payload: map[string]any{"stage": "dns"}, CreatedAt: now})

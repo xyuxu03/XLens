@@ -40,127 +40,16 @@ export const generatedRoutes: GeneratedRoute[] = [
     }
   },
   {
-    name: 'assets',
-    path: '/assets',
-    component: 'layout.base',
+    name: 'asset-search',
+    path: '/asset-search',
+    component: 'layout.base$view.asset-search',
     meta: {
-      title: 'assets',
-      i18nKey: 'route.assets',
-      icon: 'mdi:database-outline',
-      order: 4
-    },
-    children: [
-      {
-        name: 'assets_certificates',
-        path: '/assets/certificates',
-        component: 'view.assets_certificates',
-        meta: {
-          title: 'assets_certificates',
-          i18nKey: 'route.assets_certificates',
-          icon: 'mdi:certificate',
-          order: 8
-        }
-      },
-      {
-        name: 'assets_domains',
-        path: '/assets/domains',
-        component: 'view.assets_domains',
-        meta: {
-          title: 'assets_domains',
-          i18nKey: 'route.assets_domains',
-          icon: 'mdi:domain',
-          order: 2
-        }
-      },
-      {
-        name: 'assets_endpoints',
-        path: '/assets/endpoints',
-        component: 'view.assets_endpoints',
-        meta: {
-          title: 'assets_endpoints',
-          i18nKey: 'route.assets_endpoints',
-          icon: 'mdi:api',
-          order: 7
-        }
-      },
-      {
-        name: 'assets_findings',
-        path: '/assets/findings',
-        component: 'view.assets_findings',
-        meta: {
-          title: 'assets_findings',
-          i18nKey: 'route.assets_findings',
-          icon: 'mdi:shield-alert-outline',
-          order: 10
-        }
-      },
-      {
-        name: 'assets_ips',
-        path: '/assets/ips',
-        component: 'view.assets_ips',
-        meta: {
-          title: 'assets_ips',
-          i18nKey: 'route.assets_ips',
-          icon: 'mdi:ip-outline',
-          order: 3
-        }
-      },
-      {
-        name: 'assets_ports',
-        path: '/assets/ports',
-        component: 'view.assets_ports',
-        meta: {
-          title: 'assets_ports',
-          i18nKey: 'route.assets_ports',
-          icon: 'mdi:ethernet-cable',
-          order: 4
-        }
-      },
-      {
-        name: 'assets_secrets',
-        path: '/assets/secrets',
-        component: 'view.assets_secrets',
-        meta: {
-          title: 'assets_secrets',
-          i18nKey: 'route.assets_secrets',
-          icon: 'mdi:key-outline',
-          order: 11
-        }
-      },
-      {
-        name: 'assets_services',
-        path: '/assets/services',
-        component: 'view.assets_services',
-        meta: {
-          title: 'assets_services',
-          i18nKey: 'route.assets_services',
-          icon: 'mdi:web',
-          order: 5
-        }
-      },
-      {
-        name: 'assets_technologies',
-        path: '/assets/technologies',
-        component: 'view.assets_technologies',
-        meta: {
-          title: 'assets_technologies',
-          i18nKey: 'route.assets_technologies',
-          icon: 'mdi:chip',
-          order: 9
-        }
-      },
-      {
-        name: 'assets_webapps',
-        path: '/assets/webapps',
-        component: 'view.assets_webapps',
-        meta: {
-          title: 'assets_webapps',
-          i18nKey: 'route.assets_webapps',
-          icon: 'mdi:application',
-          order: 6
-        }
-      }
-    ]
+      title: 'asset-search',
+      i18nKey: 'route.asset-search',
+      icon: 'mdi:magnify-scan',
+      order: 4,
+      keepAlive: true
+    }
   },
   {
     name: 'dashboard',
@@ -171,6 +60,30 @@ export const generatedRoutes: GeneratedRoute[] = [
       i18nKey: 'route.dashboard',
       icon: 'mdi:view-dashboard-outline',
       order: 1
+    }
+  },
+  {
+    name: 'group-detail',
+    path: '/group-detail/:id',
+    component: 'layout.base$view.group-detail',
+    props: true,
+    meta: {
+      title: 'group-detail',
+      i18nKey: 'route.group-detail',
+      hideInMenu: true,
+      activeMenu: 'groups'
+    }
+  },
+  {
+    name: 'groups',
+    path: '/groups',
+    component: 'layout.base$view.groups',
+    meta: {
+      title: 'groups',
+      i18nKey: 'route.groups',
+      icon: 'mdi:folder-outline',
+      order: 2,
+      keepAlive: true
     }
   },
   {
@@ -198,6 +111,17 @@ export const generatedRoutes: GeneratedRoute[] = [
     }
   },
   {
+    name: 'mcp',
+    path: '/mcp',
+    component: 'layout.base$view.mcp',
+    meta: {
+      title: 'mcp',
+      i18nKey: 'route.mcp',
+      icon: 'mdi:console-network-outline',
+      order: 8
+    }
+  },
+  {
     name: 'pipeline-editor',
     path: '/pipeline-editor/:id',
     component: 'layout.base$view.pipeline-editor',
@@ -206,7 +130,29 @@ export const generatedRoutes: GeneratedRoute[] = [
       title: 'pipeline-editor',
       i18nKey: 'route.pipeline-editor',
       hideInMenu: true,
-      activeMenu: 'settings_pipelines'
+      activeMenu: 'pipelines'
+    }
+  },
+  {
+    name: 'pipelines',
+    path: '/pipelines',
+    component: 'layout.base$view.pipelines',
+    meta: {
+      title: 'pipelines',
+      i18nKey: 'route.pipelines',
+      icon: 'mdi:sitemap-outline',
+      order: 7
+    }
+  },
+  {
+    name: 'policies',
+    path: '/policies',
+    component: 'layout.base$view.policies',
+    meta: {
+      title: 'policies',
+      i18nKey: 'route.policies',
+      icon: 'mdi:tune-vertical',
+      order: 6
     }
   },
   {
@@ -217,174 +163,76 @@ export const generatedRoutes: GeneratedRoute[] = [
       title: 'profile',
       i18nKey: 'route.profile',
       hideInMenu: true,
-      activeMenu: 'assets_domains'
+      activeMenu: 'asset-search'
     }
   },
   {
-    name: 'project-detail',
-    path: '/project-detail/:id',
-    component: 'layout.base$view.project-detail',
+    name: 'rules',
+    path: '/rules',
+    component: 'layout.base$view.rules',
+    meta: {
+      title: 'rules',
+      i18nKey: 'route.rules',
+      icon: 'mdi:library-outline',
+      order: 7
+    }
+  },
+  {
+    name: 'scan-detail',
+    path: '/scan-detail/:id',
+    component: 'layout.base$view.scan-detail',
     props: true,
     meta: {
-      title: 'project-detail',
-      i18nKey: 'route.project-detail',
+      title: 'scan-detail',
+      i18nKey: 'route.scan-detail',
       hideInMenu: true,
-      activeMenu: 'projects',
-      icon: 'mdi:folder-open-outline'
+      activeMenu: 'tasks'
     }
   },
   {
-    name: 'projects',
-    path: '/projects',
-    component: 'layout.base$view.projects',
+    name: 'schedules',
+    path: '/schedules',
+    component: 'layout.base$view.schedules',
     meta: {
-      title: 'projects',
-      i18nKey: 'route.projects',
-      icon: 'mdi:folder-outline',
-      order: 2
+      title: 'schedules',
+      i18nKey: 'route.schedules',
+      icon: 'mdi:calendar-clock-outline',
+      order: 5,
+      keepAlive: true
     }
   },
   {
-    name: 'settings',
-    path: '/settings',
-    component: 'layout.base',
+    name: 'system-settings',
+    path: '/system-settings',
+    component: 'layout.base$view.system-settings',
     meta: {
-      title: 'settings',
-      i18nKey: 'route.settings',
+      title: 'system-settings',
+      i18nKey: 'route.system-settings',
       icon: 'mdi:cog-outline',
-      order: 5
-    },
-    children: [
-      {
-        name: 'settings_audit',
-        path: '/settings/audit',
-        component: 'view.settings_audit',
-        meta: {
-          title: 'settings_audit',
-          i18nKey: 'route.settings_audit',
-          icon: 'mdi:shield-account-outline',
-          order: 5
-        }
-      },
-      {
-        name: 'settings_mcp',
-        path: '/settings/mcp',
-        component: 'view.settings_mcp',
-        meta: {
-          title: 'settings_mcp',
-          i18nKey: 'route.settings_mcp',
-          icon: 'mdi:console-network-outline',
-          order: 4
-        }
-      },
-      {
-        name: 'settings_notifications',
-        path: '/settings/notifications',
-        component: 'view.settings_notifications',
-        meta: {
-          title: 'settings_notifications',
-          i18nKey: 'route.settings_notifications',
-          icon: 'mdi:bell-outline',
-          order: 3
-        }
-      },
-      {
-        name: 'settings_pipelines',
-        path: '/settings/pipelines',
-        component: 'view.settings_pipelines',
-        meta: {
-          title: 'settings_pipelines',
-          i18nKey: 'route.settings_pipelines',
-          icon: 'mdi:sitemap-outline',
-          order: 2
-        }
-      },
-      {
-        name: 'settings_proxy',
-        path: '/settings/proxy',
-        component: 'view.settings_proxy',
-        meta: {
-          title: 'settings_proxy',
-          i18nKey: 'route.settings_proxy'
-        }
-      },
-      {
-        name: 'settings_scan',
-        path: '/settings/scan',
-        component: 'view.settings_scan',
-        meta: {
-          title: 'settings_scan',
-          i18nKey: 'route.settings_scan',
-          icon: 'mdi:tune-vertical',
-          order: 1
-        }
-      },
-      {
-        name: 'settings_users',
-        path: '/settings/users',
-        component: 'view.settings_users',
-        meta: {
-          title: 'settings_users',
-          i18nKey: 'route.settings_users'
-        }
-      }
-    ]
+      order: 9
+    }
+  },
+  {
+    name: 'task-new',
+    path: '/task-new',
+    component: 'layout.base$view.task-new',
+    meta: {
+      title: 'task-new',
+      i18nKey: 'route.task-new',
+      hideInMenu: true,
+      activeMenu: 'tasks'
+    }
   },
   {
     name: 'tasks',
     path: '/tasks',
-    component: 'layout.base',
+    component: 'layout.base$view.tasks',
     meta: {
       title: 'tasks',
       i18nKey: 'route.tasks',
       icon: 'mdi:radar',
-      order: 3
-    },
-    children: [
-      {
-        name: 'tasks_detail',
-        path: '/tasks/detail/:id',
-        component: 'view.tasks_detail',
-        meta: {
-          title: 'tasks_detail',
-          i18nKey: 'route.tasks_detail',
-          hideInMenu: true,
-          activeMenu: 'tasks_scans'
-        }
-      },
-      {
-        name: 'tasks_new',
-        path: '/tasks/new',
-        component: 'view.tasks_new',
-        meta: {
-          title: 'tasks_new',
-          i18nKey: 'route.tasks_new',
-          icon: 'mdi:plus-box-multiple-outline',
-          order: 1
-        }
-      },
-      {
-        name: 'tasks_scans',
-        path: '/tasks/scans',
-        component: 'view.tasks_scans',
-        meta: {
-          title: 'tasks_scans',
-          i18nKey: 'route.tasks_scans',
-          icon: 'mdi:clipboard-list-outline',
-          order: 2
-        }
-      },
-      {
-        name: 'tasks_schedules',
-        path: '/tasks/schedules',
-        component: 'view.tasks_schedules',
-        meta: {
-          title: 'tasks_schedules',
-          i18nKey: 'route.tasks_schedules',
-          icon: 'mdi:calendar-clock-outline',
-          order: 3
-        }
-      }
-    ]
+      order: 3,
+      keepAlive: true
+    }
   }
 ];

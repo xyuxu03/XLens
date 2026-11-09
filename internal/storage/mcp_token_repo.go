@@ -3,6 +3,7 @@ package storage
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"time"
 
 	"github.com/xyuxu/xlens/internal/core/user"
@@ -24,17 +25,24 @@ VALUES (?, ?, ?, ?)`,
 	return err
 }
 
-const mcpTokenSelect = `SELECT id, name, created_at, last_used_at FROM xlens_mcp_token` //nolint:gosec // SQL column list, not a credential
+const mcpTokenSelect = `SELECT id, name, created_at, last_used_at, allowed_tools, expires_at, disabled FROM xlens_mcp_token` //nolint:gosec // SQL column list, not a credential
 
 func scanMCPToken(row *sql.Rows) (*user.MCPToken, error) {
 	var t user.MCPToken
 	var createdRaw []byte
-	var lastUsed sql.NullString
-	if err := row.Scan(&t.ID, &t.Name, &createdRaw, &lastUsed); err != nil {
+	var lastUsed, expiresAt, allowedRaw sql.NullString
+	if err := row.Scan(&t.ID, &t.Name, &createdRaw, &lastUsed, &allowedRaw, &expiresAt, &t.Disabled); err != nil {
 		return nil, err
 	}
 	t.CreatedAt = parseTime(createdRaw)
 	t.LastUsedAt = scanTimePtr(lastUsed)
+	t.ExpiresAt = scanTimePtr(expiresAt)
+	if allowedRaw.Valid {
+		var tools []string
+		if err := json.Unmarshal([]byte(allowedRaw.String), &tools); err == nil {
+			t.AllowedTools = tools
+		}
+	}
 	return &t, nil
 }
 
@@ -90,4 +98,23 @@ func (r *MCPTokenRepo) ValidateMCPToken(ctx context.Context, tokenHash string) (
 		return nil, user.ErrMCPTokenNotFound
 	}
 	return tokens[0], nil
+}
+
+func (r *MCPTokenRepo) UpdateMCPTokenPolicy(ctx context.Context, id string, allowedTools []string, expiresAt *time.Time, disabled bool) error {
+	var allowed any
+	if allowedTools != nil {
+		raw, err := json.Marshal(allowedTools)
+		if err != nil {
+			return err
+		}
+		allowed = string(raw)
+	}
+	res, err := r.db.ExecContext(ctx, `UPDATE xlens_mcp_token SET allowed_tools = ?, expires_at = ?, disabled = ? WHERE id = ?`, allowed, nullableTime(expiresAt), disabled, id)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return user.ErrMCPTokenNotFound
+	}
+	return nil
 }

@@ -99,7 +99,7 @@ func (s *ScanService) Report(ctx context.Context, ref, format string, opts ...Re
 	if err != nil {
 		return nil, err
 	}
-	results, err := s.Results(ctx, detail.ID, "", reportAssetLimit)
+	results, err := s.Results(ctx, detail.ID, "", reportAssetLimit, 0, false)
 	if err != nil {
 		return nil, err
 	}

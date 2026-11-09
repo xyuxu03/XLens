@@ -17,6 +17,7 @@ import (
 	"github.com/projectdiscovery/tlsx/pkg/tlsx/clients"
 
 	"github.com/xyuxu/xlens/internal/capability"
+	"github.com/xyuxu/xlens/internal/core/cdn"
 )
 
 type Config struct {
@@ -28,6 +29,8 @@ type Config struct {
 type Adapter struct {
 	cfg Config
 	log *slog.Logger
+	// cdnMatcher is installed during startup, before probing workers start.
+	cdnMatcher cdn.MatchFunc
 }
 
 var silenceOnce sync.Once
@@ -46,6 +49,13 @@ func New(cfg Config, log *slog.Logger) *Adapter {
 		gologger.DefaultLogger.SetMaxLevel(levels.LevelError)
 	})
 	return &Adapter{cfg: cfg, log: log}
+}
+
+// SetMatcher injects custom CDN rules without introducing a service dependency
+// into the adapter. A built-in httpx provider name is never overwritten.
+func (a *Adapter) SetMatcher(matcher cdn.MatchFunc) *Adapter {
+	a.cdnMatcher = matcher
+	return a
 }
 
 func (a *Adapter) Probe(ctx context.Context, q capability.ProbeQuery, emit func(capability.ProbeResult) error) error {
@@ -70,7 +80,7 @@ func (a *Adapter) Probe(ctx context.Context, q capability.ProbeQuery, emit func(
 		ExtractTitle:    true,
 		StatusCode:      true,
 		TechDetect:      q.TechDetect,
-		OutputCDN:       "cdn",
+		OutputCDN:       cdnOutput(q.CDNDetect),
 		OutputIP:        true,
 		OutputCName:     true,
 		TLSGrab:         true,
@@ -106,7 +116,9 @@ func (a *Adapter) Probe(ctx context.Context, q capability.ProbeQuery, emit func(
 		if emitErr != nil {
 			return
 		}
-		if err := emit(toProbeResult(result)); err != nil {
+		probe := toProbeResult(result)
+		a.applyCustomCDN(&probe)
+		if err := emit(probe); err != nil {
 			emitErr = err
 		}
 	}
@@ -141,6 +153,75 @@ func (a *Adapter) Probe(ctx context.Context, q capability.ProbeQuery, emit func(
 	emitMu.Lock()
 	defer emitMu.Unlock()
 	return emitErr
+}
+
+// Screenshot captures a single page with the installed Chrome. HTTPProxy is
+// deliberately set (not merely Options.Proxy): every redirect and subresource
+// stays inside the caller's scope/egress guard proxy.
+func (a *Adapter) Screenshot(ctx context.Context, q capability.ScreenshotQuery) ([]byte, error) {
+	if strings.TrimSpace(q.Target) == "" {
+		return nil, fmt.Errorf("screenshot target is empty")
+	}
+	browser, err := runner.NewBrowser(q.Proxy, true, nil)
+	if err != nil {
+		return nil, fmt.Errorf("start local Chrome (install chromium/google-chrome): %w", err)
+	}
+	defer browser.Close()
+	timeout := q.Timeout
+	if timeout <= 0 {
+		timeout = 20 * time.Second
+	}
+	if deadline, ok := ctx.Deadline(); ok {
+		if remaining := time.Until(deadline); remaining > 0 && remaining < timeout {
+			timeout = remaining
+		}
+	}
+	idle := q.Idle
+	if idle <= 0 {
+		idle = time.Second
+	}
+	png, _, _, err := browser.ScreenshotWithBody(q.Target, timeout, idle, capability.HeaderPairs(q.Headers), q.FullPage, nil)
+	if err != nil {
+		return nil, err
+	}
+	if len(png) == 0 {
+		return nil, fmt.Errorf("screenshot is empty")
+	}
+	if len(png) > 20<<20 {
+		return nil, fmt.Errorf("screenshot exceeds 20MB")
+	}
+	return png, nil
+}
+
+// cdnOutput makes the policy switch effective: an empty value leaves httpx's
+// CDN provider client disabled, while "cdn" preserves the existing detection
+// mode when cdn_detect is enabled.
+func cdnOutput(enabled bool) string {
+	if enabled {
+		return "cdn"
+	}
+	return ""
+}
+
+func (a *Adapter) applyCustomCDN(result *capability.ProbeResult) {
+	if a.cdnMatcher == nil {
+		return
+	}
+	ips := make([]string, 0, 1+len(result.A)+len(result.AAAA))
+	if result.HostIP != "" {
+		ips = append(ips, result.HostIP)
+	}
+	ips = append(ips, result.A...)
+	ips = append(ips, result.AAAA...)
+	provider, ok := a.cdnMatcher(ips, result.CNAMEs)
+	if !ok {
+		return
+	}
+	// Merge custom evidence with httpx rather than replacing a built-in name.
+	if !result.CDN || strings.TrimSpace(result.CDNName) == "" {
+		result.CDNName = provider
+	}
+	result.CDN = true
 }
 
 func timeoutSec(q time.Duration, def time.Duration) time.Duration {

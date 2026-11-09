@@ -32,6 +32,9 @@ function resolveBaseURL(): string {
 
 const baseURL = resolveBaseURL();
 
+/** resolved /api/v1 base (dev proxy aware) for raw-text endpoints that bypass the JSON wrapper */
+export const xlensBaseURL = baseURL;
+
 /**
  * XLens request instance
  *

@@ -32,6 +32,7 @@ declare namespace Api {
       /** public ID sequence (1, 2, …): shown in the UI and accepted by APIs/MCP */
       seq: number;
       name: string;
+      group?: string;
       scope_domains: string[];
       scope_cidrs: string[];
       egress_policy?: EgressPolicy;
@@ -41,6 +42,7 @@ declare namespace Api {
 
     interface CreateProject {
       name: string;
+      group?: string;
       scope_domains?: string[];
       scope_cidrs?: string[];
       egress_policy?: EgressPolicy;

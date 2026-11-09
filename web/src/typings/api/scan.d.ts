@@ -6,7 +6,15 @@ declare namespace Api {
    */
   namespace Scan {
     /** scan lifecycle status */
-    type ScanStatus = 'pending' | 'running' | 'pausing' | 'paused' | 'cancelling' | 'completed' | 'failed' | 'cancelled';
+    type ScanStatus =
+      | 'pending'
+      | 'running'
+      | 'pausing'
+      | 'paused'
+      | 'cancelling'
+      | 'completed'
+      | 'failed'
+      | 'cancelled';
 
     /** stage (task) status */
     type StageStatus = 'pending' | 'running' | 'done' | 'failed' | 'cancelled';
@@ -32,6 +40,9 @@ declare namespace Api {
       seq: number;
       project_id: string;
       target_set_id: string;
+      /** optional on backends that include display/search fields in scan lists */
+      name?: string;
+      targets?: string[];
       pipeline: string;
       policy_snapshot?: Record<string, unknown>;
       /** resolved pipeline spec snapshot (ADR 0010 custom pipelines) */
@@ -95,6 +106,13 @@ declare namespace Api {
       stages: Stage[];
     }
 
+    /** service.ScanSummary — exact per-type counts + progress (no result pagination) */
+    interface ScanSummary {
+      scan_id: string;
+      asset_counts: Record<string, number>;
+      progress: ScanProgress;
+    }
+
     /** model.Job */
     interface Job {
       id: string;
@@ -118,18 +136,35 @@ declare namespace Api {
       reason: string;
     }
 
+    /** Existing-asset selection used to create an immutable scan target snapshot. */
+    interface AssetSelectionQuery {
+      types: Asset.AssetType[];
+      search?: string;
+      source?: string;
+      severity?: string;
+      attrs?: Record<string, string>;
+      status_codes?: number[];
+      auth_required?: boolean;
+      tag?: string;
+      scan_id?: string;
+      /** RFC3339 timestamp */
+      since?: string;
+    }
+
     /** service.CreateScanRequest */
     interface CreateScanRequest {
       project_id: string;
       name?: string;
       targets: string[];
+      asset_ids?: string[];
+      asset_query?: AssetSelectionQuery;
       preset?: Policy.PolicyPreset;
       pipeline?: string;
       /** discovery strategy (ADR 0009); takes precedence over pipeline */
       strategy?: string;
       /** strategy advanced params */
       params?: Meta.DiscoveryParams;
-      override?: Policy.ScanPolicy;
+      override?: Partial<Policy.ScanPolicy>;
       confirm?: boolean;
     }
 
@@ -144,11 +179,43 @@ declare namespace Api {
     /** pause mode (drain in-flight jobs | graceful wait completion) */
     type PauseMode = 'drain' | 'graceful';
 
+    type BatchScanAction = 'pause' | 'resume' | 'cancel' | 'retry' | 'delete';
+
+    interface BatchScansRequest {
+      action: BatchScanAction;
+      ids: string[];
+      mode?: PauseMode;
+    }
+
+    interface BatchScanItem {
+      id: string;
+      ok: boolean;
+      error?: string;
+    }
+
+    interface BatchScansResponse {
+      succeeded: number;
+      failed: number;
+      items: BatchScanItem[];
+    }
+
     /** service.ScanResults */
     interface ScanResults {
       scan_id: string;
       assets: Asset.Asset[];
       observations: Observation.Observation[];
+      asset_type?: string;
+      total?: number;
+      offset?: number;
+      limit?: number;
+    }
+
+    /** service.ScanSummary — per-type asset counts + aggregate progress.
+     *  Powers the 概览 tab and per-tab badge counts. */
+    interface ScanSummary {
+      scan_id: string;
+      asset_counts: Record<string, number>;
+      progress: { total_jobs: number; done: number; failed: number; findings: number; [k: string]: number };
     }
 
     /** One raw target of a scan's target set. */

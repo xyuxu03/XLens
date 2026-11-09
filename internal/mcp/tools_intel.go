@@ -24,13 +24,16 @@ func registerIntelTools(s *mcp.Server, svc *service.Services) {
 		Target    string `json:"target" jsonschema:"host, domain or URL of the webapp to profile (e.g. \"app.example.com\" or \"https://app.example.com\")"`
 		Limit     int    `json:"limit,omitempty" jsonschema:"max endpoints/findings to return (default 100)"`
 	}
-	mcp.AddTool(s, &mcp.Tool{Name: "get_target_card", Description: "ONE-SHOT ATTACK SURFACE of a webapp: technologies, endpoints (with auth_required flags), severity-ranked findings (with PoC curls), leaked secrets, TLS certificate, a 0-100 exploitability score and curated next actions. Call this right after a discovery run for every interesting host — it replaces paging search_assets/search_endpoints/list_findings separately."},
+	mcp.AddTool(s, catalogTool("get_target_card"),
 		func(ctx context.Context, req *mcp.CallToolRequest, in targetCardIn) (*mcp.CallToolResult, any, error) {
 			pid, err := resolveProject(ctx, in.ProjectID)
 			if err != nil {
 				return toolOut(nil, err)
 			}
 			card, err := intel.TargetCard(ctx, pid, in.Target, in.Limit)
+			if err == nil && card != nil {
+				card.Secrets = maskMCPAssets(ctx, card.Secrets)
+			}
 			return toolOut(card, err)
 		})
 
@@ -42,7 +45,7 @@ func registerIntelTools(s *mcp.Server, svc *service.Services) {
 		Host      string `json:"host,omitempty" jsonschema:"substring filter on the matched target"`
 		Limit     int    `json:"limit,omitempty" jsonschema:"max findings (default 200)"`
 	}
-	mcp.AddTool(s, &mcp.Tool{Name: "list_findings", Description: "Vulnerability findings, severity-ranked and deduplicated, each with its PoC curl and a curated next_action hint (what to try: replay, OOB-confirm, mine for creds…). Filter by severity/tag/host. This is the first place to look after a vuln run."},
+	mcp.AddTool(s, catalogTool("list_findings"),
 		func(ctx context.Context, req *mcp.CallToolRequest, in listFindingsIn) (*mcp.CallToolResult, any, error) {
 			pid, err := resolveProject(ctx, in.ProjectID)
 			if err != nil {
@@ -59,7 +62,7 @@ func registerIntelTools(s *mcp.Server, svc *service.Services) {
 		ProjectID string `json:"project_id,omitempty" jsonschema:"full id (proj_<uuid>) or its public seq number (e.g. \"1\")"`
 		Limit     int    `json:"limit,omitempty" jsonschema:"max targets (default 20)"`
 	}
-	mcp.AddTool(s, &mcp.Tool{Name: "list_high_value_targets", Description: "Webapps ranked by exploitability signals (findings, leaked secrets, auth surface, breadth). Use after a discovery run to pick where to spend manual effort first; then drill into each with get_target_card."},
+	mcp.AddTool(s, catalogTool("list_high_value_targets"),
 		func(ctx context.Context, req *mcp.CallToolRequest, in highValueIn) (*mcp.CallToolResult, any, error) {
 			pid, err := resolveProject(ctx, in.ProjectID)
 			if err != nil {

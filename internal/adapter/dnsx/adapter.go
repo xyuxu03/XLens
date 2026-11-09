@@ -16,6 +16,7 @@ import (
 
 	"github.com/xyuxu/xlens/internal/adapter/adapterpool"
 	"github.com/xyuxu/xlens/internal/capability"
+	"github.com/xyuxu/xlens/internal/core/cdn"
 )
 
 type Config struct {
@@ -37,10 +38,13 @@ type Adapter struct {
 	wcMu     sync.Mutex
 	wildcard map[string]wildcardEntry
 	// acc accelerates large bulk resolves through an external binary
-	// (massdns, ADR 0012 §B); nil = native path only. accMin is the batch
+	// (pure-Go bulkdns); nil = native path only. accMin is the batch
 	// size above which the accelerator is engaged.
 	acc    bulkAccelerator
 	accMin int
+	// cdnMatcher is the optional custom CDN snapshot. It is installed during
+	// startup, before workers begin resolving names.
+	cdnMatcher cdn.MatchFunc
 }
 
 // bulkAccelerator resolves a whole name batch in one external process and
@@ -49,7 +53,7 @@ type bulkAccelerator interface {
 	BulkResolve(ctx context.Context, names, resolvers []string) (map[string][]string, error)
 }
 
-// WithAccelerator wires the optional massdns bulk accelerator for batches
+// WithAccelerator wires the bulk accelerator for batches
 // of at least min names. Small batches stay native (massdns's process
 // startup would dominate); nil accelerator keeps the pure-Go path.
 func (a *Adapter) WithAccelerator(acc bulkAccelerator, min int) *Adapter {
@@ -58,6 +62,13 @@ func (a *Adapter) WithAccelerator(acc bulkAccelerator, min int) *Adapter {
 	}
 	a.acc = acc
 	a.accMin = min
+	return a
+}
+
+// SetMatcher injects custom CDN rules without coupling this adapter to the
+// service or storage layers. Built-in dnsx detections always take precedence.
+func (a *Adapter) SetMatcher(matcher cdn.MatchFunc) *Adapter {
+	a.cdnMatcher = matcher
 	return a
 }
 
@@ -89,6 +100,9 @@ func New(cfg Config, log *slog.Logger) (*Adapter, error) {
 		QuestionTypes: []uint16{mustRequestType("A")},
 		Timeout:       cfg.Timeout,
 		Hostsfile:     true,
+		// CdnCheck uses the client's CDN provider database. Without OutputCDN
+		// that database is nil and the DNS CDN switch can never detect a hit.
+		OutputCDN: true,
 	}
 	base, err := dnsxlib.New(opts)
 	if err != nil {
@@ -133,6 +147,7 @@ func (a *Adapter) Resolve(ctx context.Context, q capability.ResolveQuery, emit f
 			Timeout:       timeout,
 			Hostsfile:     true,
 			QueryAll:      true,
+			OutputCDN:     q.CDNCheck,
 		})
 	})
 	if err != nil {
@@ -155,12 +170,12 @@ func (a *Adapter) Resolve(ctx context.Context, q capability.ResolveQuery, emit f
 	names := q.Names
 
 	// Optional bulk acceleration (ADR 0012 §B): a large batch goes through
-	// the external massdns binary first; only the hit set is then enriched
+	// the in-process bulk resolver (bulkdns) first; only the hit set is then enriched
 	// (CNAME/CDN/wildcard checks stay native dnsx per hit — the correctness
 	// gates are never skipped). Failures fall back to the native path.
 	if a.acc != nil && len(names) >= a.accMin {
 		if hits, err := a.acc.BulkResolve(ctx, names, resolvers); err != nil {
-			a.log.Warn("massdns acceleration failed, falling back to native resolve", "err", err)
+			a.log.Warn("bulk acceleration failed, falling back to native resolve", "err", err)
 		} else if a.emitHits(ctx, client, hits, q, emit) {
 			return nil
 		}
@@ -233,13 +248,12 @@ func (a *Adapter) resolveOne(ctx context.Context, client *dnsxlib.DNSX, name str
 		return capability.ResolveResult{}, false
 	}
 	result := capability.ResolveResult{
-		Name:  name,
-		IPs:   res.A,
+		Name: name,
+		// Keep both families: a custom IPv6 CDN prefix must still match when
+		// the name also has an A record (and reducers should retain both).
+		IPs:   append(append(make([]string, 0, len(res.A)+len(res.AAAA)), res.A...), res.AAAA...),
 		CNAME: firstOrEmpty(res.CNAME),
 		PTRs:  res.PTR,
-	}
-	if len(result.IPs) == 0 {
-		result.IPs = res.AAAA
 	}
 	// No answer (NXDOMAIN / empty response) is not an asset: skip it
 	// so brute-force candidates do not flood the graph (the reducer
@@ -253,6 +267,7 @@ func (a *Adapter) resolveOne(ctx context.Context, client *dnsxlib.DNSX, name str
 			result.CDNName = cdnName
 		}
 	}
+	a.applyCustomCDN(&result)
 	if q.DropWildcard && len(result.IPs) > 0 {
 		zone, ok := parentZone(name)
 		if ok {
@@ -263,6 +278,25 @@ func (a *Adapter) resolveOne(ctx context.Context, client *dnsxlib.DNSX, name str
 		}
 	}
 	return result, true
+}
+
+func (a *Adapter) applyCustomCDN(result *capability.ResolveResult) {
+	if a.cdnMatcher == nil {
+		return
+	}
+	cnames := []string(nil)
+	if result.CNAME != "" {
+		cnames = []string{result.CNAME}
+	}
+	provider, ok := a.cdnMatcher(result.IPs, cnames)
+	if !ok {
+		return
+	}
+	// Merge custom evidence with dnsx rather than replacing a built-in name.
+	if !result.IsCDN || strings.TrimSpace(result.CDNName) == "" {
+		result.CDNName = provider
+	}
+	result.IsCDN = true
 }
 
 // emitHits enriches and emits the accelerated hit set (deterministic order).

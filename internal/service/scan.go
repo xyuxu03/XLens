@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/netip"
+	"net/url"
 	"sort"
 	"strconv"
 	"strings"
@@ -49,6 +50,9 @@ type ScanService struct {
 	// pipelines (optional) resolves user-defined pipelines (ADR 0010) when
 	// Pipeline names one instead of a built-in template.
 	pipelines *PipelineService
+	// policies resolves preset=custom:<id-or-name> into a stored policy layer.
+	policies *PolicyService
+	runtime  *RuntimeConfigService
 	// audit records scan deletions (批次 5); nil-safe.
 	audit *AuditService
 	log   *slog.Logger
@@ -67,6 +71,14 @@ func (s *ScanService) WithClock(now func() time.Time) *ScanService { s.now = now
 // WithPipelines attaches the pipeline service (ADR 0010 custom pipelines).
 func (s *ScanService) WithPipelines(p *PipelineService) *ScanService { s.pipelines = p; return s }
 
+// WithPolicies attaches reusable project policies (preset=custom:<ref>).
+func (s *ScanService) WithPolicies(p *PolicyService) *ScanService { s.policies = p; return s }
+
+func (s *ScanService) WithRuntimeConfig(r *RuntimeConfigService) *ScanService {
+	s.runtime = r
+	return s
+}
+
 // WithAudit wires the audit recorder for scan deletions (批次 5).
 func (s *ScanService) WithAudit(a *AuditService) *ScanService { s.audit = a; return s }
 
@@ -78,8 +90,13 @@ type CreateScanRequest struct {
 	ProjectID string   `json:"project_id"`
 	Name      string   `json:"name"`
 	Targets   []string `json:"targets"`
-	Preset    string   `json:"preset"`
-	Pipeline  string   `json:"pipeline"`
+	// AssetIDs / AssetQuery turn an existing result set into an immutable
+	// target snapshot. They are the ARL risk-cruising workflow; normal target
+	// parsing, scope enforcement and policy snapshots still apply.
+	AssetIDs   []string          `json:"asset_ids,omitempty"`
+	AssetQuery *asset.AssetQuery `json:"asset_query,omitempty"`
+	Preset     string            `json:"preset"`
+	Pipeline   string            `json:"pipeline"`
 	// Strategy is a discovery strategy name (subdomain|web|network|full|tls).
 	// Takes precedence over Pipeline when set.
 	Strategy string `json:"strategy,omitempty"`
@@ -228,18 +245,53 @@ func (s *ScanService) plan(ctx context.Context, req CreateScanRequest) (*planner
 		req.Pipeline = "" // the strategy template replaces the pipeline
 		origin = "discovery"
 	}
+	var runtimeCfg RuntimeConfig
+	if s.runtime != nil {
+		cfg, err := s.runtime.Config(ctx)
+		if err != nil {
+			return nil, nil, err
+		}
+		runtimeCfg = cfg
+	}
+	if req.Preset == "" {
+		req.Preset = runtimeCfg.DefaultPreset
+	}
 	if req.Preset == "" {
 		req.Preset = "normal"
+	}
+	policyDefault := runtimeCfg.policyDefault()
+	if strings.HasPrefix(req.Preset, "custom:") {
+		if s.policies == nil {
+			return nil, nil, errValidation("custom policies are not configured")
+		}
+		ref := strings.TrimSpace(strings.TrimPrefix(req.Preset, "custom:"))
+		preset, stored, err := s.policies.ScanDefault(ctx, proj.ID, ref)
+		if err != nil {
+			return nil, nil, err
+		}
+		req.Preset, policyDefault = preset, stored
+	}
+	assetTargets, assetSkipped, selected, err := s.resolveAssetTargets(ctx, proj.ID, req.AssetIDs, req.AssetQuery)
+	if err != nil {
+		return nil, nil, err
+	}
+	if selected {
+		req.Targets = append(req.Targets, assetTargets...)
+		origin = "asset_query"
 	}
 	if len(req.Targets) == 0 {
 		return nil, nil, errValidation("targets is empty")
 	}
 	targets, skipped := target.Parse(req.Targets)
+	skipped = append(assetSkipped, skipped...)
 	if len(targets) == 0 {
 		return nil, nil, errValidation("no valid targets")
 	}
 	targets, err = s.expandASNs(ctx, targets)
 	if err != nil {
+		return nil, nil, err
+	}
+	if err := enforceRuntimeBlocklist(targets, runtimeCfg); err != nil {
 		return nil, nil, err
 	}
 	if err := enforceEntryScope(proj, targets); err != nil {
@@ -325,25 +377,134 @@ func (s *ScanService) plan(ctx context.Context, req CreateScanRequest) (*planner
 		}
 		override = o
 	}
+	enforcement := enforcementFor(proj)
+	enforcement.BlockedDomains = append(enforcement.BlockedDomains, runtimeCfg.BlockedDomains...)
+	if enforcement.Egress != nil {
+		enforcement.Egress.DenyCIDRs = append(enforcement.Egress.DenyCIDRs, runtimeCfg.BlockedCIDRs...)
+	}
 	plan, err := s.planner.Plan(planner.Request{
-		ProjectID:   req.ProjectID,
-		Name:        req.Name,
-		Targets:     targets,
-		Preset:      req.Preset,
-		Pipeline:    req.Pipeline,
-		Template:    tmplPtr,
-		Spec:        specSnapshot,
-		Override:    override,
-		Confirm:     req.Confirm,
-		Origin:      origin,
-		ProxyURL:    s.proxyFor(ctx, proj),
-		Enforcement: enforcementFor(proj),
-		Auth:        authFromProject(proj),
+		ProjectID:     req.ProjectID,
+		Name:          req.Name,
+		Targets:       targets,
+		Preset:        req.Preset,
+		PolicyDefault: policyDefault,
+		Pipeline:      req.Pipeline,
+		Template:      tmplPtr,
+		Spec:          specSnapshot,
+		Override:      override,
+		Confirm:       req.Confirm,
+		Origin:        origin,
+		ProxyURL:      s.proxyFor(ctx, proj),
+		Enforcement:   enforcement,
+		Auth:          authFromProject(proj),
 	})
 	if err != nil {
 		return nil, nil, err
 	}
 	return plan, skipped, nil
+}
+
+// resolveAssetTargets materializes selected assets into scan targets. The
+// selection is always constrained to the scan's project, including when the
+// caller supplied a query containing another project id.
+func (s *ScanService) resolveAssetTargets(ctx context.Context, projectID string, ids []string, selection *asset.AssetQuery) ([]string, []target.Skipped, bool, error) {
+	if len(ids) == 0 && selection == nil {
+		return nil, nil, false, nil
+	}
+	q := asset.AssetQuery{ProjectID: projectID, IDs: ids}
+	if selection != nil {
+		q = *selection
+		q.ProjectID = projectID
+		q.IDs = append(q.IDs, ids...)
+	}
+	q.Limit, q.Offset = 0, 0
+	total, err := s.queries.CountAssets(ctx, q)
+	if err != nil {
+		return nil, nil, true, err
+	}
+	if total == 0 {
+		return nil, nil, true, errValidation("asset selection is empty")
+	}
+	if total > 5000 {
+		return nil, nil, true, errValidation("asset selection exceeds 5000; narrow the filter or select fewer assets")
+	}
+	var assets []*asset.Asset
+	for offset := 0; offset < total; offset += 1000 {
+		q.Limit, q.Offset = 1000, offset
+		page, err := s.queries.ListAssets(ctx, q)
+		if err != nil {
+			return nil, nil, true, err
+		}
+		assets = append(assets, page...)
+	}
+	targets := make([]string, 0, len(assets))
+	var skipped []target.Skipped
+	seen := map[string]struct{}{}
+	for _, a := range assets {
+		value, ok := assetTarget(a)
+		if !ok || value == "" {
+			skipped = append(skipped, target.Skipped{Raw: a.Value, Reason: "unsupported asset type " + string(a.Type)})
+			continue
+		}
+		if _, dup := seen[value]; dup {
+			continue
+		}
+		seen[value] = struct{}{}
+		targets = append(targets, value)
+	}
+	if len(targets) == 0 {
+		return nil, skipped, true, errValidation("selected assets contain no scannable targets")
+	}
+	return targets, skipped, true, nil
+}
+
+func assetTarget(a *asset.Asset) (string, bool) {
+	value := strings.TrimSpace(a.Value)
+	switch a.Type {
+	case asset.TypeURL, asset.TypeWebApp, asset.TypeDomain, asset.TypeSubdomain, asset.TypeIP:
+		return value, true
+	case asset.TypeEndpoint:
+		if i := strings.IndexByte(value, ' '); i > 0 {
+			value = value[i+1:]
+		}
+		return strings.TrimSpace(value), true
+	case asset.TypeVulnerability:
+		v, _ := a.Attrs["matched_url"].(string)
+		return strings.TrimSpace(v), strings.TrimSpace(v) != ""
+	case asset.TypeService:
+		parts := strings.Split(value, "/")
+		if len(parts) != 3 {
+			return "", false
+		}
+		scheme := parts[2]
+		if scheme == "" || scheme == "tcp" {
+			if parts[1] == "443" {
+				scheme = "https"
+			} else {
+				scheme = "http"
+			}
+		}
+		return scheme + "://" + scanHostPort(parts[0], parts[1]), true
+	case asset.TypePort:
+		parts := strings.Split(value, "/")
+		if len(parts) < 2 {
+			return "", false
+		}
+		scheme := "http"
+		if parts[1] == "443" {
+			scheme = "https"
+		}
+		return scheme + "://" + scanHostPort(parts[0], parts[1]), true
+	default:
+		return "", false
+	}
+}
+
+func scanHostPort(host, port string) string {
+	if strings.Contains(host, ":") && !strings.HasPrefix(host, "[") {
+		host = "[" + host + "]"
+	}
+	return host + ":" + port
 }
 
 // appendTag adds tag to list unless already present (case-insensitive).
@@ -375,6 +536,39 @@ func enforcementFor(proj *asset.Project) *policy.Enforcement {
 	}
 	en.Egress = rules
 	return en
+}
+
+func enforceRuntimeBlocklist(targets []*model.Target, cfg RuntimeConfig) error {
+	if len(cfg.BlockedDomains) == 0 && len(cfg.BlockedCIDRs) == 0 {
+		return nil
+	}
+	prefixes := make([]netip.Prefix, 0, len(cfg.BlockedCIDRs))
+	for _, raw := range cfg.BlockedCIDRs {
+		if prefix, err := netip.ParsePrefix(raw); err == nil {
+			prefixes = append(prefixes, prefix.Masked())
+		}
+	}
+	for _, item := range targets {
+		host := item.Value
+		if parsed, err := url.Parse(host); err == nil && parsed.Hostname() != "" {
+			host = parsed.Hostname()
+		}
+		host = strings.ToLower(strings.TrimSuffix(host, "."))
+		for _, domain := range cfg.BlockedDomains {
+			if host == domain || strings.HasSuffix(host, "."+domain) {
+				return errValidation("target " + item.Value + " is blocked by system security policy")
+			}
+		}
+		for _, prefix := range prefixes {
+			if ip, err := netip.ParseAddr(host); err == nil && prefix.Contains(ip) {
+				return errValidation("target " + item.Value + " is blocked by system security policy")
+			}
+			if cidr, err := netip.ParsePrefix(host); err == nil && (prefix.Overlaps(cidr) || cidr.Overlaps(prefix)) {
+				return errValidation("target " + item.Value + " is blocked by system security policy")
+			}
+		}
+	}
+	return nil
 }
 
 // WithProxies wires the proxy-pool service (platform default + per-project
@@ -548,12 +742,37 @@ func (s *ScanService) Get(ctx context.Context, id string) (*ScanDetail, error) {
 	if err != nil {
 		return nil, err
 	}
+	s.decorateScan(ctx, sc)
 	return &ScanDetail{Scan: sc, Stages: stages}, nil
+}
+
+func (s *ScanService) decorateScan(ctx context.Context, sc *model.Scan) {
+	if sc == nil || sc.TargetSetID == "" {
+		return
+	}
+	if set, err := s.store.GetTargetSet(ctx, sc.TargetSetID); err == nil {
+		sc.Name = set.Name
+	}
+	targets, err := s.store.ListTargets(ctx, sc.TargetSetID, 0, 1000)
+	if err != nil {
+		return
+	}
+	sc.Targets = make([]string, 0, len(targets))
+	for _, item := range targets {
+		sc.Targets = append(sc.Targets, item.Value)
+	}
 }
 
 // List returns scans matching the query.
 func (s *ScanService) List(ctx context.Context, q model.ScanQuery) ([]*model.Scan, error) {
-	return s.store.ListScans(ctx, q)
+	items, err := s.store.ListScans(ctx, q)
+	if err != nil {
+		return nil, err
+	}
+	for _, sc := range items {
+		s.decorateScan(ctx, sc)
+	}
+	return items, nil
 }
 
 // Count returns the total matching a scan query (server-driven UI paging).
@@ -597,6 +816,38 @@ func (s *ScanService) Retry(ctx context.Context, scanID string) error {
 	return s.sch.Retry(ctx, id)
 }
 
+// Restart creates a fresh run from the immutable input target snapshot. It
+// deliberately uses the current policy and scope instead of stale proxy or
+// guard addresses from the old job snapshots.
+func (s *ScanService) Restart(ctx context.Context, ref string) (*CreateScanResult, error) {
+	sc, err := s.Get(ctx, ref)
+	if err != nil {
+		return nil, err
+	}
+	if !sc.Status.Terminal() {
+		return nil, fmt.Errorf("%w: only terminal scans can be restarted", model.ErrInvalidState)
+	}
+	set, err := s.store.GetTargetSet(ctx, sc.TargetSetID)
+	if err != nil {
+		return nil, err
+	}
+	targets, err := s.store.ListTargets(ctx, sc.TargetSetID, 0, 10000)
+	if err != nil {
+		return nil, err
+	}
+	raw := make([]string, 0, len(targets))
+	for _, item := range targets {
+		raw = append(raw, item.Value)
+	}
+	req := CreateScanRequest{ProjectID: sc.ProjectID, Name: set.Name + "（重跑）", Targets: raw, Preset: "normal", Confirm: true}
+	if discovery.IsStrategy(sc.Pipeline) {
+		req.Strategy = sc.Pipeline
+	} else {
+		req.Pipeline = sc.Pipeline
+	}
+	return s.Create(ctx, req)
+}
+
 // Delete removes a terminal scan and its scan-attributed records (stages,
 // jobs, events, observations, outputs). Discovered assets stay — they are
 // the project's asset graph, not the scan's property. Non-terminal scans
@@ -618,6 +869,61 @@ func (s *ScanService) Delete(ctx context.Context, ref string) error {
 	return nil
 }
 
+// BatchResult reports each lifecycle action independently: one invalid state
+// must not roll back successful operations on the other scans.
+type BatchResult struct {
+	ID    string `json:"id"`
+	OK    bool   `json:"ok"`
+	Error string `json:"error,omitempty"`
+}
+
+type BatchResponse struct {
+	Succeeded int           `json:"succeeded"`
+	Failed    int           `json:"failed"`
+	Items     []BatchResult `json:"items"`
+}
+
+func (s *ScanService) Batch(ctx context.Context, action string, ids []string, mode string) (*BatchResponse, error) {
+	if len(ids) == 0 || len(ids) > 100 {
+		return nil, errValidation("ids must contain between 1 and 100 entries")
+	}
+	seen := map[string]struct{}{}
+	res := &BatchResponse{Items: make([]BatchResult, 0, len(ids))}
+	for _, id := range ids {
+		if _, dup := seen[id]; dup {
+			continue
+		}
+		seen[id] = struct{}{}
+		var err error
+		switch action {
+		case "pause":
+			if mode == "" {
+				mode = "drain"
+			}
+			err = s.Pause(ctx, id, mode)
+		case "resume":
+			err = s.Resume(ctx, id)
+		case "cancel":
+			err = s.Cancel(ctx, id)
+		case "retry":
+			err = s.Retry(ctx, id)
+		case "delete":
+			err = s.Delete(ctx, id)
+		default:
+			return nil, errValidation("unsupported batch action " + action)
+		}
+		item := BatchResult{ID: id, OK: err == nil}
+		if err != nil {
+			item.Error = err.Error()
+			res.Failed++
+		} else {
+			res.Succeeded++
+		}
+		res.Items = append(res.Items, item)
+	}
+	return res, nil
+}
+
 // AppendStage appends a stage to a scan (mutable DAG).
 func (s *ScanService) AppendStage(ctx context.Context, scanID string, st *model.Stage) error {
 	return s.sch.AppendStage(ctx, scanID, st)
@@ -630,11 +936,17 @@ type ScanResults struct {
 	Assets       []*asset.Asset       `json:"assets"`
 	Observations []*model.Observation `json:"observations"`
 	AssetType    string               `json:"asset_type,omitempty"`
+	Total        int                  `json:"total,omitempty"` // when with_total=1
+	Offset       int                  `json:"offset,omitempty"`
+	Limit        int                  `json:"limit,omitempty"`
 }
 
 // Results returns the assets and observations produced by a scan. A non-empty
-// assetType filters the asset list server-side (frontend tab pagination).
-func (s *ScanService) Results(ctx context.Context, scanID, assetType string, limit int) (*ScanResults, error) {
+// assetType filters the asset list server-side (frontend per-tab pagination).
+// offset/limit enable paging for large scans (the old single-shot 500-cap
+// silently dropped every asset beyond the value-sorted 500th row, hiding
+// subdomains/webapps/vulns from the detail tabs).
+func (s *ScanService) Results(ctx context.Context, scanID, assetType string, limit, offset int, withTotal bool) (*ScanResults, error) {
 	id, err := s.scanRef(ctx, scanID)
 	if err != nil {
 		return nil, err
@@ -645,7 +957,10 @@ func (s *ScanService) Results(ctx context.Context, scanID, assetType string, lim
 	if limit <= 0 || limit > 1000 {
 		limit = 500
 	}
-	q := asset.AssetQuery{ScanID: id, Limit: limit}
+	if offset < 0 {
+		offset = 0
+	}
+	q := asset.AssetQuery{ScanID: id, Limit: limit, Offset: offset}
 	if assetType != "" {
 		if !asset.Type(assetType).Valid() {
 			return nil, errValidation("unknown asset type " + assetType)
@@ -656,11 +971,21 @@ func (s *ScanService) Results(ctx context.Context, scanID, assetType string, lim
 	if err != nil {
 		return nil, err
 	}
+	out := &ScanResults{ScanID: id, Assets: assets, AssetType: assetType, Offset: offset, Limit: limit}
+	if withTotal {
+		out.Total, err = s.queries.CountAssets(ctx, q)
+		if err != nil {
+			return nil, err
+		}
+	}
+	// Observations are kept for the timeline; they're not paginated by type
+	// (small per-scan volume, the frontend filters by event type).
 	obs, err := s.store.ListObservations(ctx, model.ObservationQuery{ScanID: id, Limit: limit})
 	if err != nil {
 		return nil, err
 	}
-	return &ScanResults{ScanID: id, Assets: assets, Observations: obs, AssetType: assetType}, nil
+	out.Observations = obs
+	return out, nil
 }
 
 // ScanSummary is the overview aggregate of a scan: per-type distinct asset
@@ -682,7 +1007,7 @@ func (s *ScanService) Summary(ctx context.Context, scanID string) (*ScanSummary,
 	if err != nil {
 		return nil, err
 	}
-	counts, err := s.store.CountObservationsByType(ctx, id)
+	counts, err := countAssetsByTypeQuery(ctx, s.queries, asset.AssetQuery{ScanID: id})
 	if err != nil {
 		return nil, err
 	}

@@ -319,6 +319,9 @@ func (s *NotificationService) NotifyScan(ctx context.Context, scanID, eventType 
 	}
 
 	for _, ch := range channels {
+		if ch.ProjectID != "" && ch.ProjectID != detail.ProjectID {
+			continue
+		}
 		for _, evType := range ch.Events {
 			var msg *notify.Message
 			switch evType {

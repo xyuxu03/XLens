@@ -18,19 +18,6 @@ func init() {
 	// api_extract candidates become Endpoint assets; the merger additionally
 	// upserts the canonical endpoint table (M6).
 	Register("api_extract", func(a any) []asset.Finding { return APIExtract(a.(capability.ExtractCandidate)) })
-	// traffic_capture (ADR 0013): the MITM view becomes an authoritative
-	// endpoint (real traffic proves the endpoint live) + url + webapp edge;
-	// the crawler's link view is a plain URL finding.
-	Register("traffic_capture", func(a any) []asset.Finding {
-		switch r := a.(type) {
-		case capability.CapturedRequest:
-			return TrafficCapture(r)
-		case capability.CrawlResult:
-			return TrafficCaptureLink(r)
-		default:
-			return nil
-		}
-	})
 	// secret_extract candidates become Secret assets (kind + value + the
 	// webapp they were mined from).
 	Register("secret_extract", func(a any) []asset.Finding { return Secret(a.(capability.SecretResult)) })
@@ -291,80 +278,6 @@ func ASN(r capability.ASNRecord) []asset.Finding {
 		out = append(out, c)
 	}
 	return out
-}
-
-// TrafficCapture reduces a MITM-observed exchange to an authoritative
-// Endpoint finding (real traffic proves the endpoint live — the confidence
-// ladder's top, ADR 0012/0013) plus the URL asset and its webapp origin.
-func TrafficCapture(r capability.CapturedRequest) []asset.Finding {
-	u := strings.TrimSpace(r.URL)
-	if u == "" || !strings.Contains(u, "://") {
-		return nil
-	}
-	origin, oerr := asset.NormalizeOrigin(u)
-	if oerr != nil || origin == "" {
-		// No canonical origin (odd URL form): the endpoint still lands,
-		// without the webapp/url companions — never a malformed finding.
-		method := strings.ToUpper(strings.TrimSpace(r.Method))
-		if method == "" {
-			method = "GET"
-		}
-		return []asset.Finding{{
-			Type: asset.TypeEndpoint, Value: method + " " + u,
-			Attrs:  map[string]any{"source": "traffic_capture", "confidence": "authoritative"},
-			Source: "traffic_capture",
-		}}
-	}
-	method := strings.ToUpper(strings.TrimSpace(r.Method))
-	if method == "" {
-		method = "GET"
-	}
-	attrs := map[string]any{
-		"source":     "traffic_capture",
-		"confidence": "authoritative",
-	}
-	if r.StatusCode != 0 {
-		attrs["status_code"] = r.StatusCode
-	}
-	if r.ContentType != "" {
-		attrs["content_type"] = r.ContentType
-	}
-	f := asset.Finding{
-		Type:   asset.TypeEndpoint,
-		Value:  method + " " + u,
-		Attrs:  attrs,
-		Source: "traffic_capture",
-	}
-	urlf := asset.Finding{Type: asset.TypeURL, Value: u, Source: "traffic_capture"}
-	urlf.Relations = append(urlf.Relations, asset.FindingRelation{
-		Relation: asset.RelBelongsTo,
-		Target:   asset.Ref{Type: asset.TypeWebApp, Value: origin},
-	})
-	return []asset.Finding{
-		{Type: asset.TypeWebApp, Value: origin, Source: "traffic_capture"},
-		urlf,
-		f,
-	}
-}
-
-// TrafficCaptureLink reduces the crawler's link view inside a capture stage
-// to a plain URL finding (discovered links are candidates, not proven
-// exchanges).
-func TrafficCaptureLink(r capability.CrawlResult) []asset.Finding {
-	u := strings.TrimSpace(r.URL)
-	if u == "" || !strings.Contains(u, "://") {
-		return nil
-	}
-	origin, err := asset.NormalizeOrigin(u)
-	if err != nil || origin == "" {
-		return nil
-	}
-	f := asset.Finding{Type: asset.TypeURL, Value: u, Source: "traffic_capture"}
-	f.Relations = append(f.Relations, asset.FindingRelation{
-		Relation: asset.RelBelongsTo,
-		Target:   asset.Ref{Type: asset.TypeWebApp, Value: origin},
-	})
-	return []asset.Finding{f}
 }
 
 func ipLike(s string) bool {

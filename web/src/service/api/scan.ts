@@ -47,9 +47,19 @@ export function fetchListDiscoveries(params?: { project_id?: string; limit?: num
   return request<Api.Scan.Scan[]>({ url: '/discoveries', params });
 }
 
-/** estimate scan (POST /scans/:id/estimate with CreateScanRequest body) */
+/** estimate scan (POST /scans/estimate with CreateScanRequest body) */
 export function fetchEstimateScan(data: Api.Scan.CreateScanRequest) {
-  return request<Api.Scan.CreateScanResult>({ url: '/scans/_/estimate', method: 'post', data });
+  return request<Api.Scan.CreateScanResult>({ url: '/scans/estimate', method: 'post', data });
+}
+
+/** exact per-type counts + aggregate progress for a scan (GET /scans/:id/summary) */
+export function fetchScanSummary(id: string) {
+  return request<Api.Scan.ScanSummary>({ url: `/scans/${id}/summary` });
+}
+
+/** batch lifecycle actions (POST /scans/batch); each item reports its own result */
+export function fetchBatchScans(data: Api.Scan.BatchScansRequest) {
+  return request<Api.Scan.BatchScansResponse>({ url: '/scans/batch', method: 'post', data });
 }
 
 /** pause scan (POST /scans/:id/pause) */
@@ -77,14 +87,28 @@ export function fetchRetryScan(id: string) {
   return request<{ status: string }>({ url: `/scans/${id}/retry`, method: 'post' });
 }
 
+export function fetchRestartScan(id: string) {
+  return request<Api.Scan.CreateScanResult>({ url: `/scans/${encodeURIComponent(id)}/restart`, method: 'post' });
+}
+
 /** append stage (POST /scans/:id/append_stage) */
 export function fetchAppendStage(id: string, stage: Partial<Api.Scan.Stage>) {
   return request<{ status: string }>({ url: `/scans/${id}/append_stage`, method: 'post', data: stage });
 }
 
-/** scan results: assets + observations (GET /scans/:id/results) */
-export function fetchScanResults(id: string, limit = 500) {
-  return request<Api.Scan.ScanResults>({ url: `/scans/${id}/results`, params: { limit } });
+/** scan results: assets + observations (GET /scans/:id/results).
+ *  Per-tab pagination: pass type + offset + with_total so the backend filters
+ *  server-side (the old single-shot limit=500 silently dropped everything
+ *  past the value-sorted 500th row, hiding subdomains/webapps/vulns). */
+export function fetchScanResults(
+  id: string,
+  opts: { type?: string; limit?: number; offset?: number; withTotal?: boolean } = {}
+) {
+  const { type: assetType, limit = 200, offset = 0, withTotal = false } = opts;
+  return request<Api.Scan.ScanResults>({
+    url: `/scans/${id}/results`,
+    params: { limit, offset, ...(assetType ? { type: assetType } : {}), ...(withTotal ? { with_total: '1' } : {}) }
+  });
 }
 
 /** The scan's input target set (raw operator-entered targets). */

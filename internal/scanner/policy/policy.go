@@ -112,7 +112,6 @@ type CapabilityOptions struct {
 	Extract    ExtractOptions    `json:"extract"`
 	Vuln       VulnOptions       `json:"vuln"`
 	Bruteforce BruteforceOptions `json:"bruteforce"`
-	Capture    CaptureOptions    `json:"capture"`
 	Fuzz       FuzzOptions       `json:"fuzz"`
 }
 
@@ -192,14 +191,6 @@ type BruteforceOptions struct {
 	Wordlist     string `json:"wordlist,omitempty"`
 	WordlistFile string `json:"wordlist_file,omitempty"`
 	UseMassdns   bool   `json:"use_massdns,omitempty"`
-}
-
-// CaptureOptions gates the traffic_capture stage (批次 B / ADR 0013). The
-// stage is default-off everywhere except pipelines that enable it via stage
-// Options (traffic_api): full_recon carries the stage inert unless the scan
-// policy opts in — existing default behavior is unchanged.
-type CaptureOptions struct {
-	Enabled bool `json:"enabled,omitempty"`
 }
 
 // FuzzOptions gates the directory/content fuzz stage (ffuf). The stage is
@@ -286,8 +277,6 @@ func (p *ScanPolicy) CapabilitySnapshot(capability string) (json.RawMessage, err
 		v = p.Capability.Bruteforce
 	case "api_extract":
 		v = p.Capability.Extract
-	case "traffic_capture":
-		v = p.Capability.Capture
 	default:
 		return nil, nil
 	}
@@ -307,9 +296,10 @@ func (p *ScanPolicy) CapabilitySnapshot(capability string) (json.RawMessage, err
 // before any packet leaves the platform (audit P0-2). Derived from the
 // project by the service layer; never taken from user overrides.
 type Enforcement struct {
-	ScopeDomains []string     `json:"scope_domains,omitempty"`
-	ScopeCIDRs   []string     `json:"scope_cidrs,omitempty"`
-	Egress       *EgressRules `json:"egress,omitempty"`
+	ScopeDomains   []string     `json:"scope_domains,omitempty"`
+	ScopeCIDRs     []string     `json:"scope_cidrs,omitempty"`
+	BlockedDomains []string     `json:"blocked_domains,omitempty"`
+	Egress         *EgressRules `json:"egress,omitempty"`
 }
 
 // EgressRules is the resolved egress policy (project map + safe default

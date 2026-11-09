@@ -9,17 +9,18 @@ const profile = ref<Api.Meta.Profile | null>(null);
 
 const kind = computed(() => (route.query.kind as Api.Meta.ProfileKind) || 'domain');
 const subject = computed(() => (route.query.subject as string) || '');
+const projectId = computed(() => (route.query.project_id as string) || undefined);
 
 async function load() {
   if (!subject.value) return;
   loading.value = true;
-  const { data, error } = await fetchGetProfile(kind.value, subject.value);
+  const { data, error } = await fetchGetProfile(kind.value, subject.value, projectId.value);
   if (!error && data) profile.value = data;
   loading.value = false;
 }
 
 onMounted(load);
-watch([kind, subject], load);
+watch([kind, subject, projectId], load);
 
 /** profile section order + labels */
 const sections: { key: keyof Api.Meta.Profile; label: string }[] = [
@@ -52,7 +53,7 @@ function assetSubtitle(asset: Api.Asset.Asset): string {
 </script>
 
 <template>
-  <div class="h-full p-4">
+  <div class="h-full">
     <NSpace vertical :size="16">
       <NCard :bordered="false" class="card-wrapper">
         <div class="flex items-center gap-3">

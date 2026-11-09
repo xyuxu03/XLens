@@ -88,13 +88,6 @@ onMounted(async () => {
       </main>
     </NCard>
 
-    <!-- 版权与合规 -->
-    <footer class="absolute bottom-20px inset-x-0 flex-col items-center gap-2px">
-      <NText depth="3" class="text-13px">
-        Copyright © 2026 <strong>xlens</strong>. Developed by Xyuxu.
-      </NText>
-      <NText depth="3" class="text-12px opacity-70">本工具仅供合法合规的安全学习使用，请遵守当地法律法规。</NText>
-    </footer>
   </div>
 </template>
 

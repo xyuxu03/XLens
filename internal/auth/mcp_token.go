@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strconv"
 	"sync"
 	"time"
 
@@ -16,11 +17,25 @@ import (
 // the MCP service off from the console.
 var ErrMCPDisabled = errors.New("MCP service is disabled")
 
+// SettingMCPEnabled is the shared runtime-settings key for the global MCP
+// switch. The token service (existing REST gate) and tool policy middleware
+// deliberately use the same key so either management path updates both.
+const SettingMCPEnabled = "mcp.enabled"
+
+// mcpSettingsStore is the subset of service.SettingsStore needed here. Keeping
+// the local interface avoids an auth → service dependency while allowing the
+// existing DB/memory settings stores to be reused directly.
+type mcpSettingsStore interface {
+	GetSetting(ctx context.Context, key string) (value string, set bool, err error)
+	SetSetting(ctx context.Context, key, value string) error
+}
+
 // MCPTokenService issues and validates console-minted MCP agent credentials
 // and owns the MCP on/off switch. The static master token and user JWTs stay
 // valid independently (architecture §11 "同一 Bearer").
 type MCPTokenService struct {
-	store user.MCPTokenStore
+	store    user.MCPTokenStore
+	settings mcpSettingsStore
 	// enabled is the runtime switch; nil store means token issuance is off
 	// (account system or DB unavailable) and the legacy static token governs.
 	mu      sync.RWMutex
@@ -31,31 +46,52 @@ type MCPTokenService struct {
 // NewMCPTokenService builds the service over the token store. enabled starts
 // true (the platform ships with MCP available, as before).
 func NewMCPTokenService(store user.MCPTokenStore) *MCPTokenService {
-	return &MCPTokenService{store: store, enabled: true, now: time.Now}
+	s := &MCPTokenService{store: store, enabled: true, now: time.Now}
+	if settings, ok := store.(mcpSettingsStore); ok {
+		s.settings = settings
+	}
+	return s
 }
 
 // Available reports whether token persistence is wired.
 func (s *MCPTokenService) Available() bool { return s != nil && s.store != nil }
 
 // Enabled reports the current MCP service switch (defaults true when the
-// service is not wired, preserving the pre-toggle behaviour).
+// service is not wired, preserving the pre-toggle behaviour). A settings value
+// is read on each check so policy updates made through another service
+// instance take effect without a restart; the in-memory value is the fallback
+// if persistence is temporarily unavailable.
 func (s *MCPTokenService) Enabled() bool {
 	if s == nil {
 		return true
+	}
+	if s.settings != nil {
+		if raw, set, err := s.settings.GetSetting(context.Background(), SettingMCPEnabled); err == nil && set {
+			if persisted, parseErr := strconv.ParseBool(raw); parseErr == nil {
+				s.mu.Lock()
+				s.enabled = persisted
+				s.mu.Unlock()
+			}
+		}
 	}
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	return s.enabled
 }
 
-// SetEnabled flips the MCP service switch.
+// SetEnabled flips the MCP service switch and persists it when the token store
+// also implements the shared settings interface. The historical no-result API
+// is retained: the runtime switch still changes if the best-effort write fails.
 func (s *MCPTokenService) SetEnabled(v bool) {
 	if s == nil {
 		return
 	}
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	s.enabled = v
+	s.mu.Unlock()
+	if s.settings != nil {
+		_ = s.settings.SetSetting(context.Background(), SettingMCPEnabled, strconv.FormatBool(v))
+	}
 }
 
 // IssuedToken is the one-time plaintext result of issuance.
@@ -85,6 +121,41 @@ func (s *MCPTokenService) Issue(ctx context.Context, name string) (*IssuedToken,
 	return &IssuedToken{ID: id, Name: name, Plaintext: plaintext}, nil
 }
 
+// IssueOptions constrains a new agent credential. AllowedTools nil inherits
+// the global tool policy; a non-nil empty list denies every tool.
+type IssueOptions struct {
+	AllowedTools []string
+	ExpiresAt    *time.Time
+}
+
+func (s *MCPTokenService) IssueWithOptions(ctx context.Context, name string, options IssueOptions) (*IssuedToken, error) {
+	if options.ExpiresAt != nil && !options.ExpiresAt.After(s.now()) {
+		return nil, errors.New("token expiry must be in the future")
+	}
+	issued, err := s.Issue(ctx, name)
+	if err != nil {
+		return nil, err
+	}
+	if store, ok := s.store.(user.MCPTokenPolicyStore); ok {
+		if err := store.UpdateMCPTokenPolicy(ctx, issued.ID, options.AllowedTools, options.ExpiresAt, false); err != nil {
+			_ = s.store.DeleteMCPToken(ctx, issued.ID)
+			return nil, err
+		}
+	}
+	return issued, nil
+}
+
+func (s *MCPTokenService) UpdatePolicy(ctx context.Context, id string, options IssueOptions, disabled bool) error {
+	if options.ExpiresAt != nil && !options.ExpiresAt.After(s.now()) {
+		return errors.New("token expiry must be in the future")
+	}
+	store, ok := s.store.(user.MCPTokenPolicyStore)
+	if !ok {
+		return errors.New("mcp token policy store not configured")
+	}
+	return store.UpdateMCPTokenPolicy(ctx, id, options.AllowedTools, options.ExpiresAt, disabled)
+}
+
 // List returns issued tokens (never the hash).
 func (s *MCPTokenService) List(ctx context.Context) ([]*user.MCPToken, error) {
 	if !s.Available() {
@@ -104,16 +175,29 @@ func (s *MCPTokenService) Revoke(ctx context.Context, id string) error {
 // Authorize validates a plaintext console-issued token (xlens_ prefix) and
 // refreshes its last-used stamp. Returns the token name on success.
 func (s *MCPTokenService) Authorize(ctx context.Context, plaintext string) (string, bool) {
-	if !s.Available() || plaintext == "" {
+	token, ok := s.AuthorizeToken(ctx, plaintext)
+	if !ok {
 		return "", false
+	}
+	return token.Name, true
+}
+
+// AuthorizeToken returns the full policy row after checking revocation,
+// disablement and expiry. The plaintext itself is never persisted.
+func (s *MCPTokenService) AuthorizeToken(ctx context.Context, plaintext string) (*user.MCPToken, bool) {
+	if !s.Available() || plaintext == "" {
+		return nil, false
 	}
 	hash := user.HashMCPToken(plaintext)
 	t, err := s.store.ValidateMCPToken(ctx, hash)
-	if err != nil || t == nil {
-		return "", false
+	if err != nil || t == nil || t.Disabled {
+		return nil, false
+	}
+	if t.ExpiresAt != nil && !t.ExpiresAt.After(s.now()) {
+		return nil, false
 	}
 	_ = s.store.TouchMCPToken(ctx, hash, s.now().UTC())
-	return t.Name, true
+	return t, true
 }
 
 // looks like a console token?

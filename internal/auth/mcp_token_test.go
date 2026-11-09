@@ -3,6 +3,7 @@ package auth
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -54,6 +55,18 @@ func TestMCPTokenServiceIssueAuthorizeRevoke(t *testing.T) {
 	require.True(t, svc.Enabled())
 }
 
+func TestMCPEnabledPersistsAcrossServiceInstances(t *testing.T) {
+	store := mem.New()
+	svc := NewMCPTokenService(store)
+	svc.SetEnabled(false)
+	require.False(t, NewMCPTokenService(store).Enabled())
+
+	// A write through a new instance is also visible through the old one,
+	// which keeps the existing REST gate and tool middleware in sync.
+	NewMCPTokenService(store).SetEnabled(true)
+	require.True(t, svc.Enabled())
+}
+
 // TestMCPAuthorizedPaths verifies the gate accepts the static master token,
 // console-issued tokens, and rejects everything else.
 func TestMCPAuthorizedPaths(t *testing.T) {
@@ -73,4 +86,23 @@ func TestMCPAuthorizedPaths(t *testing.T) {
 
 	// Fully open when nothing is configured.
 	require.True(t, MCPAuthorized("", "", nil, nil))
+}
+
+func TestMCPPrincipalRejectsViewerJWT(t *testing.T) {
+	store := mem.New()
+	tm, err := NewTokenManager([]byte("mcp-viewer-test-secret-0123456789"), time.Hour, 24*time.Hour)
+	require.NoError(t, err)
+	accounts := NewService(store, tm, nil)
+	admin, err := accounts.Register(context.Background(), "admin", "Admin12345")
+	require.NoError(t, err)
+	_, err = accounts.CreateUser(context.Background(), "viewer", "Viewer12345", user.RoleViewer)
+	require.NoError(t, err)
+	viewer, err := accounts.Login(context.Background(), "viewer", "Viewer12345")
+	require.NoError(t, err)
+	tokens := NewMCPTokenService(store)
+
+	require.Nil(t, MCPPrincipal("Bearer "+viewer.Token, "master", accounts, tokens))
+	adminPrincipal := MCPPrincipal("Bearer "+admin.Token, "master", accounts, tokens)
+	require.NotNil(t, adminPrincipal)
+	require.Equal(t, user.RoleSystemAdmin, adminPrincipal.Kind)
 }

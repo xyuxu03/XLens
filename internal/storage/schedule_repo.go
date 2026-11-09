@@ -20,15 +20,15 @@ type ScheduleRepo struct {
 
 func NewScheduleRepo(db *sql.DB) *ScheduleRepo { return &ScheduleRepo{db: db} }
 
-const scheduleSelect = `SELECT id, seq, name, project_id, strategy, pipeline, preset, targets, cron, enabled,
+const scheduleSelect = `SELECT id, seq, name, project_id, strategy, pipeline, preset, targets, kind, run_at, cron, enabled,
     created_by, created_at, updated_at, last_run_at, next_run_at, last_scan_id, run_count, last_error FROM scan_schedule`
 
 func scanSchedule(row *sql.Rows) (*model.Schedule, error) {
 	var s model.Schedule
 	var targetsRaw, createdRaw, updatedRaw []byte
-	var lastRun, nextRun sql.NullString
+	var runAt, lastRun, nextRun sql.NullString
 	if err := row.Scan(&s.ID, &s.Seq, &s.Name, &s.ProjectID, &s.Strategy, &s.Pipeline, &s.Preset, &targetsRaw,
-		&s.Cron, &s.Enabled, &s.CreatedBy, &createdRaw, &updatedRaw, &lastRun, &nextRun, &s.LastScanID,
+		&s.Kind, &runAt, &s.Cron, &s.Enabled, &s.CreatedBy, &createdRaw, &updatedRaw, &lastRun, &nextRun, &s.LastScanID,
 		&s.RunCount, &s.LastError); err != nil {
 		return nil, err
 	}
@@ -37,6 +37,7 @@ func scanSchedule(row *sql.Rows) (*model.Schedule, error) {
 	}
 	s.CreatedAt = parseTime(createdRaw)
 	s.UpdatedAt = parseTime(updatedRaw)
+	s.RunAt = scanTimePtr(runAt)
 	s.LastRunAt = scanTimePtr(lastRun)
 	s.NextRunAt = scanTimePtr(nextRun)
 	return &s, nil
@@ -45,10 +46,10 @@ func scanSchedule(row *sql.Rows) (*model.Schedule, error) {
 func (r *ScheduleRepo) CreateSchedule(ctx context.Context, s *model.Schedule) error {
 	targets, _ := json.Marshal(s.Targets)
 	_, err := r.db.ExecContext(ctx, `
-INSERT INTO scan_schedule (id, seq, name, project_id, strategy, pipeline, preset, targets, cron, enabled,
+INSERT INTO scan_schedule (id, seq, name, project_id, strategy, pipeline, preset, targets, kind, run_at, cron, enabled,
     created_by, created_at, updated_at, last_run_at, next_run_at, last_scan_id, run_count, last_error)
-SELECT ?, COALESCE(MAX(seq), 0) + 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? FROM scan_schedule`,
-		s.ID, s.Name, s.ProjectID, s.Strategy, s.Pipeline, s.Preset, string(targets), s.Cron, s.Enabled,
+SELECT ?, COALESCE(MAX(seq), 0) + 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? FROM scan_schedule`,
+		s.ID, s.Name, s.ProjectID, s.Strategy, s.Pipeline, s.Preset, string(targets), s.Kind, nullableTime(s.RunAt), s.Cron, s.Enabled,
 		s.CreatedBy, formatTime(s.CreatedAt), formatTime(s.UpdatedAt),
 		nullableTime(s.LastRunAt), nullableTime(s.NextRunAt), s.LastScanID, s.RunCount, s.LastError)
 	if err != nil {
@@ -100,9 +101,9 @@ func (r *ScheduleRepo) UpdateSchedule(ctx context.Context, s *model.Schedule) er
 	targets, _ := json.Marshal(s.Targets)
 	res, err := r.db.ExecContext(ctx, `
 UPDATE scan_schedule SET name = ?, project_id = ?, strategy = ?, pipeline = ?, preset = ?, targets = ?,
-    cron = ?, enabled = ?, updated_at = ?, next_run_at = ?
+    kind = ?, run_at = ?, cron = ?, enabled = ?, updated_at = ?, next_run_at = ?
 WHERE id = ?`,
-		s.Name, s.ProjectID, s.Strategy, s.Pipeline, s.Preset, string(targets), s.Cron, s.Enabled,
+		s.Name, s.ProjectID, s.Strategy, s.Pipeline, s.Preset, string(targets), s.Kind, nullableTime(s.RunAt), s.Cron, s.Enabled,
 		formatTime(s.UpdatedAt), nullableTime(s.NextRunAt), s.ID)
 	if err != nil {
 		return err
@@ -120,6 +121,7 @@ WHERE id = ?`,
 func (r *ScheduleRepo) RecordRun(ctx context.Context, id string, lastRun time.Time, nextRun *time.Time, scanID, errMsg string) error {
 	_, err := r.db.ExecContext(ctx, `
 UPDATE scan_schedule SET last_run_at = ?, next_run_at = ?, last_scan_id = ?, last_error = ?,
+    enabled = CASE WHEN kind = 'once' THEN 0 ELSE enabled END,
     run_count = run_count + 1, updated_at = ? WHERE id = ?`,
 		formatTime(lastRun), nullableTime(nextRun), scanID, errMsg, formatTime(nowUTC()), id)
 	return err

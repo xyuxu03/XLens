@@ -10,7 +10,7 @@ declare namespace Api {
 
     interface Param {
       name: string;
-      in?: 'query' | 'path' | 'body' | 'header';
+      in?: 'query' | 'path' | 'body' | 'header' | 'response';
       type?: string;
     }
 
@@ -24,6 +24,7 @@ declare namespace Api {
       status_code?: number;
       source: EndpointSource;
       confidence: EndpointConfidence;
+      auth_required?: boolean;
       /** the asset URL this endpoint was mined from (JS file / page / spec) */
       from?: string;
       first_seen: string;
@@ -35,6 +36,11 @@ declare namespace Api {
       method?: string;
       search?: string;
       source?: EndpointSource;
+      host?: string;
+      path?: string;
+      status?: number;
+      auth_required?: boolean;
+      param?: string;
     }
     /** paged envelope (with_total=1) */
     interface EndpointsPage {

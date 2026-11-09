@@ -12,6 +12,10 @@ var _ model.ScheduleStore = (*Store)(nil)
 func cloneSchedule(s *model.Schedule) *model.Schedule {
 	out := *s
 	out.Targets = append([]string(nil), s.Targets...)
+	if s.RunAt != nil {
+		t := *s.RunAt
+		out.RunAt = &t
+	}
 	if s.LastRunAt != nil {
 		t := *s.LastRunAt
 		out.LastRunAt = &t
@@ -120,6 +124,9 @@ func (s *Store) RecordRun(_ context.Context, id string, lastRun time.Time, nextR
 	sc.LastScanID = scanID
 	sc.LastError = errMsg
 	sc.RunCount++
+	if sc.Kind == "once" {
+		sc.Enabled = false
+	}
 	return nil
 }
 

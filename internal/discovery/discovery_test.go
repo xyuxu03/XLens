@@ -126,28 +126,14 @@ func TestVulnStrategyShape(t *testing.T) {
 	require.NotEmpty(t, DefaultVulnSeverities, "default severities required")
 }
 
-// TestFullStrategyHasVulnStage: the full strategy must include a vuln_scan
-// stage so a one-click full discovery also runs nuclei (P0 fix — previously
-// full had 11 stages but no vuln, so the most comprehensive strategy scanned
-// zero vulnerabilities).
-func TestFullStrategyHasVulnStage(t *testing.T) {
+// TestFullStrategyIsReconOnly keeps asset discovery separate from active
+// vulnerability detection. Agents must opt into the vuln strategy explicitly.
+func TestFullStrategyIsReconOnly(t *testing.T) {
 	tmpl, err := Template("full", Params{})
 	require.NoError(t, err)
-	var vuln *pipeline.StageTemplate
-	for i, st := range tmpl.Stages {
-		if st.Capability == pipeline.CapVulnScan {
-			vuln = &tmpl.Stages[i]
-		}
+	for _, st := range tmpl.Stages {
+		require.NotEqual(t, pipeline.CapVulnScan, st.Capability, "full recon must not run nuclei implicitly")
 	}
-	require.NotNil(t, vuln, "full strategy must include a vuln_scan stage")
-	// The vuln stage must consume probed web assets (live URLs), not raw targets.
-	var fromHTTP bool
-	for _, e := range vuln.Inputs {
-		if e.From == "http" {
-			fromHTTP = true
-		}
-	}
-	require.True(t, fromHTTP, "full strategy vuln stage must consume http probe records")
 }
 
 // TestParamsTagsOverride: user tag selection lands in the params (the service

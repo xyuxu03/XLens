@@ -32,6 +32,14 @@ listen: "127.0.0.1:8080"
 # 账号密码登录请在首次登录页面注册，或用 xlens user add 创建账号）
 token: "%s"
 
+# 可选：控制台与未认证请求的 HTTP Basic Auth（默认关闭，REST/MCP Bearer 不变）。
+# 公网部署必须在 HTTPS 反向代理后使用；密码也可用 XLENS_HTTP_AUTH__PASSWORD。
+# http_auth:
+#   enabled: true
+#   username: "operator"
+#   password: "replace-with-a-strong-password"
+#   realm: "Restricted"
+
 # 运行根目录：留空 = 可执行文件所在目录（config/data/logs/cache 全在其下）；
 # 填写则收拢到该路径，例如 data_dir: "./data" 或 "/opt/xlens"
 # data_dir: "./data"

@@ -16,8 +16,8 @@ import (
 )
 
 // seedReportFixtures creates a project + subdomain scan and returns the
-// scan id. Two assets are seeded: one attributed to the scan (shows up in
-// 资产明细/统计) and one that only counts as newly discovered (diff).
+// scan id. Two assets are observed by the scan; both appear in results and
+// the new-asset diff.
 func seedReportFixtures(t *testing.T, st *mem.Store) string {
 	t.Helper()
 	ctx := context.Background()
@@ -43,6 +43,10 @@ func seedReportFixtures(t *testing.T, st *mem.Store) string {
 	require.NoError(t, st.UpsertAsset(ctx, &asset.Asset{
 		ID: "a-ip", ProjectID: "proj_p", Type: asset.TypeIP, Value: "93.184.216.34",
 		FirstSeen: now.Add(time.Minute), LastSeen: now.Add(time.Minute),
+	}))
+	require.NoError(t, st.RecordObservation(ctx, &model.Observation{
+		ID: "o2", ScanID: sc.ID, Capability: "resolve", SubjectType: asset.TypeIP,
+		SubjectValue: "93.184.216.34", State: "new", ObservedAt: now.Add(time.Minute),
 	}))
 	return sc.ID
 }
@@ -95,8 +99,8 @@ func TestReportJSON(t *testing.T) {
 	require.Equal(t, "subdomain", parsed.Scan.Pipeline)
 	require.Equal(t, id, parsed.Scan.ID)
 	require.NotEmpty(t, parsed.NewAssets.Assets, "diff section populated")
-	require.Len(t, parsed.Assets, 1, "only the scan-attributed asset is in results")
-	require.Equal(t, map[string]int{"subdomain": 1}, parsed.AssetCounts)
+	require.Len(t, parsed.Assets, 2, "both assets observed by this scan are in results")
+	require.Equal(t, map[string]int{"subdomain": 1, "ip": 1}, parsed.AssetCounts)
 }
 
 func TestReportHTML(t *testing.T) {

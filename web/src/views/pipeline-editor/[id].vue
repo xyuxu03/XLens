@@ -361,7 +361,7 @@ async function doRun(confirm: boolean) {
   }
   window.$message?.success('扫描已创建');
   runModal.value = false;
-  if (data?.scan) router.push(`/tasks/detail/${data.scan.id}`);
+  if (data?.scan) router.push(`/scan-detail/${data.scan.id}`);
 }
 
 // ----- init ----------------------------------------------------------------
@@ -395,7 +395,7 @@ const errorList = computed(() => diagnostics.value.filter(d => d.severity === 'e
     <!-- toolbar -->
     <div class="flex items-center justify-between border-b border-[rgba(128,128,128,0.15)] px-4 py-2">
       <div class="flex items-center gap-2">
-        <NButton size="small" quaternary @click="router.push('/settings/pipelines')">
+        <NButton size="small" @click="router.push('/settings/pipelines')">
           <template #icon><SvgIcon icon="mdi:arrow-left" /></template>
           返回
         </NButton>
@@ -499,7 +499,7 @@ const errorList = computed(() => diagnostics.value.filter(d => d.severity === 'e
         <template v-else>
           <div class="mb-2 flex items-center justify-between">
             <span class="font-mono text-sm font-medium">{{ selectedStage.name }}</span>
-            <NButton size="tiny" type="error" quaternary @click="removeStage(selectedStage.name)">删除阶段</NButton>
+            <NButton size="tiny" @click="removeStage(selectedStage.name)">删除阶段</NButton>
           </div>
 
           <NForm label-placement="top" :show-feedback="false" size="small">
@@ -507,7 +507,7 @@ const errorList = computed(() => diagnostics.value.filter(d => d.severity === 'e
               <NInput :value="selectedStage.name" @update:value="v => renameStage(selectedStage!, v)" />
             </NFormItem>
             <NFormItem label="能力">
-              <NInput :value="selectedStage.capability" disabled  size="small" />
+              <NInput :value="selectedStage.capability" disabled size="small" />
             </NFormItem>
             <NFormItem label="可选">
               <NSwitch v-model:value="selectedStage.optional" />
@@ -533,7 +533,7 @@ const errorList = computed(() => diagnostics.value.filter(d => d.severity === 'e
                 :options="[B, ...spec.stages.filter(s => s.name !== selectedStage!.name).map(s => s.name)].map(x => ({ label: x, value: x }))"
                 @update:value="() => validate()"
               />
-              <NButton size="tiny" quaternary type="error" @click="removeInput(selectedStage!, idx)">×</NButton>
+              <NButton size="tiny" @click="removeInput(selectedStage!, idx)">×</NButton>
             </div>
             <div class="mt-1">
               <NSelect
@@ -631,12 +631,12 @@ const errorList = computed(() => diagnostics.value.filter(d => d.severity === 'e
 
     <!-- run modal -->
     <NModal v-model:show="runModal" preset="card" title="运行 Pipeline" style="width: 560px">
-      <NForm label-placement="top" size="small":show-feedback="false">>
+      <NForm label-placement="top" size="small" :show-feedback="false">
         <NFormItem label="项目">
           <NSelect v-model:value="runProject" :options="projects.map(p => ({ label: p.name, value: p.id }))" placeholder="选择项目" />
         </NFormItem>
         <NFormItem label="目标（每行一个）">
-          <NInput v-model:value="runTargets" type="textarea" :rows="5" placeholder="example.com&#10;1.2.3.0/24"  size="small" />
+          <NInput v-model:value="runTargets" type="textarea" :rows="5" placeholder="example.com&#10;1.2.3.0/24" size="small" />
         </NFormItem>
         <NFormItem label="速度档位">
           <NSelect v-model:value="runPreset" :options="['stealth', 'normal', 'aggressive', 'custom'].map(x => ({ label: x, value: x }))" />
@@ -652,7 +652,7 @@ const errorList = computed(() => diagnostics.value.filter(d => d.severity === 'e
         <NSpace justify="end">
           <NButton @click="runModal = false">取消</NButton>
           <NButton v-if="!estimate" type="primary" @click="doRun(false)">开始扫描</NButton>
-          <NButton v-else type="warning" @click="doRun(true)">确认并扫描</NButton>
+          <NButton v-else type="primary" @click="doRun(true)">确认并扫描</NButton>
         </NSpace>
       </template>
     </NModal>

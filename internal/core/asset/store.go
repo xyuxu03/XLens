@@ -45,21 +45,54 @@ type QueryStore interface {
 	// CountAssetsByType returns per-type totals (the asset overview cards).
 	CountAssetsByType(ctx context.Context, projectID string) (map[Type]int, error)
 	ListAssetEdges(ctx context.Context, assetID string) ([]*Edge, []*Asset, error)
+	// UpdateAssetTags applies tag additions/removals and returns the asset.
+	UpdateAssetTags(ctx context.Context, id string, add, remove []string) (*Asset, error)
+	// DeleteAssets removes assets (and their edges) by id; returns the count.
+	DeleteAssets(ctx context.Context, ids []string) (int, error)
+}
+
+// attrFilterKeys is the public allow-list for JSON attribute filtering. It
+// keeps SQLite JSON paths static while covering the ARL-style field filters.
+var attrFilterKeys = map[string]struct{}{
+	"title": {}, "server": {}, "webserver": {}, "ip": {}, "ips": {},
+	"cname": {}, "record_type": {}, "method": {}, "template_id": {},
+	"cve": {}, "kind": {}, "from": {}, "host": {}, "path": {},
+	"param": {}, "params": {}, "technology": {}, "technologies": {},
+	"favicon": {}, "mmh3": {}, "issuer": {}, "subject": {}, "san": {},
+	"sha1": {}, "sha256": {}, "os": {}, "name": {}, "matched_url": {},
+}
+
+func AttrFilterAllowed(key string) bool {
+	_, ok := attrFilterKeys[key]
+	return ok
 }
 
 type AssetQuery struct {
-	ProjectID string
-	Types     []Type
-	Tag       string
+	ProjectID string `json:"project_id,omitempty"`
+	// IDs restricts the query to an explicit selection (result-set scans).
+	IDs   []string `json:"ids,omitempty"`
+	Types []Type   `json:"types,omitempty"`
+	Tag   string   `json:"tag,omitempty"`
 	// ScanID filters assets observed by a given scan (via observation table).
-	ScanID string
-	Search string
+	ScanID string `json:"scan_id,omitempty"`
+	Search string `json:"search,omitempty"`
+	Source string `json:"source,omitempty"`
+	// Attrs contains case-insensitive substring filters over a fixed set of
+	// JSON attribute keys (title, server, template_id, kind, from, ...).
+	Attrs map[string]string `json:"attrs,omitempty"`
+	// StatusCodes filters numeric HTTP status attributes.
+	StatusCodes  []int `json:"status_codes,omitempty"`
+	AuthRequired *bool `json:"auth_required,omitempty"`
 	// Severity filters vulnerability assets by their attrs.severity field
 	// (e.g. "high", "critical"). Comma-separated for multiple.
-	Severity string
+	Severity string `json:"severity,omitempty"`
+	// IncludeSuppressed reveals findings covered by an enabled false-positive
+	// rule. Normal queries hide them while preserving observations.
+	IncludeSuppressed bool `json:"include_suppressed,omitempty"`
 	// Since filters to assets first seen at or after the given time (new-asset
-	// diff, M11).
-	Since  *time.Time
-	Limit  int
-	Offset int
+	// diff, M11). LastSeenSince filters the latest observation time.
+	Since         *time.Time `json:"since,omitempty"`
+	LastSeenSince *time.Time `json:"last_seen_since,omitempty"`
+	Limit         int        `json:"-"`
+	Offset        int        `json:"-"`
 }

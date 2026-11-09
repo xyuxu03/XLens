@@ -2,21 +2,33 @@ declare namespace Api {
   /**
    * namespace Policy
    *
-   * backend api module: "policies" (ScanPolicy four-part model, ADR 0005)
+   * backend api module: "policies" (scanner/policy.ScanPolicy)
    */
   namespace Policy {
-    /** policy preset */
-    type PolicyPreset = 'stealth' | 'normal' | 'aggressive' | 'custom';
+    /** Built-in base policy used by a reusable custom policy. */
+    type BasePolicyPreset = 'stealth' | 'normal' | 'aggressive' | 'custom';
+
+    /** Scans and schedules also accept a project policy by id or name. */
+    type PolicyPreset = BasePolicyPreset | `custom:${string}`;
+
+    /** Go time.Duration is serialized as integer nanoseconds. */
+    type Duration = number;
 
     /** per-capability execution policy (scheduling/rate semantics only) */
     interface ExecutionPolicy {
       concurrency?: number;
       qps?: number;
       pps?: number;
-      timeout?: string;
+      timeout?: Duration;
       retry?: number;
       batch_size?: number;
-      delay?: string;
+      delay?: Duration;
+      proxy_url?: string;
+    }
+
+    interface AuthOptions {
+      headers?: Record<string, string>;
+      cookies?: string;
     }
 
     /** subdomain enumeration options */
@@ -36,7 +48,7 @@ declare namespace Api {
     interface PortOptions {
       ports?: string;
       top_ports?: string;
-      mode?: string;
+      mode?: 'connect' | 'syn' | string;
       exclude_hosts?: string[];
     }
 
@@ -49,8 +61,8 @@ declare namespace Api {
     }
 
     interface TLSOptions {
-      min_version?: string;
-      cert_only?: boolean;
+      mode?: string;
+      sni?: string;
     }
 
     interface CrawlOptions {
@@ -58,6 +70,18 @@ declare namespace Api {
       rate_limit?: number;
       out_of_scope?: string[];
       js_extract?: boolean;
+      known_files?: '' | 'robots' | 'sitemap' | 'all' | string;
+      form_extraction?: boolean;
+      headless?: boolean;
+    }
+
+    interface ExtractOptions {
+      openapi?: boolean;
+      graphql?: boolean;
+      js?: boolean;
+      forms?: boolean;
+      response?: boolean;
+      secrets?: boolean;
     }
 
     interface VulnOptions {
@@ -67,23 +91,36 @@ declare namespace Api {
     }
 
     interface BruteforceOptions {
-      wordlist?: string[];
+      wordlist?: string;
       wordlist_file?: string;
       use_massdns?: boolean;
     }
 
-    /** per-capability options, keyed by capability name */
-    type CapabilityOptions = {
+    interface CaptureOptions {
+      enabled?: boolean;
+    }
+
+    interface FuzzOptions {
+      wordlist?: string;
+      extensions?: string;
+      threads?: number;
+      max_time_sec?: number;
+    }
+
+    /** Strongly typed per-capability options; keys mirror scanner/policy.CapabilityOptions. */
+    interface CapabilityOptions {
       subdomain?: SubdomainOptions;
       dns?: DNSOptions;
       port?: PortOptions;
       http?: HTTPOptions;
       tls?: TLSOptions;
       crawl?: CrawlOptions;
+      extract?: ExtractOptions;
       vuln?: VulnOptions;
       bruteforce?: BruteforceOptions;
-      [key: string]: unknown;
-    };
+      capture?: CaptureOptions;
+      fuzz?: FuzzOptions;
+    }
 
     interface ExpansionBudget {
       max_targets?: number;
@@ -93,7 +130,7 @@ declare namespace Api {
 
     /** scope enforcement + expansion budget + include/exclude */
     interface TargetPolicy {
-      scope_enforcement: 'strict' | 'detect';
+      scope_enforcement?: '' | 'strict' | 'detect';
       max_targets?: number;
       expansion_budget?: ExpansionBudget;
       include?: string[];
@@ -103,16 +140,51 @@ declare namespace Api {
     interface PipelineOptions {
       feedback_max_rounds?: number;
       feedback_budget?: number;
-      pause_mode?: 'drain' | 'graceful';
+      pause_mode?: '' | 'drain' | 'graceful';
     }
 
-    /** ScanPolicy four-part model */
+    interface EgressRules {
+      deny_private?: boolean;
+      deny_metadata?: boolean;
+      allow_cidrs?: string[];
+      deny_cidrs?: string[];
+    }
+
+    /** Platform-stamped in scan snapshots; editable only through advanced JSON for round-trip fidelity. */
+    interface Enforcement {
+      scope_domains?: string[];
+      scope_cidrs?: string[];
+      egress?: EgressRules;
+    }
+
+    /** scanner/policy.ScanPolicy; omitted fields inherit from the selected base preset. */
     interface ScanPolicy {
-      name: string;
+      name?: string;
+      proxy_url?: string;
+      enforcement?: Enforcement;
+      auth?: AuthOptions;
       execution?: Record<string, ExecutionPolicy>;
-      capability: CapabilityOptions;
-      target: TargetPolicy;
-      pipeline: PipelineOptions;
+      capability?: CapabilityOptions;
+      target?: TargetPolicy;
+      pipeline?: PipelineOptions;
+    }
+
+    /** model.PolicyDefinition returned by /policies/custom. */
+    interface CustomPolicy {
+      id: string;
+      project_id: string;
+      name: string;
+      preset: BasePolicyPreset;
+      spec: ScanPolicy;
+      created_at: string;
+    }
+
+    /** Create/update body. Update additionally sends project_id as a query parameter. */
+    interface CustomPolicyRequest {
+      project_id: string;
+      name: string;
+      preset: BasePolicyPreset;
+      spec: ScanPolicy;
     }
 
     /** planner.ExpansionEstimate (two-phase confirmation, ADR 0004 §8.7) */

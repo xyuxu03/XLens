@@ -1,0 +1,306 @@
+:root {
+  --xl-surface: rgb(var(--container-bg-color));
+  --xl-inset: color-mix(in srgb, rgb(var(--layout-bg-color)) 68%, rgb(var(--container-bg-color)));
+  --xl-border: rgba(148, 163, 184, 0.22);
+  --xl-border-strong: rgba(148, 163, 184, 0.34);
+  --xl-muted: rgba(100, 116, 139, 0.82);
+  --xl-shadow: 0 1px 2px rgba(15, 23, 42, 0.04), 0 5px 18px rgba(15, 23, 42, 0.04);
+}
+
+.dark {
+  --xl-border: rgba(148, 163, 184, 0.16);
+  --xl-border-strong: rgba(148, 163, 184, 0.26);
+  --xl-muted: rgba(203, 213, 225, 0.64);
+  --xl-shadow: 0 1px 2px rgba(0, 0, 0, 0.16), 0 5px 18px rgba(0, 0, 0, 0.1);
+}
+
+.xl-workbench {
+  height: 100%;
+  overflow: hidden;
+  background: var(--xl-surface) !important;
+  border: 1px solid var(--xl-border) !important;
+  border-radius: 8px !important;
+  box-shadow: var(--xl-shadow) !important;
+}
+
+.xl-workbench > .n-card-content,
+.xl-workbench__content {
+  display: flex;
+  min-height: 0;
+  flex-direction: column;
+  gap: 16px;
+  padding: 16px 18px;
+}
+
+.xl-page-header,
+.xl-toolbar,
+.xl-filter-panel,
+.xl-filter-bar,
+.xl-pagination,
+.xl-selection-bar,
+.xl-page-actions,
+.xl-row-actions {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 8px;
+}
+
+.xl-page-header,
+.xl-toolbar,
+.xl-filter-panel,
+.xl-filter-bar,
+.xl-page-actions {
+  flex-wrap: wrap;
+}
+
+.xl-page-header,
+.xl-toolbar {
+  min-height: 32px;
+  gap: 10px 14px;
+}
+
+.xl-page-actions {
+  margin-left: auto;
+  justify-content: flex-end;
+}
+
+.xl-page-actions .n-upload,
+.xl-filter-panel .n-upload,
+.xl-filter-bar .n-upload {
+  width: auto;
+  flex-shrink: 0;
+}
+
+.xl-row-actions {
+  gap: 6px;
+  white-space: nowrap;
+}
+
+.xl-page-title {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 8px;
+  color: rgb(var(--base-text-color));
+  font-size: 16px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+.xl-page-title .iconify,
+.xl-page-title svg {
+  color: rgb(var(--primary-color));
+}
+
+.xl-filter-panel,
+.xl-filter-bar {
+  gap: 10px;
+  padding: 10px 12px;
+  background: var(--xl-inset);
+  border: 1px solid var(--xl-border);
+  border-radius: 6px;
+}
+
+.asset-filter-panel {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(145px, 1fr));
+}
+
+.asset-filter-panel > .n-input,
+.asset-filter-panel > .n-select,
+.asset-filter-panel > .n-base-selection {
+  width: 100% !important;
+  max-width: none;
+}
+
+.asset-filter-panel .asset-filter-search {
+  grid-column: span 2;
+}
+
+.asset-filter-panel > .n-button {
+  width: 100%;
+}
+
+.asset-filter-panel > .n-checkbox {
+  min-height: 28px;
+}
+
+.asset-filter-panel {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(145px, 1fr));
+}
+
+.asset-filter-panel > .n-input,
+.asset-filter-panel > .n-select,
+.asset-filter-panel > .n-base-selection {
+  width: 100% !important;
+  max-width: none;
+}
+
+.asset-filter-panel .asset-filter-search {
+  grid-column: span 2;
+}
+
+.asset-filter-panel > .n-button {
+  width: 100%;
+}
+
+.asset-filter-panel > .n-checkbox {
+  min-height: 28px;
+}
+
+.xl-selection-bar {
+  flex-wrap: wrap;
+  padding: 7px 10px;
+  background: rgba(var(--primary-color), 0.07);
+  border: 1px solid rgba(var(--primary-color), 0.18);
+  border-radius: 6px;
+}
+
+.xl-data-region {
+  min-height: 0;
+  flex: 1;
+  overflow: hidden;
+}
+
+.xl-data-region .n-data-table {
+  --n-border-color: var(--xl-border) !important;
+  --n-border-color-modal: var(--xl-border) !important;
+  --n-border-color-popover: var(--xl-border) !important;
+}
+
+.xl-data-region .n-data-table-th {
+  font-weight: 600;
+}
+
+.xl-data-region .n-data-table-base-table-header {
+  border-radius: 6px 6px 0 0;
+}
+
+.xl-pagination {
+  justify-content: flex-end;
+  min-height: 32px;
+  padding-top: 2px;
+}
+
+.xl-tabs {
+  flex-shrink: 0;
+}
+
+.xl-tabs > .n-tabs-nav {
+  padding: 0;
+}
+
+.xl-tabs .n-tabs-tab {
+  margin-right: 4px !important;
+  padding: 6px 12px !important;
+  border-color: var(--xl-border) !important;
+  border-radius: 6px 6px 0 0 !important;
+  font-weight: 500;
+  transition: color 0.2s ease, background-color 0.2s ease, border-color 0.2s ease;
+}
+
+.xl-tabs .n-tabs-tab.n-tabs-tab--active {
+  border-bottom-color: var(--xl-surface) !important;
+}
+
+.xl-tab-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+}
+
+.xl-tab-count {
+  min-width: 20px;
+  padding: 0 5px;
+  color: var(--xl-muted);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  line-height: 18px;
+  text-align: center;
+  background: var(--xl-inset);
+  border: 1px solid var(--xl-border);
+  border-radius: 9px;
+}
+
+.n-tabs-tab--active .xl-tab-count {
+  color: rgb(var(--primary-color));
+  background: rgba(var(--primary-color), 0.08);
+  border-color: rgba(var(--primary-color), 0.2);
+}
+
+.xl-section-card,
+.xl-item-card,
+.xl-stat-card {
+  background: var(--xl-surface);
+  border: 1px solid var(--xl-border);
+  border-radius: 6px;
+}
+
+.xl-section-card {
+  box-shadow: none !important;
+}
+
+.xl-item-card,
+.xl-stat-card {
+  background: var(--xl-inset);
+}
+
+.xl-stat-card {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 14px;
+  cursor: pointer;
+  transition: border-color 0.2s ease, background-color 0.2s ease;
+}
+
+.xl-stat-card:hover,
+.xl-stat-card.is-active {
+  background: rgba(var(--primary-color), 0.06);
+  border-color: rgba(var(--primary-color), 0.34);
+}
+
+.xl-tab-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.xl-workbench .n-button {
+  border-radius: 6px;
+  font-weight: 500;
+}
+
+.xl-workbench .n-data-table-td .n-button--tiny-size,
+.xl-filter-panel .n-button--tiny-size {
+  min-width: 42px;
+  padding: 0 8px;
+}
+
+@media (max-width: 768px) {
+  .xl-workbench > .n-card-content,
+  .xl-workbench__content {
+    padding: 12px;
+  }
+
+  .xl-filter-panel > .n-input,
+  .xl-filter-panel > .n-select,
+  .xl-filter-panel > .n-base-selection {
+    max-width: 100%;
+  }
+
+  .xl-pagination {
+    overflow-x: auto;
+    justify-content: flex-start;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .xl-tabs .n-tabs-tab,
+  .xl-stat-card {
+    transition: none;
+  }
+}

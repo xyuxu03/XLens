@@ -101,12 +101,15 @@ var strategies = map[string]Strategy{
 				Name: "subdomain",
 				Stages: []pipeline.StageTemplate{
 					{Name: "subdomain", Capability: pipeline.CapSubdomain, Inputs: []pipeline.InputEdge{{From: pipeline.TargetSetSource}}},
-					{Name: "brute", Capability: pipeline.CapGenerate, Optional: true, Inputs: []pipeline.InputEdge{
+					{Name: "brute", Capability: pipeline.CapGenerate, Inputs: []pipeline.InputEdge{
 						{From: pipeline.TargetSetSource, Convert: "targets_to_resolve_names"},
 						{From: "subdomain", Convert: "subdomain_records_to_resolve_names"},
 					}},
 					{Name: "resolve", Capability: pipeline.CapResolve, Feedback: pol(p, d), Inputs: []pipeline.InputEdge{
 						{From: "subdomain", Convert: "subdomain_records_to_resolve_names"},
+						// Brute is a REQUIRED core producer: resolve waits for
+						// it to finish, so the full dictionary candidate set is
+						// consumed instead of being orphaned by an early done.
 						{From: "brute", Convert: "subdomain_records_to_resolve_names"},
 						fb("tls", "tls_records_to_resolve_names"),
 					}},
@@ -130,12 +133,14 @@ var strategies = map[string]Strategy{
 				Name: "web",
 				Stages: []pipeline.StageTemplate{
 					{Name: "subdomain", Capability: pipeline.CapSubdomain, Inputs: []pipeline.InputEdge{{From: pipeline.TargetSetSource}}},
-					{Name: "brute", Capability: pipeline.CapGenerate, Optional: true, Inputs: []pipeline.InputEdge{
+					{Name: "brute", Capability: pipeline.CapGenerate, Inputs: []pipeline.InputEdge{
 						{From: pipeline.TargetSetSource, Convert: "targets_to_resolve_names"},
 						{From: "subdomain", Convert: "subdomain_records_to_resolve_names"},
 					}},
 					{Name: "resolve", Capability: pipeline.CapResolve, Feedback: pol(p, d), Inputs: []pipeline.InputEdge{
 						{From: "subdomain", Convert: "subdomain_records_to_resolve_names"},
+						// Resolve waits for the required brute stage; late
+						// candidates therefore cannot be orphaned.
 						{From: "brute", Convert: "subdomain_records_to_resolve_names"},
 						fb("tls", "tls_records_to_resolve_names"),
 						fb("api", "domain_records_to_resolve_names"),
@@ -187,6 +192,7 @@ var strategies = map[string]Strategy{
 						fb("port", ""),
 					}},
 					{Name: "http", Capability: pipeline.CapHTTPProbe, Feedback: pol(p, d), Inputs: []pipeline.InputEdge{
+						fb("resolve", "resolve_records_to_probe_targets"),
 						fb("port", "port_records_to_probe_targets"),
 					}},
 					{Name: "tls", Capability: pipeline.CapTLSInspect, Feedback: pol(p, d), Inputs: []pipeline.InputEdge{
@@ -202,7 +208,7 @@ var strategies = map[string]Strategy{
 	"full": {
 		Name:        "full",
 		Title:       "全面资产发现",
-		Description: "子域名枚举 + 主动子域爆破 → DNS → 端口 → 协议指纹 + HTTP/TLS → 爬取/Endpoint/API/JS 秘密 + 证书 SAN 反哺 + ASN 扩展（可选）→ 存活 Web 资产上运行 nuclei 漏洞扫描（CVE/未授权/暴露面/默认口令/子域接管）",
+		Description: "子域名枚举 + 主动子域爆破 → DNS → 端口 → 协议指纹 + HTTP/TLS → 爬取/Endpoint/API/JS 秘密 + 证书 SAN 反哺 + ASN 扩展（可选）。仅做资产发现；漏洞检测请显式选择 vuln 策略。",
 		Defaults:    Params{MaxRounds: 4, MaxJobsPerStage: 2000},
 		build: func(p Params) pipeline.Template {
 			d := Params{MaxRounds: 4, MaxJobsPerStage: 2000}
@@ -210,12 +216,14 @@ var strategies = map[string]Strategy{
 				Name: "full",
 				Stages: []pipeline.StageTemplate{
 					{Name: "subdomain", Capability: pipeline.CapSubdomain, Inputs: []pipeline.InputEdge{{From: pipeline.TargetSetSource}}},
-					{Name: "brute", Capability: pipeline.CapGenerate, Optional: true, Inputs: []pipeline.InputEdge{
+					{Name: "brute", Capability: pipeline.CapGenerate, Inputs: []pipeline.InputEdge{
 						{From: pipeline.TargetSetSource, Convert: "targets_to_resolve_names"},
 						{From: "subdomain", Convert: "subdomain_records_to_resolve_names"},
 					}},
 					{Name: "resolve", Capability: pipeline.CapResolve, Feedback: pol(p, d), Inputs: []pipeline.InputEdge{
 						{From: "subdomain", Convert: "subdomain_records_to_resolve_names"},
+						// Resolve waits for the required brute stage; late
+						// candidates therefore cannot be orphaned.
 						{From: "brute", Convert: "subdomain_records_to_resolve_names"},
 						fb("tls", "tls_records_to_resolve_names"),
 						fb("api", "domain_records_to_resolve_names"),
@@ -228,10 +236,16 @@ var strategies = map[string]Strategy{
 						fb("port", ""),
 					}},
 					{Name: "http", Capability: pipeline.CapHTTPProbe, Feedback: pol(p, d), Inputs: []pipeline.InputEdge{
+						fb("resolve", "resolve_records_to_probe_targets"),
 						fb("port", "port_records_to_probe_targets"),
+						// Probe resolved NAMES directly (SNI/Host correct) —
+						// port records alone lose the name→vhost mapping and
+						// silently drop every name-based HTTPS site.
+						fb("resolve", "resolve_records_to_probe_targets"),
 					}},
 					{Name: "tls", Capability: pipeline.CapTLSInspect, Feedback: pol(p, d), Inputs: []pipeline.InputEdge{
 						fb("port", "port_records_to_tls_hosts"),
+						fb("resolve", "resolve_records_to_tls_hosts"),
 					}},
 					{Name: "crawl", Capability: pipeline.CapCrawl, Optional: true, Feedback: pol(p, d), Inputs: []pipeline.InputEdge{
 						fb("http", "probe_records_to_crawl_roots"),
@@ -241,13 +255,6 @@ var strategies = map[string]Strategy{
 					}},
 					{Name: "fuzz", Capability: pipeline.CapFuzz, Optional: true, Feedback: pol(p, d), Inputs: []pipeline.InputEdge{
 						fb("http", "probe_records_to_fuzz_roots"),
-					}},
-					// Vulnerability scan (nuclei): runs the broadened tag set
-					// (cve/unauth/exposure/misconfig/default-login/takeover) on
-					// live probed web assets. Optional — disabled when nuclei
-					// templates are not configured (vuln_configured=false).
-					{Name: "vuln", Capability: pipeline.CapVulnScan, Optional: true, Feedback: pol(p, d), Inputs: []pipeline.InputEdge{
-						fb("http", "probe_records_to_vuln_targets"),
 					}},
 					{Name: "asn", Capability: pipeline.CapASNResolve, Optional: true, Inputs: []pipeline.InputEdge{
 						{From: "resolve", Convert: "resolve_records_to_asn_targets"},
@@ -292,12 +299,15 @@ var strategies = map[string]Strategy{
 			d := Params{MaxRounds: 2, MaxJobsPerStage: 200}
 			stages := []pipeline.StageTemplate{
 				{Name: "subdomain", Capability: pipeline.CapSubdomain, Inputs: []pipeline.InputEdge{{From: pipeline.TargetSetSource}}},
-				{Name: "brute", Capability: pipeline.CapGenerate, Optional: true, Inputs: []pipeline.InputEdge{
+				{Name: "brute", Capability: pipeline.CapGenerate, Inputs: []pipeline.InputEdge{
 					{From: pipeline.TargetSetSource, Convert: "targets_to_resolve_names"},
 					{From: "subdomain", Convert: "subdomain_records_to_resolve_names"},
 				}},
 				{Name: "resolve", Capability: pipeline.CapResolve, Feedback: pol(p, d), Inputs: []pipeline.InputEdge{
 					{From: "subdomain", Convert: "subdomain_records_to_resolve_names"},
+					// Resolve waits for the required brute stage; every
+					// generated dictionary candidate is consumed before the
+					// web chain proceeds.
 					{From: "brute", Convert: "subdomain_records_to_resolve_names"},
 					fb("tls", "tls_records_to_resolve_names"),
 				}},

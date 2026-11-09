@@ -26,6 +26,23 @@ func Placeholder() bool {
 	return err != nil || strings.Contains(string(index), "not-built")
 }
 
+// ServeIndex serves the SPA shell for an HTML navigation that shares a path
+// with a protocol endpoint (notably /mcp).
+func ServeIndex(c *gin.Context) {
+	sub, err := fs.Sub(distFS, "dist")
+	if err != nil {
+		c.String(http.StatusNotImplemented, "frontend not embedded; run `make release`")
+		return
+	}
+	index, err := fs.ReadFile(sub, "index.html")
+	if err != nil {
+		c.String(http.StatusNotImplemented, "frontend not embedded; run `make release`")
+		return
+	}
+	c.Header("Cache-Control", "no-cache")
+	c.Data(http.StatusOK, "text/html; charset=utf-8", index)
+}
+
 // Mount serves the SPA on the engine root: exact files from the embedded
 // tree, index.html for everything else (hash-route SPA), 404 JSON for API
 // prefixes so backend 404s keep their shape.

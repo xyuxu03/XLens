@@ -51,8 +51,45 @@ function normalizeConstantRoute(route: ElegantRoute): ElegantRoute {
 /**
  * Get auth vue routes
  *
- * @param routes Elegant routes
+ * Legacy pre-ARL paths are kept as redirects so old bookmarks / deep links
+ * keep working after the flat-IA restructure.
  */
 export function getAuthVueRoutes(routes: ElegantConstRoute[]) {
-  return transformElegantRoutesToVueRoutes(routes, layouts, views);
+  const vueRoutes = transformElegantRoutesToVueRoutes(routes, layouts, views);
+
+  const assetTabs: Record<string, string> = {
+    domains: 'subdomain',
+    ips: 'ip',
+    ports: 'port',
+    services: 'service',
+    webapps: 'site',
+    endpoints: 'endpoint',
+    certificates: 'certificate',
+    technologies: 'technology',
+    findings: 'vulnerability',
+    secrets: 'secret'
+  };
+
+  const legacyRedirects = [
+    { path: '/projects', redirect: '/groups' },
+    { path: '/project-detail/:id', redirect: (to: { params: { id?: string } }) => `/group-detail/${to.params.id}` },
+    { path: '/tasks/scans', redirect: '/tasks' },
+    { path: '/tasks/schedules', redirect: '/schedules' },
+    { path: '/tasks/detail/:id', redirect: (to: { params: { id?: string } }) => `/scan-detail/${to.params.id}` },
+    { path: '/settings', redirect: '/system-settings' },
+    { path: '/settings/scan', redirect: '/policies' },
+    { path: '/settings/pipelines', redirect: '/pipelines' },
+    { path: '/settings/mcp', redirect: '/mcp' },
+    { path: '/settings/notifications', redirect: '/system-settings?tab=notifications' },
+    { path: '/settings/proxy', redirect: '/system-settings?tab=proxy' },
+    { path: '/settings/users', redirect: '/system-settings?tab=users' },
+    { path: '/settings/audit', redirect: '/system-settings?tab=audit' },
+    ...Object.entries(assetTabs).map(([old, tab]) => ({
+      path: `/assets/${old}`,
+      redirect: `/asset-search?tab=${tab}`
+    })),
+    { path: '/assets', redirect: '/asset-search' }
+  ];
+
+  return [...vueRoutes, ...legacyRedirects];
 }

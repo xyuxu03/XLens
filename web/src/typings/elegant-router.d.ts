@@ -20,37 +20,23 @@ declare module "@elegant-router/types" {
     "403": "/403";
     "404": "/404";
     "500": "/500";
-    "assets": "/assets";
-    "assets_certificates": "/assets/certificates";
-    "assets_domains": "/assets/domains";
-    "assets_endpoints": "/assets/endpoints";
-    "assets_findings": "/assets/findings";
-    "assets_ips": "/assets/ips";
-    "assets_ports": "/assets/ports";
-    "assets_secrets": "/assets/secrets";
-    "assets_services": "/assets/services";
-    "assets_technologies": "/assets/technologies";
-    "assets_webapps": "/assets/webapps";
+    "asset-search": "/asset-search";
     "dashboard": "/dashboard";
+    "group-detail": "/group-detail/:id";
+    "groups": "/groups";
     "iframe-page": "/iframe-page/:url";
     "login": "/login/:module(pwd-login|code-login|register|reset-pwd|bind-wechat)?";
+    "mcp": "/mcp";
     "pipeline-editor": "/pipeline-editor/:id";
+    "pipelines": "/pipelines";
+    "policies": "/policies";
     "profile": "/profile";
-    "project-detail": "/project-detail/:id";
-    "projects": "/projects";
-    "settings": "/settings";
-    "settings_audit": "/settings/audit";
-    "settings_mcp": "/settings/mcp";
-    "settings_notifications": "/settings/notifications";
-    "settings_pipelines": "/settings/pipelines";
-    "settings_proxy": "/settings/proxy";
-    "settings_scan": "/settings/scan";
-    "settings_users": "/settings/users";
+    "rules": "/rules";
+    "scan-detail": "/scan-detail/:id";
+    "schedules": "/schedules";
+    "system-settings": "/system-settings";
+    "task-new": "/task-new";
     "tasks": "/tasks";
-    "tasks_detail": "/tasks/detail/:id";
-    "tasks_new": "/tasks/new";
-    "tasks_scans": "/tasks/scans";
-    "tasks_schedules": "/tasks/schedules";
   };
 
   /**
@@ -85,15 +71,22 @@ declare module "@elegant-router/types" {
     | "403"
     | "404"
     | "500"
-    | "assets"
+    | "asset-search"
     | "dashboard"
+    | "group-detail"
+    | "groups"
     | "iframe-page"
     | "login"
+    | "mcp"
     | "pipeline-editor"
+    | "pipelines"
+    | "policies"
     | "profile"
-    | "project-detail"
-    | "projects"
-    | "settings"
+    | "rules"
+    | "scan-detail"
+    | "schedules"
+    | "system-settings"
+    | "task-new"
     | "tasks"
   >;
 
@@ -116,32 +109,21 @@ declare module "@elegant-router/types" {
     | "500"
     | "iframe-page"
     | "login"
-    | "assets_certificates"
-    | "assets_domains"
-    | "assets_endpoints"
-    | "assets_findings"
-    | "assets_ips"
-    | "assets_ports"
-    | "assets_secrets"
-    | "assets_services"
-    | "assets_technologies"
-    | "assets_webapps"
+    | "asset-search"
     | "dashboard"
+    | "group-detail"
+    | "groups"
+    | "mcp"
     | "pipeline-editor"
+    | "pipelines"
+    | "policies"
     | "profile"
-    | "project-detail"
-    | "projects"
-    | "settings_audit"
-    | "settings_mcp"
-    | "settings_notifications"
-    | "settings_pipelines"
-    | "settings_proxy"
-    | "settings_scan"
-    | "settings_users"
-    | "tasks_detail"
-    | "tasks_new"
-    | "tasks_scans"
-    | "tasks_schedules"
+    | "rules"
+    | "scan-detail"
+    | "schedules"
+    | "system-settings"
+    | "task-new"
+    | "tasks"
   >;
 
   /**

@@ -113,7 +113,13 @@ func (a *Adapter) Extract(ctx context.Context, q capability.ExtractQuery, endpoi
 		Records: make([]extract.Record, 0, len(q.Records)),
 	}
 	for _, r := range q.Records {
-		req.Records = append(req.Records, extract.Record{URL: r.URL, Method: r.Method, StatusCode: r.StatusCode})
+		forms := make([]extract.Form, 0, len(r.Forms))
+		for _, form := range r.Forms {
+			forms = append(forms, extract.Form{
+				Method: form.Method, Action: form.Action, Enctype: form.Enctype, Parameters: form.Parameters,
+			})
+		}
+		req.Records = append(req.Records, extract.Record{URL: r.URL, Method: r.Method, StatusCode: r.StatusCode, Forms: forms})
 	}
 	for _, c := range extract.Run(ctx, client, req, gates) {
 		if err := endpoints(toCandidate(c)); err != nil {

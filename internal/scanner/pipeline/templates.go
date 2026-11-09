@@ -141,26 +141,17 @@ var templates = map[string]Template{
 			{Name: "http", Capability: CapHTTPProbe, Inputs: []InputEdge{{From: "port", Convert: "port_records_to_probe_targets"}}},
 			{Name: "tls", Capability: CapTLSInspect, Inputs: []InputEdge{{From: "port", Convert: "port_records_to_tls_hosts"}}},
 			{Name: "crawl", Capability: CapCrawl, Optional: true, Inputs: []InputEdge{{From: "http", Convert: "probe_records_to_crawl_roots"}}},
-			{Name: "capture", Capability: CapTrafficCapture, Optional: true, Inputs: []InputEdge{
-				// Optional = failure tolerated by dependents; the stage is
-				// INERT by default (capability gate) — enable per scan via
-				// override capability.capture.enabled=true (批次 B).
-				{From: "http", Convert: "probe_records_to_crawl_roots"},
-			}},
-			{Name: "api", Capability: CapAPIExtract, Optional: true, Inputs: []InputEdge{
-				{From: "crawl"},
-				{From: "capture"},
-			}},
+			{Name: "api", Capability: CapAPIExtract, Optional: true, Inputs: []InputEdge{{From: "crawl"}}},
 		},
 	},
-	"traffic_api": {
-		Name: "traffic_api",
+	"api_discovery_full": {
+		Name: "api_discovery_full",
 		Stages: []StageTemplate{
 			{Name: "http", Capability: CapHTTPProbe, Inputs: []InputEdge{{From: TargetSetSource, Convert: "targets_to_probe_targets"}}},
-			{Name: "capture", Capability: CapTrafficCapture, Options: map[string]any{"enabled": true}, Inputs: []InputEdge{
+			{Name: "crawl", Capability: CapCrawl, Inputs: []InputEdge{
 				{From: "http", Convert: "probe_records_to_crawl_roots"},
 			}},
-			{Name: "api", Capability: CapAPIExtract, Inputs: []InputEdge{{From: "capture"}}},
+			{Name: "api", Capability: CapAPIExtract, Inputs: []InputEdge{{From: "crawl"}}},
 		},
 	},
 	"vulnerability_scan": {

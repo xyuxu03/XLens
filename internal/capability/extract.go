@@ -30,9 +30,10 @@ type ExtractQuery struct {
 
 // ExtractRecord is one crawl observation handed to the extractor.
 type ExtractRecord struct {
-	URL        string `json:"url"`
-	Method     string `json:"method,omitempty"`
-	StatusCode int    `json:"status_code,omitempty"`
+	URL        string      `json:"url"`
+	Method     string      `json:"method,omitempty"`
+	StatusCode int         `json:"status_code,omitempty"`
+	Forms      []CrawlForm `json:"forms,omitempty"`
 }
 
 // ExtractParam is one endpoint parameter.

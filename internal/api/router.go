@@ -20,6 +20,7 @@ import (
 	"github.com/xyuxu/xlens/internal/core/asset"
 	"github.com/xyuxu/xlens/internal/core/audit"
 	"github.com/xyuxu/xlens/internal/core/user"
+	xlmcp "github.com/xyuxu/xlens/internal/mcp"
 	"github.com/xyuxu/xlens/internal/notify"
 	"github.com/xyuxu/xlens/internal/scanner/model"
 	"github.com/xyuxu/xlens/internal/service"
@@ -30,6 +31,7 @@ type Router struct {
 	svc       *service.Services
 	authSvc   *auth.Service
 	mcpTokens *auth.MCPTokenService
+	mcpPolicy *xlmcp.Policy
 	token     string
 }
 
@@ -44,6 +46,12 @@ func New(svc *service.Services, authSvc *auth.Service, token string) *Router {
 // behaviour and hides the console token endpoints behind 503.
 func (r *Router) WithMCPTokens(m *auth.MCPTokenService) *Router {
 	r.mcpTokens = m
+	return r
+}
+
+// WithMCPPolicy shares the tool switches and call-audit policy with /mcp.
+func (r *Router) WithMCPPolicy(p *xlmcp.Policy) *Router {
+	r.mcpPolicy = p
 	return r
 }
 
@@ -68,6 +76,7 @@ func (r *Router) Mount(e *gin.Engine) {
 	api.GET("/projects/:id", r.getProject)
 	api.DELETE("/projects/:id", r.deleteProject)
 	api.PATCH("/projects/:id/scope", r.updateProjectScope)
+	api.PATCH("/projects/:id/group", r.updateProjectGroup)
 	api.PATCH("/projects/:id/egress", r.updateProjectEgress)
 	api.PATCH("/projects/:id/auth", r.updateProjectAuth)
 	// Targets: parse + normalization preview (no persistence; scans carry
@@ -75,9 +84,18 @@ func (r *Router) Mount(e *gin.Engine) {
 	api.POST("/targets/parse", r.parseTargets)
 	// Meta.
 	api.GET("/policies", r.listPolicies)
+	api.GET("/policies/custom", r.listCustomPolicies)
+	api.POST("/policies/custom", r.createCustomPolicy)
+	api.GET("/policies/custom/:ref", r.getCustomPolicy)
+	api.PUT("/policies/custom/:ref", r.updateCustomPolicy)
+	api.DELETE("/policies/custom/:ref", r.deleteCustomPolicy)
 	api.GET("/pipelines", r.listPipelines)
 	api.GET("/capabilities", r.listCapabilities)
 	api.GET("/strategies", r.listStrategies)
+	api.GET("/dashboard/overview", r.dashboardOverview)
+	api.GET("/events", r.listGlobalEvents)
+	api.GET("/system/health", r.systemHealth)
+	api.GET("/system/version", r.systemVersion)
 	// Outbound-proxy pool: reads are open to every authenticated principal
 	// (project creation/scan views need the choices); writes are admin-only
 	// below.
@@ -120,6 +138,7 @@ func (r *Router) Mount(e *gin.Engine) {
 	// Scans.
 	api.POST("/scans", r.createScan)
 	api.POST("/scans/estimate", r.estimateScan)
+	api.POST("/scans/batch", r.batchScans)
 	api.GET("/scans", r.listScans)
 	api.GET("/scans/:id", r.getScan)
 	api.GET("/scans/:id/summary", r.scanSummary)
@@ -128,6 +147,7 @@ func (r *Router) Mount(e *gin.Engine) {
 	api.POST("/scans/:id/resume", r.resumeScan)
 	api.POST("/scans/:id/cancel", r.cancelScan)
 	api.POST("/scans/:id/retry", r.retryScan)
+	api.POST("/scans/:id/restart", r.restartScan)
 	api.DELETE("/scans/:id", r.deleteScan)
 	api.POST("/scans/:id/append_stage", r.appendStage)
 	api.GET("/scans/:id/results", r.scanResults)
@@ -139,6 +159,53 @@ func (r *Router) Mount(e *gin.Engine) {
 	api.GET("/assets", r.listAssets)
 	api.GET("/assets/:id", r.getAsset)
 	api.GET("/assets/:id/graph", r.getAssetGraph)
+	// 结果治理（ARL 对齐）: 资产标签与批量删除
+	api.POST("/assets/tags", r.updateAssetTags)
+	api.POST("/assets/bulk-delete", r.bulkDeleteAssets)
+	api.POST("/screenshots", r.captureScreenshot)
+	api.GET("/screenshots/asset/:id", r.getAssetScreenshot)
+	// 规则库（ARL 对齐）: Nuclei 模板检索/源码/统计 + 内嵌字典预览
+	api.GET("/rules/nuclei/templates", r.listNucleiTemplates)
+	api.POST("/rules/nuclei/templates", r.createNucleiTemplate)
+	api.POST("/rules/nuclei/templates/export", r.exportNucleiTemplates)
+	api.GET("/rules/nuclei/template", r.nucleiTemplateSource)
+	api.PUT("/rules/nuclei/template", r.updateNucleiTemplate)
+	api.DELETE("/rules/nuclei/template", r.deleteNucleiTemplate)
+	api.POST("/rules/nuclei/template/toggle", r.setNucleiTemplateEnabled)
+	api.GET("/rules/nuclei/template/download", r.downloadNucleiTemplate)
+	api.GET("/rules/nuclei/stats", r.nucleiTemplateStats)
+	api.POST("/rules/nuclei/upload", r.uploadNucleiTemplates)
+	api.POST("/rules/nuclei/sync", r.syncNucleiTemplates)
+	api.POST("/rules/nuclei/dry-run", r.dryRunNucleiTemplate)
+	// Python PoC 插件库（文件管理，不引入额外扫描运行时）。
+	api.GET("/rules/pocs", r.listPoCPlugins)
+	api.POST("/rules/pocs", r.createPoCPlugin)
+	api.GET("/rules/pocs/source", r.pocPluginSource)
+	api.PUT("/rules/pocs/source", r.savePoCPluginSource)
+	api.DELETE("/rules/pocs", r.deletePoCPlugin)
+	api.POST("/rules/pocs/delete", r.deletePoCPlugins)
+	api.POST("/rules/pocs/upload", r.uploadPoCPlugin)
+	api.POST("/rules/pocs/export", r.exportPoCPlugins)
+	api.GET("/rules/pocs/template", r.downloadPoCTemplate)
+	api.POST("/rules/pocs/sync", r.syncPoCPlugins)
+	// 指纹库（ARL 指纹管理对齐）
+	api.GET("/rules/fingerprints", r.listFingerprints)
+	api.POST("/rules/fingerprints", r.createFingerprint)
+	api.PUT("/rules/fingerprints/:id", r.updateFingerprint)
+	api.POST("/rules/fingerprints/delete", r.deleteFingerprints)
+	api.POST("/rules/fingerprints/import", r.importFingerprints)
+	api.GET("/rules/fingerprints/export", r.exportFingerprints)
+	// Nuclei 误报黑名单：保留原始观测，默认从资产查询中抑制。
+	api.GET("/rules/false-positives", r.listFalsePositives)
+	api.POST("/rules/false-positives", r.createFalsePositive)
+	api.PUT("/rules/false-positives/:id", r.updateFalsePositive)
+	api.DELETE("/rules/false-positives/:id", r.deleteFalsePositive)
+	api.GET("/rules/dictionaries", r.listDictionaries)
+	api.PUT("/rules/dictionaries", r.saveDictionary)
+	api.POST("/rules/dictionaries/upload", r.uploadDictionary)
+	api.GET("/rules/dictionaries/preview", r.previewDictionary)
+	api.GET("/rules/dictionaries/content", r.dictionarySource)
+	api.GET("/rules/dictionaries/export", r.exportDictionary)
 	api.GET("/urls", r.listURLs)
 	api.GET("/endpoints", r.listEndpoints)
 	api.GET("/endpoints/:id", r.getEndpoint)
@@ -164,8 +231,12 @@ func (r *Router) Mount(e *gin.Engine) {
 	// it shares the system_admin gate (agents cannot mint agents).
 	userAdmin.GET("/mcp/config", r.mcpConfig)
 	userAdmin.POST("/mcp/config", r.mcpSetConfig)
+	userAdmin.GET("/mcp/policy", r.mcpToolPolicy)
+	userAdmin.PATCH("/mcp/policy", r.mcpSetToolPolicy)
+	userAdmin.PUT("/mcp/tools/:name", r.mcpSetToolEnabled)
 	userAdmin.GET("/mcp/tokens", r.mcpListTokens)
 	userAdmin.POST("/mcp/token", r.mcpCreateToken)
+	userAdmin.PATCH("/mcp/token/:id", r.mcpUpdateToken)
 	userAdmin.DELETE("/mcp/token/:id", r.mcpDeleteToken)
 	// Audit log (批次 5): security-relevant operations, system_admin-only.
 	userAdmin.GET("/audit-logs", r.listAuditLogs)
@@ -175,6 +246,23 @@ func (r *Router) Mount(e *gin.Engine) {
 	userAdmin.PUT("/proxies/:id", r.updateProxy)
 	userAdmin.DELETE("/proxies/:id", r.deleteProxy)
 	userAdmin.PUT("/settings/proxy-default", r.setDefaultProxy)
+	userAdmin.GET("/settings/scan", r.getScanRuntimeConfig)
+	userAdmin.PUT("/settings/scan", r.updateScanRuntimeConfig)
+	// 全局 CDN 识别规则（CIDR + CNAME 后缀）。
+	userAdmin.GET("/rules/cdns", r.listCDNRules)
+	userAdmin.POST("/rules/cdns", r.createCDNRule)
+	userAdmin.POST("/rules/cdns/delete", r.deleteCDNRules)
+	userAdmin.POST("/rules/cdns/test", r.testCDNRule)
+	userAdmin.GET("/rules/cdns/:id", r.getCDNRule)
+	userAdmin.PUT("/rules/cdns/:id", r.updateCDNRule)
+	userAdmin.DELETE("/rules/cdns/:id", r.deleteCDNRule)
+	// SQLite 备份、恢复与发布信息。
+	userAdmin.POST("/system/update-check", r.systemUpdateCheck)
+	userAdmin.GET("/system/backups", r.listSystemBackups)
+	userAdmin.POST("/system/backups", r.createSystemBackup)
+	userAdmin.GET("/system/backups/:name/download", r.downloadSystemBackup)
+	userAdmin.DELETE("/system/backups/:name", r.deleteSystemBackup)
+	userAdmin.POST("/system/restore", r.restoreSystemBackup)
 }
 
 // auth accepts either the static master token (agent credential, full admin)
@@ -467,10 +555,11 @@ func (r *Router) patchUser(c *gin.Context) {
 
 func (r *Router) mcpConfig(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{
-		"enabled":      r.mcpTokens.Enabled(),
-		"mcp_path":     "/mcp",
-		"token_store":  r.mcpTokens.Available(),
-		"master_token": r.token != "",
+		"enabled":       r.mcpTokens.Enabled(),
+		"mcp_path":      "/mcp/core",
+		"advanced_path": "/mcp",
+		"token_store":   r.mcpTokens.Available(),
+		"master_token":  r.token != "",
 	})
 }
 
@@ -486,12 +575,74 @@ func (r *Router) mcpSetConfig(c *gin.Context) {
 		return
 	}
 	r.mcpTokens.SetEnabled(*req.Enabled)
+	if r.mcpPolicy != nil {
+		if err := r.mcpPolicy.SetEnabled(c.Request.Context(), *req.Enabled); err != nil {
+			response(c, nil, err, http.StatusOK)
+			return
+		}
+	}
 	enabled := "enabled"
 	if !*req.Enabled {
 		enabled = "disabled"
 	}
 	r.recordAudit(c, audit.ActionMCPTokensToggled, "mcp", "config", "MCP service "+enabled)
 	c.JSON(http.StatusOK, gin.H{"success": true, "enabled": *req.Enabled})
+}
+
+func (r *Router) mcpToolPolicy(c *gin.Context) {
+	if r.mcpPolicy == nil {
+		c.JSON(http.StatusNotImplemented, gin.H{"error": "MCP policy is not configured"})
+		return
+	}
+	cfg, err := r.mcpPolicy.Config(c.Request.Context())
+	response(c, cfg, err, http.StatusOK)
+}
+
+func (r *Router) mcpSetToolPolicy(c *gin.Context) {
+	if r.mcpPolicy == nil {
+		c.JSON(http.StatusNotImplemented, gin.H{"error": "MCP policy is not configured"})
+		return
+	}
+	var req struct {
+		Enabled *bool `json:"enabled"`
+	}
+	if !bind(c, &req) {
+		return
+	}
+	if req.Enabled == nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "enabled is required"})
+		return
+	}
+	if err := r.mcpPolicy.SetEnabled(c.Request.Context(), *req.Enabled); err != nil {
+		response(c, nil, err, http.StatusOK)
+		return
+	}
+	r.mcpTokens.SetEnabled(*req.Enabled)
+	r.recordAudit(c, audit.ActionMCPTokensToggled, "mcp", "policy", fmt.Sprintf("enabled=%v", *req.Enabled))
+	r.mcpToolPolicy(c)
+}
+
+func (r *Router) mcpSetToolEnabled(c *gin.Context) {
+	if r.mcpPolicy == nil {
+		c.JSON(http.StatusNotImplemented, gin.H{"error": "MCP policy is not configured"})
+		return
+	}
+	var req struct {
+		Enabled *bool `json:"enabled"`
+	}
+	if !bind(c, &req) {
+		return
+	}
+	if req.Enabled == nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "enabled is required"})
+		return
+	}
+	if err := r.mcpPolicy.SetToolEnabled(c.Request.Context(), c.Param("name"), *req.Enabled); err != nil {
+		response(c, nil, err, http.StatusOK)
+		return
+	}
+	r.recordAudit(c, "mcp_tool_policy_updated", "mcp_tool", c.Param("name"), fmt.Sprintf("enabled=%v", *req.Enabled))
+	c.JSON(http.StatusOK, gin.H{"success": true})
 }
 
 func (r *Router) mcpListTokens(c *gin.Context) {
@@ -501,19 +652,24 @@ func (r *Router) mcpListTokens(c *gin.Context) {
 
 func (r *Router) mcpCreateToken(c *gin.Context) {
 	var req struct {
-		Name string `json:"name"`
+		Name         string     `json:"name"`
+		AllowedTools []string   `json:"allowed_tools"`
+		ExpiresAt    *time.Time `json:"expires_at"`
 	}
 	if !bind(c, &req) {
 		return
 	}
-	issued, err := r.mcpTokens.Issue(c.Request.Context(), strings.TrimSpace(req.Name))
+	issued, err := r.mcpTokens.IssueWithOptions(c.Request.Context(), strings.TrimSpace(req.Name), auth.IssueOptions{
+		AllowedTools: req.AllowedTools,
+		ExpiresAt:    req.ExpiresAt,
+	})
 	if err != nil {
 		mapError(c, err)
 		return
 	}
 	r.recordAudit(c, audit.ActionMCPTokenIssued, "mcp_token", issued.ID, issued.Name)
 	base := requestBase(c)
-	url := base + "/mcp"
+	url := base + "/mcp/core"
 	c.JSON(http.StatusCreated, gin.H{
 		"success":         true,
 		"name":            issued.Name,
@@ -522,6 +678,26 @@ func (r *Router) mcpCreateToken(c *gin.Context) {
 		"opencode_config": opencodeSnippet(url, issued.Plaintext),
 		"hint":            "Token 明文仅此一次可见，请立即保存；关闭后无法再次查看。",
 	})
+}
+
+func (r *Router) mcpUpdateToken(c *gin.Context) {
+	var req struct {
+		AllowedTools []string   `json:"allowed_tools"`
+		ExpiresAt    *time.Time `json:"expires_at"`
+		Disabled     bool       `json:"disabled"`
+	}
+	if !bind(c, &req) {
+		return
+	}
+	if err := r.mcpTokens.UpdatePolicy(c.Request.Context(), c.Param("id"), auth.IssueOptions{
+		AllowedTools: req.AllowedTools,
+		ExpiresAt:    req.ExpiresAt,
+	}, req.Disabled); err != nil {
+		mapError(c, err)
+		return
+	}
+	r.recordAudit(c, "mcp_token_policy_updated", "mcp_token", c.Param("id"), fmt.Sprintf("disabled=%v", req.Disabled))
+	c.JSON(http.StatusOK, gin.H{"success": true})
 }
 
 func (r *Router) mcpDeleteToken(c *gin.Context) {
@@ -641,6 +817,17 @@ func (r *Router) updateProjectScope(c *gin.Context) {
 	response(c, p, err, http.StatusOK)
 }
 
+func (r *Router) updateProjectGroup(c *gin.Context) {
+	var req struct {
+		Group string `json:"group"`
+	}
+	if !bind(c, &req) {
+		return
+	}
+	p, err := r.svc.Projects.UpdateGroup(c.Request.Context(), c.Param("id"), req.Group)
+	response(c, p, err, http.StatusOK)
+}
+
 func (r *Router) updateProjectEgress(c *gin.Context) {
 	var req struct {
 		EgressPolicy map[string]any `json:"egress_policy"`
@@ -686,6 +873,83 @@ func (r *Router) parseTargets(c *gin.Context) {
 
 func (r *Router) listPolicies(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"presets": service.ListPolicies()})
+}
+
+func (r *Router) policyStoreReady(c *gin.Context) bool {
+	if r.svc.Policies == nil {
+		c.JSON(http.StatusNotImplemented, gin.H{"error": "policy store not configured"})
+		return false
+	}
+	return true
+}
+
+func (r *Router) listCustomPolicies(c *gin.Context) {
+	if !r.policyStoreReady(c) {
+		return
+	}
+	items, err := r.svc.Policies.List(c.Request.Context(), c.Query("project_id"))
+	if err == nil && items == nil {
+		items = []*model.PolicyDefinition{}
+	}
+	response(c, items, err, http.StatusOK)
+}
+
+func (r *Router) createCustomPolicy(c *gin.Context) {
+	if !r.policyStoreReady(c) {
+		return
+	}
+	var req struct {
+		ProjectID string `json:"project_id"`
+		service.PolicyRequest
+	}
+	if !bind(c, &req) {
+		return
+	}
+	item, err := r.svc.Policies.Create(c.Request.Context(), req.ProjectID, req.PolicyRequest)
+	if err == nil {
+		r.recordAudit(c, "policy_created", "scan_policy", item.ID, item.Name)
+	}
+	response(c, item, err, http.StatusCreated)
+}
+
+func (r *Router) getCustomPolicy(c *gin.Context) {
+	if !r.policyStoreReady(c) {
+		return
+	}
+	item, err := r.svc.Policies.Get(c.Request.Context(), c.Query("project_id"), c.Param("ref"))
+	response(c, item, err, http.StatusOK)
+}
+
+func (r *Router) updateCustomPolicy(c *gin.Context) {
+	if !r.policyStoreReady(c) {
+		return
+	}
+	var req struct {
+		ProjectID string `json:"project_id"`
+		service.PolicyRequest
+	}
+	if !bind(c, &req) {
+		return
+	}
+	item, err := r.svc.Policies.Update(c.Request.Context(), req.ProjectID, c.Param("ref"), req.PolicyRequest)
+	if err == nil {
+		r.recordAudit(c, "policy_updated", "scan_policy", item.ID, item.Name)
+	}
+	response(c, item, err, http.StatusOK)
+}
+
+func (r *Router) deleteCustomPolicy(c *gin.Context) {
+	if !r.policyStoreReady(c) {
+		return
+	}
+	item, err := r.svc.Policies.Get(c.Request.Context(), c.Query("project_id"), c.Param("ref"))
+	if err == nil {
+		err = r.svc.Policies.Delete(c.Request.Context(), c.Query("project_id"), c.Param("ref"))
+	}
+	if err == nil {
+		r.recordAudit(c, "policy_deleted", "scan_policy", item.ID, item.Name)
+	}
+	response(c, nil, err, http.StatusNoContent)
 }
 
 func (r *Router) listPipelines(c *gin.Context) {
@@ -1104,6 +1368,19 @@ func (r *Router) scanTargets(c *gin.Context) {
 	response(c, tv, err, http.StatusOK)
 }
 
+func (r *Router) batchScans(c *gin.Context) {
+	var req struct {
+		Action string   `json:"action"`
+		IDs    []string `json:"ids"`
+		Mode   string   `json:"mode"`
+	}
+	if !bind(c, &req) {
+		return
+	}
+	res, err := r.svc.Scans.Batch(c.Request.Context(), req.Action, req.IDs, req.Mode)
+	response(c, res, err, http.StatusOK)
+}
+
 func (r *Router) pauseScan(c *gin.Context) {
 	var req struct {
 		Mode string `json:"mode"`
@@ -1129,6 +1406,11 @@ func (r *Router) retryScan(c *gin.Context) {
 	response(c, gin.H{"status": "retrying"}, r.svc.Scans.Retry(c.Request.Context(), c.Param("id")), http.StatusAccepted)
 }
 
+func (r *Router) restartScan(c *gin.Context) {
+	res, err := r.svc.Scans.Restart(c.Request.Context(), c.Param("id"))
+	response(c, res, err, http.StatusCreated)
+}
+
 // deleteScan removes a terminal scan's records; discovered assets stay
 // (project asset graph). Non-terminal scans are rejected with 409.
 func (r *Router) deleteScan(c *gin.Context) {
@@ -1148,7 +1430,8 @@ func (r *Router) appendStage(c *gin.Context) {
 }
 
 func (r *Router) scanResults(c *gin.Context) {
-	res, err := r.svc.Scans.Results(c.Request.Context(), c.Param("id"), c.Query("type"), intQuery(c, "limit", 500))
+	res, err := r.svc.Scans.Results(c.Request.Context(), c.Param("id"),
+		c.Query("type"), intQuery(c, "limit", 500), intQuery(c, "offset", 0), c.Query("with_total") == "1")
 	if err == nil && res != nil && secretHidden(c) {
 		nr := *res
 		nr.Assets = asset.MaskedAssets(nr.Assets)
@@ -1160,6 +1443,14 @@ func (r *Router) scanResults(c *gin.Context) {
 
 func (r *Router) scanEvents(c *gin.Context) {
 	events, err := r.svc.Scans.Events(c.Request.Context(), c.Param("id"), int64Query(c, "since", 0), intQuery(c, "limit", 200))
+	if err == nil && secretHidden(c) {
+		for _, event := range events {
+			if event.Type == "asset_discovered" && event.Payload["asset_type"] == string(asset.TypeSecret) {
+				value, _ := event.Payload["value"].(string)
+				event.Payload["value"] = asset.MaskSecretValue(value)
+			}
+		}
+	}
 	response(c, events, err, http.StatusOK)
 }
 
@@ -1169,14 +1460,41 @@ func (r *Router) scanEvents(c *gin.Context) {
 
 func (r *Router) listAssets(c *gin.Context) {
 	q := asset.AssetQuery{
-		ProjectID: c.Query("project_id"),
-		Search:    c.Query("search"),
-		Tag:       c.Query("tag"),
-		ScanID:    c.Query("scan_id"),
-		Severity:  c.Query("severity"),
-		Since:     timeQuery(c, "since"),
-		Limit:     intQuery(c, "limit", 200),
-		Offset:    intQuery(c, "offset", 0),
+		ProjectID:         c.Query("project_id"),
+		Search:            c.Query("search"),
+		Tag:               c.Query("tag"),
+		ScanID:            c.Query("scan_id"),
+		Source:            c.Query("source"),
+		Severity:          c.Query("severity"),
+		IncludeSuppressed: c.Query("include_suppressed") == "1" || c.Query("include_suppressed") == "true",
+		Since:             timeQuery(c, "since"),
+		LastSeenSince:     timeQuery(c, "last_seen_since"),
+		Attrs:             map[string]string{},
+		Limit:             intQuery(c, "limit", 200),
+		Offset:            intQuery(c, "offset", 0),
+	}
+	for _, id := range strings.Split(c.Query("ids"), ",") {
+		if id = strings.TrimSpace(id); id != "" {
+			q.IDs = append(q.IDs, id)
+		}
+	}
+	for key, values := range c.Request.URL.Query() {
+		if !strings.HasPrefix(key, "attr_") || len(values) == 0 {
+			continue
+		}
+		name := strings.TrimPrefix(key, "attr_")
+		if asset.AttrFilterAllowed(name) && strings.TrimSpace(values[0]) != "" {
+			q.Attrs[name] = strings.TrimSpace(values[0])
+		}
+	}
+	for _, raw := range strings.Split(c.Query("status_code"), ",") {
+		if code, err := strconv.Atoi(strings.TrimSpace(raw)); err == nil && code >= 100 && code <= 599 {
+			q.StatusCodes = append(q.StatusCodes, code)
+		}
+	}
+	if raw := c.Query("auth_required"); raw != "" {
+		v := raw == "1" || strings.EqualFold(raw, "true")
+		q.AuthRequired = &v
 	}
 	// Resolve project_id: the frontend may pass a public seq number (e.g.
 	// "1") or the full UUID (proj_xxx). The storage layer expects the UUID,
@@ -1232,7 +1550,13 @@ func (r *Router) assetTypeCounts(c *gin.Context) {
 			pid = resolved
 		}
 	}
-	counts, err := r.svc.Queries.CountAssetsByType(c.Request.Context(), pid)
+	q := asset.AssetQuery{
+		ProjectID:         pid,
+		ScanID:            c.Query("scan_id"),
+		Source:            c.Query("source"),
+		IncludeSuppressed: c.Query("include_suppressed") == "1",
+	}
+	counts, err := r.svc.Queries.CountAssetsByTypeQuery(c.Request.Context(), q)
 	response(c, counts, err, http.StatusOK)
 }
 

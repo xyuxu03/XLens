@@ -121,38 +121,53 @@ type Finding struct {
 // FindingsQuery filters the flattened finding list.
 type FindingsQuery struct {
 	ProjectID string
-	Severity  string // critical|high|medium|low|info
-	Tag       string
-	Host      string // substring match on the matched target
-	Limit     int
+	// ScanID optionally restricts findings to one run; empty preserves the
+	// project-wide behavior used by list_findings.
+	ScanID   string
+	Severity string // critical|high|medium|low|info
+	Tag      string
+	Host     string // substring match on the matched target
+	Limit    int
 }
 
 // ListFindings returns deduplicated, severity-ranked findings with curated
 // next actions. Dedup key: template@host (the vulnerability asset value).
+//
+// Filters are pushed to SQL where possible (severity via attrs JSON, tag via
+// json_each) so a 10k-finding scan doesn't load all of them into memory just
+// to filter client-side. Host is a substring of the asset value (template@host)
+// so it rides the Search field; the residual in-memory filter is exact.
 func (s *IntelService) ListFindings(ctx context.Context, q FindingsQuery) ([]*Finding, error) {
-	if q.Limit <= 0 || q.Limit > 1000 {
-		q.Limit = 200
+	if q.Limit <= 0 || q.Limit > 5000 {
+		q.Limit = 500
 	}
-	assets, err := s.queries.ListAssets(ctx, asset.AssetQuery{
+	aq := asset.AssetQuery{
 		ProjectID: q.ProjectID,
 		Types:     []asset.Type{asset.TypeVulnerability},
-		Limit:     1000,
-	})
+		Severity:  q.Severity,
+		Tag:       q.Tag,
+		// Host is a substring of the value (template@host); use Search for a
+		// first-pass server-side cut, then exact-filter in memory.
+		Search: q.Host,
+		Limit:  q.Limit,
+	}
+	assets, err := s.queries.ListAssets(ctx, aq)
 	if err != nil {
 		return nil, err
 	}
 	out := make([]*Finding, 0, len(assets))
 	for _, a := range assets {
+		if q.ScanID != "" && a.SourceScanID != q.ScanID {
+			continue
+		}
 		f := findingFromAsset(a)
 		if f == nil {
 			continue
 		}
-		if q.Severity != "" && !strings.EqualFold(f.Severity, q.Severity) {
-			continue
-		}
-		if q.Tag != "" && !hasFold(f.Tags, q.Tag) {
-			continue
-		}
+		// exact host filter (Search is a value-substring approximation; the
+		// value is "template@host" so a host match is reliable, but a
+		// template name containing the host string would false-positive —
+		// keep the exact check).
 		if q.Host != "" && !strings.Contains(strings.ToLower(f.Host), strings.ToLower(q.Host)) {
 			continue
 		}
@@ -228,17 +243,21 @@ func (s *IntelService) SearchEndpoints(ctx context.Context, q model.EndpointQuer
 // ---------------------------------------------------------------------------
 
 // collectFindingsForOrigin gathers vulnerability assets whose matched target
-// sits under the origin (or the origin itself).
+// sits under the origin (or the origin itself). The host substring is pushed
+// to SQL via Search (the asset value is "template@host") so a 10k-finding
+// scan doesn't load all of them into memory; the residual exact filter
+// guards against a template name containing the host string.
 func (s *IntelService) collectFindingsForOrigin(ctx context.Context, projectID, origin string, limit int) []*Finding {
+	host := originHost(origin)
 	vulns, err := s.queries.ListAssets(ctx, asset.AssetQuery{
 		ProjectID: projectID,
 		Types:     []asset.Type{asset.TypeVulnerability},
-		Limit:     1000,
+		Search:    host,
+		Limit:     limit,
 	})
 	if err != nil {
 		return nil
 	}
-	host := originHost(origin)
 	out := []*Finding{}
 	for _, a := range vulns {
 		f := findingFromAsset(a)
@@ -250,19 +269,18 @@ func (s *IntelService) collectFindingsForOrigin(ctx context.Context, projectID, 
 		}
 	}
 	sort.SliceStable(out, func(i, j int) bool { return severityRank(out[i].Severity) < severityRank(out[j].Severity) })
-	if len(out) > limit {
-		out = out[:limit]
-	}
 	return out
 }
 
 // collectSecretsForOrigin gathers secret assets mined from this webapp (via
-// the secret finding's `from` attr or the belongs_to edge target).
+// the secret finding's `from` attr). Secrets are filtered in memory because
+// `from` is an attr (no SQL index); the load is bounded by the project's
+// secret count, which is small compared to findings.
 func (s *IntelService) collectSecretsForOrigin(ctx context.Context, projectID, origin string, limit int) []*asset.Asset {
 	secrets, err := s.queries.ListAssets(ctx, asset.AssetQuery{
 		ProjectID: projectID,
 		Types:     []asset.Type{asset.TypeSecret},
-		Limit:     1000,
+		Limit:     5000,
 	})
 	if err != nil {
 		return nil
@@ -377,11 +395,11 @@ func nextActionFor(f *Finding) string {
 	case containsAny(tags, "exposure", "infoleak", "info-leak", "sensitive", "config", "backup", ".git", ".env"):
 		return "Download the exposed artifact and mine it for secrets (credentials, API keys, internal URLs); pivot to any referenced hosts. Feed new endpoints back via discover_assets."
 	case containsAny(tags, "rce", "command-injection", "code-injection", "exec"):
-		return "High-impact RCE: reproduce with the PoC curl, confirm command output, then escalate to a controlled OOB callback (oob_new_session) to prove server-side execution."
+		return "High-impact RCE: within the authorized scope, reproduce the non-destructive PoC and preserve command output as evidence. Enumerate sibling endpoints only after confirmation."
 	case containsAny(tags, "sqli", "sql-injection"):
 		return "Confirm the SQL injection with a time-based payload variant on the matched parameter; then enumerate the schema for credential tables."
 	case containsAny(tags, "ssrf"):
-		return "Confirm SSRF with an OOB callback (oob_new_session): point the vulnerable parameter at the interactsh URL and watch oob_get_interactions. Then probe the internal range (169.254.169.254, RFC1918)."
+		return "Validate the SSRF finding with the template's non-destructive evidence and record the affected parameter. Do not probe internal addresses unless they are explicitly inside the authorized scope."
 	case containsAny(tags, "xss"):
 		return "Confirm the XSS payload renders in a headless context; if stored, look for an admin session to target (credential theft)."
 	case containsAny(tags, "lfi", "path-traversal", "traversal", "file-read"):
@@ -507,15 +525,6 @@ func attrStr(attrs map[string]any, key string) string {
 		return s
 	}
 	return ""
-}
-
-func hasFold(list []string, want string) bool {
-	for _, v := range list {
-		if strings.EqualFold(v, want) {
-			return true
-		}
-	}
-	return false
 }
 
 func containsAny(haystack string, needles ...string) bool {

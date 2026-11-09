@@ -3,6 +3,7 @@ import type { ElegantConstRoute, LastLevelRouteKey, RouteKey, RouteMap } from '@
 import { isDev } from '@/constants/env';
 import { useSvgIcon } from '@/hooks/common/icon';
 import { $t } from '@/locales';
+import { sortByMenuPreference } from '@/utils/menu-order';
 
 /**
  * Filter auth routes by roles
@@ -107,7 +108,7 @@ export function sortRoutesByOrder(routes: ElegantConstRoute[]) {
   routes.sort((next, prev) => (Number(next.meta?.order) || 0) - (Number(prev.meta?.order) || 0));
   routes.forEach(sortRouteByOrder);
 
-  return routes;
+  return sortByMenuPreference(routes);
 }
 
 /**

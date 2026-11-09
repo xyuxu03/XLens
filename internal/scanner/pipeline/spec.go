@@ -166,10 +166,6 @@ func Compile(spec Spec) CompileResult {
 				fmt.Sprintf("capability %q is reserved (phase %d) and not executable", ss.Capability, info.Phase))
 			continue
 		}
-		if ss.Capability == CapOOB {
-			diag("error", "capability", ss.Name, "capability", "oob is not a pipeline capability")
-			continue
-		}
 		if ss.OnFailure != "" && ss.OnFailure != OnFailureAbort && ss.OnFailure != OnFailureContinue {
 			diag("error", "on_failure", ss.Name, "on_failure",
 				fmt.Sprintf("invalid on_failure %q", ss.OnFailure), OnFailureAbort, OnFailureContinue)

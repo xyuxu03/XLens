@@ -10,6 +10,7 @@ import (
 
 	"github.com/xyuxu/xlens/internal/core/asset"
 	"github.com/xyuxu/xlens/internal/core/audit"
+	"github.com/xyuxu/xlens/internal/core/cdn"
 	"github.com/xyuxu/xlens/internal/core/user"
 	"github.com/xyuxu/xlens/internal/scanner/model"
 )
@@ -58,6 +59,7 @@ type Store struct {
 	audit    []*audit.Entry
 	proxies  map[string]*model.Proxy
 	settings map[string]string
+	cdnRules map[string]*cdn.Rule
 }
 
 func New() *Store {
@@ -86,6 +88,7 @@ func New() *Store {
 		events:         map[string][]*model.ScanEvent{},
 		proxies:        map[string]*model.Proxy{},
 		settings:       map[string]string{},
+		cdnRules:       map[string]*cdn.Rule{},
 	}
 }
 
@@ -123,6 +126,9 @@ func cloneProject(p *asset.Project) *asset.Project {
 	cp.ScopeCIDRs = cloneStrings(p.ScopeCIDRs)
 	cp.EgressPolicy = cloneAttrs(p.EgressPolicy)
 	cp.Config = cloneAttrs(p.Config)
+	if cp.Group == "" {
+		cp.Group, _ = cp.Config["group"].(string)
+	}
 	return &cp
 }
 
@@ -431,9 +437,36 @@ func (s *Store) CountAssetsByType(_ context.Context, projectID string) (map[asse
 	return out, nil
 }
 
+func (s *Store) CountAssetsByTypeQuery(_ context.Context, q asset.AssetQuery) (map[asset.Type]int, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	out := map[asset.Type]int{}
+	for _, a := range s.assets {
+		if s.assetMatches(q, a) {
+			out[a.Type]++
+		}
+	}
+	return out, nil
+}
+
 func (s *Store) assetMatches(q asset.AssetQuery, a *asset.Asset) bool {
+	if !q.IncludeSuppressed && s.assetSuppressedLocked(a) {
+		return false
+	}
 	if q.ProjectID != "" && a.ProjectID != q.ProjectID {
 		return false
+	}
+	if len(q.IDs) > 0 {
+		found := false
+		for _, id := range q.IDs {
+			if id == a.ID {
+				found = true
+				break
+			}
+		}
+		if !found {
+			return false
+		}
 	}
 	if len(q.Types) > 0 && !containsType(q.Types, a.Type) {
 		return false
@@ -446,6 +479,36 @@ func (s *Store) assetMatches(q asset.AssetQuery, a *asset.Asset) bool {
 	}
 	if q.Search != "" && !strings.Contains(a.Value, q.Search) {
 		return false
+	}
+	if q.Source != "" && a.Source != q.Source {
+		return false
+	}
+	for key, want := range q.Attrs {
+		if !asset.AttrFilterAllowed(key) || strings.TrimSpace(want) == "" {
+			continue
+		}
+		if !strings.Contains(strings.ToLower(fmt.Sprint(a.Attrs[key])), strings.ToLower(strings.TrimSpace(want))) {
+			return false
+		}
+	}
+	if len(q.StatusCodes) > 0 {
+		matched := false
+		for _, field := range []string{"status_code", "status"} {
+			for _, code := range q.StatusCodes {
+				if fmt.Sprint(a.Attrs[field]) == fmt.Sprint(code) {
+					matched = true
+				}
+			}
+		}
+		if !matched {
+			return false
+		}
+	}
+	if q.AuthRequired != nil {
+		v, _ := a.Attrs["auth_required"].(bool)
+		if v != *q.AuthRequired {
+			return false
+		}
 	}
 	if q.Severity != "" {
 		sev, _ := a.Attrs["severity"].(string)
@@ -462,6 +525,9 @@ func (s *Store) assetMatches(q asset.AssetQuery, a *asset.Asset) bool {
 		}
 	}
 	if q.Since != nil && a.FirstSeen.Before(*q.Since) {
+		return false
+	}
+	if q.LastSeenSince != nil && a.LastSeen.Before(*q.LastSeenSince) {
 		return false
 	}
 	return true
@@ -1431,6 +1497,21 @@ func (s *Store) AppendStageOutput(_ context.Context, o *model.StageOutput) (int6
 	return cp.Seq, nil
 }
 
+// AppendStageOutputs persists a batch preserving order (exec.OutputStore).
+func (s *Store) AppendStageOutputs(_ context.Context, batch []*model.StageOutput) (int64, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var last int64
+	for _, o := range batch {
+		s.outputSeq++
+		cp := cloneOutput(o)
+		cp.Seq = s.outputSeq
+		s.outputs[o.StageID] = append(s.outputs[o.StageID], cp)
+		last = cp.Seq
+	}
+	return last, nil
+}
+
 func (s *Store) ListStageOutputs(_ context.Context, stageID string, sinceSeq int64, limit int) ([]*model.StageOutput, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
@@ -1704,7 +1785,17 @@ func (s *Store) CountUsers(_ context.Context) (int, error) {
 // MCP agent tokens
 // ---------------------------------------------------------------------------
 
-func cloneMCPToken(t *user.MCPToken) *user.MCPToken { cp := *t; return &cp }
+func cloneMCPToken(t *user.MCPToken) *user.MCPToken {
+	cp := *t
+	if t.AllowedTools != nil {
+		cp.AllowedTools = append([]string{}, t.AllowedTools...)
+	}
+	if t.ExpiresAt != nil {
+		expires := *t.ExpiresAt
+		cp.ExpiresAt = &expires
+	}
+	return &cp
+}
 
 func (s *Store) CreateMCPToken(_ context.Context, id, name, tokenHash string, createdAt time.Time) error {
 	s.mu.Lock()
@@ -1778,6 +1869,23 @@ func (s *Store) ValidateMCPToken(_ context.Context, tokenHash string) (*user.MCP
 		return nil, user.ErrMCPTokenNotFound
 	}
 	return cloneMCPToken(s.mcpTokens[id]), nil
+}
+
+func (s *Store) UpdateMCPTokenPolicy(_ context.Context, id string, allowedTools []string, expiresAt *time.Time, disabled bool) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	token, ok := s.mcpTokens[id]
+	if !ok {
+		return user.ErrMCPTokenNotFound
+	}
+	if allowedTools != nil {
+		token.AllowedTools = append([]string{}, allowedTools...)
+	} else {
+		token.AllowedTools = nil
+	}
+	token.ExpiresAt = expiresAt
+	token.Disabled = disabled
+	return nil
 }
 
 // ---------------------------------------------------------------------------
@@ -1885,3 +1993,49 @@ var (
 	_ user.MCPTokenStore = (*Store)(nil)
 	_ model.ProxyStore   = (*Store)(nil)
 )
+
+func (s *Store) UpdateAssetTags(_ context.Context, id string, add, remove []string) (*asset.Asset, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	a, ok := s.assets[id]
+	if !ok {
+		return nil, model.ErrNotFound
+	}
+	set := map[string]struct{}{}
+	for _, t := range a.Tags {
+		set[t] = struct{}{}
+	}
+	for _, t := range remove {
+		delete(set, t)
+	}
+	for _, t := range add {
+		if t != "" {
+			set[t] = struct{}{}
+		}
+	}
+	tags := make([]string, 0, len(set))
+	for t := range set {
+		tags = append(tags, t)
+	}
+	a.Tags = tags
+	s.assets[id] = a
+	return cloneAsset(a), nil
+}
+
+func (s *Store) DeleteAssets(_ context.Context, ids []string) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	n := 0
+	for _, id := range ids {
+		if _, ok := s.assets[id]; ok {
+			delete(s.assets, id)
+			n++
+		}
+		for eid, e := range s.edges {
+			if e.SrcID == id || e.DstID == id {
+				delete(s.edges, eid)
+			}
+		}
+	}
+	return n, nil
+}

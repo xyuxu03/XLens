@@ -19,6 +19,9 @@ type PortScanQuery struct {
 
 type PortResult struct {
 	IP    string
+	// Host is the optional DNS name the target resolved from (target-set
+	// domains scanned by name). Empty when the scan target was a bare IP.
+	Host  string
 	Port  int
 	Proto string
 	TLS   bool
@@ -80,6 +83,21 @@ type ProbeResult struct {
 
 type HTTPProber interface {
 	Probe(ctx context.Context, q ProbeQuery, emit func(ProbeResult) error) error
+}
+
+// ScreenshotQuery captures one page through the same guard proxy as scans.
+// The browser is always the locally installed Chrome; no runtime download.
+type ScreenshotQuery struct {
+	Target   string
+	Proxy    string
+	Headers  map[string]string
+	Timeout  time.Duration
+	Idle     time.Duration
+	FullPage bool
+}
+
+type Screenshotter interface {
+	Screenshot(ctx context.Context, q ScreenshotQuery) ([]byte, error)
 }
 
 // FingerprintQuery asks the service fingerprinter to identify the protocol
@@ -184,6 +202,16 @@ type CrawlQuery struct {
 	Headless bool
 }
 
+// CrawlForm is a form discovered in a crawled HTML page. Katana already
+// parsed it; carrying it through the pipeline avoids a second page fetch and
+// preserves input names for endpoint intelligence.
+type CrawlForm struct {
+	Method     string   `json:"method,omitempty"`
+	Action     string   `json:"action,omitempty"`
+	Enctype    string   `json:"enctype,omitempty"`
+	Parameters []string `json:"parameters,omitempty"`
+}
+
 type CrawlResult struct {
 	URL          string
 	Method       string
@@ -191,6 +219,7 @@ type CrawlResult struct {
 	Source       string
 	StatusCode   int
 	Technologies []string
+	Forms        []CrawlForm
 }
 
 type WebCrawler interface {
@@ -227,34 +256,12 @@ type VulnResult struct {
 	CVEID       string   // CVE 编号
 	CWEID       string   // CWE 编号
 	CVSSScore   string   // CVSS 分数
-	TemplateURL string  // 模板源码链接（nuclei-templates 仓库）
-	MatcherName string  // 命中的匹配器名称
-	Request     string  // 完整请求转储（截断）
-	Response    string  // 完整响应转储（截断）
+	TemplateURL string   // 模板源码链接（nuclei-templates 仓库）
+	MatcherName string   // 命中的匹配器名称
+	Request     string   // 完整请求转储（截断）
+	Response    string   // 完整响应转储（截断）
 }
 
 type VulnerabilityScanner interface {
 	Scan(ctx context.Context, q VulnScanQuery, emit func(VulnResult) error) error
-}
-
-type OOBInteraction struct {
-	Protocol      string    `json:"protocol"`
-	UniqueID      string    `json:"unique_id"`
-	FullID        string    `json:"full_id"`
-	QType         string    `json:"q_type,omitempty"`
-	RawRequest    string    `json:"raw_request,omitempty"`
-	RawResponse   string    `json:"raw_response,omitempty"`
-	SMTPFrom      string    `json:"smtp_from,omitempty"`
-	RemoteAddress string    `json:"remote_address,omitempty"`
-	Timestamp     time.Time `json:"timestamp"`
-}
-
-type OOBSession interface {
-	URL() string
-	Interactions() <-chan OOBInteraction
-	Close() error
-}
-
-type OOBDetector interface {
-	NewSession(ctx context.Context) (OOBSession, error)
 }

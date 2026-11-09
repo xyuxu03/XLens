@@ -318,6 +318,11 @@ export const useRouteStore = defineStore(SetupStoreId.Route, () => {
     return getSelectedMenuKeyPathByKey(selectedKey, menus.value);
   }
 
+  function refreshMenuOrder() {
+    handleConstantAndAuthRoutes();
+    updateGlobalMenusByLocale();
+  }
+
   async function onRouteSwitchWhenLoggedIn() {
     // some global init logic when logged in and switch route
   }
@@ -343,6 +348,7 @@ export const useRouteStore = defineStore(SetupStoreId.Route, () => {
     setIsInitAuthRoute,
     getIsAuthRouteExist,
     getSelectedMenuKeyPath,
+    refreshMenuOrder,
     onRouteSwitchWhenLoggedIn,
     onRouteSwitchWhenNotLoggedIn
   };

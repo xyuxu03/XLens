@@ -4,7 +4,9 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/url"
+	"strings"
 	"sync"
 	"time"
 
@@ -128,6 +130,13 @@ func (a *Adapter) Scan(ctx context.Context, q capability.PortScanQuery, emit fun
 				Port:  p.Port,
 				Proto: p.Protocol.String(),
 				TLS:   p.TLS, //nolint:staticcheck // deprecated upstream field, passthrough only
+			}
+			// hr.Host mirrors the scan target: a domain name when the scan
+			// input was a domain (target-set edge), the IP itself for IP
+			// inputs. Carry only genuine names downstream so probe/TLS
+			// stages can use SNI/Host headers.
+			if h := strings.TrimSpace(hr.Host); h != "" && h != hr.IP && net.ParseIP(h) == nil {
+				r.Host = h
 			}
 			if err := emit(r); err != nil {
 				emitErr = err

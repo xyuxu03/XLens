@@ -1,14 +1,25 @@
 package policy
 
 // Resolve merges preset → pipeline default → request override and returns the
-// effective policy. Merge is field-wise: a non-zero field in a higher-precedence
-// layer wins (0 / empty means "inherit"). The result is validated.
+// effective policy. It preserves the original API for callers without a stored
+// policy; use ResolveWithPolicyDefault to add that layer.
 func Resolve(preset string, pipelineDefault, override *ScanPolicy) (*ScanPolicy, error) {
+	return ResolveWithPolicyDefault(preset, nil, pipelineDefault, override)
+}
+
+// ResolveWithPolicyDefault merges builtin preset → stored policy default →
+// pipeline default → request override. Merge is field-wise: a non-zero field
+// in a higher-precedence layer wins (0 / empty means "inherit"). The result is
+// validated.
+func ResolveWithPolicyDefault(preset string, policyDefault, pipelineDefault, override *ScanPolicy) (*ScanPolicy, error) {
 	base, err := Preset(preset)
 	if err != nil {
 		return nil, err
 	}
 	out := base
+	if policyDefault != nil {
+		out = merge(out, policyDefault)
+	}
 	if pipelineDefault != nil {
 		out = merge(out, pipelineDefault)
 	}
@@ -169,9 +180,6 @@ func mergeCapability(base, over CapabilityOptions) CapabilityOptions {
 	}
 	if over.Bruteforce.UseMassdns {
 		out.Bruteforce.UseMassdns = true
-	}
-	if over.Capture.Enabled {
-		out.Capture.Enabled = true
 	}
 	return out
 }

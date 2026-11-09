@@ -27,15 +27,23 @@ type Runner func(ctx context.Context, job *model.Job, records []json.RawMessage,
 // downstream stages.
 type OutputStore interface {
 	AppendStageOutput(ctx context.Context, o *model.StageOutput) (int64, error)
+	// AppendStageOutputs persists a batch in one write. Implementations
+	// must preserve order; seq values remain monotonic per stage.
+	AppendStageOutputs(ctx context.Context, batch []*model.StageOutput) (int64, error)
 }
 
 // Executor adapts a Runner to model.Executor.
 type Executor struct {
 	capability string
 	outputs    OutputStore
-	run        Runner
-	rateCtl    *rate.Controller
-	rateClass  rate.Class
+	// pendingFlush is keyed by job ID: one Executor serves concurrent jobs,
+	// so a single shared flusher would let one job overwrite another's tail
+	// batch and silently drop stage outputs.
+	flushMu      sync.Mutex
+	pendingFlush map[string]func() error
+	run          Runner
+	rateCtl      *rate.Controller
+	rateClass    rate.Class
 }
 
 // Capability returns the capability name.
@@ -44,31 +52,83 @@ func (e *Executor) Capability() string { return e.capability }
 // WithOutputs enables stage output recording (downstream materialization).
 func (e *Executor) WithOutputs(o OutputStore) *Executor { e.outputs = o; return e }
 
-// Execute decodes the job inputs and runs the capability.
+// Execute decodes the job inputs and runs the capability, then flushes any
+// buffered stage outputs (the sink batches writes; a partial tail batch must
+// still reach the store or downstream stages lose records).
 func (e *Executor) Execute(ctx context.Context, job *model.Job, emit model.EmitFunc) error {
 	var records []json.RawMessage
 	if err := json.Unmarshal(job.Inputs, &records); err != nil {
 		return fmt.Errorf("decode job inputs: %w", err)
 	}
-	return e.run(ctx, job, records, emit)
+	err := e.run(ctx, job, records, emit)
+	e.flushMu.Lock()
+	flush := e.pendingFlush[job.ID]
+	delete(e.pendingFlush, job.ID)
+	e.flushMu.Unlock()
+	if flush != nil {
+		if ferr := flush(); err == nil {
+			err = ferr
+		}
+	}
+	return err
 }
 
 // sink returns a capability-style callback that records the typed output
 // records (for downstream stages) and reduces the result into findings.
+//
+// Stage outputs are buffered and flushed in batches: high-volume capabilities
+// (generate emits tens of thousands of brute candidates) previously paid one
+// SQLite auto-commit INSERT per record, turning a sub-second generation into
+// an hour-long job and starving the scan tail.
 func (e *Executor) sink(ctx context.Context, job *model.Job, capName string, emit model.EmitFunc) (func(result any) error, error) {
 	red, ok := reduce.For(capName)
 	if !ok {
 		return nil, fmt.Errorf("no reducer registered for capability %q", capName)
 	}
-	return func(result any) error {
-		if e.outputs != nil {
+	const flushAt = 256
+	var (
+		buf    = make([]*model.StageOutput, 0, flushAt)
+		flush  func() error
+		toRecs = func(result any) []*model.StageOutput {
+			out := make([]*model.StageOutput, 0)
 			for _, rec := range toRecords(capName, result) {
-				if _, err := e.outputs.AppendStageOutput(ctx, &model.StageOutput{
+				out = append(out, &model.StageOutput{
 					StageID:   job.StageID,
 					ScanID:    job.ScanID,
 					Record:    rec,
 					CreatedAt: time.Now(),
-				}); err != nil {
+				})
+			}
+			return out
+		}
+	)
+	flush = func() error {
+		if len(buf) == 0 {
+			return nil
+		}
+		batch := buf
+		buf = make([]*model.StageOutput, 0, flushAt)
+		if e.outputs == nil {
+			return nil
+		}
+		if _, err := e.outputs.AppendStageOutputs(ctx, batch); err != nil {
+			return err
+		}
+		return nil
+	}
+	// Execute flushes the tail batch after run() returns. The flusher is
+	// stored per job ID because concurrent jobs share this Executor.
+	e.flushMu.Lock()
+	if e.pendingFlush == nil {
+		e.pendingFlush = make(map[string]func() error)
+	}
+	e.pendingFlush[job.ID] = flush
+	e.flushMu.Unlock()
+	return func(result any) error {
+		if e.outputs != nil {
+			buf = append(buf, toRecs(result)...)
+			if len(buf) >= flushAt {
+				if err := flush(); err != nil {
 					return err
 				}
 			}
@@ -176,14 +236,15 @@ func Resolve(r capability.DomainResolver, base capability.ResolveQuery) *Executo
 			}
 		}
 		jp, err := policyOf(job)
+		query := base
 		if err != nil {
 			return err
 		}
 		if o, oerr := capOpts[policy.DNSOptions](jp); oerr != nil {
 			return oerr
 		} else {
-			base = overlayDNSOptions(base, o)
-			applyResolveExecution(&base, jp.ExecutionPolicy)
+			query = overlayDNSOptions(base, o)
+			applyResolveExecution(&query, jp.ExecutionPolicy)
 		}
 		g := guardOf(jp.Enforcement)
 		hosts = g.filterHosts(hosts)
@@ -197,7 +258,7 @@ func Resolve(r capability.DomainResolver, base capability.ResolveQuery) *Executo
 		if err != nil {
 			return err
 		}
-		q := base
+		q := query
 		q.Names = q.Names[:0]
 		q.Names = append(q.Names, hosts...)
 		return r.Resolve(ctx, q, func(res capability.ResolveResult) error { return em(res) })
@@ -220,14 +281,15 @@ func Subdomain(en capability.SubdomainEnumerator, base capability.SubdomainQuery
 			}
 		}
 		jp, err := policyOf(job)
+		query := base
 		if err != nil {
 			return err
 		}
 		if o, oerr := capOpts[policy.SubdomainOptions](jp); oerr != nil {
 			return oerr
 		} else {
-			base = overlaySubdomainOptions(base, o)
-			applySubdomainExecution(&base, jp.ExecutionPolicy)
+			query = overlaySubdomainOptions(base, o)
+			applySubdomainExecution(&query, jp.ExecutionPolicy)
 		}
 		g := guardOf(jp.Enforcement)
 		hosts = g.filterHosts(hosts)
@@ -242,7 +304,7 @@ func Subdomain(en capability.SubdomainEnumerator, base capability.SubdomainQuery
 			return err
 		}
 		for _, h := range hosts {
-			q := base
+			q := query
 			q.Domain = h
 			q.Proxy = jp.ProxyURL
 			if err := en.Enumerate(ctx, q, func(s capability.Subdomain) error { return em(s) }); err != nil {
@@ -263,20 +325,28 @@ func Port(s capability.PortScanner, base capability.PortScanQuery) *Executor {
 			return err
 		}
 		hosts := make([]string, 0, len(targets))
+		// namesByIP joins scan results back to the DNS names the scan
+		// targets resolved from: a bare-IP port result is worthless for
+		// probe/TLS without the name (no SNI/Host header).
+		namesByIP := make(map[string][]string)
 		for _, t := range targets {
 			if t.Host != "" {
 				hosts = append(hosts, t.Host)
 			}
+			if t.Name != "" && t.Host != "" && net.ParseIP(t.Host) != nil {
+				namesByIP[t.Host] = append(namesByIP[t.Host], t.Name)
+			}
 		}
 		jp, err := policyOf(job)
+		query := base
 		if err != nil {
 			return err
 		}
 		if o, oerr := capOpts[policy.PortOptions](jp); oerr != nil {
 			return oerr
 		} else {
-			base = overlayPortOptions(base, o)
-			applyPortExecution(&base, jp.ExecutionPolicy)
+			query = overlayPortOptions(base, o)
+			applyPortExecution(&query, jp.ExecutionPolicy)
 		}
 		g := guardOf(jp.Enforcement)
 		hosts = g.filterHosts(hosts)
@@ -290,11 +360,25 @@ func Port(s capability.PortScanner, base capability.PortScanQuery) *Executor {
 		if err != nil {
 			return err
 		}
-		q := base
+		q := query
 		q.Proxy = jp.ProxyURL
 		q.Targets = q.Targets[:0]
 		q.Targets = append(q.Targets, hosts...)
-		return s.Scan(ctx, q, func(res capability.PortResult) error { return em(res) })
+		return s.Scan(ctx, q, func(res capability.PortResult) error {
+			// Fan out one record per known name sharing this IP so every
+			// name-vhost gets probed with its own SNI/Host header.
+			if names := namesByIP[res.IP]; len(names) > 0 && res.Host == "" {
+				for _, name := range names {
+					nr := res
+					nr.Host = name
+					if err := em(nr); err != nil {
+						return err
+					}
+				}
+				return nil
+			}
+			return em(res)
+		})
 	}
 	return e
 }
@@ -314,14 +398,15 @@ func HTTP(p capability.HTTPProber, base capability.ProbeQuery) *Executor {
 			}
 		}
 		jp, err := policyOf(job)
+		query := base
 		if err != nil {
 			return err
 		}
 		if o, oerr := capOpts[policy.HTTPOptions](jp); oerr != nil {
 			return oerr
 		} else {
-			base = overlayHTTPOptions(base, o)
-			applyHTTPExecution(&base, jp.ExecutionPolicy)
+			query = overlayHTTPOptions(base, o)
+			applyHTTPExecution(&query, jp.ExecutionPolicy)
 		}
 		g := guardOf(jp.Enforcement)
 		allowed := make([]model.ProbeTarget, 0, len(targets))
@@ -343,7 +428,7 @@ func HTTP(p capability.HTTPProber, base capability.ProbeQuery) *Executor {
 		if err != nil {
 			return err
 		}
-		q := base
+		q := query
 		gp, gpRelease, err := guardProxyURL(g, jp.ProxyURL)
 		if err != nil {
 			return err
@@ -373,14 +458,15 @@ func Fingerprint(fp capability.ServiceFingerprinter, base capability.Fingerprint
 			return err
 		}
 		jp, err := policyOf(job)
+		query := base
 		if err != nil {
 			return err
 		}
 		// The capability has no per-scan option object yet; velocity and
 		// timeouts still come from the execution policy (see exec_overlay.go).
-		applyFingerprintExecution(&base, jp.ExecutionPolicy)
+		applyFingerprintExecution(&query, jp.ExecutionPolicy)
 		g := guardOf(jp.Enforcement)
-		q := base
+		q := query
 		q.Targets = q.Targets[:0]
 		hosts := make([]string, 0, len(ports))
 		for _, p := range ports {
@@ -424,17 +510,18 @@ func TLS(ti capability.TLSInspector, base capability.TLSQuery) *Executor {
 			return err
 		}
 		jp, err := policyOf(job)
+		query := base
 		if err != nil {
 			return err
 		}
 		if o, oerr := capOpts[policy.TLSOptions](jp); oerr != nil {
 			return oerr
 		} else {
-			base = overlayTLSOptions(base, o)
-			applyTLSExecution(&base, jp.ExecutionPolicy)
+			query = overlayTLSOptions(base, o)
+			applyTLSExecution(&query, jp.ExecutionPolicy)
 		}
 		g := guardOf(jp.Enforcement)
-		q := base
+		q := query
 		q.Hosts = q.Hosts[:0]
 		hostList := make([]string, 0, len(hostsIn))
 		for _, h := range hostsIn {
@@ -477,14 +564,15 @@ func Crawl(c capability.WebCrawler, base capability.CrawlQuery) *Executor {
 			return err
 		}
 		jp, err := policyOf(job)
+		query := base
 		if err != nil {
 			return err
 		}
 		if o, oerr := capOpts[policy.CrawlOptions](jp); oerr != nil {
 			return oerr
 		} else {
-			base = overlayCrawlOptions(base, o)
-			applyCrawlExecution(&base, jp.ExecutionPolicy)
+			query = overlayCrawlOptions(base, o)
+			applyCrawlExecution(&query, jp.ExecutionPolicy)
 		}
 		g := guardOf(jp.Enforcement)
 		hosts := make([]string, 0, len(roots))
@@ -514,8 +602,24 @@ func Crawl(c capability.WebCrawler, base capability.CrawlQuery) *Executor {
 		}
 		defer gpRelease()
 		ah := authHeaders(jp)
+		// WAF / catch-all suppression: a WAF returning an identical page for
+		// every path would drown the crawl in stub pages and produce fake
+		// endpoints via api_extract. Drop catch-all origins before crawling
+		// (same probe as vuln_scan/fuzz).
+		rootURLs := make([]string, 0, len(allowed))
+		for _, r := range allowed {
+			rootURLs = append(rootURLs, r.URL)
+		}
+		survived := dropCatchAllRoots(ctx, rootURLs, gp, ah, jp.Timeout)
+		survivedSet := map[string]bool{}
+		for _, u := range survived {
+			survivedSet[u] = true
+		}
 		for _, root := range allowed {
-			q := base
+			if !survivedSet[root.URL] {
+				continue
+			}
+			q := query
 			q.Root = root.URL
 			q.Proxy = gp
 			q.Headers = ah
@@ -537,18 +641,19 @@ func VulnScan(s capability.VulnerabilityScanner, base capability.VulnScanQuery) 
 			return err
 		}
 		jp, err := policyOf(job)
+		query := base
 		if err != nil {
 			return err
 		}
 		if o, oerr := capOpts[policy.VulnOptions](jp); oerr != nil {
 			return oerr
 		} else {
-			base = overlayVulnOptions(base, o)
-			applyVulnExecution(&base, jp.ExecutionPolicy)
+			query = overlayVulnOptions(base, o)
+			applyVulnExecution(&query, jp.ExecutionPolicy)
 		}
 		g := guardOf(jp.Enforcement)
 		hosts := make([]string, 0, len(targets))
-		q := base
+		q := query
 		q.Targets = q.Targets[:0]
 		for _, t := range targets {
 			if t.Target == "" || !g.hostAllowed(t.Target) {
@@ -578,9 +683,62 @@ func VulnScan(s capability.VulnerabilityScanner, base capability.VulnScanQuery) 
 		defer gpRelease()
 		q.Proxy = gp
 		q.Headers = authHeaders(jp)
+
+		// WAF / catch-all suppression (aggressive, user-opted-in): drop
+		// origins that return an identical response for two random paths
+		// before sending them to nuclei. Shared with Fuzz/Crawl via
+		// dropCatchAllRoots. See waf.go for the rationale (iFlySec/Herald
+		// produced 10k+ fake findings on one real target).
+		q.Targets = dropCatchAllRoots(ctx, q.Targets, gp, q.Headers, jp.Timeout)
+		if len(q.Targets) == 0 {
+			return nil
+		}
 		return s.Scan(ctx, q, func(res capability.VulnResult) error { return em(res) })
 	}
 	return e
+}
+
+// vulnTargetOrigin reduces a vuln target URL to its scheme://host[:port]
+// origin (the catch-all probe is per-origin, not per-path).
+func vulnTargetOrigin(t string) string {
+	u, err := url.Parse(t)
+	if err != nil || u.Scheme == "" || u.Host == "" {
+		return ""
+	}
+	return u.Scheme + "://" + u.Host
+}
+
+// dropCatchAllRoots filters out catch-all (WAF/stub) origins from a list of
+// root URLs. Shared by Fuzz and Crawl exec (and VulnScan's per-target loop):
+// the same probe that protects nuclei now protects ffuf and katana too —
+// a WAF that returns an identical page for every path produces thousands of
+// fake "endpoints" from a fuzz run and drowns the crawl in stub pages.
+//
+// probeTimeout is capped to 3s; results are cached per origin within this
+// call (one call = one job, so the cache is job-scoped, not cross-scan).
+func dropCatchAllRoots(ctx context.Context, urls []string, proxy string, headers map[string]string, timeout time.Duration) []string {
+	probeTimeout := timeout
+	if probeTimeout <= 0 || probeTimeout > 3*time.Second {
+		probeTimeout = 3 * time.Second
+	}
+	originCache := map[string]bool{}
+	out := make([]string, 0, len(urls))
+	for _, u := range urls {
+		origin := vulnTargetOrigin(u)
+		if origin == "" {
+			out = append(out, u)
+			continue
+		}
+		drop, cached := originCache[origin]
+		if !cached {
+			drop = catchAllOrigin(ctx, origin, proxy, headers, probeTimeout)
+			originCache[origin] = drop
+		}
+		if !drop {
+			out = append(out, u)
+		}
+	}
+	return out
 }
 
 // ASN builds an Executor for the asn_resolve capability: each IPTarget is
@@ -636,17 +794,18 @@ func Generate(g capability.SubdomainGenerator, base capability.GeneratorQuery) *
 			return err
 		}
 		jp, err := policyOf(job)
+		query := base
 		if err != nil {
 			return err
 		}
 		if o, oerr := capOpts[policy.BruteforceOptions](jp); oerr != nil {
 			return oerr
 		} else {
-			base = overlayGeneratorOptions(base, o)
-			applyGenerateExecution(&base, jp.ExecutionPolicy)
+			query = overlayGeneratorOptions(base, o)
+			applyGenerateExecution(&query, jp.ExecutionPolicy)
 		}
 		hosts := make([]string, 0, len(names))
-		q := base
+		q := query
 		q.Samples = q.Samples[:0]
 		for _, n := range names {
 			if n.Name != "" {
@@ -728,122 +887,6 @@ func highFreqPrefixes(samples []string, topN int) []string {
 	return out
 }
 
-// TrafficCapture builds the Executor for the traffic_capture capability
-// (ADR 0013): the crawler drives traffic through a per-job MITM capture
-// proxy (chained onto the guard proxy), and BOTH views land as stage
-// output — the crawler's link view (CrawlResult) and the MITM-observed
-// exchanges (CapturedRequest, authoritative endpoints) — feeding
-// api_extract with a much richer record set than a bare crawl. Default-off:
-// stages without the enable flag complete inert (full_recon).
-func TrafficCapture(c capability.WebCrawler, drv capability.CaptureDriver, base capability.CrawlQuery) *Executor {
-	e := &Executor{capability: "traffic_capture"}
-	e.run = func(ctx context.Context, job *model.Job, records []json.RawMessage, emit model.EmitFunc) error {
-		roots, err := decode[model.CrawlRoot](records)
-		if err != nil {
-			return err
-		}
-		jp, err := policyOf(job)
-		if err != nil {
-			return err
-		}
-		if o, oerr := capOpts[policy.CaptureOptions](jp); oerr != nil {
-			return oerr
-		} else if !o.Enabled {
-			// Default-off stage: no proxy, no crawl, no findings (批次 B —
-			// full_recon's optional capture is inert without the scan
-			// override capability.capture.enabled=true).
-			return nil
-		}
-		if o, oerr := capOpts[policy.CrawlOptions](jp); oerr != nil {
-			return oerr
-		} else {
-			base = overlayCrawlOptions(base, o)
-			applyCrawlExecution(&base, jp.ExecutionPolicy)
-		}
-		g := guardOf(jp.Enforcement)
-		allowed := make([]model.CrawlRoot, 0, len(roots))
-		var hosts []string
-		for _, r := range roots {
-			if r.URL == "" || !g.hostAllowed(r.URL) {
-				continue
-			}
-			allowed = append(allowed, r)
-			if h := urlHost(r.URL); h != "" {
-				hosts = append(hosts, h)
-			}
-		}
-		if len(allowed) == 0 {
-			return nil
-		}
-		if err := e.throttle(ctx, job, hosts); err != nil {
-			return err
-		}
-		em, err := e.sink(ctx, job, "traffic_capture", emit)
-		if err != nil {
-			return err
-		}
-		// The capture window is chained onto the job's guard proxy: every
-		// MITM-forwarded hop (redirects, JS-fetch expansion) stays
-		// scope/egress enforced (ADR 0011).
-		gp, gpRelease, err := guardProxyURL(g, jp.ProxyURL)
-		if err != nil {
-			return err
-		}
-		defer gpRelease()
-
-		// Harvest buffer: the proxy calls back from its own goroutines.
-		var mu sync.Mutex
-		harvested := make([]capability.CapturedRequest, 0, 64)
-		seen := map[string]bool{}
-		sess, err := drv.Session(gp, func(r capability.CapturedRequest) {
-			mu.Lock()
-			defer mu.Unlock()
-			key := r.Method + " " + r.URL
-			if seen[key] {
-				return
-			}
-			seen[key] = true
-			harvested = append(harvested, r)
-		})
-		if err != nil {
-			return err
-		}
-		defer sess.Close()
-
-		ah := authHeaders(jp)
-		var firstErr error
-		for _, root := range allowed {
-			if ctx.Err() != nil {
-				return ctx.Err()
-			}
-			q := base
-			q.Root = root.URL
-			q.Proxy = sess.URL()
-			q.Headers = ah
-			// The crawler's own link view flows through the sink as it is
-			// discovered; the MITM view is drained after each root's crawl
-			// (in-flight exchanges must have landed by then).
-			if err := c.Crawl(ctx, q, func(res capability.CrawlResult) error { return em(res) }); err != nil && firstErr == nil {
-				firstErr = err
-			}
-			mu.Lock()
-			pending := harvested
-			harvested = harvested[:0]
-			mu.Unlock()
-			for _, r := range pending {
-				if ctx.Err() != nil {
-					return ctx.Err()
-				}
-				if err := em(r); err != nil && firstErr == nil {
-					firstErr = err
-				}
-			}
-		}
-		return firstErr
-	}
-	return e
-}
-
 // APIExtract builds an Executor for the api_extract capability (M6): crawl
 // records are mined by the extractor registry; origins are derived from the
 // record URLs for spec probing. Secrets ride the same stage through a second
@@ -856,16 +899,17 @@ func APIExtract(x capability.APIExtractor, base capability.ExtractQuery) *Execut
 			return err
 		}
 		jp, err := policyOf(job)
+		query := base
 		if err != nil {
 			return err
 		}
 		if o, oerr := capOpts[policy.ExtractOptions](jp); oerr != nil {
 			return oerr
 		} else {
-			base = overlayExtractOptions(base, o)
+			query = overlayExtractOptions(base, o)
 		}
 		g := guardOf(jp.Enforcement)
-		q := base
+		q := query
 		q.Records = q.Records[:0]
 		q.Origins = q.Origins[:0]
 		seenOrigin := map[string]bool{}
@@ -874,8 +918,14 @@ func APIExtract(x capability.APIExtractor, base capability.ExtractQuery) *Execut
 			if r.URL == "" {
 				continue
 			}
+			forms := make([]capability.CrawlForm, 0, len(r.Forms))
+			for _, form := range r.Forms {
+				forms = append(forms, capability.CrawlForm{
+					Method: form.Method, Action: form.Action, Enctype: form.Enctype, Parameters: form.Parameters,
+				})
+			}
 			q.Records = append(q.Records, capability.ExtractRecord{
-				URL: r.URL, Method: r.Method, StatusCode: r.StatusCode,
+				URL: r.URL, Method: r.Method, StatusCode: r.StatusCode, Forms: forms,
 			})
 			if origin, err := asset.NormalizeOrigin(r.URL); err == nil && !seenOrigin[origin] && g.hostAllowed(origin) {
 				seenOrigin[origin] = true
@@ -959,14 +1009,15 @@ func Fuzz(f capability.WebFuzzer, base capability.FuzzQuery) *Executor {
 			return err
 		}
 		jp, err := policyOf(job)
+		query := base
 		if err != nil {
 			return err
 		}
 		if o, oerr := capOpts[policy.FuzzOptions](jp); oerr != nil {
 			return oerr
 		} else {
-			base = overlayFuzzOptions(base, o)
-			applyFuzzExecution(&base, jp.ExecutionPolicy)
+			query = overlayFuzzOptions(base, o)
+			applyFuzzExecution(&query, jp.ExecutionPolicy)
 		}
 		g := guardOf(jp.Enforcement)
 		hosts := make([]string, 0, len(roots))
@@ -1002,7 +1053,14 @@ func Fuzz(f capability.WebFuzzer, base capability.FuzzQuery) *Executor {
 		for _, r := range allowed {
 			rootURLs = append(rootURLs, r.URL)
 		}
-		q := base
+		// WAF / catch-all suppression: a WAF returning an identical page for
+		// every path would make ffuf "discover" thousands of fake endpoints.
+		// Drop catch-all origins before fuzzing (same probe as vuln_scan).
+		rootURLs = dropCatchAllRoots(ctx, rootURLs, gp, ah, jp.Timeout)
+		if len(rootURLs) == 0 {
+			return nil
+		}
+		q := query
 		q.Roots = rootURLs
 		q.Proxy = gp
 		q.Headers = ah

@@ -21,6 +21,18 @@ func (e HTMLFormExtractor) Extract(ctx context.Context, client *http.Client, req
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
+		// Prefer forms already parsed by katana. Besides avoiding a duplicate
+		// request, this preserves browser-rendered form observations.
+		if len(r.Forms) > 0 {
+			seen[r.URL] = true
+			for _, form := range r.Forms {
+				if cand, ok := candidateFromCrawlForm(form, r.URL); ok {
+					if err := emit(cand); err != nil {
+						return err
+					}
+				}
+			}
+		}
 		if r.URL == "" || (r.StatusCode != 0 && r.StatusCode >= 400) || isStaticAsset(r.URL) || isJSAsset(r.URL) || seen[r.URL] {
 			continue
 		}
@@ -108,6 +120,27 @@ func mineForms(page, pageURL string) []Candidate {
 		}
 	}
 	return out
+}
+
+func candidateFromCrawlForm(form Form, pageURL string) (Candidate, bool) {
+	base, err := url.Parse(pageURL)
+	if err != nil || base.Host == "" {
+		return Candidate{}, false
+	}
+	state := &formState{action: form.Action, method: form.Method}
+	if state.action == "" {
+		state.action = pageURL
+	}
+	for _, name := range form.Parameters {
+		if name != "" {
+			state.params = append(state.params, Param{Name: name})
+		}
+	}
+	candidate, ok := state.candidate(base)
+	if ok && form.Enctype != "" {
+		candidate.ContentType = form.Enctype
+	}
+	return candidate, ok
 }
 
 type formState struct {

@@ -20,10 +20,11 @@ func MCPAuthorized(header, master string, s *Service, tokens *MCPTokenService) b
 }
 
 // MCPPrincipal resolves the principal behind an MCP bearer credential for
-// both the authorize decision and audit attribution (批次 5): "agent" for the
-// static master token, "mcp:<name>" for a console-issued token, the console
-// user for a JWT, "local" for the permissive no-credential mode. Nil means
-// reject.
+// both the authorize decision and audit attribution: "agent" for the static
+// master token, "mcp:<name>" for a console-issued token, an admin console
+// user for a JWT, or "local" for permissive no-credential mode. Viewer JWTs
+// are rejected because MCP exposes write tools and unmasked evidence; viewers
+// must use the read-only, masked REST API. Nil means reject.
 func MCPPrincipal(header, master string, s *Service, tokens *MCPTokenService) *Principal {
 	if master == "" && s == nil && (tokens == nil || !tokens.Available()) {
 		return &Principal{Kind: user.RoleAdmin, IsAgent: true, Username: "local"}
@@ -37,12 +38,18 @@ func MCPPrincipal(header, master string, s *Service, tokens *MCPTokenService) *P
 	}
 	if s != nil {
 		if p, err := s.VerifyAccess(bearer); err == nil {
+			if p.Kind == user.RoleViewer {
+				return nil
+			}
 			return p
 		}
 	}
 	if tokens.Available() && looksLikeConsoleMCPToken(bearer) {
-		if name, ok := tokens.Authorize(context.Background(), bearer); ok {
-			return &Principal{Kind: user.RoleAdmin, IsAgent: true, Username: "mcp:" + name}
+		if token, ok := tokens.AuthorizeToken(context.Background(), bearer); ok {
+			return &Principal{
+				Kind: user.RoleAdmin, IsAgent: true, Username: "mcp:" + token.Name,
+				MCPTokenID: token.ID, AllowedTools: token.AllowedTools,
+			}
 		}
 	}
 	return nil

@@ -4,11 +4,13 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"strings"
 	"sync"
 
 	alterxlib "github.com/projectdiscovery/alterx"
 	"github.com/projectdiscovery/gologger"
 	"github.com/projectdiscovery/gologger/levels"
+	"golang.org/x/net/publicsuffix"
 
 	"github.com/xyuxu/xlens/internal/capability"
 )
@@ -39,6 +41,57 @@ func (a *Adapter) Generate(ctx context.Context, q capability.GeneratorQuery, emi
 	if limit <= 0 {
 		limit = defaultLimit
 	}
+
+	// ARL-style dictionary brute (domain_brute): alterx only permutes
+	// EXISTING subdomain labels, so a bare root like "1win.com" yields no
+	// candidates and word-list staples (www/api/mail) never appear. For
+	// every sample that IS its own registrable root, emit word.root from
+	// the wordlist; the resolve stage verifies them.
+	//
+	// Emission is word-major (outer loop = words) so a shared emission
+	// budget spreads evenly across roots: every bare root gets the top
+	// limit/roots words instead of the first roots hogging the whole list.
+	seen := make(map[string]struct{}, len(q.Words))
+	emitUnique := func(c string) error {
+		if c == "" {
+			return nil
+		}
+		if _, ok := seen[c]; ok {
+			return nil
+		}
+		seen[c] = struct{}{}
+		return emit(c)
+	}
+	var roots []string
+	for _, s := range q.Samples {
+		s = strings.ToLower(strings.TrimSpace(s))
+		if s == "" {
+			continue
+		}
+		root, err := publicsuffix.EffectiveTLDPlusOne(s)
+		if err != nil || root != s {
+			continue // not a bare registrable root
+		}
+		roots = append(roots, root)
+	}
+	n := 0
+dictionary:
+	for _, w := range q.Words {
+		w = strings.ToLower(strings.TrimSpace(w))
+		if w == "" || strings.ContainsAny(w, "./") {
+			continue
+		}
+		for _, r := range roots {
+			if n >= limit {
+				break dictionary
+			}
+			if err := emitUnique(w + "." + r); err != nil {
+				return err
+			}
+			n++
+		}
+	}
+
 	opts := alterxlib.Options{
 		Domains: q.Samples,
 		Limit:   limit,
@@ -52,12 +105,11 @@ func (a *Adapter) Generate(ctx context.Context, q capability.GeneratorQuery, emi
 		return fmt.Errorf("create mutator: %w", err)
 	}
 	ch := mutator.Execute(ctx)
-	n := 0
 	for candidate := range ch {
 		if n >= limit {
 			break
 		}
-		if err := emit(candidate); err != nil {
+		if err := emitUnique(candidate); err != nil {
 			return err
 		}
 		n++

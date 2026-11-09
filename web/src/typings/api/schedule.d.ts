@@ -15,7 +15,9 @@ declare namespace Api {
       pipeline?: string;
       preset: string;
       targets: string[];
-      cron: string;
+      kind: 'cron' | 'once' | 'monitor';
+      cron?: string;
+      run_at?: string;
       enabled: boolean;
       created_by?: string;
       created_at: string;
@@ -34,7 +36,9 @@ declare namespace Api {
       pipeline?: string;
       preset?: Policy.PolicyPreset;
       targets: string[];
-      cron: string;
+      kind?: 'cron' | 'once' | 'monitor';
+      cron?: string;
+      run_at?: string;
       enabled?: boolean;
     }
   }

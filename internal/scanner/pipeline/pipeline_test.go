@@ -77,7 +77,13 @@ func TestResolveRecordsToPortTargets(t *testing.T) {
 		encode(t, model.ResolveRecord{Name: "c.example.com", IPs: []string{"1.1.1.3"}}),
 	}
 	got := runConverter[model.PortTarget](t, "resolve_records_to_port_targets", in)
-	require.Equal(t, []model.PortTarget{{Host: "1.1.1.1"}, {Host: "1.1.1.2"}, {Host: "1.1.1.3"}}, got)
+	// The resolved name rides along so probe/TLS stages keep SNI/Host
+	// correctness (bare-IP https probes fail on name-vhost deployments).
+	require.Equal(t, []model.PortTarget{
+		{Host: "1.1.1.1", Name: "a.example.com"},
+		{Host: "1.1.1.2", Name: "a.example.com"},
+		{Host: "1.1.1.3", Name: "c.example.com"},
+	}, got)
 }
 
 func TestTargetsToProbeTargets(t *testing.T) {
@@ -134,7 +140,7 @@ func TestValidateTemplateRejectsBadEdges(t *testing.T) {
 }
 
 func TestPhase2CapabilitiesRegistered(t *testing.T) {
-	for _, name := range []string{CapBruteforce, CapTrafficCapture} {
+	for _, name := range []string{CapBruteforce} {
 		info, ok := Capability(name)
 		require.True(t, ok, name)
 		require.Equal(t, 2, info.Phase, name)

@@ -2,7 +2,6 @@ package config
 
 import (
 	"fmt"
-	"os"
 	"strings"
 	"time"
 
@@ -23,8 +22,8 @@ type Config struct {
 	Engine   EngineConfig   `koanf:"engine"`
 	Policy   PolicyConfig   `koanf:"policy"`
 	Auth     AuthConfig     `koanf:"auth"`
+	HTTPAuth HTTPAuthConfig `koanf:"http_auth"`
 	Adapters AdaptersConfig `koanf:"adapters"`
-	OOB      OOBConfig      `koanf:"oob"`
 	Notify   NotifyConfig   `koanf:"notify"`
 }
 
@@ -54,12 +53,14 @@ type AuthConfig struct {
 	RefreshTTL time.Duration `koanf:"refresh_ttl"`
 }
 
-type OOBConfig struct {
-	Enabled      bool          `koanf:"enabled"`
-	ServerURL    string        `koanf:"server_url"`
-	Token        string        `koanf:"token"`
-	PollInterval time.Duration `koanf:"poll_interval"`
-	SessionTTL   time.Duration `koanf:"session_ttl"`
+// HTTPAuthConfig adds an optional HTTP Basic authentication gate in front of
+// the console and unauthenticated REST requests. Bearer-authenticated API and
+// MCP requests keep their existing gates. Use HTTPS on public deployments.
+type HTTPAuthConfig struct {
+	Enabled  bool   `koanf:"enabled"`
+	Username string `koanf:"username"`
+	Password string `koanf:"password"`
+	Realm    string `koanf:"realm"`
 }
 
 type AdaptersConfig struct {
@@ -76,9 +77,6 @@ type AdaptersConfig struct {
 // = the embedded curated set (discovery.DefaultBruteWords).
 type BruteConfig struct {
 	Wordlist string `koanf:"wordlist"`
-	// MassdnsPath gates the optional external massdns accelerator for bulk
-	// resolve (ADR 0012): "" = native dnsx path only (default).
-	MassdnsPath string `koanf:"massdns_path"`
 }
 
 // FfufConfig gates the optional ffuf directory/content fuzzer (exec binary
@@ -243,6 +241,10 @@ func defaults() map[string]any {
 		"auth.jwt_secret":                        "",
 		"auth.access_ttl":                        2 * time.Hour,
 		"auth.refresh_ttl":                       7 * 24 * time.Hour,
+		"http_auth.enabled":                      false,
+		"http_auth.username":                     "",
+		"http_auth.password":                     "",
+		"http_auth.realm":                        "Restricted",
 	}
 }
 
@@ -277,14 +279,15 @@ func (c *Config) validate() error {
 	if c.Listen == "" {
 		return fmt.Errorf("listen is empty")
 	}
+	if c.HTTPAuth.Enabled && (c.HTTPAuth.Username == "" || c.HTTPAuth.Password == "") {
+		return fmt.Errorf("http_auth.username and http_auth.password are required when http_auth.enabled is true")
+	}
+	if strings.ContainsAny(c.HTTPAuth.Realm, "\r\n") {
+		return fmt.Errorf("http_auth.realm must not contain newlines")
+	}
 	// database.path may be empty: boot resolves it to <data>/xlens.db.
 	if c.Events.RetentionDays < 0 {
 		return fmt.Errorf("events.retention_days must be >= 0")
-	}
-	if p := c.Adapters.Brute.MassdnsPath; p != "" {
-		if fi, err := os.Stat(p); err != nil || fi.IsDir() || fi.Mode()&0o111 == 0 {
-			return fmt.Errorf("adapters.brute.massdns_path: not an executable file: %s", p)
-		}
 	}
 	if c.Engine.DefaultConcurrency < 1 {
 		return fmt.Errorf("engine.default_concurrency must be >= 1")

@@ -37,22 +37,30 @@ func (s *ScanService) Diff(ctx context.Context, ref string) (*ScanDiff, error) {
 	if sc.StartedAt != nil {
 		since = *sc.StartedAt
 	}
-	list, err := s.queries.ListAssets(ctx, asset.AssetQuery{
-		ProjectID: sc.ProjectID,
-		Since:     &since,
-		Limit:     5000,
-	})
+	q := asset.AssetQuery{ProjectID: sc.ProjectID, ScanID: sc.ID, Since: &since}
+	total, err := s.queries.CountAssets(ctx, q)
 	if err != nil {
 		return nil, err
 	}
 	byType := map[string]int{}
-	for _, a := range list {
-		byType[string(a.Type)]++
+	list := make([]*asset.Asset, 0, min(total, 1000))
+	for offset := 0; offset < total; offset += 1000 {
+		q.Limit, q.Offset = 1000, offset
+		page, err := s.queries.ListAssets(ctx, q)
+		if err != nil {
+			return nil, err
+		}
+		for _, a := range page {
+			byType[string(a.Type)]++
+			if len(list) < 1000 {
+				list = append(list, a)
+			}
+		}
 	}
 	return &ScanDiff{
 		ScanID: sc.ID,
 		Since:  since,
-		Total:  len(list),
+		Total:  total,
 		ByType: byType,
 		Assets: list,
 	}, nil

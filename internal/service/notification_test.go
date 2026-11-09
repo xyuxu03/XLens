@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/xyuxu/xlens/internal/core/asset"
+	"github.com/xyuxu/xlens/internal/scanner/model"
 	"github.com/xyuxu/xlens/internal/service"
 	"github.com/xyuxu/xlens/internal/storage/mem"
 )
@@ -77,6 +78,9 @@ func TestNotificationDispatchNewAssets(t *testing.T) {
 	require.NoError(t, err)
 	fresh := res.Scan.CreatedAt.Add(time.Minute)
 	require.NoError(t, st.UpsertAsset(ctx, &asset.Asset{ID: "a1", ProjectID: "proj_p", Type: asset.TypeSubdomain, Value: "new.example.com", FirstSeen: fresh, LastSeen: fresh}))
+	require.NoError(t, st.RecordObservation(ctx, &model.Observation{
+		ID: "o1", ScanID: res.Scan.ID, SubjectType: asset.TypeSubdomain, SubjectValue: "new.example.com", State: "new", ObservedAt: fresh,
+	}))
 
 	var mu sync.Mutex
 	var bodies []map[string]any

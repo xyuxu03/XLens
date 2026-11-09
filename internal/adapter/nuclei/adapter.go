@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"os"
+	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
@@ -27,10 +29,10 @@ type Config struct {
 	TemplateThreads      int
 	HostThreads          int
 	Timeout              time.Duration
-	OOBServerURL         string
-	OOBToken             string
-	OOBEnabled           bool
 	RestrictLocalNetwork bool
+	// DefaultTemplateRoot is used when neither the job nor the adapter config
+	// supplies directories (templates uploaded after boot).
+	DefaultTemplateRoot string
 }
 
 // Adapter pools one ThreadSafeNucleiEngine per template-directory set. The
@@ -103,23 +105,13 @@ func (a *Adapter) sharedOpts(dirs []string, filters *nucleilib.TemplateFilters) 
 	// WithInteractshOptions is accepted by the thread-safe engine at creation
 	// time only (a second call after initialization is rejected), so it is set
 	// exactly once per engine.
-	opts = append(opts, a.interactshOpt())
+	opts = append(opts, noInteractshOpt())
 	return opts
 }
 
-// interactshOpt wires OOB (interactsh) when configured, else disables it so
-// templates that need a callback URL fail fast instead of hanging.
-func (a *Adapter) interactshOpt() nucleilib.NucleiSDKOptions {
-	if a.cfg.OOBEnabled && a.cfg.OOBServerURL != "" {
-		return nucleilib.WithInteractshOptions(nucleilib.InteractshOpts{
-			ServerURL:      a.cfg.OOBServerURL,
-			Authorization:  a.cfg.OOBToken,
-			CacheSize:      5000,
-			Eviction:       60 * time.Second,
-			CooldownPeriod: 5 * time.Second,
-			PollDuration:   5 * time.Second,
-		})
-	}
+// noInteractshOpt disables callback-based templates. XLens does not operate
+// OOB infrastructure; such templates fail fast instead of hanging.
+func noInteractshOpt() nucleilib.NucleiSDKOptions {
 	return nucleilib.WithInteractshOptions(nucleilib.InteractshOpts{
 		NoInteractsh:   true,
 		CacheSize:      5000,
@@ -199,6 +191,21 @@ func (a *Adapter) Scan(ctx context.Context, q capability.VulnScanQuery, emit fun
 	dirs := q.TemplateDirs
 	if len(dirs) == 0 {
 		dirs = a.cfg.TemplateDirs
+	}
+	// Merge the managed root with configured roots, but not with an explicit
+	// per-job directory set (single-template DryRun and custom policies).
+	mergeManaged := len(dirs) == 0 || sameStringSlice(dirs, a.cfg.TemplateDirs)
+	if mergeManaged && a.cfg.DefaultTemplateRoot != "" && rootHasYAML(a.cfg.DefaultTemplateRoot) {
+		found := false
+		for _, dir := range dirs {
+			if filepath.Clean(dir) == filepath.Clean(a.cfg.DefaultTemplateRoot) {
+				found = true
+				break
+			}
+		}
+		if !found {
+			dirs = append(dirs, a.cfg.DefaultTemplateRoot)
+		}
 	}
 	if len(dirs) == 0 {
 		return fmt.Errorf("no nuclei templates configured (adapters.nuclei.template_dirs, or drop them into <data>/nuclei-templates/)")
@@ -349,4 +356,35 @@ func truncateDump(s string, max int) string {
 		return s
 	}
 	return s[:max] + "\n... (truncated, " + strconv.Itoa(len(s)) + " bytes total)"
+}
+
+func sameStringSlice(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if filepath.Clean(a[i]) != filepath.Clean(b[i]) {
+			return false
+		}
+	}
+	return true
+}
+
+// rootHasYAML reports whether the root contains at least one template file.
+func rootHasYAML(root string) bool {
+	found := false
+	_ = filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
+		if err != nil || found {
+			return filepath.SkipAll
+		}
+		if !d.IsDir() {
+			ext := filepath.Ext(path)
+			if ext == ".yaml" || ext == ".yml" {
+				found = true
+				return filepath.SkipAll
+			}
+		}
+		return nil
+	})
+	return found
 }

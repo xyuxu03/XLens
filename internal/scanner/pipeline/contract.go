@@ -18,14 +18,11 @@ const (
 	CapASNResolve = "asn_resolve"
 	CapCIDRExpand = "cidr_expand"
 	CapAPIExtract = "api_extract"
-	CapOOB        = "oob"
 	CapServiceFP  = "service_fingerprint"
 	CapFuzz       = "fuzz"
 
-	// Phase 2 reserved capability names (ADR 0006). Registered now so the
-	// policy schema does not change when they land.
-	CapBruteforce     = "subdomain_bruteforce"
-	CapTrafficCapture = "traffic_capture"
+	// Phase 2 reserved capability name.
+	CapBruteforce = "subdomain_bruteforce"
 )
 
 // InputKind names the strongly typed record kind a stage consumes or produces.
@@ -94,13 +91,8 @@ var capabilities = map[string]CapabilityInfo{
 		// output records. HTTP-family results are dropped in the reducer —
 		// http_probe + wappalyzergo own web identity.
 		Input: InputPortRecords, Output: "", Assets: []asset.Type{asset.TypeService}}},
-	CapOOB: {Name: CapOOB, Phase: 1, Contract: Contract{
-		Input: "", Output: ""}},
-
 	CapBruteforce: {Name: CapBruteforce, Phase: 2, Contract: Contract{
 		Input: InputTargets, Output: InputSubdomainRecords, Assets: []asset.Type{asset.TypeSubdomain}}},
-	CapTrafficCapture: {Name: CapTrafficCapture, Phase: 2, Contract: Contract{
-		Input: InputCrawlRoots, Output: InputCrawlRecords, Assets: []asset.Type{asset.TypeEndpoint, asset.TypeURL}}},
 	CapFuzz: {Name: CapFuzz, Phase: 1, Contract: Contract{
 		// Terminal consumer: fuzz-discovered paths reduce straight to
 		// endpoint/url findings (candidate confidence — unverified beyond

@@ -9,19 +9,23 @@ import (
 // (discovery strategy OR pipeline name) + targets + cron expression, fired by
 // the schedule runner into a normal scan (full scope/egress enforcement).
 type Schedule struct {
-	ID        string    `json:"id"`
-	Seq       int       `json:"seq"`
-	Name      string    `json:"name"`
-	ProjectID string    `json:"project_id"`
-	Strategy  string    `json:"strategy,omitempty"` // discovery strategy
-	Pipeline  string    `json:"pipeline,omitempty"` // builtin or custom pipeline
-	Preset    string    `json:"preset"`
-	Targets   []string  `json:"targets"`
-	Cron      string    `json:"cron"`
-	Enabled   bool      `json:"enabled"`
-	CreatedBy string    `json:"created_by,omitempty"`
-	CreatedAt time.Time `json:"created_at"`
-	UpdatedAt time.Time `json:"updated_at"`
+	ID        string   `json:"id"`
+	Seq       int      `json:"seq"`
+	Name      string   `json:"name"`
+	ProjectID string   `json:"project_id"`
+	Strategy  string   `json:"strategy,omitempty"` // discovery strategy
+	Pipeline  string   `json:"pipeline,omitempty"` // builtin or custom pipeline
+	Preset    string   `json:"preset"`
+	Targets   []string `json:"targets"`
+	// Kind is cron (recurring), once (one future run) or monitor (recurring
+	// asset monitor with its own management row).
+	Kind      string     `json:"kind"`
+	Cron      string     `json:"cron,omitempty"`
+	RunAt     *time.Time `json:"run_at,omitempty"`
+	Enabled   bool       `json:"enabled"`
+	CreatedBy string     `json:"created_by,omitempty"`
+	CreatedAt time.Time  `json:"created_at"`
+	UpdatedAt time.Time  `json:"updated_at"`
 
 	// Run state.
 	LastRunAt  *time.Time `json:"last_run_at,omitempty"`

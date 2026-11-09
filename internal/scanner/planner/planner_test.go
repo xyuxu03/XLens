@@ -57,7 +57,7 @@ func TestPlanBatchDomainsFullRecon(t *testing.T) {
 	require.Equal(t, "full_recon", plan.Scan.Pipeline)
 	require.NotEmpty(t, plan.Scan.Policy)
 	require.Equal(t, 10000, plan.TargetSet.Count)
-	require.Len(t, plan.Stages, 9)
+	require.Len(t, plan.Stages, 8)
 
 	sm := stageMap(plan.Stages)
 	require.Equal(t, []string{"subdomain"}, sm["resolve"].Deps)
@@ -66,12 +66,10 @@ func TestPlanBatchDomainsFullRecon(t *testing.T) {
 	require.Equal(t, []string{"port"}, sm["http"].Deps)
 	require.Equal(t, []string{"port"}, sm["tls"].Deps)
 	require.Equal(t, []string{"http"}, sm["crawl"].Deps)
-	require.Equal(t, []string{"http"}, sm["capture"].Deps, "capture stage (批次 B) shares the http probe roots")
-	require.Equal(t, []string{"crawl", "capture"}, sm["api"].Deps, "api consumes both crawl and capture records")
+	require.Equal(t, []string{"crawl"}, sm["api"].Deps)
 	require.Equal(t, 200, sm["resolve"].Batch, "normal preset resolve batch")
 	require.Equal(t, 1, sm["port"].Batch)
 	require.True(t, sm["crawl"].Optional)
-	require.True(t, sm["capture"].Optional, "capture is inert by default (capability gate)")
 	require.Equal(t, plan.Scan.ID, sm["port"].ScanID)
 	require.NotEmpty(t, sm["port"].Policy)
 }

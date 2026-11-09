@@ -23,15 +23,14 @@ import (
 	"github.com/xyuxu/xlens/internal/adapter/alterx"
 	"github.com/xyuxu/xlens/internal/adapter/apiextract"
 	"github.com/xyuxu/xlens/internal/adapter/asn"
-	"github.com/xyuxu/xlens/internal/adapter/capture"
+	"github.com/xyuxu/xlens/internal/adapter/bulkdns"
+	"github.com/xyuxu/xlens/internal/adapter/dictionary"
 	"github.com/xyuxu/xlens/internal/adapter/dnsx"
 	"github.com/xyuxu/xlens/internal/adapter/ffuf"
 	"github.com/xyuxu/xlens/internal/adapter/fingerprintx"
 	"github.com/xyuxu/xlens/internal/adapter/httpx"
-	"github.com/xyuxu/xlens/internal/adapter/interactsh"
 	"github.com/xyuxu/xlens/internal/adapter/katana"
 	"github.com/xyuxu/xlens/internal/adapter/mapcidr"
-	"github.com/xyuxu/xlens/internal/adapter/massdns"
 	"github.com/xyuxu/xlens/internal/adapter/naabu"
 	"github.com/xyuxu/xlens/internal/adapter/nuclei"
 	"github.com/xyuxu/xlens/internal/adapter/subfinder"
@@ -54,6 +53,7 @@ import (
 	"github.com/xyuxu/xlens/internal/scanner/policy"
 	"github.com/xyuxu/xlens/internal/scanner/queue"
 	"github.com/xyuxu/xlens/internal/scanner/rate"
+	"github.com/xyuxu/xlens/internal/scanner/reduce"
 	"github.com/xyuxu/xlens/internal/scanner/scheduler"
 	"github.com/xyuxu/xlens/internal/scanner/worker"
 	"github.com/xyuxu/xlens/internal/service"
@@ -353,11 +353,11 @@ type runtime struct {
 	svc       *service.Services
 	authSvc   *auth.Service
 	mcpTokens *auth.MCPTokenService
+	mcpPolicy *xlmcp.Policy
 	sch       *scheduler.Scheduler
 	wpool     *worker.Pool
 	execs     map[string]model.Executor
 	rateCtl   *rate.Controller
-	oob       *service.OOBService
 	workers   chan struct{} // closed when the worker pool drains
 	closeFns  []func()
 }
@@ -366,7 +366,15 @@ type runtime struct {
 // adapters behind typed executors), emit factory, scheduler and worker pool,
 // then starts the background loops.
 func buildRuntime(ctx context.Context, c *config.Config, layout *dirs.Layout, log *slog.Logger) (*runtime, error) {
-	db, err := storage.Connect(ctx, dbPath(c, layout))
+	databasePath := dbPath(c, layout)
+	applied, err := service.ApplyPendingRestore(layout.Data, databasePath)
+	if err != nil {
+		return nil, fmt.Errorf("apply pending database restore: %w", err)
+	}
+	if applied {
+		log.Warn("staged database restore applied; previous database saved in backups")
+	}
+	db, err := storage.Connect(ctx, databasePath)
 	if err != nil {
 		return nil, fmt.Errorf("connect database: %w", err)
 	}
@@ -411,22 +419,6 @@ func buildRuntime(ctx context.Context, c *config.Config, layout *dirs.Layout, lo
 	if asnAd != nil {
 		asnResolver = asnAd
 	}
-	var oob *service.OOBService
-	if c.OOB.Enabled {
-		oobDetector := interactsh.New(interactsh.Config{
-			ServerURL:    c.OOB.ServerURL,
-			Token:        c.OOB.Token,
-			PollInterval: c.OOB.PollInterval,
-		}, log)
-		oob = service.NewOOBService(oobDetector, log)
-		log.Info("oob component enabled", "server", c.OOB.ServerURL)
-	} else {
-		oob = service.NewOOBService(nil, log)
-	}
-	if oob.Enabled() {
-		go trimOOB(ctx, oob, c.OOB.SessionTTL, log)
-	}
-
 	emit := service.NewEmitFactory(store, store, findings, log)
 
 	// Account system (console login): static token stays the master/agent
@@ -450,7 +442,7 @@ func buildRuntime(ctx context.Context, c *config.Config, layout *dirs.Layout, lo
 		LeaseTTL: 60 * time.Second,
 	}, log).WithCancels(reg)
 
-	svc := service.New(store, store, store, pl, sch, asnResolver, oob, log)
+	svc := service.New(store, store, store, pl, sch, asnResolver, log)
 	svc.SubfinderConfigured = subfinder.ProvidersConfigured(c.Adapters.Subfinder.ProviderConfig)
 	if !svc.SubfinderConfigured {
 		// Subdomain coverage is the root of the whole discovery chain; weak
@@ -464,6 +456,15 @@ func buildRuntime(ctx context.Context, c *config.Config, layout *dirs.Layout, lo
 	}
 	svc.VulnConfigured = vulnConfigured
 	svc.VulnTemplateDirs = vulnTemplateDirs
+	svc.VulnTemplateRoot = filepath.Join(layout.Data, "nuclei-templates")
+	svc.System = service.NewSystemService(db, databasePath, layout.Data, version.Version).WithVulnConfigured(vulnConfigured)
+	svc.PoCs = service.NewPoCStore(layout.Data)
+	svc.Fingerprints = service.NewFingerprintService(store)
+	reduce.SetTechnologyMatcher(svc.Fingerprints.Match)
+	if svc.CDNs != nil {
+		reduce.SetCDNMatcher(svc.CDNs.Match)
+	}
+	svc.Screenshots = service.NewScreenshotService(store, store, svc.Scans, httpx.New(httpx.Config{}, log), layout.Data)
 	if ns, ok := any(store).(model.NotifyStore); ok {
 		svc.Notifications = service.NewNotificationService(ns, store, svc.Scans, c.Notify.ConsoleURL, log).WithAudit(svc.Audit)
 		go svc.Notifications.Run(ctx)
@@ -473,6 +474,7 @@ func buildRuntime(ctx context.Context, c *config.Config, layout *dirs.Layout, lo
 	}
 
 	mcpTokens := auth.NewMCPTokenService(store)
+	mcpPolicy := xlmcp.NewPolicy(svc)
 
 	go func() {
 		defer func() {
@@ -504,20 +506,17 @@ func buildRuntime(ctx context.Context, c *config.Config, layout *dirs.Layout, lo
 		svc:       svc,
 		authSvc:   authSvc,
 		mcpTokens: mcpTokens,
+		mcpPolicy: mcpPolicy,
 		sch:       sch,
 		wpool:     wpool,
 		execs:     execs,
 		rateCtl:   rateCtl,
-		oob:       oob,
 		workers:   workers,
 		closeFns:  append([]func(){func() { _ = db.Close() }}, closers...),
 	}, nil
 }
 
 func (rt *runtime) close(log *slog.Logger) {
-	if rt.oob != nil {
-		rt.oob.Close()
-	}
 	rt.rateCtl.Close()
 	for _, fn := range rt.closeFns {
 		fn()
@@ -572,8 +571,8 @@ func runServe(args []string) {
 	defer rt.close(log)
 
 	router := gin.New()
-	router.Use(gin.Recovery(), api.SecurityHeaders())
-	api.New(rt.svc, rt.authSvc, c.Token).WithMCPTokens(rt.mcpTokens).Mount(router)
+	router.Use(gin.Recovery(), api.SecurityHeaders(), api.HTTPBasicAuth(c.HTTPAuth))
+	api.New(rt.svc, rt.authSvc, c.Token).WithMCPTokens(rt.mcpTokens).WithMCPPolicy(rt.mcpPolicy).Mount(router)
 	// Embedded Vue console (same-origin; `make release` bakes the real build).
 	if webui.Placeholder() {
 		log.Info("web console not embedded in this build", "hint", "make release")
@@ -587,35 +586,50 @@ func runServe(args []string) {
 
 	// MCP streamable HTTP on the same port and the same Bearer authentication
 	// (architecture §11; stdio is the only auth-exempt transport, §15.5).
-	// "同一 Bearer" accepts either the static master token (agents) or a
-	// console JWT (audit P1-3).
-	mcpHandler := xlmcp.HTTPHandler(rt.svc, version.Version)
-	router.Any("/mcp", func(gc *gin.Context) {
-		if !rt.mcpTokens.Enabled() {
-			gc.AbortWithStatusJSON(http.StatusServiceUnavailable, gin.H{"error": "MCP service is disabled"})
-			return
-		}
-		p := auth.MCPPrincipal(gc.GetHeader("Authorization"), c.Token, rt.authSvc, rt.mcpTokens)
-		if p == nil {
-			gc.Header("WWW-Authenticate", "Bearer")
-			gc.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
-			return
-		}
-		// Propagate the MCP actor into the tool-call context so
-		// service-level audit records (scope/egress/delete) are
-		// attributed (批次 5): agent / mcp:<name> / console user.
-		kind := audit.KindAgent
-		if !p.IsAgent {
-			kind = audit.KindUser
-		}
-		gc.Request = gc.Request.WithContext(audit.WithActor(gc.Request.Context(), p.Username, kind))
-		mcpHandler.ServeHTTP(gc.Writer, gc.Request)
-	})
+	// /mcp/core is the six-tool AI-first surface; /mcp retains all power-user
+	// tools for existing integrations.
+	mountMCP := func(path string, handler http.Handler) {
+		router.Any(path, func(gc *gin.Context) {
+			// Browser HTML navigations belong to the Soybean console; MCP stream
+			// requests (GET text/event-stream and JSON-RPC POSTs) use the protocol
+			// handler below. Both share one URL without breaking the SPA route.
+			if gc.Request.Method == http.MethodGet && strings.Contains(gc.GetHeader("Accept"), "text/html") && !strings.Contains(gc.GetHeader("Accept"), "text/event-stream") {
+				webui.ServeIndex(gc)
+				return
+			}
+			if !rt.mcpTokens.Enabled() {
+				gc.AbortWithStatusJSON(http.StatusServiceUnavailable, gin.H{"error": "MCP service is disabled"})
+				return
+			}
+			p := auth.MCPPrincipal(gc.GetHeader("Authorization"), c.Token, rt.authSvc, rt.mcpTokens)
+			if p == nil {
+				gc.Header("WWW-Authenticate", "Bearer")
+				gc.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+				return
+			}
+			// Propagate the MCP actor into the tool-call context so
+			// service-level audit records (scope/egress/delete) are
+			// attributed (批次 5): agent / mcp:<name> / console user.
+			kind := audit.KindAgent
+			if !p.IsAgent {
+				kind = audit.KindUser
+			}
+			ctx := auth.WithMCPPrincipal(gc.Request.Context(), p)
+			ctx = audit.WithActor(ctx, p.Username, kind)
+			gc.Request = gc.Request.WithContext(ctx)
+			handler.ServeHTTP(gc.Writer, gc.Request)
+		})
+	}
+	mountMCP("/mcp", xlmcp.HTTPHandlerWithPolicy(rt.svc, version.Version, rt.mcpPolicy))
+	mountMCP("/mcp/core", xlmcp.CoreHTTPHandlerWithPolicy(rt.svc, version.Version, rt.mcpPolicy))
 
 	srv := &http.Server{
 		Addr:              c.Listen,
 		Handler:           router,
 		ReadHeaderTimeout: 30 * time.Second,
+	}
+	if c.HTTPAuth.Enabled {
+		log.Info("HTTP Basic Auth enabled for console and REST API; use HTTPS on public networks")
 	}
 	go func() {
 		log.Info("xlens listening", "addr", c.Listen, "version", version.Version,
@@ -656,7 +670,7 @@ func runMCP(args []string) {
 	defer rt.close(log)
 
 	log.Info("xlens mcp (stdio) ready", "capabilities", len(rt.execs))
-	if err := xlmcp.ServeStdio(ctx, rt.svc, version.Version); err != nil && !errors.Is(err, context.Canceled) {
+	if err := xlmcp.ServeStdioWithPolicy(ctx, rt.svc, version.Version, rt.mcpPolicy); err != nil && !errors.Is(err, context.Canceled) {
 		log.Error("mcp stdio", "err", err)
 		os.Exit(1)
 	}
@@ -684,14 +698,10 @@ func buildExecutors(c *config.Config, layout *dirs.Layout, outputs exec.OutputSt
 	if err != nil {
 		return nil, nil, false, nil, err
 	}
-	// Optional massdns bulk accelerator (ADR 0012 §B): opt-in via
-	// adapters.brute.massdns_path; batches ≥ 200 names route through the
-	// binary, hits are enriched natively. Failures fall back inside the
-	// adapter.
-	if mp := c.Adapters.Brute.MassdnsPath; mp != "" {
-		dnsAd.WithAccelerator(massdns.New(mp, log), 200)
-		log.Info("massdns bulk accelerator enabled", "path", mp, "min_batch", 200)
-	}
+	// Pure-Go bulk accelerator (replaces the external massdns binary):
+	// batches ≥ 200 names are resolved by an in-process worker pool, hits
+	// are enriched natively. No external binary to install or validate.
+	dnsAd.WithAccelerator(bulkdns.New(log, c.Adapters.DNSX.Concurrency*4), 200)
 	httpAd := httpx.New(httpx.Config{}, log)
 	tlsAd, err := tlsx.New(tlsx.Config{}, log)
 	if err != nil {
@@ -721,17 +731,11 @@ func buildExecutors(c *config.Config, layout *dirs.Layout, outputs exec.OutputSt
 		TemplateThreads:      c.Adapters.Nuclei.TemplateThreads,
 		HostThreads:          c.Adapters.Nuclei.HostThreads,
 		Timeout:              c.Adapters.Nuclei.Timeout,
-		OOBEnabled:           c.OOB.Enabled,
-		OOBServerURL:         c.OOB.ServerURL,
-		OOBToken:             c.OOB.Token,
 		RestrictLocalNetwork: c.Adapters.Nuclei.RestrictLocalNetwork,
+		DefaultTemplateRoot:  filepath.Join(layout.Data, "nuclei-templates"),
 	}, log)
 	closers = append(closers, vulnAd.Close)
-	genAd := alterx.New(log)
-	// Per-scan capture driver (ADR 0013): lazily opens ephemeral MITM
-	// windows for traffic_capture stages; shares the CA trust anchor with
-	// the global capture service. Bounded concurrent sessions.
-	captureDrv := capture.NewDriver(filepath.Join(layout.Data, "capture-ca"), capture.DefaultMaxSessions, log)
+	genBase := alterx.New(log)
 	// Active subdomain bruteforce wordlist: config file path or the embedded
 	// curated set (P2, ADR 0009 brute stage).
 	bruteWords, err := discovery.LoadBruteWords(c.Adapters.Brute.Wordlist)
@@ -739,17 +743,20 @@ func buildExecutors(c *config.Config, layout *dirs.Layout, outputs exec.OutputSt
 		log.Warn("brute wordlist load failed, using embedded default", "err", err)
 		bruteWords = discovery.DefaultBruteWords()
 	}
+	defaultBruteWords := strings.Join(bruteWords, ",")
+	genAd := dictionary.NewGenerator(genBase, filepath.Join(layout.Data, "dictionaries", "subdomain-brute.txt"), defaultBruteWords)
 	extractAd := apiextract.New(apiextract.Config{}, log)
-	// Optional ffuf directory/content fuzzer (exec binary, mirroring massdns):
+	// Optional ffuf directory/content fuzzer (exec binary):
 	// absent binary_path → the fuzz capability is dropped from the exec map
 	// below; the web/full strategies' optional fuzz stage then no-ops.
-	ffufAd := ffuf.New(ffuf.Config{
+	ffufBase := ffuf.New(ffuf.Config{
 		BinaryPath: c.Adapters.Ffuf.BinaryPath,
 		Wordlist:   c.Adapters.Ffuf.Wordlist,
 		Extensions: c.Adapters.Ffuf.Extensions,
 		Threads:    c.Adapters.Ffuf.Threads,
 		MaxTime:    c.Adapters.Ffuf.Timeout,
 	}, log)
+	ffufAd := dictionary.NewFuzzer(ffufBase, filepath.Join(layout.Data, "dictionaries", "file-fuzz.txt"), c.Adapters.Ffuf.Wordlist)
 
 	// Base queries translate platform config into capability semantics; the
 	// per-stage policy snapshot governs scheduling (concurrency/batch) on the
@@ -772,7 +779,7 @@ func buildExecutors(c *config.Config, layout *dirs.Layout, outputs exec.OutputSt
 			Resolvers: c.Adapters.DNSX.Resolvers,
 		})).WithOutputs(outputs).WithRate(rateCtl, rate.ClassQPS),
 		"generate": exec.Generate(genAd, exec.GeneratorQuery(defaultExec, policy.BruteforceOptions{
-			Wordlist: strings.Join(bruteWords, ","),
+			Wordlist: defaultBruteWords,
 		})).WithOutputs(outputs).WithRate(rateCtl, rate.ClassQPS),
 		"port_scan": exec.Port(portAd, exec.PortQuery(policy.ExecutionPolicy{
 			PPS:     c.Adapters.Naabu.Rate,
@@ -806,15 +813,6 @@ func buildExecutors(c *config.Config, layout *dirs.Layout, outputs exec.OutputSt
 			FormExtraction: c.Adapters.Katana.FormExtraction,
 			JSExtract:      c.Adapters.Katana.ScrapeJSResponses,
 			Headless:       c.Adapters.Katana.Headless,
-		})).WithOutputs(outputs).WithRate(rateCtl, rate.ClassQPS),
-		"traffic_capture": exec.TrafficCapture(crawlAd, captureDrv, exec.CrawlQuery(policy.ExecutionPolicy{
-			Timeout: c.Adapters.Katana.Timeout,
-		}, policy.CrawlOptions{
-			Depth:          c.Adapters.Katana.Depth,
-			RateLimit:      c.Adapters.Katana.RateLimit,
-			KnownFiles:     c.Adapters.Katana.KnownFiles,
-			FormExtraction: c.Adapters.Katana.FormExtraction,
-			JSExtract:      c.Adapters.Katana.ScrapeJSResponses,
 		})).WithOutputs(outputs).WithRate(rateCtl, rate.ClassQPS),
 		"vuln_scan": exec.VulnScan(vulnAd, exec.VulnScanQuery(policy.ExecutionPolicy{
 			Timeout: c.Adapters.Nuclei.Timeout,
@@ -879,6 +877,15 @@ func resolveNucleiTemplateDirs(c *config.Config, layout *dirs.Layout, log *slog.
 		if d == "" {
 			return
 		}
+		// Resolve symlinks to an absolute real path: nuclei's template
+		// loader doesn't follow symlink directories, and a common install
+		// symlinks data/nuclei-templates to a checkout elsewhere. Without
+		// this the engine loads 0 templates from a valid-looking dir.
+		if real, err := filepath.EvalSymlinks(d); err == nil {
+			d = real
+		} else if abs, err := filepath.Abs(d); err == nil {
+			d = abs
+		}
 		if _, ok := seen[d]; ok {
 			return
 		}
@@ -915,8 +922,17 @@ func hasYAMLFiles(dir string) bool {
 	if err != nil || !info.IsDir() {
 		return false
 	}
+	// Resolve symlinks: a common install is to symlink data/nuclei-templates
+	// to a checkout elsewhere. filepath.WalkDir does NOT follow symlink
+	// directories (Go stdlib behavior), so the walk would see the symlink
+	// as a single entry and miss the .yaml files inside. EvalSymlinks
+	// resolves to the real path first.
+	real, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		return false
+	}
 	found := false
-	_ = filepath.WalkDir(dir, func(_ string, d os.DirEntry, err error) error {
+	_ = filepath.WalkDir(real, func(_ string, d os.DirEntry, err error) error {
 		if err != nil || found {
 			return nil
 		}
@@ -1006,28 +1022,6 @@ func runSchedules(ctx context.Context, sched *service.ScheduleService, log *slog
 			return
 		case <-t.C:
 			tick()
-		}
-	}
-}
-
-// trimOOB periodically reclaims OOB sessions idle past their TTL (audit P2-5).
-func trimOOB(ctx context.Context, oob *service.OOBService, ttl time.Duration, log *slog.Logger) {
-	defer func() {
-		if r := recover(); r != nil {
-			log.Error("oob trim panic", "panic", r)
-		}
-	}()
-	if ttl <= 0 {
-		ttl = time.Hour
-	}
-	t := time.NewTicker(10 * time.Minute)
-	defer t.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-t.C:
-			oob.Trim(ttl)
 		}
 	}
 }

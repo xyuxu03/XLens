@@ -11,6 +11,7 @@ import GlobalContent from '../modules/global-content/index.vue';
 import GlobalFooter from '../modules/global-footer/index.vue';
 import ThemeDrawer from '../modules/theme-drawer/index.vue';
 import { provideMixMenuContext } from '../modules/global-menu/context';
+import { useInterfacePreferences } from '@/composables/useInterfacePreferences';
 
 defineOptions({
   name: 'BaseLayout'
@@ -18,6 +19,17 @@ defineOptions({
 
 const appStore = useAppStore();
 const themeStore = useThemeStore();
+const { background } = useInterfacePreferences();
+const backgroundStyle = computed(() => {
+  if (!background.value) return {};
+  const overlay = themeStore.darkMode ? 'rgba(18,18,18,0.78)' : 'rgba(247,250,252,0.86)';
+  return {
+    backgroundImage: `linear-gradient(${overlay}, ${overlay}), url("${background.value}")`,
+    backgroundSize: 'cover',
+    backgroundPosition: 'center',
+    backgroundAttachment: 'fixed'
+  };
+});
 const { secondLevelMenus, childLevelMenus, isActiveFirstLevelMenuHasChildren } = provideMixMenuContext();
 
 const GlobalMenu = defineAsyncComponent(() => import('../modules/global-menu/index.vue'));
@@ -136,6 +148,7 @@ function getSiderAndCollapsedWidth(isCollapsed: boolean) {
     :footer-height="themeStore.footer.height"
     :fixed-footer="themeStore.footer.fixed"
     :right-footer="themeStore.footer.right"
+    :style="backgroundStyle"
   >
     <template #header>
       <GlobalHeader v-bind="headerProps" />

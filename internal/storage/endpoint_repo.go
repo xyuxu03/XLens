@@ -25,12 +25,19 @@ func (r *EndpointRepo) UpsertEndpoint(ctx context.Context, e *model.Endpoint) er
 INSERT INTO endpoint (id, project_id, method, url, params, content_type, status_code, auth_required, source, confidence, from_url, first_seen, last_seen)
 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT (project_id, method, url) DO UPDATE SET
-    params = excluded.params,
+    params = CASE WHEN CAST(excluded.params AS TEXT) = '[]' AND CAST(endpoint.params AS TEXT) <> '[]' THEN endpoint.params ELSE excluded.params END,
     content_type = CASE WHEN excluded.content_type = '' THEN endpoint.content_type ELSE excluded.content_type END,
     status_code = CASE WHEN excluded.status_code = 0 THEN endpoint.status_code ELSE excluded.status_code END,
     auth_required = CASE WHEN endpoint.auth_required = 1 THEN endpoint.auth_required ELSE excluded.auth_required END,
-    source = CASE WHEN excluded.source = '' THEN endpoint.source ELSE excluded.source END,
-    confidence = excluded.confidence,
+    source = CASE
+        WHEN excluded.source = '' THEN endpoint.source
+        WHEN endpoint.confidence = 'authoritative' AND excluded.confidence <> 'authoritative' THEN endpoint.source
+        WHEN endpoint.confidence = 'candidate' AND excluded.confidence = 'weak' THEN endpoint.source
+        ELSE excluded.source END,
+    confidence = CASE
+        WHEN endpoint.confidence = 'authoritative' THEN endpoint.confidence
+        WHEN endpoint.confidence = 'candidate' AND excluded.confidence = 'weak' THEN endpoint.confidence
+        ELSE excluded.confidence END,
     from_url = CASE WHEN excluded.from_url = '' THEN endpoint.from_url ELSE excluded.from_url END,
     last_seen = excluded.last_seen`,
 		e.ID, e.ProjectID, e.Method, e.URL, mustJSON(params), e.ContentType, e.StatusCode, e.AuthRequired,

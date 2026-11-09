@@ -69,11 +69,8 @@ func TestSchedulerFeedbackLoop(t *testing.T) {
 			{Host: "203.0.113.10", Port: "443", FingerprintSHA256: strings.Repeat("b", 64),
 				SANs: []string{"san-extra.example.com"}},
 		}}, exec.TLSQuery(policy.ExecutionPolicy{}, policy.TLSOptions{})).WithOutputs(store),
-		"crawl": exec.Crawl(fakeCrawler{}, exec.CrawlQuery(policy.ExecutionPolicy{}, policy.CrawlOptions{})),
-		// traffic_capture without the enable flag is inert (批次 B): the
-		// full_recon stage must settle without any capture machinery.
-		"traffic_capture": exec.TrafficCapture(fakeCrawler{}, nil, exec.CrawlQuery(policy.ExecutionPolicy{}, policy.CrawlOptions{})),
-		"api_extract":     apiExtractExec{},
+		"crawl":       exec.Crawl(fakeCrawler{}, exec.CrawlQuery(policy.ExecutionPolicy{}, policy.CrawlOptions{})),
+		"api_extract": apiExtractExec{},
 	}
 
 	findings := count.NewStageFindings()
@@ -116,7 +113,7 @@ func TestSchedulerFeedbackLoop(t *testing.T) {
 
 	stages, err := store.ListStages(context.Background(), plan.Scan.ID)
 	require.NoError(t, err)
-	require.Len(t, stages, 9)
+	require.Len(t, stages, 8)
 	byName := map[string]*model.Stage{}
 	for _, st := range stages {
 		byName[st.Name] = st

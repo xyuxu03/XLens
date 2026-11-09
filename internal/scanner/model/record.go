@@ -24,9 +24,14 @@ type ResolveRecord struct {
 	Wildcard bool     `json:"wildcard,omitempty"`
 }
 
-// PortTarget is a host (ip / cidr / range) to port-scan.
+// PortTarget is a host (ip / cidr / range) to port-scan. Name optionally
+// carries the DNS name that resolved to Host, so downstream consumers can
+// probe TLS/vhosts with the original name (SNI / Host header) instead of the
+// bare IP — probing https://IP:443 without SNI fails on virtually every
+// name-vhost deployment and silently drops the site.
 type PortTarget struct {
 	Host string `json:"host"`
+	Name string `json:"name,omitempty"`
 }
 
 // IPTarget is a single IP handed to a capability such as ASN resolution.
@@ -48,9 +53,12 @@ type ASNInfo struct {
 	Prefixes []string `json:"prefixes,omitempty"`
 }
 
-// PortRecord is an observed open port.
+// PortRecord is an observed open port. Host, when set, is the DNS name the
+// scan target resolved from; probe/TLS converters prefer it over IP so
+// name-based vhosts and TLS SNI survive the port→probe hop.
 type PortRecord struct {
 	IP    string `json:"ip"`
+	Host  string `json:"host,omitempty"`
 	Port  int    `json:"port"`
 	Proto string `json:"proto,omitempty"`
 	TLS   bool   `json:"tls,omitempty"`
@@ -92,11 +100,20 @@ type CrawlRoot struct {
 	URL string `json:"url"`
 }
 
+// CrawlForm is a parsed HTML form attached to a crawl observation.
+type CrawlForm struct {
+	Method     string   `json:"method,omitempty"`
+	Action     string   `json:"action,omitempty"`
+	Enctype    string   `json:"enctype,omitempty"`
+	Parameters []string `json:"parameters,omitempty"`
+}
+
 // CrawlRecord is a URL observed by the crawler.
 type CrawlRecord struct {
-	URL        string `json:"url"`
-	Method     string `json:"method,omitempty"`
-	StatusCode int    `json:"status_code,omitempty"`
+	URL        string      `json:"url"`
+	Method     string      `json:"method,omitempty"`
+	StatusCode int         `json:"status_code,omitempty"`
+	Forms      []CrawlForm `json:"forms,omitempty"`
 }
 
 // DomainRecord is a subdomain candidate mined from JS/HTML content (the

@@ -16,8 +16,9 @@ import (
 // snapshot, so executors need no store access. A job whose targets are all
 // denied becomes a no-op (the queue still completes it normally).
 type guard struct {
-	egress *merger.EgressPolicy
-	scope  *merger.Scope
+	egress         *merger.EgressPolicy
+	scope          *merger.Scope
+	blockedDomains []string
 }
 
 // guardOf rebuilds the guard from the snapshot payload. A missing payload
@@ -27,6 +28,7 @@ func guardOf(en *policy.Enforcement) guard {
 	if en == nil {
 		return g
 	}
+	g.blockedDomains = append(g.blockedDomains, en.BlockedDomains...)
 	e := &merger.EgressPolicy{
 		DenyPrivate:  en.Egress.DenyPrivate,
 		DenyMetadata: en.Egress.DenyMetadata,
@@ -70,6 +72,11 @@ func (g guard) hostAllowed(target string) bool {
 	}
 	if strings.Contains(h, "*") {
 		return false
+	}
+	for _, domain := range g.blockedDomains {
+		if h == domain || strings.HasSuffix(h, "."+domain) {
+			return false
+		}
 	}
 	if ip, err := netip.ParseAddr(h); err == nil {
 		if !g.ipAllowed(ip) {

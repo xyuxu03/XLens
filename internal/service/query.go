@@ -72,6 +72,37 @@ func (s *QueryService) CountAssets(ctx context.Context, q asset.AssetQuery) (int
 	return s.assets.CountAssets(ctx, q)
 }
 
+// CountAssetsByTypeQuery groups a filtered asset query without changing the
+// original QueryStore interface used by small embedders.
+func (s *QueryService) CountAssetsByTypeQuery(ctx context.Context, q asset.AssetQuery) (map[asset.Type]int, error) {
+	return countAssetsByTypeQuery(ctx, s.assets, q)
+}
+
+func countAssetsByTypeQuery(ctx context.Context, store asset.QueryStore, q asset.AssetQuery) (map[asset.Type]int, error) {
+	if counter, ok := store.(interface {
+		CountAssetsByTypeQuery(context.Context, asset.AssetQuery) (map[asset.Type]int, error)
+	}); ok {
+		return counter.CountAssetsByTypeQuery(ctx, q)
+	}
+	out := map[asset.Type]int{}
+	for _, typ := range []asset.Type{
+		asset.TypeDomain, asset.TypeSubdomain, asset.TypeIP, asset.TypeCIDR,
+		asset.TypePort, asset.TypeService, asset.TypeURL, asset.TypeTechnology,
+		asset.TypeCertificate, asset.TypeASN, asset.TypeCDN, asset.TypeWAF,
+		asset.TypeVulnerability, asset.TypeEndpoint, asset.TypeWebApp, asset.TypeSecret,
+	} {
+		q.Types = []asset.Type{typ}
+		n, err := store.CountAssets(ctx, q)
+		if err != nil {
+			return nil, err
+		}
+		if n > 0 {
+			out[typ] = n
+		}
+	}
+	return out, nil
+}
+
 // CountEndpoints returns the total number of endpoints matching the query.
 func (s *QueryService) CountEndpoints(ctx context.Context, q model.EndpointQuery) (int, error) {
 	return s.endpoints.CountEndpoints(ctx, q)
@@ -186,4 +217,14 @@ func (s *QueryService) WebAppAPIs(ctx context.Context, projectID, origin string,
 		out = out[:limit]
 	}
 	return out, nil
+}
+
+// UpdateAssetTags adds/removes operator tags on an asset (结果治理).
+func (s *QueryService) UpdateAssetTags(ctx context.Context, id string, add, remove []string) (*asset.Asset, error) {
+	return s.assets.UpdateAssetTags(ctx, id, add, remove)
+}
+
+// DeleteAssets bulk-deletes assets selected in the console.
+func (s *QueryService) DeleteAssets(ctx context.Context, ids []string) (int, error) {
+	return s.assets.DeleteAssets(ctx, ids)
 }

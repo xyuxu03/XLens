@@ -8,7 +8,9 @@ import (
 
 	mcp "github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/xyuxu/xlens/internal/auth"
 	"github.com/xyuxu/xlens/internal/core/asset"
+	"github.com/xyuxu/xlens/internal/core/user"
 	"github.com/xyuxu/xlens/internal/scanner/model"
 	"github.com/xyuxu/xlens/internal/service"
 )
@@ -17,6 +19,14 @@ import (
 // Agent-ergonomic output (M5.1): value-first compact items by default,
 // verbose=true for full records. Envelope: {items, total, offset, has_more}.
 // ---------------------------------------------------------------------------
+
+func maskMCPAssets(ctx context.Context, items []*asset.Asset) []*asset.Asset {
+	principal, ok := auth.MCPPrincipalFromContext(ctx)
+	if ok && principal.Kind == user.RoleViewer {
+		return asset.MaskedAssets(items)
+	}
+	return items
+}
 
 // compactAsset renders one asset as a terse string (the 90% context-saving
 // shape: "sub.example.com", "https://x.com [200]", "[high] CVE-…").
@@ -78,11 +88,19 @@ func pageOut(items []any, total, offset, limit int, hasMore bool) any {
 
 // compactProfile renders a multi-group profile as value lists (one string
 // array per non-empty group). verbose keeps the full asset records.
-func compactProfile(v any, verbose bool) any {
+func compactProfile(ctx context.Context, v any, verbose bool) any {
+	rv := reflect.ValueOf(v)
 	if verbose {
+		if rv.Kind() == reflect.Pointer && !rv.IsNil() && rv.Elem().Kind() == reflect.Struct {
+			fields := rv.Elem()
+			for i := 0; i < fields.NumField(); i++ {
+				if list, ok := fields.Field(i).Interface().([]*asset.Asset); ok {
+					fields.Field(i).Set(reflect.ValueOf(maskMCPAssets(ctx, list)))
+				}
+			}
+		}
 		return v
 	}
-	rv := reflect.ValueOf(v)
 	if rv.Kind() != reflect.Pointer || rv.IsNil() {
 		return v
 	}
@@ -101,6 +119,7 @@ func compactProfile(v any, verbose bool) any {
 		if !ok || len(list) == 0 {
 			continue
 		}
+		list = maskMCPAssets(ctx, list)
 		vals := make([]any, 0, len(list))
 		for _, a := range list {
 			vals = append(vals, compactAsset(a))
@@ -143,6 +162,32 @@ func registerQueryTools(s *mcp.Server, svc *service.Services) {
 		return svc.Projects.ResolveID(ctx, id)
 	}
 
+	type assetOverviewIn struct {
+		ProjectID string `json:"project_id" jsonschema:"full id (proj_<uuid>) or its public seq number (e.g. \"1\")"`
+	}
+	mcp.AddTool(s, catalogTool("get_asset_overview"),
+		func(ctx context.Context, req *mcp.CallToolRequest, in assetOverviewIn) (*mcp.CallToolResult, any, error) {
+			pid, err := resolveProject(ctx, in.ProjectID)
+			if err != nil {
+				return toolOut(nil, err)
+			}
+			project, err := svc.Projects.Get(ctx, pid)
+			if err != nil {
+				return toolOut(nil, err)
+			}
+			counts, err := queries.CountAssetsByType(ctx, pid)
+			if err != nil {
+				return toolOut(nil, err)
+			}
+			byType := make(map[string]int, len(counts))
+			total := 0
+			for typ, count := range counts {
+				byType[string(typ)] = count
+				total += count
+			}
+			return toolOut(map[string]any{"project": project, "asset_counts": byType, "total": total}, nil)
+		})
+
 	// Unified asset query — replaces the old list_assets / list_urls /
 	// search_assets trio with one tool filtered by type.
 	type searchAssetsIn struct {
@@ -155,7 +200,7 @@ func registerQueryTools(s *mcp.Server, svc *service.Services) {
 		Offset    int    `json:"offset,omitempty" jsonschema:"page cursor"`
 		Verbose   bool   `json:"verbose,omitempty" jsonschema:"true = full asset records instead of value strings"`
 	}
-	mcp.AddTool(s, &mcp.Tool{Name: "search_assets", Description: "Query the asset graph: filter by type, value substring, tag, or producing scan. The primary read tool after a scan — e.g. type=webapp for live apps, type=vulnerability for findings, scan_id=X for a run's yield. Paginated envelope; compact value strings by default (verbose=true for full records)."},
+	mcp.AddTool(s, catalogTool("search_assets"),
 		func(ctx context.Context, req *mcp.CallToolRequest, in searchAssetsIn) (*mcp.CallToolResult, any, error) {
 			pid, err := resolveProject(ctx, in.ProjectID)
 			if err != nil {
@@ -173,15 +218,21 @@ func registerQueryTools(s *mcp.Server, svc *service.Services) {
 			if err != nil {
 				return toolOut(nil, err)
 			}
+			p.Items = maskMCPAssets(ctx, p.Items)
 			return toolOut(assetPageOut(p, in.Verbose), nil)
 		})
 
 	type assetIDIn struct {
 		AssetID string `json:"asset_id"`
 	}
-	mcp.AddTool(s, &mcp.Tool{Name: "get_asset_graph", Description: "Get one asset with its edges and neighbor assets (resolutions, tech, certs, findings)."},
+	mcp.AddTool(s, catalogTool("get_asset_graph"),
 		func(ctx context.Context, req *mcp.CallToolRequest, in assetIDIn) (*mcp.CallToolResult, any, error) {
-			return toolOut(queries.GetAssetGraph(ctx, in.AssetID))
+			graph, err := queries.GetAssetGraph(ctx, in.AssetID)
+			if err == nil && graph != nil {
+				graph.Asset = maskMCPAssets(ctx, []*asset.Asset{graph.Asset})[0]
+				graph.Peers = maskMCPAssets(ctx, graph.Peers)
+			}
+			return toolOut(graph, err)
 		})
 
 	// Unified profile — replaces the five get_*_profile tools with a kind
@@ -193,7 +244,7 @@ func registerQueryTools(s *mcp.Server, svc *service.Services) {
 		Limit     int    `json:"limit,omitempty" jsonschema:"per-group page size (default 50)"`
 		Verbose   bool   `json:"verbose,omitempty" jsonschema:"true = full asset records per group"`
 	}
-	mcp.AddTool(s, &mcp.Tool{Name: "get_profile", Description: "Asset picture around a subject: pick kind (domain|ip|cidr|webapp|service) + subject. Returns grouped asset value lists (compact by default). Use get_target_card instead when you want ONE webapp's full attack surface."},
+	mcp.AddTool(s, catalogTool("get_profile"),
 		func(ctx context.Context, req *mcp.CallToolRequest, in getProfileIn) (*mcp.CallToolResult, any, error) {
 			if in.Limit <= 0 || in.Limit > 500 {
 				in.Limit = 50
@@ -220,7 +271,7 @@ func registerQueryTools(s *mcp.Server, svc *service.Services) {
 			if err != nil {
 				return toolOut(nil, err)
 			}
-			return toolOut(compactProfile(prof, in.Verbose), nil)
+			return toolOut(compactProfile(ctx, prof, in.Verbose), nil)
 		})
 
 	// Structured endpoint search — the recon-intelligence query surface.
@@ -239,7 +290,7 @@ func registerQueryTools(s *mcp.Server, svc *service.Services) {
 		Offset       int    `json:"offset,omitempty" jsonschema:"page cursor"`
 		Verbose      bool   `json:"verbose,omitempty" jsonschema:"true = full endpoint records"`
 	}
-	mcp.AddTool(s, &mcp.Tool{Name: "search_endpoints", Description: "Structured endpoint query: filter by host/path/method/status/auth_required/param/source. The triage tool — e.g. auth_required=true finds the endpoints worth bypass attempts; param=id finds IDOR candidates. Paginated envelope; compact strings by default."},
+	mcp.AddTool(s, catalogTool("search_endpoints"),
 		func(ctx context.Context, req *mcp.CallToolRequest, in searchEndpointsIn) (*mcp.CallToolResult, any, error) {
 			pid, err := resolveProject(ctx, in.ProjectID)
 			if err != nil {

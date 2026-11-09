@@ -54,11 +54,20 @@ type Candidate struct {
 	From string `json:"from,omitempty"`
 }
 
+// Form is a parsed HTML form carried by a crawl record.
+type Form struct {
+	Method     string   `json:"method,omitempty"`
+	Action     string   `json:"action,omitempty"`
+	Enctype    string   `json:"enctype,omitempty"`
+	Parameters []string `json:"parameters,omitempty"`
+}
+
 // Record is a crawled URL observation (model.CrawlRecord mapped in).
 type Record struct {
 	URL        string `json:"url"`
 	Method     string `json:"method,omitempty"`
 	StatusCode int    `json:"status_code,omitempty"`
+	Forms      []Form `json:"forms,omitempty"`
 }
 
 // Request is the extractor input: the webapp origins to probe for specs and

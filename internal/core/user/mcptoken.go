@@ -22,10 +22,18 @@ const MCPTokenPrefix = "xlens_"
 // the SHA-256 hash is persisted; the plaintext is returned exactly once at
 // issuance and never recoverable afterwards.
 type MCPToken struct {
-	ID         string     `json:"id"`
-	Name       string     `json:"name"`
-	CreatedAt  time.Time  `json:"created_at"`
-	LastUsedAt *time.Time `json:"last_used_at,omitempty"`
+	ID           string     `json:"id"`
+	Name         string     `json:"name"`
+	CreatedAt    time.Time  `json:"created_at"`
+	LastUsedAt   *time.Time `json:"last_used_at,omitempty"`
+	AllowedTools []string   `json:"allowed_tools"` // nil = all tools; non-nil empty = deny all
+	ExpiresAt    *time.Time `json:"expires_at,omitempty"`
+	Disabled     bool       `json:"disabled"`
+}
+
+// MCPTokenPolicyStore is an optional extension for per-token authorization.
+type MCPTokenPolicyStore interface {
+	UpdateMCPTokenPolicy(ctx context.Context, id string, allowedTools []string, expiresAt *time.Time, disabled bool) error
 }
 
 // ErrMCPTokenNotFound is returned when a token id/hash does not exist.

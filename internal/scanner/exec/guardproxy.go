@@ -124,6 +124,9 @@ func (g guard) key() string {
 		sort.Strings(deny)
 		b.WriteString("a=" + strings.Join(allow, ",") + ";d=" + strings.Join(deny, ",") + ";")
 	}
+	blocked := append([]string(nil), g.blockedDomains...)
+	sort.Strings(blocked)
+	b.WriteString("bd=" + strings.Join(blocked, ",") + ";")
 	if g.scope != nil {
 		doms := g.scope.Domains()
 		cidrs := g.scope.CIDRs()

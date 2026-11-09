@@ -6,12 +6,45 @@ package reduce
 import (
 	"fmt"
 	"strings"
+	"sync"
 
 	"golang.org/x/net/publicsuffix"
 
 	"github.com/xyuxu/xlens/internal/capability"
 	"github.com/xyuxu/xlens/internal/core/asset"
+	"github.com/xyuxu/xlens/internal/core/cdn"
 )
+
+// techMatcher is the optional custom-fingerprint hook (set by main once the
+// rule library is loaded). Nil disables user rules.
+var techMatcher func(attrs map[string]any) []string
+
+// SetTechnologyMatcher wires the custom fingerprint library into the reducer.
+func SetTechnologyMatcher(fn func(map[string]any) []string) { techMatcher = fn }
+
+var customCDNMatcher struct {
+	sync.RWMutex
+	fn cdn.MatchFunc
+}
+
+// SetCDNMatcher wires the custom CDN snapshot into both DNS and HTTP reducers.
+// It is a fallback/standalone wiring point: adapters may use their own
+// SetMatcher hook, and running both is harmless because detections are merged.
+func SetCDNMatcher(matcher cdn.MatchFunc) {
+	customCDNMatcher.Lock()
+	customCDNMatcher.fn = matcher
+	customCDNMatcher.Unlock()
+}
+
+func matchCustomCDN(ips, cnames []string) (string, bool) {
+	customCDNMatcher.RLock()
+	matcher := customCDNMatcher.fn
+	customCDNMatcher.RUnlock()
+	if matcher == nil {
+		return "", false
+	}
+	return matcher(ips, cnames)
+}
 
 // Reducer maps a capability result value to zero or more asset findings.
 type Reducer func(result any) []asset.Finding
@@ -66,9 +99,12 @@ func DomainExtract(r capability.DomainResult) []asset.Finding {
 		return nil
 	}
 	f := asset.Finding{
-		Type:   asset.TypeSubdomain,
-		Value:  host,
-		Attrs:  map[string]any{"source": "js_domain"},
+		Type:  asset.TypeSubdomain,
+		Value: host,
+		Attrs: map[string]any{
+			"source": "js_domain", "record_type": "domain", "content": host,
+			"from": strings.TrimSpace(r.From), "site": strings.TrimSpace(r.From),
+		},
 		Source: "js_domain",
 	}
 	if parent, err := publicsuffix.EffectiveTLDPlusOne(host); err == nil && !strings.EqualFold(parent, host) {
@@ -101,6 +137,12 @@ func Resolve(r capability.ResolveResult) []asset.Finding {
 	}
 	if len(ips) == 0 && cname == "" {
 		return nil
+	}
+	if provider, ok := matchCustomCDN(r.IPs, []string{r.CNAME}); ok {
+		if !r.IsCDN || strings.TrimSpace(r.CDNName) == "" {
+			r.CDNName = provider
+		}
+		r.IsCDN = true
 	}
 	attrs := map[string]any{}
 	if cname != "" {
@@ -171,6 +213,18 @@ func Port(r capability.PortResult) []asset.Finding {
 func HTTP(r capability.ProbeResult) []asset.Finding {
 	if r.URL == "" {
 		return nil
+	}
+	ips := make([]string, 0, 1+len(r.A)+len(r.AAAA))
+	if r.HostIP != "" {
+		ips = append(ips, r.HostIP)
+	}
+	ips = append(ips, r.A...)
+	ips = append(ips, r.AAAA...)
+	if provider, ok := matchCustomCDN(ips, r.CNAMEs); ok {
+		if !r.CDN || strings.TrimSpace(r.CDNName) == "" {
+			r.CDNName = provider
+		}
+		r.CDN = true
 	}
 	// Redirect attribution: with follow_redirects on, httpx reports the FINAL
 	// hop's status/title/headers but keeps URL = the original request. When
@@ -262,11 +316,35 @@ func HTTP(r capability.ProbeResult) []asset.Finding {
 		})
 	}
 	// technologies
+	technologies := make([]string, 0, len(r.Technologies))
+	seenTech := map[string]struct{}{}
 	for _, tech := range r.Technologies {
 		t := strings.ToLower(strings.TrimSpace(tech))
 		if t == "" {
 			continue
 		}
+		if _, dup := seenTech[t]; dup {
+			continue
+		}
+		seenTech[t] = struct{}{}
+		technologies = append(technologies, t)
+	}
+	// custom fingerprint library (user-managed rules): hits join the same
+	// technology stream as the built-in wappalyzer/httpx detections.
+	if techMatcher != nil {
+		for _, name := range techMatcher(attrs) {
+			t := strings.TrimSpace(name)
+			if t == "" {
+				continue
+			}
+			if _, dup := seenTech[t]; dup {
+				continue
+			}
+			seenTech[t] = struct{}{}
+			technologies = append(technologies, t)
+		}
+	}
+	for _, t := range technologies {
 		out = append(out, asset.Finding{Type: asset.TypeTechnology, Value: t, Source: "http_probe"})
 		f.Relations = append(f.Relations, asset.FindingRelation{
 			Relation: asset.RelUsesTech,

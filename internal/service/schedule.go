@@ -42,14 +42,16 @@ func (s *ScheduleService) WithClock(now func() time.Time) *ScheduleService { s.n
 
 // CreateScheduleRequest is the schedule create/update payload.
 type CreateScheduleRequest struct {
-	Name      string   `json:"name"`
-	ProjectID string   `json:"project_id"`
-	Strategy  string   `json:"strategy,omitempty"`
-	Pipeline  string   `json:"pipeline,omitempty"`
-	Preset    string   `json:"preset,omitempty"`
-	Targets   []string `json:"targets"`
-	Cron      string   `json:"cron"`
-	Enabled   *bool    `json:"enabled,omitempty"`
+	Name      string     `json:"name"`
+	ProjectID string     `json:"project_id"`
+	Strategy  string     `json:"strategy,omitempty"`
+	Pipeline  string     `json:"pipeline,omitempty"`
+	Preset    string     `json:"preset,omitempty"`
+	Targets   []string   `json:"targets"`
+	Kind      string     `json:"kind,omitempty"`
+	Cron      string     `json:"cron,omitempty"`
+	RunAt     *time.Time `json:"run_at,omitempty"`
+	Enabled   *bool      `json:"enabled,omitempty"`
 }
 
 // Create validates and persists a schedule.
@@ -73,6 +75,9 @@ func (s *ScheduleService) Update(ctx context.Context, ref string, req CreateSche
 	cur, err := s.Resolve(ctx, ref)
 	if err != nil {
 		return nil, err
+	}
+	if cur.Kind == "once" && cur.RunCount > 0 {
+		return nil, errValidation("an executed one-shot schedule cannot be edited")
 	}
 	next, err := s.normalize(ctx, req)
 	if err != nil {
@@ -112,11 +117,14 @@ func (s *ScheduleService) SetEnabled(ctx context.Context, ref string, enabled bo
 	}
 	var next *time.Time
 	if enabled {
-		n, err := s.nextRun(sc.Cron, s.now())
+		if sc.Kind == "once" && (sc.RunCount > 0 || sc.RunAt == nil || !sc.RunAt.After(s.now())) {
+			return nil, errValidation("an executed or expired one-shot schedule cannot be re-enabled")
+		}
+		n, err := s.nextFor(sc, s.now())
 		if err != nil {
 			return nil, err
 		}
-		next = &n
+		next = n
 	}
 	if err := s.store.SetScheduleEnabled(ctx, sc.ID, enabled, next); err != nil {
 		return nil, err
@@ -168,7 +176,7 @@ func (s *ScheduleService) Fire(ctx context.Context, sc *model.Schedule) error {
 	if res != nil && res.Scan != nil {
 		scanID = res.Scan.ID
 	}
-	next, nerr := s.nextRun(sc.Cron, s.now())
+	next, nerr := s.nextFor(sc, s.now())
 	if nerr != nil {
 		return nerr
 	}
@@ -176,7 +184,7 @@ func (s *ScheduleService) Fire(ctx context.Context, sc *model.Schedule) error {
 	if err != nil {
 		errMsg = err.Error()
 	}
-	if rerr := s.store.RecordRun(ctx, sc.ID, s.now(), &next, scanID, errMsg); rerr != nil {
+	if rerr := s.store.RecordRun(ctx, sc.ID, s.now(), next, scanID, errMsg); rerr != nil {
 		return rerr
 	}
 	if err != nil {
@@ -198,6 +206,19 @@ func (s *ScheduleService) nextRun(cron string, from time.Time) (time.Time, error
 	return n, nil
 }
 
+// nextFor returns nil after a one-shot schedule fires; cron and monitor rows
+// continue on their expression.
+func (s *ScheduleService) nextFor(sc *model.Schedule, from time.Time) (*time.Time, error) {
+	if sc.Kind == "once" {
+		return nil, nil
+	}
+	n, err := s.nextRun(sc.Cron, from)
+	if err != nil {
+		return nil, err
+	}
+	return &n, nil
+}
+
 // normalize validates a schedule request.
 func (s *ScheduleService) normalize(ctx context.Context, req CreateScheduleRequest) (*model.Schedule, error) {
 	if strings.TrimSpace(req.ProjectID) == "" {
@@ -207,11 +228,27 @@ func (s *ScheduleService) normalize(ctx context.Context, req CreateScheduleReque
 	if err != nil {
 		return nil, err
 	}
-	if strings.TrimSpace(req.Cron) == "" {
-		return nil, errValidation("cron is required")
+	kind := strings.TrimSpace(req.Kind)
+	if kind == "" {
+		kind = "cron"
 	}
-	if _, err := cronexpr.Parse(req.Cron); err != nil {
-		return nil, errValidation("cron: " + err.Error())
+	if kind != "cron" && kind != "once" && kind != "monitor" {
+		return nil, errValidation("kind must be cron, once or monitor")
+	}
+	if kind == "once" {
+		if req.RunAt == nil {
+			return nil, errValidation("run_at is required for a one-shot schedule")
+		}
+		if !req.RunAt.After(s.now()) {
+			return nil, errValidation("run_at must be in the future")
+		}
+	} else {
+		if strings.TrimSpace(req.Cron) == "" {
+			return nil, errValidation("cron is required")
+		}
+		if _, err := cronexpr.Parse(req.Cron); err != nil {
+			return nil, errValidation("cron: " + err.Error())
+		}
 	}
 	// Exactly one scan source.
 	strategy := strings.TrimSpace(req.Strategy)
@@ -243,18 +280,25 @@ func (s *ScheduleService) normalize(ctx context.Context, req CreateScheduleReque
 		Pipeline:  pipeline,
 		Preset:    preset,
 		Targets:   append([]string(nil), req.Targets...),
+		Kind:      kind,
 		Cron:      req.Cron,
+		RunAt:     req.RunAt,
 		Enabled:   enabled,
 	}
 	if sc.Name == "" {
 		sc.Name = strategy + pipeline
 	}
 	if enabled {
-		next, err := s.nextRun(sc.Cron, s.now())
-		if err != nil {
-			return nil, err
+		if kind == "once" {
+			next := *req.RunAt
+			sc.NextRunAt = &next
+		} else {
+			next, err := s.nextRun(sc.Cron, s.now())
+			if err != nil {
+				return nil, err
+			}
+			sc.NextRunAt = &next
 		}
-		sc.NextRunAt = &next
 	}
 	return sc, nil
 }

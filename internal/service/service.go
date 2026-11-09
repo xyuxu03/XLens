@@ -39,10 +39,12 @@ type Services struct {
 	// findings, high-value targets, structured endpoint search) — the
 	// recon-intelligence query layer (架构重心转移: 扫描编排 → 情报消费).
 	Intel *IntelService
-	OOB   *OOBService
 	// Pipelines manages user-defined pipeline specs (ADR 0010). Nil when the
 	// store does not implement model.PipelineStore (e.g. minimal test stores).
 	Pipelines *PipelineService
+	// Policies manages reusable project-owned scan policies.
+	Policies  *PolicyService
+	Dashboard *DashboardService
 	// Schedules manages periodic scans (M11). Nil when unsupported.
 	Schedules *ScheduleService
 	// Notifications manages outbound notification channels (M11). Wired by
@@ -74,18 +76,26 @@ type Services struct {
 	// VulnConfigured was derived from — surfaced via /capabilities so the
 	// console can show WHERE templates were found (or where to drop them).
 	VulnTemplateDirs []string
+	// VulnTemplateRoot is the default on-disk template root (<data>/nuclei-
+	// templates). The upload endpoint extracts into it and refreshes
+	// VulnTemplateDirs/VulnConfigured in place (no restart required).
+	// Fingerprints manages the custom fingerprint rule library (ARL 指纹管理).
+	Fingerprints     *FingerprintService
+	FalsePositives   *FalsePositiveService
+	CDNs             *CDNService
+	Screenshots      *ScreenshotService
+	System           *SystemService
+	RuntimeConfig    *RuntimeConfigService
+	PoCs             *PoCStore
+	VulnTemplateRoot string
 }
 
 // New wires all services. asn (optional) pre-resolves AS-prefixed targets
-// into CIDR targets before planning (architecture §8.6); oob (optional)
-// manages interactsh sessions.
+// into CIDR targets before planning (architecture §8.6).
 func New(store emitStore, projects asset.ProjectStore, queries asset.QueryStore,
-	pl *planner.Planner, sch *scheduler.Scheduler, asn capability.ASNResolver, oob *OOBService, log *slog.Logger) *Services {
+	pl *planner.Planner, sch *scheduler.Scheduler, asn capability.ASNResolver, log *slog.Logger) *Services {
 	if log == nil {
 		log = slog.Default()
-	}
-	if oob == nil {
-		oob = NewOOBService(nil, log)
 	}
 	scans := NewScanService(store, projects, queries, pl, sch, asn, log)
 	querySvc := NewQueryService(queries, store)
@@ -93,6 +103,11 @@ func New(store emitStore, projects asset.ProjectStore, queries asset.QueryStore,
 	if ps, ok := store.(model.PipelineStore); ok {
 		pipelines = NewPipelineService(ps, projects, log)
 		scans.WithPipelines(pipelines)
+	}
+	var policies *PolicyService
+	if ps, ok := store.(model.PolicyStore); ok {
+		policies = NewPolicyService(ps, projects)
+		scans.WithPolicies(policies)
 	}
 	var schedules *ScheduleService
 	if ss, ok := store.(model.ScheduleStore); ok {
@@ -105,6 +120,23 @@ func New(store emitStore, projects asset.ProjectStore, queries asset.QueryStore,
 	var auditSvc *AuditService
 	if as, ok := store.(audit.Store); ok {
 		auditSvc = NewAuditService(as, log)
+	}
+	var dashboard *DashboardService
+	if ds, ok := store.(DashboardStore); ok {
+		dashboard = NewDashboardService(ds)
+	}
+	var cdns *CDNService
+	if cs, ok := store.(CDNStore); ok {
+		cdns = NewCDNService(cs)
+	}
+	var falsePositives *FalsePositiveService
+	if fps, ok := store.(model.FalsePositiveStore); ok {
+		falsePositives = NewFalsePositiveService(fps, projects)
+	}
+	var runtimeConfig *RuntimeConfigService
+	if ss, ok := store.(SettingsStore); ok {
+		runtimeConfig = NewRuntimeConfigService(ss)
+		scans.WithRuntimeConfig(runtimeConfig)
 	}
 	// Outbound-proxy pool (console-managed, DB-persisted): the ScanService
 	// resolves each scan's proxy from the pool at scan-creation time — pool
@@ -125,12 +157,16 @@ func New(store emitStore, projects asset.ProjectStore, queries asset.QueryStore,
 		Queries:         querySvc,
 		Profiles:        NewProfileService(queries),
 		Intel:           NewIntelService(querySvc),
-		OOB:             oob,
 		Pipelines:       pipelines,
+		Policies:        policies,
+		Dashboard:       dashboard,
 		Schedules:       schedules,
 		Proxies:         proxies,
 		ProxyConfigured: func() bool { return proxies != nil && proxies.DefaultConfigured(context.Background()) },
 		Audit:           auditSvc,
+		FalsePositives:  falsePositives,
+		CDNs:            cdns,
+		RuntimeConfig:   runtimeConfig,
 	}
 }
 
@@ -181,6 +217,7 @@ func NewProjectService(p asset.ProjectStore) *ProjectService { return &ProjectSe
 // CreateProjectRequest is the payload for project creation.
 type CreateProjectRequest struct {
 	Name         string         `json:"name"`
+	Group        string         `json:"group,omitempty"`
 	ScopeDomains []string       `json:"scope_domains"`
 	ScopeCIDRs   []string       `json:"scope_cidrs"`
 	EgressPolicy map[string]any `json:"egress_policy"`
@@ -212,6 +249,16 @@ func (s *ProjectService) Create(ctx context.Context, req CreateProjectRequest) (
 		return nil, err
 	} else if auth != nil {
 		p.Config = map[string]any{"auth": auth}
+	}
+	if group := strings.TrimSpace(req.Group); group != "" {
+		if len(group) > 80 {
+			return nil, errValidation("group name exceeds 80 characters")
+		}
+		if p.Config == nil {
+			p.Config = map[string]any{}
+		}
+		p.Group = group
+		p.Config["group"] = group
 	}
 	if err := s.projects.CreateProject(ctx, p); err != nil {
 		return nil, err
@@ -338,6 +385,33 @@ func (s *ProjectService) UpdateScope(ctx context.Context, id string, domains, ci
 	s.audit.Record(ctx, audit.ActionScopeUpdated, "project", p.ID,
 		fmt.Sprintf("domains=%d cidrs=%d", len(domains), len(cidrs)))
 	return s.projects.GetProject(ctx, p.ID)
+}
+
+// UpdateGroup moves a project to an ARL-style parent group. The value lives in
+// the existing project config, so no schema or auth material changes are needed.
+func (s *ProjectService) UpdateGroup(ctx context.Context, id, group string) (*asset.Project, error) {
+	group = strings.TrimSpace(group)
+	if len(group) > 80 {
+		return nil, errValidation("group name exceeds 80 characters")
+	}
+	p, err := resolveProjectRef(ctx, s.projects, id)
+	if err != nil {
+		return nil, err
+	}
+	if p.Config == nil {
+		p.Config = map[string]any{}
+	}
+	if group == "" {
+		delete(p.Config, "group")
+	} else {
+		p.Config["group"] = group
+	}
+	if err := s.projects.UpdateProjectConfig(ctx, p.ID, p.Config); err != nil {
+		return nil, err
+	}
+	p.Group = group
+	s.audit.Record(ctx, "project_group_updated", "project", p.ID, group)
+	return p, nil
 }
 
 // UpdateEgress replaces a project's egress policy (deny_private /

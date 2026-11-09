@@ -1,0 +1,250 @@
+<script setup lang="ts">
+import { computed, reactive, ref, watch } from 'vue';
+import { NTag, NCode, NCollapse, NCollapseItem, NDescriptions, NDescriptionsItem } from 'naive-ui';
+import { formatFromNow } from '@/utils/format';
+import { copyToClipboard } from '@/utils/clipboard';
+import { SEVERITY_STYLE } from './catalog';
+import { fetchAssetScreenshot, fetchCaptureScreenshot, fetchCreateFalsePositive, fetchUpdateAssetTags } from '@/service/api';
+
+const props = defineProps<{
+  show: boolean;
+  asset: Api.Asset.Asset | null;
+}>();
+const emit = defineEmits<{ (e: 'update:show', v: boolean): void; (e: 'updated'): void }>();
+const screenshotURL = ref('');
+const capturingScreenshot = ref(false);
+
+// ---------------------------------------------------------------------------
+// 标签治理（待测试 / 入口 / 自定义），对齐 ARL 的 add_tag/delete_tag
+// ---------------------------------------------------------------------------
+const editingTags = ref<string[]>([]);
+const savingTags = ref(false);
+watch(
+  () => props.asset?.id,
+  () => {
+    editingTags.value = [...(props.asset?.tags ?? [])];
+    if (screenshotURL.value) URL.revokeObjectURL(screenshotURL.value);
+    screenshotURL.value = '';
+  },
+  { immediate: true }
+);
+const tagOptions = computed(() => {
+  const presets = ['待测试', '入口', '高价值'];
+  return [...new Set([...presets, ...editingTags.value])].map(t => ({ label: t, value: t }));
+});
+async function saveTags() {
+  if (!props.asset) return;
+  const before = new Set(props.asset.tags ?? []);
+  const after = new Set(editingTags.value);
+  const add = [...after].filter(t => !before.has(t));
+  const remove = [...before].filter(t => !after.has(t));
+  if (!add.length && !remove.length) return;
+  savingTags.value = true;
+  const { error } = await fetchUpdateAssetTags(props.asset.id, add, remove);
+  savingTags.value = false;
+  if (error) {
+    window.$message?.error('标签保存失败');
+    return;
+  }
+  window.$message?.success('标签已保存');
+  props.asset.tags = [...after];
+  emit('updated');
+}
+
+const visible = computed({
+  get: () => props.show,
+  set: v => emit('update:show', v)
+});
+
+const isVuln = computed(() => props.asset?.type === 'vulnerability');
+const canScreenshot = computed(() =>
+  !isVuln.value && ['webapp', 'url', 'endpoint', 'domain', 'subdomain', 'service', 'port'].includes(props.asset?.type ?? '')
+);
+async function captureScreenshot(fullPage: boolean) {
+  if (!props.asset) return;
+  capturingScreenshot.value = true;
+  const { error } = await fetchCaptureScreenshot(props.asset.project_id, props.asset.id, fullPage);
+  if (!error) {
+    const image = await fetchAssetScreenshot(props.asset.id);
+    if (image.data) {
+      if (screenshotURL.value) URL.revokeObjectURL(screenshotURL.value);
+      screenshotURL.value = URL.createObjectURL(image.data);
+    }
+  }
+  capturingScreenshot.value = false;
+}
+const references = computed(() => {
+  const r = props.asset?.attrs?.reference;
+  return Array.isArray(r) ? (r as string[]) : [];
+});
+const tags = computed(() => {
+  const t = props.asset?.attrs?.tags;
+  return Array.isArray(t) ? (t as string[]) : [];
+});
+
+const suppressVisible = ref(false);
+const suppressing = ref(false);
+const suppressForm = reactive({ target: '', matcher: '', reason: '' });
+function openSuppress() {
+  if (!props.asset) return;
+  suppressForm.target = String(props.asset.attrs?.matched_url ?? props.asset.value.split('@').slice(1).join('@') ?? '');
+  suppressForm.matcher = String(props.asset.attrs?.matcher ?? '');
+  suppressForm.reason = '';
+  suppressVisible.value = true;
+}
+async function suppressFinding() {
+  if (!props.asset) return;
+  suppressing.value = true;
+  const { error } = await fetchCreateFalsePositive({
+    project_id: props.asset.project_id,
+    template_id: String(props.asset.attrs?.template_id ?? props.asset.value.split('@')[0]),
+    target: suppressForm.target,
+    matcher: suppressForm.matcher,
+    reason: suppressForm.reason
+  });
+  suppressing.value = false;
+  if (error) return;
+  suppressVisible.value = false;
+  visible.value = false;
+  window.$message?.success('已加入误报黑名单');
+  emit('updated');
+}
+
+async function copyCurl() {
+  const curl = props.asset?.attrs?.curl;
+  if (!curl) return;
+  const ok = await copyToClipboard(String(curl));
+  if (ok) window.$message?.success('复现命令已复制');
+}
+</script>
+
+<template>
+  <NDrawer v-model:show="visible" :width="680" placement="right">
+    <NDrawerContent v-if="asset" :title="isVuln ? '漏洞详情' : '资产详情'" closable>
+      <template v-if="isVuln">
+        <div class="flex-col gap-16px">
+          <div class="flex items-center gap-8px flex-wrap">
+            <NTag
+              v-if="asset.attrs?.severity"
+              :type="SEVERITY_STYLE[String(asset.attrs.severity).toLowerCase()]?.type ?? 'default'"
+              size="small"
+              :bordered="false"
+              round
+            >
+              {{ SEVERITY_STYLE[String(asset.attrs.severity).toLowerCase()]?.label ?? asset.attrs.severity }}
+            </NTag>
+            <span v-if="asset.attrs?.cvss" class="font-mono text-sm">CVSS {{ asset.attrs.cvss }}</span>
+            <span v-if="asset.attrs?.cve" class="font-mono text-sm text-red-500">{{ asset.attrs.cve }}</span>
+            <span v-if="asset.attrs?.cwe" class="font-mono text-xs opacity-60">{{ asset.attrs.cwe }}</span>
+          </div>
+
+          <div class="flex-y-center justify-between gap-12px">
+            <div class="text-lg font-600">{{ asset.attrs?.name ?? asset.value }}</div>
+            <NButton size="small" @click="openSuppress">标记误报</NButton>
+          </div>
+
+          <div v-if="asset.attrs?.description" class="text-sm leading-relaxed opacity-80 whitespace-pre-wrap">
+            {{ asset.attrs.description }}
+          </div>
+
+          <div v-if="asset.attrs?.matched_url">
+            <div class="text-xs opacity-50 mb-4px">触发 URL</div>
+            <div class="font-mono text-sm bg-gray-50 rounded px-2 py-1 break-all">{{ asset.attrs.matched_url }}</div>
+          </div>
+
+          <div v-if="asset.attrs?.curl">
+            <div class="text-xs opacity-50 mb-4px">复现命令</div>
+            <div class="flex gap-8px items-start">
+              <div class="flex-1 font-mono text-xs bg-gray-50 rounded px-2 py-1 break-all">{{ asset.attrs.curl }}</div>
+              <NButton size="tiny" @click="copyCurl">复制</NButton>
+            </div>
+          </div>
+
+          <NCollapse v-if="asset.attrs?.request || asset.attrs?.response">
+            <NCollapseItem v-if="asset.attrs?.request" title="请求" name="request">
+              <NCode :code="String(asset.attrs.request)" language="http" word-wrap />
+            </NCollapseItem>
+            <NCollapseItem v-if="asset.attrs?.response" title="响应" name="response">
+              <NCode :code="String(asset.attrs.response)" language="http" word-wrap />
+            </NCollapseItem>
+          </NCollapse>
+
+          <div v-if="references.length">
+            <div class="text-xs opacity-50 mb-4px">参考链接</div>
+            <div class="flex-col gap-4px">
+              <a v-for="(ref, i) in references" :key="i" :href="ref" target="_blank" rel="noopener noreferrer" class="text-sm text-primary break-all hover:underline">
+                {{ ref }}
+              </a>
+            </div>
+          </div>
+
+          <div v-if="asset.attrs?.template_url">
+            <a :href="String(asset.attrs.template_url)" target="_blank" rel="noopener noreferrer" class="text-sm text-primary hover:underline">
+              查看模板源码 →
+            </a>
+          </div>
+
+          <div v-if="tags.length">
+            <div class="text-xs opacity-50 mb-4px">标签</div>
+            <div class="flex flex-wrap gap-4px">
+              <NTag v-for="(t, i) in tags" :key="i" size="small" :bordered="false">{{ t }}</NTag>
+            </div>
+          </div>
+        </div>
+      </template>
+
+      <template v-else>
+        <div class="flex-col gap-12px">
+          <div class="flex-y-center justify-between gap-12px">
+            <div class="text-lg font-600 font-mono break-all">{{ asset.value }}</div>
+            <NDropdown
+              v-if="canScreenshot"
+              trigger="click"
+              :options="[{ label: '截取视口', key: 'viewport' }, { label: '完整页面', key: 'full' }]"
+              @select="key => captureScreenshot(key === 'full')"
+            >
+              <NButton size="small" type="primary" :loading="capturingScreenshot">截图</NButton>
+            </NDropdown>
+          </div>
+          <NImage v-if="screenshotURL" :src="screenshotURL" :img-props="{ style: 'width:100%;border-radius:6px;border:1px solid var(--n-border-color)' }" />
+          <NDescriptions :column="1" label-placement="left" size="small" bordered>
+            <NDescriptionsItem label="类型">{{ asset.type }}</NDescriptionsItem>
+            <NDescriptionsItem label="来源">{{ asset.source ?? '—' }}</NDescriptionsItem>
+            <NDescriptionsItem label="首次发现">{{ formatFromNow(asset.first_seen) }}</NDescriptionsItem>
+            <NDescriptionsItem label="最近发现">{{ formatFromNow(asset.last_seen) }}</NDescriptionsItem>
+          </NDescriptions>
+          <div v-if="asset.attrs && Object.keys(asset.attrs).length">
+            <div class="text-xs opacity-50 mb-8px">属性</div>
+            <NDescriptions :column="1" label-placement="left" size="small" bordered>
+              <NDescriptionsItem v-for="(v, k) in asset.attrs" :key="k" :label="String(k)">
+                <span class="font-mono text-sm break-all">{{ Array.isArray(v) ? (v as string[]).join(', ') : String(v) }}</span>
+              </NDescriptionsItem>
+            </NDescriptions>
+          </div>
+          <div>
+            <div class="text-xs opacity-50 mb-4px">标签（可自定义，回车创建）</div>
+            <div class="flex gap-8px items-start">
+              <NSelect v-model:value="editingTags" :options="tagOptions" multiple filterable tag size="small" placeholder="待测试 / 入口 / 自定义" class="flex-1" />
+              <NButton size="small" type="primary" :loading="savingTags" @click="saveTags">保存</NButton>
+            </div>
+          </div>
+        </div>
+      </template>
+    </NDrawerContent>
+    <NModal v-model:show="suppressVisible" preset="card" title="加入误报黑名单" style="width: 480px" :bordered="false">
+      <NForm label-placement="top" size="small" :show-feedback="false">
+        <NFormItem label="目标匹配（留空表示该模板全部目标）">
+          <NInput v-model:value="suppressForm.target" class="font-mono" />
+        </NFormItem>
+        <NFormItem label="Matcher（可选）"><NInput v-model:value="suppressForm.matcher" class="font-mono" /></NFormItem>
+        <NFormItem label="误报原因"><NInput v-model:value="suppressForm.reason" type="textarea" :rows="3" /></NFormItem>
+      </NForm>
+      <template #footer>
+        <div class="flex justify-end gap-8px">
+          <NButton @click="suppressVisible = false">取消</NButton>
+          <NButton type="primary" :loading="suppressing" @click="suppressFinding">确认</NButton>
+        </div>
+      </template>
+    </NModal>
+  </NDrawer>
+</template>

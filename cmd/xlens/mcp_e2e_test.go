@@ -19,7 +19,7 @@ import (
 
 // TestMCPClientFullLoop runs an in-process MCP client against the
 // streamable-HTTP transport served by the full in-process runtime (embedded
-// SQLite). Covers the focused 20-tool surface: 建项目 → 发现 → 状态 → 情报查询
+// SQLite). Covers the focused 21-tool surface: 建项目 → 发现 → 等待 → 情报查询
 // (资产/端点/画像/目标卡) → 取消。
 func TestMCPClientFullLoop(t *testing.T) {
 	rt := newRuntime(t, "", mcpScanExecs())
@@ -67,29 +67,16 @@ func TestMCPClientFullLoop(t *testing.T) {
 	scanID, _ := scanMap["id"].(string)
 	require.NotEmpty(t, scanID)
 
-	waitTerminal := func() map[string]any {
-		t.Helper()
-		deadline := time.Now().Add(15 * time.Second)
-		for time.Now().Before(deadline) {
-			got := obj(call("get_scan", map[string]any{"scan_id": scanID}))
-			inner := obj(got["scan"])
-			st, _ := inner["status"].(string)
-			switch st {
-			case "completed":
-				return got
-			case "failed", "cancelled":
-				t.Fatalf("scan terminal status %s: %v", st, got)
-			}
-			time.Sleep(100 * time.Millisecond)
-		}
-		t.Fatal("scan did not complete in time")
-		return nil
-	}
-	done := waitTerminal()
-	// get_scan now carries the per-type yield alongside the run state.
-	require.Contains(t, done, "asset_counts", "get_scan returns asset_counts")
+	done := obj(call("wait_scan", map[string]any{"scan_id": scanID, "timeout_sec": 15}))
+	inner := obj(done["scan"])
+	require.Equal(t, "completed", inner["status"])
+	require.NotContains(t, done, "timed_out")
+	// wait_scan carries the per-type yield alongside the run state.
+	require.Contains(t, done, "asset_counts", "wait_scan returns asset_counts")
 	counts, _ := done["asset_counts"].(map[string]any)
-	require.Greater(t, toFloat(counts["subdomain"]), 0.0, "discovery yield present in get_scan")
+	require.Greater(t, toFloat(counts["subdomain"]), 0.0, "discovery yield present in wait_scan")
+	overview := obj(call("get_asset_overview", map[string]any{"project_id": projectID}))
+	require.Greater(t, toFloat(overview["total"]), 0.0)
 
 	// 4. search_assets: by type, and by producing scan.
 	byType := obj(call("search_assets", map[string]any{"project_id": projectID, "type": "subdomain"}))
@@ -159,13 +146,14 @@ func TestMCPListToolsReturnObjects(t *testing.T) {
 		"list_projects", "list_scans", "list_strategies",
 		"list_pipelines", "list_capabilities",
 		"list_findings", "list_high_value_targets",
-		"search_assets", "search_endpoints",
+		"search_assets", "search_endpoints", "get_asset_overview",
 	}
 	args := map[string]map[string]any{
 		"list_findings":           {"project_id": projectID},
 		"list_high_value_targets": {"project_id": projectID},
 		"search_assets":           {"project_id": projectID},
 		"search_endpoints":        {"project_id": projectID},
+		"get_asset_overview":      {"project_id": projectID},
 	}
 	for _, name := range listish {
 		res, err := session.CallTool(ctx, &mcp.CallToolParams{Name: name, Arguments: args[name]})
@@ -176,9 +164,9 @@ func TestMCPListToolsReturnObjects(t *testing.T) {
 	}
 }
 
-// TestMCPToolCount is the anti-bloat regression guard: the focused surface is
-// exactly 20 tools. If this fails, someone re-expanded the surface — keep the
-// recon core semantic and push management features to REST.
+// TestMCPToolCount guards the intentional tool surface: six AI-first recon
+// task tools plus the lower-level power-user tools. New management or
+// overlapping wrappers do not belong here; push them to REST.
 func TestMCPToolCount(t *testing.T) {
 	rt := newRuntime(t, "", mcpScanExecs())
 
@@ -197,14 +185,85 @@ func TestMCPToolCount(t *testing.T) {
 		names = append(names, tl.Name)
 	}
 	want := []string{
+		"recon_start", "recon_wait", "recon_status", "recon_results", "asset_profile", "recon_stop",
 		"create_project", "list_projects", "delete_project",
 		"discover_assets", "create_scan", "get_scan", "list_scans", "cancel_scan",
-		"search_assets", "get_asset_graph", "get_profile", "search_endpoints",
+		"wait_scan", "search_assets", "get_asset_overview", "get_asset_graph", "get_profile", "search_endpoints",
 		"get_target_card", "list_findings", "list_high_value_targets",
 		"list_strategies", "list_capabilities", "list_pipelines", "list_proxies",
-		"oob_new_session", "oob_get_interactions",
 	}
-	require.ElementsMatch(t, want, names, "MCP surface must stay focused (21 tools)")
+	require.ElementsMatch(t, want, names, "MCP surface must stay at the six AI-first tools plus the lower-level power-user tools")
+}
+
+// TestMCPReconAIFirstFlow verifies the six-tool recon surface end to end:
+// target-only start → wait → aggregated results → one-target profile. No
+// project, strategy or pipeline knowledge is required from the agent.
+func TestMCPReconAIFirstFlow(t *testing.T) {
+	execs := mcpScanExecs()
+	execs["http_probe"] = exec.HTTP(&capability.FakeHTTPProber{}, exec.HTTPQuery(policy.ExecutionPolicy{}, policy.HTTPOptions{}))
+	rt := newRuntime(t, "", execs)
+	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+	defer cancel()
+
+	client := mcp.NewClient(&mcp.Implementation{Name: "xlens-recon-client", Version: "test"}, nil)
+	session, err := client.Connect(ctx, &mcp.StreamableClientTransport{Endpoint: rt.srv.URL + "/mcp"}, nil)
+	require.NoError(t, err)
+	defer session.Close() //nolint:errcheck
+
+	call := func(name string, args map[string]any) map[string]any {
+		t.Helper()
+		res, err := session.CallTool(ctx, &mcp.CallToolParams{Name: name, Arguments: args})
+		require.NoError(t, err, name)
+		require.False(t, res.IsError, "tool %s errored: %s", name, contentText(res))
+		out, ok := res.StructuredContent.(map[string]any)
+		require.True(t, ok, "tool %s must return an object, got %T", name, res.StructuredContent)
+		return out
+	}
+
+	started := call("recon_start", map[string]any{
+		"targets": []string{"example.com"}, "mode": "quick", "rate": "normal",
+	})
+	runID, _ := started["run_id"].(string)
+	require.NotEmpty(t, runID)
+	require.NotEmpty(t, started["project_id"])
+	require.Equal(t, "web", started["strategy"], "quick uses the web chain without brute")
+	require.Equal(t, "normal", started["rate"])
+
+	status := call("recon_status", map[string]any{"run_id": runID})
+	require.Equal(t, runID, status["run_id"])
+	require.Contains(t, status, "asset_counts")
+
+	waited := call("recon_wait", map[string]any{"run_id": runID, "timeout_seconds": 10})
+	require.Contains(t, waited, "core_done")
+
+	results := call("recon_results", map[string]any{"run_id": runID, "view": "summary"})
+	require.Equal(t, "summary", results["view"])
+	require.Contains(t, results, "asset_counts")
+	require.Contains(t, results, "high_value_targets")
+
+	profile := call("asset_profile", map[string]any{"run_id": runID, "target": "example.com"})
+	require.NotNil(t, profile)
+}
+
+// TestMCPCoreSurfaceOnlySix guards the default AI-first endpoint: it exposes
+// exactly the six recon task tools, while /mcp keeps the power-user surface.
+func TestMCPCoreSurfaceOnlySix(t *testing.T) {
+	rt := newRuntime(t, "", mcpScanExecs())
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	client := mcp.NewClient(&mcp.Implementation{Name: "xlens-core-count", Version: "test"}, nil)
+	session, err := client.Connect(ctx, &mcp.StreamableClientTransport{Endpoint: rt.srv.URL + "/mcp/core"}, nil)
+	require.NoError(t, err)
+	defer session.Close() //nolint:errcheck
+	tools, err := session.ListTools(ctx, nil)
+	require.NoError(t, err)
+	names := make([]string, 0, len(tools.Tools))
+	for _, tl := range tools.Tools {
+		names = append(names, tl.Name)
+	}
+	require.ElementsMatch(t, []string{
+		"recon_start", "recon_wait", "recon_status", "recon_results", "asset_profile", "recon_stop",
+	}, names)
 }
 
 func mcpScanExecs() map[string]model.Executor {

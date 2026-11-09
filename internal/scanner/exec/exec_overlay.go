@@ -1,8 +1,6 @@
 package exec
 
 import (
-	"strings"
-
 	"github.com/xyuxu/xlens/internal/capability"
 	"github.com/xyuxu/xlens/internal/scanner/policy"
 )
@@ -96,20 +94,8 @@ func applyGenerateExecution(q *capability.GeneratorQuery, e policy.ExecutionPoli
 // authHeaders renders the job's auth material as a request-header map (Cookies
 // folded into a Cookie header). Returns nil when there is nothing to apply.
 func authHeaders(jp jobPolicy) map[string]string {
-	if jp.Auth == nil || jp.Auth.Empty() {
+	if jp.Auth == nil {
 		return nil
 	}
-	out := make(map[string]string, len(jp.Auth.Headers)+1)
-	for k, v := range jp.Auth.Headers {
-		if k = strings.TrimSpace(k); k != "" && strings.TrimSpace(v) != "" {
-			out[k] = strings.TrimSpace(v)
-		}
-	}
-	if c := strings.TrimSpace(jp.Auth.Cookies); c != "" {
-		out["Cookie"] = c
-	}
-	if len(out) == 0 {
-		return nil
-	}
-	return out
+	return HeadersFromAuth(*jp.Auth)
 }

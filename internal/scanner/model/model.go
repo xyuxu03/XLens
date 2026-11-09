@@ -147,11 +147,15 @@ type Scan struct {
 	ID string `json:"id"`
 	// Seq is the human-friendly display sequence (#1, #2, …) — stable key
 	// remains the ID; the UI shows Seq (ADR 0009 product polish).
-	Seq         int             `json:"seq"`
-	ProjectID   string          `json:"project_id"`
-	TargetSetID string          `json:"target_set_id"`
-	Pipeline    string          `json:"pipeline"`
-	Policy      json.RawMessage `json:"policy_snapshot,omitempty"`
+	Seq         int    `json:"seq"`
+	ProjectID   string `json:"project_id"`
+	TargetSetID string `json:"target_set_id"`
+	// Name/Targets are read-model decorations from the immutable target set;
+	// they are not duplicated into the scan table.
+	Name     string          `json:"name,omitempty"`
+	Targets  []string        `json:"targets,omitempty"`
+	Pipeline string          `json:"pipeline"`
+	Policy   json.RawMessage `json:"policy_snapshot,omitempty"`
 	// Spec is the resolved pipeline spec snapshot for custom pipelines (ADR
 	// 0010): replay/clone/review without re-resolving a mutable definition.
 	Spec       json.RawMessage `json:"spec_snapshot,omitempty"`

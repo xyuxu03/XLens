@@ -33,3 +33,4 @@ internal/webui/dist/*
 
 # local run scratch (config/data/logs for local MCP testing)
 .local-run/
+.idea/

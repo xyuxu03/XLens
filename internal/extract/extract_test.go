@@ -180,6 +180,34 @@ func TestHTMLFormExtractor(t *testing.T) {
 	require.Equal(t, "application/x-www-form-urlencoded", f.ContentType)
 }
 
+func TestHTMLFormExtractorUsesCrawledFormsWithoutRefetch(t *testing.T) {
+	e, ok := extract.ByName("form")
+	require.True(t, ok)
+	var cands []extract.Candidate
+	err := e.Extract(context.Background(), nil, extract.Request{
+		Records: []extract.Record{{
+			URL: "https://x.example.com/login", StatusCode: 200,
+			Forms: []extract.Form{{
+				Method: "POST", Action: "/session", Enctype: "application/json",
+				Parameters: []string{"username", "password"},
+			}},
+		}},
+	}, func(c extract.Candidate) error {
+		cands = append(cands, c)
+		return nil
+	})
+	require.NoError(t, err)
+	require.Len(t, cands, 1)
+	require.Equal(t, "POST", cands[0].Method)
+	require.Equal(t, "https://x.example.com/session", cands[0].URL)
+	require.Equal(t, "application/json", cands[0].ContentType)
+	require.Equal(t, "https://x.example.com/login", cands[0].From)
+	require.Len(t, cands[0].Params, 2)
+	for _, param := range cands[0].Params {
+		require.Equal(t, "body", param.In)
+	}
+}
+
 func TestResponseExtractor(t *testing.T) {
 	srv := fixtureServer(t)
 	var cands []extract.Candidate
@@ -202,13 +230,14 @@ func TestResponseExtractor(t *testing.T) {
 func TestKatanaExtractor(t *testing.T) {
 	cands := extract.Run(context.Background(), nil, extract.Request{
 		Records: []extract.Record{
-			{URL: "https://x.example.com/api/v1/list", Method: "GET", StatusCode: 200},
+			{URL: "https://x.example.com/api/v1/list?limit=20&sort=name&limit=50", Method: "GET", StatusCode: 200},
 			{URL: "https://x.example.com/logo.png"},
 		},
 	}, extract.Gates{})
 	require.Len(t, cands, 1, "static assets skipped")
 	require.Equal(t, "katana", cands[0].Source)
 	require.Equal(t, "candidate", cands[0].Confidence)
+	require.Equal(t, []extract.Param{{Name: "limit", In: "query"}, {Name: "sort", In: "query"}}, cands[0].Params)
 }
 
 func TestMergeDedupAndConfidence(t *testing.T) {

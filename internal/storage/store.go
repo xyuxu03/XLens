@@ -20,51 +20,63 @@ type Store struct {
 	*ObservationRepo
 	*EndpointRepo
 	*EventRepo
+	*DashboardRepo
 	*OutputRepo
 	*UserRepo
 	*MCPTokenRepo
 	*PipelineRepo
+	*PolicyRepo
 	*ScheduleRepo
 	*NotifyRepo
 	*AuditRepo
 	*SettingsRepo
 	*ProxyRepo
+	*FingerprintRepo
+	*CDNRepo
+	*FalsePositiveRepo
 }
 
 // NewStore builds the composed store over a shared database handle.
 func NewStore(db *sql.DB) *Store {
 	return &Store{
-		ProjectRepo:     NewProjectRepo(db),
-		AssetRepo:       NewAssetRepo(db),
-		ScanRepo:        NewScanRepo(db),
-		TargetRepo:      NewTargetRepo(db),
-		JobRepo:         NewJobRepo(db),
-		ObservationRepo: NewObservationRepo(db),
-		EndpointRepo:    NewEndpointRepo(db),
-		EventRepo:       NewEventRepo(db),
-		OutputRepo:      NewOutputRepo(db),
-		UserRepo:        NewUserRepo(db),
-		MCPTokenRepo:    NewMCPTokenRepo(db),
-		PipelineRepo:    NewPipelineRepo(db),
-		ScheduleRepo:    NewScheduleRepo(db),
-		NotifyRepo:      NewNotifyRepo(db),
-		AuditRepo:       NewAuditRepo(db),
-		SettingsRepo:    NewSettingsRepo(db),
-		ProxyRepo:       NewProxyRepo(db),
+		ProjectRepo:       NewProjectRepo(db),
+		AssetRepo:         NewAssetRepo(db),
+		ScanRepo:          NewScanRepo(db),
+		TargetRepo:        NewTargetRepo(db),
+		JobRepo:           NewJobRepo(db),
+		ObservationRepo:   NewObservationRepo(db),
+		EndpointRepo:      NewEndpointRepo(db),
+		EventRepo:         NewEventRepo(db),
+		DashboardRepo:     NewDashboardRepo(db),
+		OutputRepo:        NewOutputRepo(db),
+		UserRepo:          NewUserRepo(db),
+		MCPTokenRepo:      NewMCPTokenRepo(db),
+		PipelineRepo:      NewPipelineRepo(db),
+		PolicyRepo:        NewPolicyRepo(db),
+		ScheduleRepo:      NewScheduleRepo(db),
+		NotifyRepo:        NewNotifyRepo(db),
+		AuditRepo:         NewAuditRepo(db),
+		SettingsRepo:      NewSettingsRepo(db),
+		ProxyRepo:         NewProxyRepo(db),
+		FingerprintRepo:   NewFingerprintRepo(db),
+		CDNRepo:           NewCDNRepo(db),
+		FalsePositiveRepo: NewFalsePositiveRepo(db),
 	}
 }
 
 // Compile-time interface conformance checks.
 var (
-	_ asset.Store         = (*Store)(nil)
-	_ asset.ProjectStore  = (*Store)(nil)
-	_ asset.QueryStore    = (*Store)(nil)
-	_ model.Store         = (*Store)(nil)
-	_ model.OutputStore   = (*Store)(nil)
-	_ model.CursorStore   = (*Store)(nil)
-	_ model.PipelineStore = (*Store)(nil)
-	_ model.ScheduleStore = (*Store)(nil)
-	_ model.NotifyStore   = (*Store)(nil)
-	_ user.MCPTokenStore  = (*Store)(nil)
-	_ audit.Store         = (*Store)(nil)
+	_ asset.Store              = (*Store)(nil)
+	_ asset.ProjectStore       = (*Store)(nil)
+	_ asset.QueryStore         = (*Store)(nil)
+	_ model.Store              = (*Store)(nil)
+	_ model.OutputStore        = (*Store)(nil)
+	_ model.CursorStore        = (*Store)(nil)
+	_ model.PipelineStore      = (*Store)(nil)
+	_ model.PolicyStore        = (*Store)(nil)
+	_ model.FalsePositiveStore = (*Store)(nil)
+	_ model.ScheduleStore      = (*Store)(nil)
+	_ model.NotifyStore        = (*Store)(nil)
+	_ user.MCPTokenStore       = (*Store)(nil)
+	_ audit.Store              = (*Store)(nil)
 )
