@@ -25,6 +25,7 @@ declare module "@elegant-router/types" {
     "dashboard": "/dashboard";
     "group-detail": "/group-detail/:id";
     "groups": "/groups";
+    "icp": "/icp";
     "iframe-page": "/iframe-page/:url";
     "login": "/login/:module(pwd-login|code-login|register|reset-pwd|bind-wechat)?";
     "mcp": "/mcp";
@@ -77,6 +78,7 @@ declare module "@elegant-router/types" {
     | "dashboard"
     | "group-detail"
     | "groups"
+    | "icp"
     | "iframe-page"
     | "login"
     | "mcp"
@@ -116,6 +118,7 @@ declare module "@elegant-router/types" {
     | "dashboard"
     | "group-detail"
     | "groups"
+    | "icp"
     | "mcp"
     | "pipeline-editor"
     | "pipelines"

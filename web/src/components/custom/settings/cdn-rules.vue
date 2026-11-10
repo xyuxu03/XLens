@@ -137,7 +137,7 @@ const columns: DataTableColumns<Api.Rules.CDNRule> = [
         <template #icon><SvgIcon icon="mdi:plus" /></template>
         新建规则
       </NButton>
-      <NButton v-if="checked.length" size="small" @click="remove(checked)">删除选中（{{ checked.length }}）</NButton>
+      <NButton v-if="checked.length" size="small" @click="remove(checked)">删除选中 {{ checked.length }}</NButton>
     </div>
     <div class="xl-data-region">
       <NDataTable

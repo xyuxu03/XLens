@@ -28,7 +28,7 @@ async function load() {
   if (!error && data) users.value = data;
   else {
     const status = (error as { response?: { status?: number } } | null)?.response?.status;
-    if (status === 403) message.error('仅系统管理员（system_admin）可管理账号');
+    if (status === 403) message.error('仅系统管理员可管理账号');
   }
   loading.value = false;
 }
@@ -65,7 +65,7 @@ async function submitCreate() {
 // ---------------------------------------------------------------------------
 
 async function changePassword(row: Api.User.User) {
-  const pw = window.prompt(`为 ${row.username} 设置新密码（至少 8 位）`);
+  const pw = window.prompt(`为 ${row.username} 设置新密码，至少 8 位`);
   if (!pw) return;
   const { error } = await fetchPatchUser(row.id, { password: pw });
   if (!error) message.success('密码已更新');
@@ -178,7 +178,7 @@ const columns = [
         <NFormItem label="用户名" path="username" :rule="{ required: true, message: '请输入用户名' }">
           <NInput v-model:value="createForm.username" placeholder="用户名" size="small" />
         </NFormItem>
-        <NFormItem label="密码" path="password" :rule="{ required: true, message: '请输入密码（至少 8 位）' }">
+        <NFormItem label="密码" path="password" :rule="{ required: true, message: '请输入密码，至少 8 位' }">
           <NInput v-model:value="createForm.password" type="password" show-password-on="click" placeholder="至少 8 位" size="small" />
         </NFormItem>
         <NFormItem label="角色" path="role">

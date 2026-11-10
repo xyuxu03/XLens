@@ -515,7 +515,7 @@ const errorList = computed(() => diagnostics.value.filter(d => d.severity === 'e
             <NFormItem label="失败策略">
               <NSelect
                 v-model:value="selectedStage.on_failure"
-                :options="[{ label: '中止(abort)', value: 'abort' }, { label: '继续(continue)', value: 'continue' }]"
+                :options="[{ label: '中止 abort', value: 'abort' }, { label: '继续 continue', value: 'continue' }]"
               />
             </NFormItem>
             <NFormItem label="批大小">

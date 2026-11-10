@@ -298,7 +298,7 @@ async function exportCalls() {
     <template v-if="activeTab === 'keys'">
       <div class="xl-toolbar">
         <NButton type="primary" size="small" :disabled="!config.token_store" @click="openCreate">签发 Token</NButton>
-        <NButton v-if="checkedKeys.length" size="small" @click="revokeSelected">吊销选中（{{ checkedKeys.length }}）</NButton>
+        <NButton v-if="checkedKeys.length" size="small" @click="revokeSelected">吊销选中 {{ checkedKeys.length }}</NButton>
         <div class="flex-1" />
         <span class="text-xs opacity-60">{{ tokens.length }} 个 Token</span>
       </div>

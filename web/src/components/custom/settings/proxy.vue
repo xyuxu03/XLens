@@ -101,7 +101,7 @@ async function submitForm() {
 async function removeProxy(row: Api.Proxy.ProxyItem) {
   const { error } = await fetchDeleteProxy(row.id);
   if (error) {
-    message.error(errText(error, '删除失败（可能仍被项目引用）'));
+    message.error(errText(error, '删除失败，可能仍被项目引用'));
     return;
   }
   message.success(`已删除代理「${row.name}」`);

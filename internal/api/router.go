@@ -199,6 +199,17 @@ func (r *Router) Mount(e *gin.Engine) {
 	api.POST("/screenshots", r.captureScreenshot)
 	api.GET("/screenshots/asset/:id", r.getAssetScreenshot)
 	api.GET("/icp", r.queryICP)
+	// Asynchronous ICP lookup tasks (console page): create/list/detail/stop/
+	// retry/delete/export.
+	api.POST("/icp/tasks", r.createICPTask)
+	api.POST("/icp/tasks/batch", r.batchICPTasks)
+	api.POST("/icp/tasks/batch_export", r.batchExportICPTasks)
+	api.GET("/icp/tasks", r.listICPTasks)
+	api.GET("/icp/tasks/:id", r.getICPTask)
+	api.POST("/icp/tasks/:id/stop", r.stopICPTask)
+	api.POST("/icp/tasks/:id/retry", r.retryICPTask)
+	api.DELETE("/icp/tasks/:id", r.deleteICPTask)
+	api.GET("/icp/tasks/:id/export", r.exportICPTask)
 	// 规则库（ARL 对齐）: Nuclei 模板检索/源码/统计 + 内嵌字典预览
 	api.GET("/rules/nuclei/templates", r.listNucleiTemplates)
 	api.POST("/rules/nuclei/templates", r.createNucleiTemplate)

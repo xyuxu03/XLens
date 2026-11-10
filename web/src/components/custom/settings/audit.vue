@@ -82,7 +82,7 @@ async function load() {
     pagination.itemCount = data.total;
   } else {
     const status = (error as { response?: { status?: number } } | null)?.response?.status;
-    if (status === 403) message.error('仅系统管理员（system_admin）可查看审计日志');
+    if (status === 403) message.error('仅系统管理员可查看审计日志');
   }
   loading.value = false;
 }

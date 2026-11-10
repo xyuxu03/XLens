@@ -38,6 +38,7 @@ type Task struct {
 	Total       int        `json:"total"`
 	RecordCount int        `json:"record_count"`
 	Pages       int        `json:"pages"`
+	MaxPages    int        `json:"max_pages,omitempty"`
 	Error       string     `json:"error,omitempty"`
 	Records     []Record   `json:"records,omitempty"`
 	CreatedAt   time.Time  `json:"created_at"`

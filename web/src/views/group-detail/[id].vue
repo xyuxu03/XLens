@@ -75,7 +75,7 @@ function syncEgressForm() {
 }
 const proxyOptions = () => {
   const opts = [];
-  if (defaultProxy.value.url) opts.push({ label: `平台默认（${defaultProxy.value.name}）`, value: '' });
+  if (defaultProxy.value.url) opts.push({ label: `平台默认 · ${defaultProxy.value.name}`, value: '' });
   opts.push({ label: '直连', value: 'direct' });
   for (const p of proxies.value.filter(x => x.enabled)) opts.push({ label: `${p.name} · ${p.url}`, value: p.id });
   return opts;

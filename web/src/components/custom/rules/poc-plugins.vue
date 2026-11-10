@@ -175,7 +175,7 @@ const columns: DataTableColumns<Api.Rules.PoCPlugin> = [
       <NButton size="small" @click="downloadTemplate">模板下载</NButton>
       <NUpload :show-file-list="false" accept=".py" :custom-request="upload"><NButton size="small">导入 .py</NButton></NUpload>
       <NButton size="small" type="primary" @click="openCreate">新建 PoC</NButton>
-      <NButton v-if="checked.length" size="small" @click="exportSelected">导出选中（{{ checked.length }}）</NButton>
+      <NButton v-if="checked.length" size="small" @click="exportSelected">导出选中 {{ checked.length }}</NButton>
       <NButton v-if="checked.length" size="small" @click="remove(checked)">删除选中</NButton>
     </div>
     <div class="xl-data-region">

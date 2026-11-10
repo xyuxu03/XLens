@@ -97,14 +97,14 @@ watch([nameFilter, groupFilter], () => {
 function proxyLabel(egress?: Api.Project.EgressPolicy) {
   const pid = egress?.proxy_id ?? '';
   if (pid === 'direct') return '直连';
-  if (!pid) return defaultProxy.value.url ? `默认（${defaultProxy.value.name}）` : '直连';
+  if (!pid) return defaultProxy.value.url ? `默认 · ${defaultProxy.value.name}` : '直连';
   const p = proxies.value.find(x => x.id === pid);
   return p ? p.name : `未知代理`;
 }
 
 const proxyOptions = () => {
   const opts = [];
-  if (defaultProxy.value.url) opts.push({ label: `平台默认（${defaultProxy.value.name}）`, value: '' });
+  if (defaultProxy.value.url) opts.push({ label: `平台默认 · ${defaultProxy.value.name}`, value: '' });
   opts.push({ label: '直连', value: 'direct' });
   for (const p of proxies.value.filter(x => x.enabled)) opts.push({ label: `${p.name} · ${p.url}`, value: p.id });
   return opts;
@@ -158,7 +158,7 @@ async function saveScope() {
 async function removeProject(row: Api.Project.Project) {
   const { error } = await fetchDeleteProject(String(row.seq));
   if (error) {
-    window.$message?.error(String((error as { msg?: string }).msg || '删除失败（可能还有进行中的扫描）'));
+    window.$message?.error(String((error as { msg?: string }).msg || '删除失败，可能还有进行中的扫描'));
     return;
   }
   window.$message?.success('资产组已删除');

@@ -90,8 +90,11 @@ type Services struct {
 	FalsePositives *FalsePositiveService
 	CDNs           *CDNService
 	Screenshots    *ScreenshotService
-	// ICPLookup queries the MIIT filing registry (nil = disabled).
-	ICPLookup        *icp.Client
+	// ICPLookup is the synchronous MIIT lookup client used by asset details
+	// and MCP lookup_icp (nil = disabled).
+	ICPLookup *icp.Client
+	// ICP is the asynchronous task queue behind the console ICP page.
+	ICP              *ICPTaskService
 	System           *SystemService
 	RuntimeConfig    *RuntimeConfigService
 	PoCs             *PoCStore

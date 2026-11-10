@@ -274,7 +274,7 @@ const runColumns: DataTableColumns<Api.AI.Run> = [
               </NFormItem>
               <NGrid :x-gap="12" cols="2">
                 <NGridItem>
-                  <NFormItem label="超时（秒）">
+                  <NFormItem label="超时 s">
                     <NInputNumber v-model:value="config.timeout_seconds" :min="5" :max="600" class="w-full" />
                   </NFormItem>
                 </NGridItem>
@@ -315,7 +315,7 @@ const runColumns: DataTableColumns<Api.AI.Run> = [
                   开始证据分析
                 </NButton>
                 <NButton :disabled="!selectedAsset || !config.enabled" :loading="assisting" @click="startAssist">
-                  有界补测规划（需审批）
+                  有界补测规划 · 需审批
                 </NButton>
               </div>
               <div v-if="!config.enabled" class="mt-2 text-xs opacity-55">请先在左侧启用并保存模型配置。</div>

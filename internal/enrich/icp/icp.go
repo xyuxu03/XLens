@@ -103,6 +103,7 @@ type Result struct {
 	Records   []Record  `json:"records"`
 	FetchedAt time.Time `json:"fetched_at"`
 	Cached    bool      `json:"cached"`
+	Pages     int       `json:"pages,omitempty"`
 }
 
 type cacheEntry struct {
@@ -240,12 +241,81 @@ func (c *Client) Query(ctx context.Context, keyword string) (*Result, error) {
 		cached.Cached = true
 		return cached, nil
 	}
-	res, err := c.query(ctx, keyword)
+	res, err := c.queryPage(ctx, keyword, 1, defaultPageSize)
 	if err != nil {
 		return nil, err
 	}
 	c.store(keyword, res)
 	return res, nil
+}
+
+// QueryPage fetches one page without using or filling the result cache.
+// pageNum starts at 1; pageSize is capped by the upstream API at 26.
+func (c *Client) QueryPage(ctx context.Context, keyword string, pageNum, pageSize int) (*Result, error) {
+	keyword = NormalizeKeyword(keyword)
+	if keyword == "" {
+		return nil, errors.New("icp query is empty")
+	}
+	if pageNum < 1 {
+		pageNum = 1
+	}
+	if pageSize < 1 {
+		pageSize = defaultPageSize
+	}
+	if pageSize > 26 {
+		pageSize = 26
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.queryPage(ctx, keyword, pageNum, pageSize)
+}
+
+// QueryAll fetches up to maxPages pages. The registry requires a fresh slider
+// challenge for every page, so this is deliberately bounded; a failed later
+// page keeps the pages already collected instead of discarding them.
+func (c *Client) QueryAll(ctx context.Context, keyword string, maxPages int) (*Result, error) {
+	keyword = NormalizeKeyword(keyword)
+	if keyword == "" {
+		return nil, errors.New("icp query is empty")
+	}
+	if maxPages <= 0 {
+		maxPages = 10
+	}
+	const pageSize = 26
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	first, err := c.queryPage(ctx, keyword, 1, pageSize)
+	if err != nil {
+		return nil, err
+	}
+	out := *first
+	out.Pages = 1
+	totalPages := (first.Total + pageSize - 1) / pageSize
+	if totalPages < 1 {
+		totalPages = 1
+	}
+	if totalPages > maxPages {
+		totalPages = maxPages
+	}
+	for page := 2; page <= totalPages; page++ {
+		res, err := c.queryPage(ctx, keyword, page, pageSize)
+		if err != nil {
+			// Partial collection is still useful; stop before a block can
+			// turn into a longer ban.
+			break
+		}
+		out.Records = append(out.Records, res.Records...)
+		out.Pages = page
+		if len(res.Records) < pageSize {
+			break
+		}
+	}
+	out.Total = len(out.Records)
+	if first.Total > out.Total {
+		out.Total = first.Total
+	}
+	return &out, nil
 }
 
 func (c *Client) lookup(key string, now time.Time) (*Result, bool) {
@@ -276,7 +346,7 @@ func (c *Client) store(key string, res *Result) {
 	c.cache[key] = cacheEntry{result: &copyRes, expires: time.Now().Add(c.cfg.CacheTTL)}
 }
 
-func (c *Client) query(ctx context.Context, keyword string) (*Result, error) {
+func (c *Client) queryPage(ctx context.Context, keyword string, pageNum, pageSize int) (*Result, error) {
 	var lastErr error
 	for attempt := 0; attempt < c.cfg.MaxAttempts; attempt++ {
 		if attempt > 0 {
@@ -305,7 +375,7 @@ func (c *Client) query(ctx context.Context, keyword string) (*Result, error) {
 			}
 			continue
 		}
-		list, total, err := c.queryByCondition(ctx, token, uuid, keyword)
+		list, total, err := c.queryByCondition(ctx, token, uuid, keyword, pageNum, pageSize)
 		if err != nil {
 			lastErr = err
 			if !c.canContinue(err) || ctx.Err() != nil {
@@ -453,10 +523,16 @@ func (c *Client) fetchCaptcha(ctx context.Context, token string) (string, error)
 	return resp.Params.UUID, nil
 }
 
-func (c *Client) queryByCondition(ctx context.Context, token, uuid, keyword string) ([]map[string]any, int, error) {
+func (c *Client) queryByCondition(ctx context.Context, token, uuid, keyword string, pageNum, pageSize int) ([]map[string]any, int, error) {
+	if pageNum < 1 {
+		pageNum = 1
+	}
+	if pageSize < 1 || pageSize > 26 {
+		pageSize = 26
+	}
 	payload, _ := json.Marshal(map[string]any{
-		"pageNum":     "1",
-		"pageSize":    strconv.Itoa(defaultPageSize),
+		"pageNum":     strconv.Itoa(pageNum),
+		"pageSize":    strconv.Itoa(pageSize),
 		"unitName":    keyword,
 		"serviceType": 1,
 	})

@@ -499,6 +499,9 @@ func buildRuntime(ctx context.Context, c *config.Config, layout *dirs.Layout, lo
 			log.Warn("ICP lookup disabled", "err", err)
 		} else {
 			svc.ICPLookup = client
+			if ts, ok := any(store).(icp.TaskStore); ok {
+				svc.ICP = service.NewICPTaskService(client, ts, log)
+			}
 		}
 	}
 	if ns, ok := any(store).(model.NotifyStore); ok {

@@ -98,6 +98,18 @@ export const generatedRoutes: GeneratedRoute[] = [
     }
   },
   {
+    name: 'icp',
+    path: '/icp',
+    component: 'layout.base$view.icp',
+    meta: {
+      title: 'icp',
+      i18nKey: 'route.icp',
+      icon: 'mdi:file-certificate-outline',
+      order: 4.5,
+      keepAlive: true
+    }
+  },
+  {
     name: 'iframe-page',
     path: '/iframe-page/:url',
     component: 'layout.base$view.iframe-page',

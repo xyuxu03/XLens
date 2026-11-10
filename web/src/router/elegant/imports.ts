@@ -25,6 +25,7 @@ export const views: Record<LastLevelRouteKey, RouteComponent | (() => Promise<Ro
   dashboard: () => import("@/views/dashboard/index.vue"),
   "group-detail": () => import("@/views/group-detail/[id].vue"),
   groups: () => import("@/views/groups/index.vue"),
+  icp: () => import("@/views/icp/index.vue"),
   mcp: () => import("@/views/mcp/index.vue"),
   "pipeline-editor": () => import("@/views/pipeline-editor/[id].vue"),
   pipelines: () => import("@/views/pipelines/index.vue"),

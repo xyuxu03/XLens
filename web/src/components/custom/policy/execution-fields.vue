@@ -60,7 +60,7 @@ function update(key: keyof ExecutionFormState, value: number | null) {
       </NFormItem>
     </NGi>
     <NGi>
-      <NFormItem label="超时（ms）" :show-feedback="false">
+      <NFormItem label="超时 ms" :show-feedback="false">
         <NInputNumber
           :value="modelValue.timeoutMs"
           :min="0"

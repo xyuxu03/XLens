@@ -445,7 +445,7 @@ async function onDictionaryUpload({ file, onFinish, onError }: UploadCustomReque
   dictionaryUploading.value = true;
   try {
     const result = await uploadDictionary(dictName.value, file.file);
-    window.$message?.success(`字典已上传（${result.count} 行）`);
+    window.$message?.success(`字典已上传，${result.count} 行`);
     await loadDictionaries();
     reloadWords();
     onFinish();
@@ -748,7 +748,7 @@ onMounted(async () => {
         <NInput v-model:value="tagInput" placeholder="标签" size="small" clearable style="width: 150px" />
         <div class="flex-1" />
         <NButton v-if="templateChecked.length" size="small" @click="exportSelectedTemplates">
-          导出选中（{{ templateChecked.length }}）
+          导出选中 {{ templateChecked.length }}
         </NButton>
         <NButton v-if="activeTab === 'custom'" size="small" type="primary" @click="openTemplateCreate">
           <template #icon><SvgIcon icon="mdi:plus" /></template>
@@ -797,7 +797,7 @@ onMounted(async () => {
           手动加入
         </NButton>
         <NButton v-if="suppressionChecked.length" size="small" @click="deleteSuppressions(suppressionChecked)">
-          解除选中（{{ suppressionChecked.length }}）
+          解除选中 {{ suppressionChecked.length }}
         </NButton>
       </div>
       <div class="xl-data-region">
@@ -884,7 +884,7 @@ onMounted(async () => {
         <NButton size="small" @click="fpImportVisible = true">导入 JSON</NButton>
         <NButton size="small" @click="exportFp">导出</NButton>
         <NButton v-if="fpChecked.length" size="small" @click="deleteFp(fpChecked)">
-          删除选中（{{ fpChecked.length }}）
+          删除选中 {{ fpChecked.length }}
         </NButton>
       </div>
       <div class="xl-data-region">

@@ -171,6 +171,7 @@ const routeMap: RouteMap = {
   "dashboard": "/dashboard",
   "group-detail": "/group-detail/:id",
   "groups": "/groups",
+  "icp": "/icp",
   "iframe-page": "/iframe-page/:url",
   "login": "/login/:module(pwd-login|code-login|register|reset-pwd|bind-wechat)?",
   "mcp": "/mcp",
