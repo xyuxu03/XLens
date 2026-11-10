@@ -1,0 +1,133 @@
+# cmd/xlens — 进程入口：装配依赖、启动 REST/MCP/Web 与辅助子命令
+
+> 分层与依赖红线见 [docs/module-map.md](../../docs/module-map.md)；仓库总览见 [README.md](../../README.md)。
+> 本包是仓库唯一的 `main`：只做装配与进程生命周期，不承载业务逻辑；所有入口（REST、MCP、CLI）
+> 必须走 `internal/service`，adapter 只允许在这里注入。
+
+## Summary
+
+`cmd/xlens` 负责解析子命令与启动 flag、解析运行目录、加载或首次生成配置、初始化日志与 SQLite、
+把 ProjectDiscovery 适配器包装成执行器、装配 planner/scheduler/queue/worker/service，然后：
+默认启动 Web 控制台（REST + SSE + streamable-HTTP MCP 同端口），或按子命令进入 MCP stdio、
+数据库迁移、账号管理、版本输出。它不实现扫描策略、不直接处理 HTTP 业务、不持有 PD 类型跨层。
+最重要的函数是 `boot`（环境引导）、`buildRuntime`（依赖装配）与 `runServe`（服务与优雅退出）。
+
+## 文件清单
+
+| 文件 | 职责一句 |
+|---|---|
+| main.go | 子命令分发、`boot`、`setupLog`、`runMigrate`/`runUser`/`runServe`/`runMCP`、`buildRuntime`、`buildExecutors` 及后台循环 |
+| e2e_sqlite_test.go | 用内存假执行器在嵌入式 SQLite 上跑通 REST→调度→队列→worker→merger→资产全链路 |
+| mcp_e2e_test.go | 进程内 MCP 客户端验证 `/mcp`、`/mcp/core` 六工具面、能力调用与鉴权 |
+| audit_test.go | 审计日志写入与查询的 SQLite 端到端 |
+| audit_fixes_test.go | 生命周期错误码（409/422）、严格 override 解码、MCP token 与 JWT 鉴权 |
+| delete_test.go | 扫描/项目删除语义与 409 保护、级联与通知渠道解绑 |
+| viewer_mask_test.go | viewer 角色对 secret 资产与匹配上下文的脱敏 |
+| ai_api_test.go | AI 配置与洞察 API（内部包测试，使用 fake 模型） |
+
+## 对外契约（Use this package）
+
+进程只通过命令行对外暴露契约（无导出 Go 符号）：
+
+| 调用 | 行为 |
+|---|---|
+| `xlens` / `xlens web` / `xlens --port N` | 启动 Web 模式：REST + SSE + MCP + 内嵌控制台，同一监听地址 |
+| `xlens mcp` | 以 MCP stdio 提供同一平台；按架构约定 stdio 不做鉴权 |
+| `xlens migrate` | 应用数据库迁移后退出（失败 `log.Error` + 退出码 1） |
+| `xlens user add\|list\|passwd\|role\|disable` | 账号管理；`-u` 用户名、`-p` 密码、`-r` 角色（`system_admin\|admin\|viewer`，add 默认 viewer） |
+| `xlens version` | 打印 `xlens <version.Version>` |
+| 未知子命令 | 打印 `usage()` 到 stderr，退出码 2 |
+
+Web 模式 flag：`--config FILE`、`--data-dir DIR`、`--port N`（1–65535，越界退出码 2）、
+`--host H`。数据根目录也可用环境变量 `XLEN_DATA_DIR`。`--port/--host` 会改写 `config.Listen`，
+拆分失败时回退 `127.0.0.1:8080`。
+
+`boot` 的确定性顺序：`dirs.Resolve(explicit)` → 定位配置（`--config` > `<config>/xlens.yaml` >
+`./xlens.yaml`）→ 无配置则 `config.WriteDefault`（失败则 `config.Load("")` 用内置默认值）→
+若用户未显式指定根目录且 YAML 有 `data_dir`，再 `dirs.Resolve` → `layout.Ensure` →
+`setupLog`。配置/目录错误打印到 stderr 并以退出码 1 结束。
+
+`buildRuntime` 的装配顺序：`service.ApplyPendingRestore` → `storage.Connect` → `storage.Migrate`
+→ `storage.NewStore` → `rate.New` + 后台 sweep/prune → `queue.New(lease=60s, maxAttempts)` →
+`scheduler.New(...).WithCancels/WithFindings` → `asn.New` → `buildExecutors` →
+`scheduler.WithCapabilities` → `service.NewEmitFactory` → JWT 账号系统（失败降级，静态 token 仍有效）
+→ `worker.New(Slots=workerSlots, LeaseTTL=60s)` → `service.New` → AI/系统/PoC/指纹/截图/通知/调度服务
+→ MCP token 服务与策略 → 启动 scheduler、reaper、worker pool。任一关键步骤失败返回 error，
+`runServe` 记录 `startup` 后退出码 1。
+
+## 状态与生命周期
+
+`runtime` 持有 `*storage.Store`、`*service.Services`、AI/鉴权/MCP token/策略、`*scheduler.Scheduler`、
+`*worker.Pool`、执行器 map、`*rate.Controller`、`workers chan struct{}`（worker 池排空时关闭）与
+`closeFns`。`rt.close` 先关闭 rate 控制器，再执行 `closeFns`（含 `db.Close` 与 nuclei 关闭）。
+
+`runServe` 用 `signal.NotifyContext` 监听 SIGINT/SIGTERM；收到后停止 HTTP（15s 超时），等待
+worker 排空（最多 15s，否则告警）。后台 goroutine：`sweepRateBuckets`（1 分钟）、`pruneEvents`
+（启动一次 + 每 6 小时，裁剪 scan_event 与 audit）、`runSchedules`（每 30s，启动即补跑）、
+`q.RunReaper`、`sch.Run`、`wpool.Run`，以及通知服务 `Run`。调度器/worker/定时任务的 panic 被
+recover 并记录堆栈。
+
+## 不变量
+
+1. 仓库只有一个 `main`（module map 的编译期分层）：不得在别处新增第二个进程入口。
+2. PD 适配器只能在此注入，PD 参数不得越过 `buildExecutors`；`service` 层只接收 `model.Executor`
+   与能力接口。
+3. 所有入口共享同一条 planner→scheduler→queue→worker→exec→reduce→merger 链路，禁止旁路。
+4. Web 模式下 `/mcp` 与 `/mcp/core` 共用同一 Bearer 鉴权：`rt.mcpTokens.Enabled()` 为假返回 503，
+   `auth.MCPPrincipal` 为空返回 401；浏览器 HTML 导航走 `webui.ServeIndex`，不占用 MCP 路由。
+5. 静态 `config.token` 始终是 master/Agent 凭据；账号系统初始化失败只降级，不得让静态 token 失效。
+6. stdout 保留给 MCP stdio 协议：日志必须写 stderr（`setupLog` 用 `os.Stderr` + 滚动文件）。
+7. `vuln_scan` 只有 `resolveNucleiTemplateDirs` 找到 `.yaml/.yml` 时才标记 `vulnConfigured=true`，
+   禁止“零模板空成功”。
+
+## 依赖
+
+- 出（代表性）：`internal/config`、`internal/dirs`、`internal/logging`、`internal/version`、
+  `internal/storage`、`internal/service`、`internal/api`、`internal/mcp`、`internal/webui`、
+  `internal/auth`、`internal/ai`、`internal/ai/einoadk`、`internal/scanner/*`（planner/scheduler/
+  queue/worker/exec/reduce/rate/count/cancel/policy/model）、`internal/adapter/*`（subfinder、dnsx、
+  bulkdns、httpx、tlsx、naabu、fingerprintx、katana、nuclei、alterx、dictionary、apiextract、
+  httpfuzz、mapcidr、asn）、`internal/capability`、`internal/core/{audit,user}`、`internal/discovery`。
+- 入：无（进程根）。
+- 红线：depguard 要求 `service` 不得 import `adapter`、`api`/`mcp` 不得 import `adapter`/`storage`，
+  这些“注入”职责全部由本包承担；发现违例标 P 级。
+
+## 失败模式与日志
+
+- 目录不可写 → `dirs error:` + `--data-dir` 提示，退出码 1。
+- 配置 YAML/校验失败 → `config error:`，退出码 1；首次启动生成失败则降级为内置默认值并提示。
+- 数据库恢复/连接/迁移失败 → `startup` 错误日志，退出码 1。
+- nuclei 无模板 → `log.Error("nuclei has NO templates — vuln_scan is disabled")`，能力置为未配置。
+- subfinder 无 provider 凭据 → 启动期 `log.Warn` 并提示 provider-config 路径。
+- ASN 适配器初始化失败 → `log.Warn("asn resolver disabled")` 并从执行器表删除 `asn_resolve`。
+- 账号 secret/token manager 失败 → `log.Warn("account system disabled ...")`，静态 token 继续可用。
+- 关键日志键：`xlens boot`、`listen override`、`xlens listening`、`shutting down`、
+  `workers did not drain in time`、`schedule fired`、`scan events pruned`。
+
+## 测试
+
+测试分两个包：`ai_api_test.go` 属于 `package main`；其余为 `package main_test`，通过
+`newRuntime`/`newRuntimeBuild` 在临时 SQLite 上装配真实 scheduler/queue/worker/merger/service 与
+`httptest.Server`，执行器一律用 `capability.FakeResolver`/`FakeGenerator` 等假实现，因此不访问
+外网、不需要外部二进制。覆盖：REST 扫描全链路、估算与范围校验、API 鉴权、注册引导、MCP token
+控制台流程、web/vuln 发现策略、MCP 客户端全循环、`/mcp/core` 恰好六个工具、能力调用、AI-first
+侦察、MCP HTTP Basic Auth、审计、删除保护、viewer 脱敏、AI 配置/洞察 API。注意测试里的
+`runtime` 是 `main_test` 包内类型，与 `main.go` 的 `runtime` 不冲突。
+
+## 已知限制与技术债
+
+- `xlens user` 的 flag 解析有历史包袱：`runUser` 先 `fs.Parse(args[1:])`，随后 `boot` 又用完整
+  `args` 再解析一次。由于 flag 包遇到子命令名即停止，`--config/--data-dir` 只有写在子命令**之后**
+  才生效；写在子命令之前会被当成子命令名。现状可用但易踩坑。
+- `runMigrate`/`runUser` 只使用 `context.Background()`，不响应 SIGINT。
+- `buildRuntime` 中 `storage.Connect` 之后才 `Migrate`，且迁移使用重新计算的 `dbPath`；两处路径
+  必须一致（当前一致，改动 `dbPath` 需整链路核对）。
+- 调度器/worker panic 被 recover 后进程继续运行，可能留下不完整状态，只记录堆栈。
+- 内嵌控制台在非 `make release` 构建中是占位页（`webui.Placeholder()`），启动日志会提示。
+
+## 延伸阅读
+
+- [internal/config/README.md](../../internal/config/README.md)：配置键、默认值与校验。
+- [internal/dirs/README.md](../../internal/dirs/README.md)：运行目录解析。
+- [internal/service/README.md](../../internal/service/README.md)：业务编排唯一缝。
+- [docs/module-map.md](../../docs/module-map.md)：分层、依赖红线与全部包索引。

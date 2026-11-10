@@ -14,6 +14,7 @@ import {
   fetchListSchedules,
   fetchListStrategies,
   fetchRunScheduleNow,
+  fetchScheduleChanges,
   fetchSetScheduleEnabled,
   fetchUpdateSchedule
 } from '@/service/api';
@@ -226,7 +227,7 @@ const columns = computed<DataTableColumns<Api.Schedule.Schedule>>(() => [
     })
   },
   {
-    title: activeTab.value === 'monitor' ? '运行间隔（Cron）' : '执行规则',
+    title: activeTab.value === 'monitor' ? '运行间隔' : '执行规则',
     key: 'cron',
     width: 150,
     render: row => h('span', { class: 'font-mono text-xs' }, row.kind === 'once' ? row.run_at : row.cron)
@@ -251,11 +252,12 @@ const columns = computed<DataTableColumns<Api.Schedule.Schedule>>(() => [
   {
     title: '操作',
     key: 'actions',
-    width: 190,
+    width: 230,
     fixed: 'right',
     render: row => h(NSpace, { size: 4 }, {
       default: () => [
         h(NButton, { size: 'small', onClick: () => runNow(row) }, { default: () => '执行' }),
+        h(NButton, { size: 'small', onClick: () => openChanges(row) }, { default: () => '变更' }),
         h(NButton, { size: 'small', disabled: row.kind === 'once' && row.run_count > 0, onClick: () => openEdit(row) }, { default: () => '编辑' }),
         h(NPopconfirm, { onPositiveClick: async () => { await fetchDeleteSchedule(row.id); await load(); } }, {
           trigger: () => h(NButton, { size: 'small' }, { default: () => '删除' }),
@@ -291,6 +293,40 @@ const monitorColumns: DataTableColumns<Api.Asset.Asset> = [
   { title: '资产', key: 'value', minWidth: 240, render: row => h('span', { class: 'font-mono text-xs' }, row.value) },
   { title: '来源', key: 'source', width: 120 },
   { title: '发现时间', key: 'last_seen', width: 130, render: row => formatFromNow(row.last_seen) }
+];
+
+// ----- monitor changes ----------------------------------------------------
+const changesDrawer = ref(false);
+const changesLoading = ref(false);
+const changesTitle = ref('');
+const changesRows = ref<Api.Schedule.AssetChange[]>([]);
+const changeTypeMeta: Record<Api.Schedule.AssetChange['change_type'], { label: string; type: 'success' | 'info' | 'warning' | 'error' }> = {
+  new: { label: '新增', type: 'success' },
+  update: { label: '变更', type: 'info' },
+  removed: { label: '消失', type: 'error' },
+  reappeared: { label: '恢复', type: 'warning' }
+};
+async function openChanges(row: Api.Schedule.Schedule) {
+  changesDrawer.value = true;
+  changesTitle.value = row.name;
+  changesLoading.value = true;
+  const { data, error } = await fetchScheduleChanges(row.id);
+  if (!error && data) changesRows.value = data.items;
+  changesLoading.value = false;
+}
+const changeColumns: DataTableColumns<Api.Schedule.AssetChange> = [
+  { title: '类型', key: 'asset_type', width: 110 },
+  { title: '资产', key: 'asset_key', minWidth: 240, render: row => h('span', { class: 'font-mono text-xs' }, row.asset_key) },
+  {
+    title: '变更',
+    key: 'change_type',
+    width: 90,
+    render: row => {
+      const meta = changeTypeMeta[row.change_type] ?? { label: row.change_type, type: 'info' as const };
+      return h(NTag, { size: 'tiny', bordered: false, type: meta.type }, { default: () => meta.label });
+    }
+  },
+  { title: '时间', key: 'created_at', width: 150, render: row => formatFromNow(row.created_at) }
 ];
 </script>
 
@@ -389,7 +425,7 @@ const monitorColumns: DataTableColumns<Api.Asset.Asset> = [
           <NSelect v-model:value="form.strategy" :options="strategies.map(s => ({ label: s.title, value: s.name }))" />
         </NFormItem>
         <NFormItem v-else label="Pipeline"><NSelect v-model:value="form.pipeline" :options="pipelineOptions" /></NFormItem>
-        <NFormItem label="目标（每行一个）"><NInput v-model:value="form.targets" type="textarea" :rows="4" class="font-mono" placeholder="example.com" /></NFormItem>
+        <NFormItem label="目标"><NInput v-model:value="form.targets" type="textarea" :rows="4" class="font-mono" placeholder="example.com" /></NFormItem>
         <NGrid :x-gap="12" cols="2">
           <NGi>
             <NFormItem label="计划类型">
@@ -420,6 +456,12 @@ const monitorColumns: DataTableColumns<Api.Asset.Asset> = [
           <NButton size="small" @click="loadMonitorAssets">刷新</NButton>
         </div>
         <NDataTable :columns="monitorColumns" :data="monitorRows" :loading="monitorLoading" :bordered="false" size="small" :max-height="640" />
+      </NDrawerContent>
+    </NDrawer>
+
+    <NDrawer v-model:show="changesDrawer" width="720" placement="right">
+      <NDrawerContent :title="`资产变更 · ${changesTitle}`" closable>
+        <NDataTable :columns="changeColumns" :data="changesRows" :loading="changesLoading" :bordered="false" size="small" :max-height="640" />
       </NDrawerContent>
     </NDrawer>
     </NCard>

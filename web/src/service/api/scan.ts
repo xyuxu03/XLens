@@ -42,6 +42,26 @@ export function fetchCreateDiscovery(data: Api.Scan.CreateScanRequest) {
   return request<Api.Scan.CreateScanResult>({ url: '/discoveries', method: 'post', data });
 }
 
+/** create a multi-target batch (POST /batches): one independent scan per target */
+export function fetchCreateBatch(data: Api.Scan.CreateBatchRequest) {
+  return request<Api.Scan.BatchView>({ url: '/batches', method: 'post', data });
+}
+
+/** get batch detail with child scans (GET /batches/:id) */
+export function fetchGetBatch(id: string) {
+  return request<Api.Scan.BatchView>({ url: `/batches/${encodeURIComponent(id)}` });
+}
+
+/** aggregated per-type asset counts across a batch (GET /batches/:id/results) */
+export function fetchBatchResults(id: string) {
+  return request<Api.Scan.BatchResults>({ url: `/batches/${encodeURIComponent(id)}/results` });
+}
+
+/** stop every non-terminal scan in a batch (POST /batches/:id/stop) */
+export function fetchStopBatch(id: string) {
+  return request<Api.Scan.BatchView>({ url: `/batches/${encodeURIComponent(id)}/stop`, method: 'post' });
+}
+
 /** list discovery runs (GET /discoveries) — bare array */
 export function fetchListDiscoveries(params?: { project_id?: string; limit?: number }) {
   return request<Api.Scan.Scan[]>({ url: '/discoveries', params });

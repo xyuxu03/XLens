@@ -90,6 +90,11 @@ type CreateScanRequest struct {
 	ProjectID string   `json:"project_id"`
 	Name      string   `json:"name"`
 	Targets   []string `json:"targets"`
+	// BatchID groups independent per-target scans created from one
+	// multi-target submission (server-side; normally set by BatchService).
+	BatchID string `json:"batch_id,omitempty"`
+	// ScheduleID links a scheduled/monitor scan to its schedule.
+	ScheduleID string `json:"schedule_id,omitempty"`
 	// AssetIDs / AssetQuery turn an existing result set into an immutable
 	// target snapshot. They are the ARL risk-cruising workflow; normal target
 	// parsing, scope enforcement and policy snapshots still apply.
@@ -382,13 +387,20 @@ func (s *ScanService) plan(ctx context.Context, req CreateScanRequest) (*planner
 	if enforcement.Egress != nil {
 		enforcement.Egress.DenyCIDRs = append(enforcement.Egress.DenyCIDRs, runtimeCfg.BlockedCIDRs...)
 	}
+	executionMode := model.ExecutionDAG
+	if req.Strategy != "" && req.Strategy != "vuln" {
+		executionMode = model.ExecutionRecipe
+	}
 	plan, err := s.planner.Plan(planner.Request{
 		ProjectID:     req.ProjectID,
 		Name:          req.Name,
+		BatchID:       req.BatchID,
+		ScheduleID:    req.ScheduleID,
 		Targets:       targets,
 		Preset:        req.Preset,
 		PolicyDefault: policyDefault,
 		Pipeline:      req.Pipeline,
+		ExecutionMode: executionMode,
 		Template:      tmplPtr,
 		Spec:          specSnapshot,
 		Override:      override,

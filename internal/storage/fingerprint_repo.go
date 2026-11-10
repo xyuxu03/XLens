@@ -5,8 +5,8 @@ import (
 	"database/sql"
 	"strings"
 
-	"github.com/xyuxu/xlens/internal/core/fingerprint"
 	"github.com/google/uuid"
+	"github.com/xyuxu/xlens/internal/core/fingerprint"
 
 	"github.com/xyuxu/xlens/internal/scanner/model"
 )

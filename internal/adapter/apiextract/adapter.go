@@ -110,6 +110,7 @@ func (a *Adapter) Extract(ctx context.Context, q capability.ExtractQuery, endpoi
 	}
 	req := extract.Request{
 		Origins: q.Origins,
+		Sites:   q.Sites,
 		Records: make([]extract.Record, 0, len(q.Records)),
 	}
 	for _, r := range q.Records {
@@ -120,6 +121,14 @@ func (a *Adapter) Extract(ctx context.Context, q capability.ExtractQuery, endpoi
 			})
 		}
 		req.Records = append(req.Records, extract.Record{URL: r.URL, Method: r.Method, StatusCode: r.StatusCode, Forms: forms})
+	}
+	// Direct site discovery: fetch every live root's HTML + inline/external
+	// scripts even when the crawl stage was skipped or missed the JS. This is
+	// the ARL WebInfoHunter-equivalent path and makes endpoint coverage
+	// independent of katana's scheduling.
+	if len(req.Sites) > 0 {
+		discovered := extract.DiscoverSiteRecords(ctx, client, req.Sites, extract.DefaultMaxScriptsPerSite)
+		req.Records = mergeExtractRecords(req.Records, discovered)
 	}
 	for _, c := range extract.Run(ctx, client, req, gates) {
 		if err := endpoints(toCandidate(c)); err != nil {
@@ -142,6 +151,35 @@ func (a *Adapter) Extract(ctx context.Context, q capability.ExtractQuery, endpoi
 		}
 	}
 	return ctx.Err()
+}
+
+// mergeExtractRecords dedupes discovered page/JS records against crawl
+// records. If a page already exists, its inline scripts are attached to the
+// existing record so form/response extractors keep the crawl metadata.
+func mergeExtractRecords(base, extra []extract.Record) []extract.Record {
+	index := make(map[string]int, len(base))
+	for i, r := range base {
+		if r.URL != "" {
+			index[r.URL] = i
+		}
+	}
+	for _, r := range extra {
+		if r.URL == "" {
+			continue
+		}
+		if i, ok := index[r.URL]; ok {
+			if len(r.InlineJS) > 0 {
+				base[i].InlineJS = append(base[i].InlineJS, r.InlineJS...)
+			}
+			if base[i].StatusCode == 0 {
+				base[i].StatusCode = r.StatusCode
+			}
+			continue
+		}
+		index[r.URL] = len(base)
+		base = append(base, r)
+	}
+	return base
 }
 
 func toCandidate(c extract.Candidate) capability.ExtractCandidate {

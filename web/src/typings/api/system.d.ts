@@ -28,7 +28,6 @@ declare namespace Api {
       build_time?: string;
       build_dirty: boolean;
       schema_version: number;
-      chrome_available: boolean;
     }
     interface ReleaseAsset {
       name: string;

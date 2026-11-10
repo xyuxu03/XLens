@@ -947,7 +947,7 @@ onMounted(async () => {
           <NSelect
             v-model:value="dryRunForm.project_id"
             :options="projectOptions"
-            placeholder="选择项目（目标须符合项目范围）"
+            placeholder="选择项目"
             filterable
           />
         </NFormItem>
@@ -1026,8 +1026,8 @@ onMounted(async () => {
           />
         </NFormItem>
         <NFormItem label="Nuclei 模板 ID"><NInput v-model:value="suppressionForm.template_id" class="font-mono" /></NFormItem>
-        <NFormItem label="目标匹配（留空表示全部目标）"><NInput v-model:value="suppressionForm.target" class="font-mono" /></NFormItem>
-        <NFormItem label="Matcher（可选）"><NInput v-model:value="suppressionForm.matcher" class="font-mono" /></NFormItem>
+        <NFormItem label="目标匹配"><NInput v-model:value="suppressionForm.target" class="font-mono" /></NFormItem>
+        <NFormItem label="Matcher"><NInput v-model:value="suppressionForm.matcher" class="font-mono" /></NFormItem>
         <NFormItem label="误报原因"><NInput v-model:value="suppressionForm.reason" type="textarea" :rows="3" /></NFormItem>
       </NForm>
       <template #footer>

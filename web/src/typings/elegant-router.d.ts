@@ -20,6 +20,7 @@ declare module "@elegant-router/types" {
     "403": "/403";
     "404": "/404";
     "500": "/500";
+    "ai": "/ai";
     "asset-search": "/asset-search";
     "dashboard": "/dashboard";
     "group-detail": "/group-detail/:id";
@@ -71,6 +72,7 @@ declare module "@elegant-router/types" {
     | "403"
     | "404"
     | "500"
+    | "ai"
     | "asset-search"
     | "dashboard"
     | "group-detail"
@@ -109,6 +111,7 @@ declare module "@elegant-router/types" {
     | "500"
     | "iframe-page"
     | "login"
+    | "ai"
     | "asset-search"
     | "dashboard"
     | "group-detail"

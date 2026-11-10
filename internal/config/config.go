@@ -24,7 +24,29 @@ type Config struct {
 	Auth     AuthConfig     `koanf:"auth"`
 	HTTPAuth HTTPAuthConfig `koanf:"http_auth"`
 	Adapters AdaptersConfig `koanf:"adapters"`
+	Enrich   EnrichConfig   `koanf:"enrich"`
 	Notify   NotifyConfig   `koanf:"notify"`
+}
+
+// EnrichConfig configures outbound asset enrichment lookups.
+type EnrichConfig struct {
+	ICP ICPConfig `koanf:"icp"`
+}
+
+// ICPConfig configures the MIIT ICP filing query client. The official API is
+// rate-limited and WAF-protected, so requests are serialized and spaced.
+type ICPConfig struct {
+	Enabled bool `koanf:"enabled"`
+	// Proxy / Proxies are optional egress options. A proxy pool lowers the
+	// safe request interval and lets a blocked proxy be parked.
+	Proxy           string        `koanf:"proxy"`
+	Proxies         []string      `koanf:"proxies"`
+	Interval        time.Duration `koanf:"interval"`
+	ProxiedInterval time.Duration `koanf:"proxied_interval"`
+	Timeout         time.Duration `koanf:"timeout"`
+	WAFCooldown     time.Duration `koanf:"waf_cooldown"`
+	MaxAttempts     int           `koanf:"max_attempts"`
+	UseLocalIPv6    bool          `koanf:"use_local_ipv6"`
 }
 
 // NotifyConfig configures outbound notifications (M11). ConsoleURL is the
@@ -70,7 +92,7 @@ type AdaptersConfig struct {
 	Katana    KatanaConfig    `koanf:"katana"`
 	Naabu     NaabuConfig     `koanf:"naabu"`
 	Brute     BruteConfig     `koanf:"brute"`
-	Ffuf      FfufConfig      `koanf:"ffuf"`
+	Fuzz      FuzzConfig      `koanf:"fuzz"`
 }
 
 // BruteConfig controls the active subdomain bruteforce wordlist: empty path
@@ -79,21 +101,13 @@ type BruteConfig struct {
 	Wordlist string `koanf:"wordlist"`
 }
 
-// FfufConfig gates the optional ffuf directory/content fuzzer through an
-// external binary. Empty binary_path = the fuzz capability is
-// dropped from the exec map at boot (the web/full strategies' optional fuzz
-// stage no-ops). Operators install ffuf and point this at the binary.
-type FfufConfig struct {
-	BinaryPath string `koanf:"binary_path"`
-	// Wordlist is a file path to a custom wordlist; empty = the embedded
-	// common-paths default (~250 entries: admin/config/api/docs/backup...).
+// FuzzConfig only allows a custom wordlist. Everything else is fixed by the
+// built-in directory-discovery profile: one level, 1.3k embedded words,
+// 20 workers, 10s request timeout, 2000 candidates per root, soft-404
+// calibration. Operators choose a strategy, not a pile of fuzz knobs.
+type FuzzConfig struct {
+	// Wordlist is an optional custom wordlist path; empty = embedded default.
 	Wordlist string `koanf:"wordlist"`
-	// Extensions appended to candidates (e.g. ".php,.bak"); empty = none.
-	Extensions string `koanf:"extensions"`
-	// Threads per root (ffuf -t). 0 = 40 (ffuf's sane default for remote).
-	Threads int `koanf:"threads"`
-	// MaxTime per root (ffuf -maxtime). 0 = 30s.
-	Timeout time.Duration `koanf:"timeout"`
 }
 
 type NucleiConfig struct {
@@ -122,11 +136,16 @@ type KatanaConfig struct {
 	// FormExtraction / ScrapeJSResponses default on (endpoint surface).
 	FormExtraction    bool `koanf:"form_extraction"`
 	ScrapeJSResponses bool `koanf:"scrape_js_responses"`
-	// Headless routes crawling through the browser engine (JS rendering
-	// for SPA targets). Default off: requires a local Chrome/Chromium;
-	// the adapter falls back to the standard crawler with a Warn when the
-	// browser is missing (批次 A2).
-	Headless bool `koanf:"headless"`
+	// JSLuice enables katana's deeper JS parser (-jsl). Off by default:
+	// memory intensive on large bundles.
+	JSLuice bool `koanf:"jsluice"`
+	// AutomaticFormFill enables experimental form submission. Off by default
+	// because it mutates the target.
+	AutomaticFormFill bool `koanf:"automatic_form_fill"`
+	// MaxPages / MaxResults / MaxBodyBytes bound a single crawl.
+	MaxPages     int   `koanf:"max_pages"`
+	MaxResults   int   `koanf:"max_results"`
+	MaxBodyBytes int64 `koanf:"max_body_bytes"`
 }
 
 type NaabuConfig struct {
@@ -226,6 +245,21 @@ func defaults() map[string]any {
 		"adapters.katana.known_files":         "all",
 		"adapters.katana.form_extraction":     true,
 		"adapters.katana.scrape_js_responses": true,
+		"adapters.katana.jsluice":             false,
+		"adapters.katana.automatic_form_fill": false,
+		"adapters.katana.max_pages":           2000,
+		"adapters.katana.max_results":         2000,
+		"adapters.katana.max_body_bytes":      int64(8 << 20),
+		"adapters.fuzz.wordlist":              "",
+		"enrich.icp.enabled":                  true,
+		"enrich.icp.proxy":                    "",
+		"enrich.icp.proxies":                  []string{},
+		"enrich.icp.interval":                 2700 * time.Millisecond,
+		"enrich.icp.proxied_interval":         600 * time.Millisecond,
+		"enrich.icp.timeout":                  30 * time.Second,
+		"enrich.icp.waf_cooldown":             5 * time.Minute,
+		"enrich.icp.max_attempts":             8,
+		"enrich.icp.use_local_ipv6":           false,
 		// Default free passive subdomain sources (no API key required).
 		// These run even without a provider-config, restoring subdomain
 		// recall to ARL-class levels. Paid sources (fofa/quake/zoomeye/

@@ -26,8 +26,8 @@ import (
 	"github.com/xyuxu/xlens/internal/adapter/bulkdns"
 	"github.com/xyuxu/xlens/internal/adapter/dictionary"
 	"github.com/xyuxu/xlens/internal/adapter/dnsx"
-	"github.com/xyuxu/xlens/internal/adapter/ffuf"
 	"github.com/xyuxu/xlens/internal/adapter/fingerprintx"
+	"github.com/xyuxu/xlens/internal/adapter/httpfuzz"
 	"github.com/xyuxu/xlens/internal/adapter/httpx"
 	"github.com/xyuxu/xlens/internal/adapter/katana"
 	"github.com/xyuxu/xlens/internal/adapter/mapcidr"
@@ -35,6 +35,8 @@ import (
 	"github.com/xyuxu/xlens/internal/adapter/nuclei"
 	"github.com/xyuxu/xlens/internal/adapter/subfinder"
 	"github.com/xyuxu/xlens/internal/adapter/tlsx"
+	xlai "github.com/xyuxu/xlens/internal/ai"
+	"github.com/xyuxu/xlens/internal/ai/einoadk"
 	"github.com/xyuxu/xlens/internal/api"
 	"github.com/xyuxu/xlens/internal/auth"
 	"github.com/xyuxu/xlens/internal/capability"
@@ -43,6 +45,7 @@ import (
 	"github.com/xyuxu/xlens/internal/core/user"
 	"github.com/xyuxu/xlens/internal/dirs"
 	"github.com/xyuxu/xlens/internal/discovery"
+	"github.com/xyuxu/xlens/internal/enrich/icp"
 	"github.com/xyuxu/xlens/internal/logging"
 	xlmcp "github.com/xyuxu/xlens/internal/mcp"
 	"github.com/xyuxu/xlens/internal/scanner/cancel"
@@ -351,6 +354,7 @@ func runUser(args []string) {
 type runtime struct {
 	store     *storage.Store
 	svc       *service.Services
+	ai        *xlai.Service
 	authSvc   *auth.Service
 	mcpTokens *auth.MCPTokenService
 	mcpPolicy *xlmcp.Policy
@@ -412,7 +416,7 @@ func buildRuntime(ctx context.Context, c *config.Config, layout *dirs.Layout, lo
 		return nil, fmt.Errorf("build executors: %w", err2)
 	}
 	// Wire the available capabilities into the scheduler so optional stages
-	// whose capability has no executor (e.g. fuzz when ffuf is not installed)
+	// whose capability has no executor (e.g. fuzz disabled)
 	// are auto-skipped instead of hanging the scan.
 	sch.WithCapabilities(execCaps(execs))
 	var asnResolver capability.ASNResolver
@@ -443,6 +447,12 @@ func buildRuntime(ctx context.Context, c *config.Config, layout *dirs.Layout, lo
 	}, log).WithCancels(reg)
 
 	svc := service.New(store, store, store, pl, sch, asnResolver, log)
+	aiStore := storage.NewAIRepo(db)
+	aiSvc := xlai.NewService(aiStore, store, svc.Queries, einoadk.NewOpenAI).
+		WithAssist(service.NewAIReconRunner(svc.Scans), einoadk.NewAssistAgent, aiStore)
+	if err := aiSvc.RecoverAssist(ctx); err != nil {
+		log.Warn("recover AI assist actions", "err", err)
+	}
 	svc.SubfinderConfigured = subfinder.ProvidersConfigured(c.Adapters.Subfinder.ProviderConfig)
 	if !svc.SubfinderConfigured {
 		// Subdomain coverage is the root of the whole discovery chain; weak
@@ -465,6 +475,32 @@ func buildRuntime(ctx context.Context, c *config.Config, layout *dirs.Layout, lo
 		reduce.SetCDNMatcher(svc.CDNs.Match)
 	}
 	svc.Screenshots = service.NewScreenshotService(store, store, svc.Scans, httpx.New(httpx.Config{}, log), layout.Data)
+	sch.WithOnScanComplete(func(ctx context.Context, scanID string) {
+		shotCtx, cancel := context.WithTimeout(ctx, 10*time.Minute)
+		defer cancel()
+		n, err := svc.Screenshots.CaptureScan(shotCtx, scanID, 12)
+		if err != nil {
+			log.Warn("scan screenshots failed", "scan", scanID, "err", err)
+		} else if n > 0 {
+			log.Info("scan screenshots captured", "scan", scanID, "count", n)
+		}
+	})
+	if c.Enrich.ICP.Enabled {
+		if client, err := icp.New(icp.Config{
+			Proxy:           c.Enrich.ICP.Proxy,
+			Proxies:         c.Enrich.ICP.Proxies,
+			Interval:        c.Enrich.ICP.Interval,
+			ProxiedInterval: c.Enrich.ICP.ProxiedInterval,
+			Timeout:         c.Enrich.ICP.Timeout,
+			WAFCooldown:     c.Enrich.ICP.WAFCooldown,
+			MaxAttempts:     c.Enrich.ICP.MaxAttempts,
+			UseLocalIPv6:    c.Enrich.ICP.UseLocalIPv6,
+		}); err != nil {
+			log.Warn("ICP lookup disabled", "err", err)
+		} else {
+			svc.ICPLookup = client
+		}
+	}
 	if ns, ok := any(store).(model.NotifyStore); ok {
 		svc.Notifications = service.NewNotificationService(ns, store, svc.Scans, c.Notify.ConsoleURL, log).WithAudit(svc.Audit)
 		go svc.Notifications.Run(ctx)
@@ -504,6 +540,7 @@ func buildRuntime(ctx context.Context, c *config.Config, layout *dirs.Layout, lo
 	return &runtime{
 		store:     store,
 		svc:       svc,
+		ai:        aiSvc,
 		authSvc:   authSvc,
 		mcpTokens: mcpTokens,
 		mcpPolicy: mcpPolicy,
@@ -572,7 +609,7 @@ func runServe(args []string) {
 
 	router := gin.New()
 	router.Use(gin.Recovery(), api.SecurityHeaders(), api.HTTPBasicAuth(c.HTTPAuth))
-	api.New(rt.svc, rt.authSvc, c.Token).WithMCPTokens(rt.mcpTokens).WithMCPPolicy(rt.mcpPolicy).Mount(router)
+	api.New(rt.svc, rt.authSvc, c.Token).WithAI(rt.ai).WithMCPTokens(rt.mcpTokens).WithMCPPolicy(rt.mcpPolicy).Mount(router)
 	// Embedded Vue console (same-origin; `make release` bakes the real build).
 	if webui.Placeholder() {
 		log.Info("web console not embedded in this build", "hint", "make release")
@@ -750,17 +787,12 @@ func buildExecutors(c *config.Config, layout *dirs.Layout, outputs exec.OutputSt
 	defaultBruteWords := strings.Join(bruteWords, ",")
 	genAd := dictionary.NewGenerator(genBase, filepath.Join(layout.Data, "dictionaries", "subdomain-brute.txt"), defaultBruteWords)
 	extractAd := apiextract.New(apiextract.Config{}, log)
-	// Optional ffuf directory/content fuzzer (exec binary):
-	// absent binary_path → the fuzz capability is dropped from the exec map
-	// below; the web/full strategies' optional fuzz stage then no-ops.
-	ffufBase := ffuf.New(ffuf.Config{
-		BinaryPath: c.Adapters.Ffuf.BinaryPath,
-		Wordlist:   c.Adapters.Ffuf.Wordlist,
-		Extensions: c.Adapters.Ffuf.Extensions,
-		Threads:    c.Adapters.Ffuf.Threads,
-		MaxTime:    c.Adapters.Ffuf.Timeout,
+	// In-process directory/content fuzzer (no external binary, no operator
+	// knobs): fixed bounded profile, optional custom wordlist only.
+	fuzzBase := httpfuzz.New(httpfuzz.Config{
+		Wordlist: c.Adapters.Fuzz.Wordlist,
 	}, log)
-	ffufAd := dictionary.NewFuzzer(ffufBase, filepath.Join(layout.Data, "dictionaries", "file-fuzz.txt"), c.Adapters.Ffuf.Wordlist)
+	fuzzAd := dictionary.NewFuzzer(fuzzBase, filepath.Join(layout.Data, "dictionaries", "file-fuzz.txt"), c.Adapters.Fuzz.Wordlist)
 
 	// Base queries translate platform config into capability semantics; the
 	// per-stage policy snapshot governs scheduling (concurrency/batch) on the
@@ -816,7 +848,6 @@ func buildExecutors(c *config.Config, layout *dirs.Layout, outputs exec.OutputSt
 			KnownFiles:     c.Adapters.Katana.KnownFiles,
 			FormExtraction: c.Adapters.Katana.FormExtraction,
 			JSExtract:      c.Adapters.Katana.ScrapeJSResponses,
-			Headless:       c.Adapters.Katana.Headless,
 		})).WithOutputs(outputs).WithRate(rateCtl, rate.ClassQPS),
 		"vuln_scan": exec.VulnScan(vulnAd, exec.VulnScanQuery(policy.ExecutionPolicy{
 			Timeout: c.Adapters.Nuclei.Timeout,
@@ -828,25 +859,16 @@ func buildExecutors(c *config.Config, layout *dirs.Layout, outputs exec.OutputSt
 		"asn_resolve": exec.ASN(asnAd).WithOutputs(outputs).WithRate(rateCtl, rate.ClassQPS),
 		"api_extract": exec.APIExtract(extractAd, exec.ExtractQuery(defaultExec, policy.DefaultExtract())).
 			WithOutputs(outputs).WithRate(rateCtl, rate.ClassQPS),
-		"fuzz": exec.Fuzz(ffufAd, exec.FuzzQuery(policy.ExecutionPolicy{
+		"fuzz": exec.Fuzz(fuzzAd, exec.FuzzQuery(policy.ExecutionPolicy{
 			Timeout: c.Engine.DefaultTimeout,
 		}, policy.FuzzOptions{
-			Wordlist:   c.Adapters.Ffuf.Wordlist,
-			Extensions: c.Adapters.Ffuf.Extensions,
-			Threads:    c.Adapters.Ffuf.Threads,
-			MaxTimeSec: int(c.Adapters.Ffuf.Timeout.Seconds()),
+			Wordlist: c.Adapters.Fuzz.Wordlist,
 		})).WithRate(rateCtl, rate.ClassQPS),
 	}
 	if asnAd == nil {
 		// No ASN resolver (adapter init failed): drop the capability instead
 		// of wiring a nil executor.
 		delete(execs, "asn_resolve")
-	}
-	if !ffufAd.Configured() {
-		// No ffuf binary: drop the fuzz capability so the optional fuzz stage
-		// in web/full strategies no-ops (no silent failures).
-		delete(execs, "fuzz")
-		log.Info("ffuf not configured; fuzz stage disabled (set adapters.ffuf.binary_path to enable)")
 	}
 	return execs, closers, vulnConfigured, templateDirs, nil
 }

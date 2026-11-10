@@ -16,6 +16,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	xlai "github.com/xyuxu/xlens/internal/ai"
 	"github.com/xyuxu/xlens/internal/auth"
 	"github.com/xyuxu/xlens/internal/core/asset"
 	"github.com/xyuxu/xlens/internal/core/audit"
@@ -29,6 +30,7 @@ import (
 // Router mounts the REST API on a gin engine.
 type Router struct {
 	svc       *service.Services
+	ai        *xlai.Service
 	authSvc   *auth.Service
 	mcpTokens *auth.MCPTokenService
 	mcpPolicy *xlmcp.Policy
@@ -39,6 +41,13 @@ type Router struct {
 // credential; user JWT sessions are accepted alongside it when auth is set.
 func New(svc *service.Services, authSvc *auth.Service, token string) *Router {
 	return &Router{svc: svc, authSvc: authSvc, token: token}
+}
+
+// WithAI enables the optional evidence-analysis API without coupling it to the
+// scanner service aggregate. Nil leaves AI routes unavailable.
+func (r *Router) WithAI(svc *xlai.Service) *Router {
+	r.ai = svc
+	return r
 }
 
 // WithMCPTokens wires the MCP agent-token service (issuance/revocation and
@@ -122,6 +131,8 @@ func (r *Router) Mount(e *gin.Engine) {
 	api.POST("/schedules/:ref/enable", r.enableSchedule)
 	api.POST("/schedules/:ref/disable", r.disableSchedule)
 	api.POST("/schedules/:ref/run", r.runSchedule)
+	// Monitor diff: asset changes between the two latest completed runs.
+	api.GET("/schedules/:ref/changes", r.scheduleChanges)
 	// Notification channels (M11).
 	api.GET("/notifications/events", r.listNotifyEvents)
 	api.GET("/notifications/channels", r.listChannels)
@@ -154,16 +165,40 @@ func (r *Router) Mount(e *gin.Engine) {
 	api.GET("/scans/:id/diff", r.scanDiff)
 	api.GET("/scans/:id/report", r.scanReport)
 	api.GET("/scans/:id/events", r.scanEvents)
+	// Batches: multi-target submissions fan out into independent scans so a
+	// noisy target cannot block its siblings.
+	api.POST("/batches", r.createBatch)
+	api.GET("/batches", r.listBatches)
+	api.GET("/batches/:id", r.getBatch)
+	api.GET("/batches/:id/results", r.batchResults)
+	api.POST("/batches/:id/stop", r.stopBatch)
 	// Assets / endpoints.
 	api.GET("/assets/counts", r.assetTypeCounts)
 	api.GET("/assets", r.listAssets)
 	api.GET("/assets/:id", r.getAsset)
 	api.GET("/assets/:id/graph", r.getAssetGraph)
+	// Optional AI exposure analysis (independent from scan execution).
+	api.POST("/ai/runs", r.createAIRun)
+	api.POST("/ai/assist/runs", r.createAIAssistRun)
+	api.POST("/ai/runs/:id/cancel", r.cancelAIRun)
+	api.GET("/ai/actions", r.listAIActions)
+	api.GET("/ai/actions/:id", r.getAIAction)
+	api.POST("/ai/actions/:id/approve", r.approveAIAction)
+	api.POST("/ai/actions/:id/reject", r.rejectAIAction)
+	api.POST("/ai/actions/:id/stop", r.stopAIAction)
+	api.GET("/ai/config", r.getAIConfig)
+	api.PUT("/ai/config", r.updateAIConfig)
+	api.POST("/ai/config/test", r.testAIConfig)
+	api.GET("/ai/runs", r.listAIRuns)
+	api.GET("/ai/runs/:id", r.getAIRun)
+	api.GET("/ai/insights", r.listAIInsights)
+	api.GET("/ai/insights/:id", r.getAIInsight)
 	// 结果治理（ARL 对齐）: 资产标签与批量删除
 	api.POST("/assets/tags", r.updateAssetTags)
 	api.POST("/assets/bulk-delete", r.bulkDeleteAssets)
 	api.POST("/screenshots", r.captureScreenshot)
 	api.GET("/screenshots/asset/:id", r.getAssetScreenshot)
+	api.GET("/icp", r.queryICP)
 	// 规则库（ARL 对齐）: Nuclei 模板检索/源码/统计 + 内嵌字典预览
 	api.GET("/rules/nuclei/templates", r.listNucleiTemplates)
 	api.POST("/rules/nuclei/templates", r.createNucleiTemplate)
@@ -1108,6 +1143,15 @@ func (r *Router) getSchedule(c *gin.Context) {
 	response(c, sc, err, http.StatusOK)
 }
 
+func (r *Router) scheduleChanges(c *gin.Context) {
+	if r.svc.Monitor == nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "monitor support is not configured"})
+		return
+	}
+	changes, err := r.svc.Monitor.Changes(c.Request.Context(), c.Param("ref"))
+	response(c, gin.H{"items": changes}, err, http.StatusOK)
+}
+
 func (r *Router) createSchedule(c *gin.Context) {
 	if !r.scheduleStoreReady(c) {
 		return
@@ -1283,6 +1327,62 @@ func (r *Router) createScan(c *gin.Context) {
 	response(c, res, err, http.StatusCreated)
 }
 
+// ---------------------------------------------------------------------------
+// Batches (multi-target fan-out)
+// ---------------------------------------------------------------------------
+
+func (r *Router) createBatch(c *gin.Context) {
+	if r.svc.Batches == nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "batch support is not configured"})
+		return
+	}
+	var req service.CreateBatchRequest
+	if !bind(c, &req) {
+		return
+	}
+	if req.ProjectID == "" {
+		req.ProjectID = r.resolvePID(c)
+	}
+	view, err := r.svc.Batches.Create(c.Request.Context(), req)
+	response(c, view, err, http.StatusCreated)
+}
+
+func (r *Router) listBatches(c *gin.Context) {
+	if r.svc.Batches == nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "batch support is not configured"})
+		return
+	}
+	items, err := r.svc.Batches.List(c.Request.Context(), r.resolvePID(c), intQuery(c, "limit", 100), intQuery(c, "offset", 0))
+	response(c, gin.H{"items": items}, err, http.StatusOK)
+}
+
+func (r *Router) getBatch(c *gin.Context) {
+	if r.svc.Batches == nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "batch support is not configured"})
+		return
+	}
+	view, err := r.svc.Batches.Get(c.Request.Context(), c.Param("id"))
+	response(c, view, err, http.StatusOK)
+}
+
+func (r *Router) batchResults(c *gin.Context) {
+	if r.svc.Batches == nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "batch support is not configured"})
+		return
+	}
+	res, err := r.svc.Batches.Results(c.Request.Context(), c.Param("id"))
+	response(c, res, err, http.StatusOK)
+}
+
+func (r *Router) stopBatch(c *gin.Context) {
+	if r.svc.Batches == nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "batch support is not configured"})
+		return
+	}
+	view, err := r.svc.Batches.Stop(c.Request.Context(), c.Param("id"))
+	response(c, view, err, http.StatusOK)
+}
+
 func (r *Router) estimateScan(c *gin.Context) {
 	var req service.CreateScanRequest
 	if !bind(c, &req) {
@@ -1295,6 +1395,7 @@ func (r *Router) estimateScan(c *gin.Context) {
 func (r *Router) listScans(c *gin.Context) {
 	q := model.ScanQuery{
 		ProjectID: r.resolvePID(c),
+		BatchID:   c.Query("batch_id"),
 		Limit:     intQuery(c, "limit", 100),
 		Offset:    intQuery(c, "offset", 0),
 	}

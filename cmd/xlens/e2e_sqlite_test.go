@@ -692,10 +692,9 @@ func hostOf(u string) string {
 	return h
 }
 
-// TestDiscoveryWebStrategyChain drives the web discovery strategy end to end
-// with input-aware fakes: subdomain → resolve → direct HTTP probe (no port
-// scan!) → TLS SAN feedback → resolve round 2 on the SAN domain → crawl →
-// API extract, all through the existing feedback machinery (ADR 0009).
+// TestDiscoveryWebStrategyChain drives the fixed web recipe end to end with
+// input-aware fakes: subdomain → resolve → direct HTTP probe (no port scan) →
+// TLS → one SAN resolve/probe expansion → crawl → API extract.
 func TestDiscoveryWebStrategyChain(t *testing.T) {
 	rt := newRuntimeBuild(t, "", func(store *storage.Store) map[string]model.Executor {
 		base := policy.ExecutionPolicy{}
@@ -744,6 +743,7 @@ func TestDiscoveryWebStrategyChain(t *testing.T) {
 	require.NoError(t, json.Unmarshal([]byte(body), &created))
 	require.NotNil(t, created.Scan)
 	require.Equal(t, "web", created.Scan.Pipeline, "the scan records the strategy name")
+	require.Equal(t, model.ExecutionRecipe, created.Scan.ExecutionMode)
 	require.GreaterOrEqual(t, created.Scan.Seq, 1, "display sequence assigned")
 
 	// Wait for completion (feedback rounds need a few scheduler passes).
@@ -770,8 +770,8 @@ func TestDiscoveryWebStrategyChain(t *testing.T) {
 	require.False(t, caps["port_scan"], "web strategy must not port-scan")
 	require.True(t, caps["http_probe"] && caps["tls_inspect"] && caps["crawl"], "chain stages present: %v", caps)
 
-	// The SAN feedback loop closed: the SAN domain was resolved (round 2) and
-	// probed (http round 2), even though it was never a seed target.
+	// The explicit SAN phase resolved the new name without re-opening an
+	// earlier stage. Every phase starts only after its predecessor finished.
 	var events []model.ScanEvent
 	require.Eventually(t, func() bool {
 		c, b := rt.do(t, "GET", "/api/v1/scans/"+scan.ID+"/events?limit=500", "", auth)
@@ -780,12 +780,13 @@ func TestDiscoveryWebStrategyChain(t *testing.T) {
 		}
 		return json.Unmarshal(b, &events) == nil
 	}, 5*time.Second, 100*time.Millisecond)
-	feedbackStages := map[string]int{}
+	var phaseOrder []string
 	discovered := map[string]bool{}
 	for _, ev := range events {
-		if ev.Type == "stage_feedback" {
+		require.NotEqual(t, "stage_feedback", ev.Type, "fixed recipes must not use feedback rounds")
+		if ev.Type == "stage_started" {
 			if s, ok := ev.Payload["stage"].(string); ok {
-				feedbackStages[s]++
+				phaseOrder = append(phaseOrder, s)
 			}
 		}
 		if ev.Type == "asset_discovered" {
@@ -794,13 +795,9 @@ func TestDiscoveryWebStrategyChain(t *testing.T) {
 			}
 		}
 	}
-	require.NotEmpty(t, feedbackStages, "feedback rounds must have happened")
-	// SAN records may be consumed either by an explicit resolve feedback
-	// round or incrementally while resolve is still running. Both are valid
-	// event-driven paths; the asset assertions below are the authoritative
-	// check that the SAN domain was actually resolved and probed.
+	require.Equal(t, []string{"subdomain", "brute", "resolve", "http", "tls", "san_resolve", "san_http", "crawl", "api"}, phaseOrder)
 
-	// Assets: the SAN domain's IP proves the feedback round resolved it.
+	// Assets: the SAN domain's IP proves the bounded expansion resolved it.
 	code, body = rt.do(t, "GET", "/api/v1/assets?project_id="+proj.ID+"&limit=100", "", auth)
 	require.Equal(t, http.StatusOK, code, body)
 	var assets []asset.Asset

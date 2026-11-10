@@ -15,6 +15,8 @@ type Store struct {
 	*ProjectRepo
 	*AssetRepo
 	*ScanRepo
+	*BatchRepo
+	*ChangeRepo
 	*TargetRepo
 	*JobRepo
 	*ObservationRepo
@@ -42,6 +44,8 @@ func NewStore(db *sql.DB) *Store {
 		ProjectRepo:       NewProjectRepo(db),
 		AssetRepo:         NewAssetRepo(db),
 		ScanRepo:          NewScanRepo(db),
+		BatchRepo:         NewBatchRepo(db),
+		ChangeRepo:        NewChangeRepo(db),
 		TargetRepo:        NewTargetRepo(db),
 		JobRepo:           NewJobRepo(db),
 		ObservationRepo:   NewObservationRepo(db),
@@ -70,6 +74,8 @@ var (
 	_ asset.ProjectStore       = (*Store)(nil)
 	_ asset.QueryStore         = (*Store)(nil)
 	_ model.Store              = (*Store)(nil)
+	_ model.BatchStore         = (*Store)(nil)
+	_ model.ChangeStore        = (*Store)(nil)
 	_ model.OutputStore        = (*Store)(nil)
 	_ model.CursorStore        = (*Store)(nil)
 	_ model.PipelineStore      = (*Store)(nil)

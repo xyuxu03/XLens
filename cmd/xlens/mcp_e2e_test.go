@@ -187,12 +187,42 @@ func TestMCPToolCount(t *testing.T) {
 	want := []string{
 		"recon_start", "recon_wait", "recon_status", "recon_results", "asset_profile", "recon_stop",
 		"create_project", "list_projects", "delete_project",
-		"discover_assets", "create_scan", "get_scan", "list_scans", "cancel_scan",
+		"discover_assets", "create_scan", "capability_run", "get_scan", "list_scans", "cancel_scan",
 		"wait_scan", "search_assets", "get_asset_overview", "get_asset_graph", "get_profile", "search_endpoints",
-		"get_target_card", "list_findings", "list_high_value_targets",
+		"get_target_card", "list_findings", "list_high_value_targets", "lookup_icp",
 		"list_strategies", "list_capabilities", "list_pipelines", "list_proxies",
 	}
 	require.ElementsMatch(t, want, names, "MCP surface must stay at the six AI-first tools plus the lower-level power-user tools")
+}
+
+func TestMCPCapabilityRun(t *testing.T) {
+	rt := newRuntime(t, "", mcpScanExecs())
+	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+	defer cancel()
+	client := mcp.NewClient(&mcp.Implementation{Name: "xlens-capability-client", Version: "test"}, nil)
+	session, err := client.Connect(ctx, &mcp.StreamableClientTransport{Endpoint: rt.srv.URL + "/mcp"}, nil)
+	require.NoError(t, err)
+	defer session.Close() //nolint:errcheck
+	call := func(name string, args map[string]any) map[string]any {
+		t.Helper()
+		res, err := session.CallTool(ctx, &mcp.CallToolParams{Name: name, Arguments: args})
+		require.NoError(t, err, name)
+		require.False(t, res.IsError, "tool %s errored: %s", name, contentText(res))
+		out, ok := res.StructuredContent.(map[string]any)
+		require.True(t, ok)
+		return out
+	}
+	started := call("capability_run", map[string]any{
+		"capability": "resolve", "targets": []string{"example.com"}, "rate": "normal",
+	})
+	runID, _ := started["run_id"].(string)
+	require.NotEmpty(t, runID)
+	require.Equal(t, "resolve", started["capability"])
+	require.NotEmpty(t, started["project_id"])
+	waited := call("recon_wait", map[string]any{"run_id": runID, "timeout_seconds": 10})
+	require.Equal(t, true, waited["terminal"])
+	results := call("recon_results", map[string]any{"run_id": runID, "view": "subdomains"})
+	require.Equal(t, runID, results["run_id"])
 }
 
 // TestMCPReconAIFirstFlow verifies the six-tool recon surface end to end:

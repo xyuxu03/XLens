@@ -18,7 +18,7 @@ type PortScanQuery struct {
 }
 
 type PortResult struct {
-	IP    string
+	IP string
 	// Host is the optional DNS name the target resolved from (target-set
 	// domains scanned by name). Empty when the scan target was a bare IP.
 	Host  string
@@ -188,18 +188,28 @@ type CrawlQuery struct {
 	// endpoints (source=form).
 	FormExtraction bool
 	// ScrapeJSResponses scrapes relative endpoints from JavaScript bodies
-	// (source=js).
+	// (source=js). This is katana's -jc pass.
 	ScrapeJSResponses bool
+	// JSLuice enables katana's jsluice parser (-jsl). It is deeper than the
+	// regex pass but memory intensive; callers should gate it behind a
+	// standard/deep budget.
+	JSLuice bool
+	// AutomaticFormFill enables katana's experimental auto form submission
+	// (-aff). Off by default: submitting forms mutates the target.
+	AutomaticFormFill bool
+	// MaxPages caps katana's per-host page count; zero uses the adapter
+	// default.
+	MaxPages int
+	// MaxResults caps emitted crawl records; zero uses the adapter default.
+	MaxResults int
+	// MaxBodyBytes caps the response body size read by the crawler; zero
+	// uses the adapter default.
+	MaxBodyBytes int64
 	// Proxy routes HTTP traffic through an outbound proxy (ADR 0008).
 	Proxy string
 	// Headers are extra request headers (incl. Cookie) for authenticated
 	// crawling of session-protected assets.
 	Headers map[string]string
-	// Headless routes the crawl through the browser engine (katana
-	// pkg/engine/headless, go-rod): JS-rendered SPA routes become visible
-	// and the auth Cookie applies to the browser session too. Off by
-	// default — requires a local Chrome/Chromium.
-	Headless bool
 }
 
 // CrawlForm is a form discovered in a crawled HTML page. Katana already

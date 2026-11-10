@@ -98,7 +98,9 @@ func TestSchedulerDrainsEveryUpstreamOutputPage(t *testing.T) {
 	}
 	require.NotNil(t, resolve)
 	require.Positive(t, resolve.Batch)
-	require.Equal(t, (candidateCount+resolve.Batch-1)/resolve.Batch, resolve.TotalJobs, "every candidate page is materialized into resolve jobs")
+	// Fixed recipes also resolve the bare root itself. Target-set and brute
+	// edges are batched independently, so the root contributes one extra job.
+	require.Equal(t, 1+(candidateCount+resolve.Batch-1)/resolve.Batch, resolve.TotalJobs, "every candidate page is materialized into resolve jobs")
 
 	assets, err := store.ListAssets(context.Background(), asset.AssetQuery{ProjectID: "p1", Types: []asset.Type{asset.TypeSubdomain}})
 	require.NoError(t, err)

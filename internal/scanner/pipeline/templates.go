@@ -69,6 +69,12 @@ var templates = map[string]Template{
 			{Name: "resolve", Capability: CapResolve, Inputs: []InputEdge{{From: TargetSetSource, Convert: "targets_to_resolve_names"}}},
 		},
 	},
+	"subdomain_enum": {
+		Name: "subdomain_enum",
+		Stages: []StageTemplate{
+			{Name: "subdomain", Capability: CapSubdomain, Inputs: []InputEdge{{From: TargetSetSource}}},
+		},
+	},
 	// Single-capability pipelines (MCP 单能力工具经同一 planner 物化，architecture §5.4).
 	"http_probe": {
 		Name: "http_probe",

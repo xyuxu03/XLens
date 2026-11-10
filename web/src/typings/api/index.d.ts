@@ -9,3 +9,4 @@ import './endpoint';
 import './observation';
 import './event';
 import './meta';
+import './ai';

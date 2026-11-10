@@ -18,6 +18,18 @@ import (
 // Enums
 // ---------------------------------------------------------------------------
 
+type ExecutionMode string
+
+const (
+	// ExecutionDAG retains the legacy arbitrary dependency-graph behavior for
+	// advanced/custom pipelines and historical scans.
+	ExecutionDAG ExecutionMode = "dag"
+	// ExecutionRecipe runs persisted stages strictly in ordinal order. It is
+	// the product default for recon: one bounded phase at a time, no feedback
+	// re-opening and no unrelated downstream stages starting early.
+	ExecutionRecipe ExecutionMode = "recipe"
+)
+
 type ScanStatus string
 
 const (
@@ -150,12 +162,19 @@ type Scan struct {
 	Seq         int    `json:"seq"`
 	ProjectID   string `json:"project_id"`
 	TargetSetID string `json:"target_set_id"`
+	// BatchID groups independent per-target scans created from one
+	// multi-target submission (empty for single scans).
+	BatchID string `json:"batch_id,omitempty"`
+	// ScheduleID links a monitor/cron scan to its schedule (used by the
+	// asset-change diff).
+	ScheduleID string `json:"schedule_id,omitempty"`
 	// Name/Targets are read-model decorations from the immutable target set;
 	// they are not duplicated into the scan table.
-	Name     string          `json:"name,omitempty"`
-	Targets  []string        `json:"targets,omitempty"`
-	Pipeline string          `json:"pipeline"`
-	Policy   json.RawMessage `json:"policy_snapshot,omitempty"`
+	Name          string          `json:"name,omitempty"`
+	Targets       []string        `json:"targets,omitempty"`
+	Pipeline      string          `json:"pipeline"`
+	ExecutionMode ExecutionMode   `json:"execution_mode"`
+	Policy        json.RawMessage `json:"policy_snapshot,omitempty"`
 	// Spec is the resolved pipeline spec snapshot for custom pipelines (ADR
 	// 0010): replay/clone/review without re-resolving a mutable definition.
 	Spec       json.RawMessage `json:"spec_snapshot,omitempty"`
@@ -202,16 +221,20 @@ type StageFeedback struct {
 // names of stages this stage depends on; a stage becomes runnable when all of
 // its dependencies are terminal.
 type Stage struct {
-	ID         string         `json:"id"`
-	ScanID     string         `json:"scan_id"`
-	Name       string         `json:"name"`
-	Capability string         `json:"capability"`
-	Status     StageStatus    `json:"status"`
-	Round      int            `json:"round"`
-	Deps       []string       `json:"deps,omitempty"`
-	Inputs     []StageInput   `json:"inputs,omitempty"`
-	Feedback   *StageFeedback `json:"feedback,omitempty"`
-	Optional   bool           `json:"optional,omitempty"`
+	ID         string `json:"id"`
+	ScanID     string `json:"scan_id"`
+	Name       string `json:"name"`
+	Capability string `json:"capability"`
+	// Ordinal is the stable recipe position (1-based). DAG scans may leave it
+	// zero; recipe scans persist it so restart/recovery never depends on map or
+	// timestamp ordering.
+	Ordinal  int            `json:"ordinal"`
+	Status   StageStatus    `json:"status"`
+	Round    int            `json:"round"`
+	Deps     []string       `json:"deps,omitempty"`
+	Inputs   []StageInput   `json:"inputs,omitempty"`
+	Feedback *StageFeedback `json:"feedback,omitempty"`
+	Optional bool           `json:"optional,omitempty"`
 	// OnFailure: "abort" (default) cancels dependents when this stage fails;
 	// "continue" lets dependents run with whatever outputs exist (ADR 0010).
 	OnFailure  string          `json:"on_failure,omitempty"`

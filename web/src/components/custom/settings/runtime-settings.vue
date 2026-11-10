@@ -72,9 +72,9 @@ async function save() {
                 <NSelect v-model:value="form.default_preset" :options="['stealth', 'normal', 'aggressive', 'custom'].map(value => ({ label: value, value }))" />
               </NFormItem>
             </NGi>
-            <NGi><NFormItem label="执行并发（0 继承）"><NInputNumber v-model:value="form.concurrency" :min="0" :max="10000" class="w-full" /></NFormItem></NGi>
-            <NGi><NFormItem label="全局 QPS（0 继承）"><NInputNumber v-model:value="form.qps" :min="0" :precision="2" class="w-full" /></NFormItem></NGi>
-            <NGi><NFormItem label="端口 PPS（0 继承）"><NInputNumber v-model:value="form.pps" :min="0" class="w-full" /></NFormItem></NGi>
+            <NGi><NFormItem label="执行并发"><NInputNumber v-model:value="form.concurrency" :min="0" :max="10000" class="w-full" /></NFormItem></NGi>
+            <NGi><NFormItem label="全局 QPS"><NInputNumber v-model:value="form.qps" :min="0" :precision="2" class="w-full" /></NFormItem></NGi>
+            <NGi><NFormItem label="端口 PPS"><NInputNumber v-model:value="form.pps" :min="0" class="w-full" /></NFormItem></NGi>
           </NGrid>
         </NForm>
       </NCard>
@@ -82,12 +82,12 @@ async function save() {
       <NCard size="small" title="安全策略" :bordered="false" class="card-wrapper mt-12px">
         <NGrid :x-gap="16" cols="1 m:2" responsive="screen">
           <NGi>
-            <NFormItem label="禁扫域名（每行一个，包含子域名）">
+            <NFormItem label="禁扫域名">
               <NInput v-model:value="blockedDomains" type="textarea" :rows="8" class="font-mono" placeholder="internal.example.com" />
             </NFormItem>
           </NGi>
           <NGi>
-            <NFormItem label="禁扫 IP / CIDR（每行一个）">
+            <NFormItem label="禁扫 IP / CIDR">
               <NInput v-model:value="blockedCIDRs" type="textarea" :rows="8" class="font-mono" placeholder="10.0.0.0/8" />
             </NFormItem>
           </NGi>

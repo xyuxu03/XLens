@@ -17,14 +17,17 @@ type ScanRepo struct {
 func NewScanRepo(db *sql.DB) *ScanRepo { return &ScanRepo{db: db} }
 
 func (r *ScanRepo) CreateScan(ctx context.Context, s *model.Scan) error {
+	if s.ExecutionMode == "" {
+		s.ExecutionMode = model.ExecutionDAG
+	}
 	progress := mustJSON(s.Progress)
 	stats := []byte("{}")
 	// seq is assigned atomically from the table max (INSERT…SELECT on the
 	// same table is single-statement-atomic under the SQLite single writer).
 	res, err := r.db.ExecContext(ctx, `
-INSERT INTO scan (id, seq, project_id, target_set_id, pipeline, policy_snapshot, spec_snapshot, status, progress, stats, error, created_at, started_at, finished_at)
-SELECT ?, COALESCE(MAX(seq), 0) + 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? FROM scan`,
-		s.ID, s.ProjectID, s.TargetSetID, s.Pipeline, rawJSON(s.Policy), rawJSON(s.Spec), string(s.Status),
+INSERT INTO scan (id, seq, project_id, target_set_id, batch_id, schedule_id, pipeline, execution_mode, policy_snapshot, spec_snapshot, status, progress, stats, error, created_at, started_at, finished_at)
+SELECT ?, COALESCE(MAX(seq), 0) + 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? FROM scan`,
+		s.ID, s.ProjectID, s.TargetSetID, s.BatchID, s.ScheduleID, s.Pipeline, string(s.ExecutionMode), rawJSON(s.Policy), rawJSON(s.Spec), string(s.Status),
 		progress, stats, s.Error, formatTime(s.CreatedAt), nullableTime(s.StartedAt), nullableTime(s.FinishedAt))
 	if err != nil {
 		return err
@@ -37,13 +40,13 @@ SELECT ?, COALESCE(MAX(seq), 0) + 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? FROM sca
 	return nil
 }
 
-const scanSelect = `SELECT id, seq, project_id, target_set_id, pipeline, policy_snapshot, spec_snapshot, status, progress, error, created_at, started_at, finished_at FROM scan`
+const scanSelect = `SELECT id, seq, project_id, target_set_id, batch_id, schedule_id, pipeline, execution_mode, policy_snapshot, spec_snapshot, status, progress, error, created_at, started_at, finished_at FROM scan`
 
 func scanScan(row *sql.Rows) (*model.Scan, error) {
 	var s model.Scan
 	var policyRaw, specRaw, progressRaw, createdRaw []byte
 	var started, finished sql.NullString
-	if err := row.Scan(&s.ID, &s.Seq, &s.ProjectID, &s.TargetSetID, &s.Pipeline, &policyRaw, &specRaw, &s.Status,
+	if err := row.Scan(&s.ID, &s.Seq, &s.ProjectID, &s.TargetSetID, &s.BatchID, &s.ScheduleID, &s.Pipeline, &s.ExecutionMode, &policyRaw, &specRaw, &s.Status,
 		&progressRaw, &s.Error, &createdRaw, &started, &finished); err != nil {
 		return nil, err
 	}
@@ -97,6 +100,14 @@ func scanWhere(q model.ScanQuery) (string, []any) {
 	if q.ProjectID != "" {
 		where = append(where, "project_id = ?")
 		args = append(args, q.ProjectID)
+	}
+	if q.BatchID != "" {
+		where = append(where, "batch_id = ?")
+		args = append(args, q.BatchID)
+	}
+	if q.ScheduleID != "" {
+		where = append(where, "schedule_id = ?")
+		args = append(args, q.ScheduleID)
 	}
 	if len(q.Statuses) > 0 {
 		ph := make([]string, len(q.Statuses))
@@ -222,23 +233,23 @@ func (r *ScanRepo) CreateStage(ctx context.Context, st *model.Stage) error {
 		inputs = []model.StageInput{}
 	}
 	_, err := r.db.ExecContext(ctx, `
-INSERT INTO scan_stage (id, scan_id, name, capability, status, round, deps, inputs, feedback, optional, on_failure, batch, policy_snapshot,
+INSERT INTO scan_stage (id, scan_id, name, capability, ordinal, status, round, deps, inputs, feedback, optional, on_failure, batch, policy_snapshot,
     total_jobs, done_jobs, failed_jobs, findings, budget_used, error, created_at, started_at, finished_at)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		st.ID, st.ScanID, st.Name, st.Capability, string(st.Status), st.Round, mustJSON(deps), mustJSON(inputs),
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		st.ID, st.ScanID, st.Name, st.Capability, st.Ordinal, string(st.Status), st.Round, mustJSON(deps), mustJSON(inputs),
 		nullableJSON(st.Feedback), st.Optional, st.OnFailure, st.Batch, rawJSON(st.Policy), st.TotalJobs, st.DoneJobs, st.FailedJobs,
 		st.Findings, st.BudgetUsed, st.Error, formatTime(st.CreatedAt), nullableTime(st.StartedAt), nullableTime(st.FinishedAt))
 	return err
 }
 
-const stageSelect = `SELECT id, scan_id, name, capability, status, round, deps, inputs, feedback, optional, on_failure, batch, policy_snapshot,
+const stageSelect = `SELECT id, scan_id, name, capability, ordinal, status, round, deps, inputs, feedback, optional, on_failure, batch, policy_snapshot,
     total_jobs, done_jobs, failed_jobs, findings, budget_used, error, created_at, started_at, finished_at FROM scan_stage`
 
 func scanStage(row *sql.Rows) (*model.Stage, error) {
 	var st model.Stage
 	var depsRaw, inputsRaw, feedbackRaw, policyRaw, createdRaw []byte
 	var started, finished sql.NullString
-	if err := row.Scan(&st.ID, &st.ScanID, &st.Name, &st.Capability, &st.Status, &st.Round, &depsRaw, &inputsRaw,
+	if err := row.Scan(&st.ID, &st.ScanID, &st.Name, &st.Capability, &st.Ordinal, &st.Status, &st.Round, &depsRaw, &inputsRaw,
 		&feedbackRaw, &st.Optional, &st.OnFailure, &st.Batch, &policyRaw, &st.TotalJobs, &st.DoneJobs, &st.FailedJobs,
 		&st.Findings, &st.BudgetUsed, &st.Error, &createdRaw, &started, &finished); err != nil {
 		return nil, err
@@ -273,7 +284,7 @@ func (r *ScanRepo) GetStage(ctx context.Context, id string) (*model.Stage, error
 }
 
 func (r *ScanRepo) ListStages(ctx context.Context, scanID string) ([]*model.Stage, error) {
-	rows, err := r.db.QueryContext(ctx, stageSelect+" WHERE scan_id = ? ORDER BY created_at", scanID)
+	rows, err := r.db.QueryContext(ctx, stageSelect+" WHERE scan_id = ? ORDER BY created_at, ordinal, rowid", scanID)
 	if err != nil {
 		return nil, err
 	}

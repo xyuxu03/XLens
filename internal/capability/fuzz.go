@@ -5,9 +5,8 @@ import (
 	"time"
 )
 
-// FuzzQuery is the input for directory/content fuzzing (ffuf). Roots are the
-// live web origins to fuzz (one ffuf run per root); the wordlist provides the
-// path candidates substituted into the FUZZ keyword.
+// FuzzQuery is the input for in-process directory/content fuzzing. Roots are
+// the live web origins to fuzz; the wordlist provides the path candidates.
 type FuzzQuery struct {
 	Roots      []string
 	Wordlist   string // comma-separated candidate paths (no leading slash)
@@ -21,7 +20,7 @@ type FuzzQuery struct {
 }
 
 // FuzzResult is one matched path. StatusCode/Length/Words/Lines carry the
-// response metrics ffuf reports; the URL is the full matched URL.
+// response metrics; the URL is the full matched URL.
 type FuzzResult struct {
 	URL              string
 	StatusCode       int
@@ -32,8 +31,8 @@ type FuzzResult struct {
 	RedirectLocation string
 }
 
-// WebFuzzer fuzzes web paths against live origins (ffuf behind the capability
-// seam, same shape as the other 16 adapters).
+// WebFuzzer fuzzes web paths against live origins (in-process implementation,
+// same shape as the other capability adapters).
 type WebFuzzer interface {
 	Fuzz(ctx context.Context, q FuzzQuery, emit func(FuzzResult) error) error
 }

@@ -53,15 +53,15 @@ const eventLabel: Record<string, string> = {
 const kindFields: Record<string, [string, string, boolean, boolean][]> = {
   webhook: [
     ['url', 'Webhook URL', false, true],
-    ['secret', '签名密钥（可选）', true, false]
+    ['secret', '签名密钥', true, false]
   ],
   feishu: [
     ['webhook_url', '机器人 Webhook URL', false, true],
-    ['secret', '签名校验密钥（可选）', true, false]
+    ['secret', '签名校验密钥', true, false]
   ],
   dingtalk: [
     ['webhook_url', '机器人 Webhook URL', false, true],
-    ['secret', '加签密钥（可选）', true, false]
+    ['secret', '加签密钥', true, false]
   ],
   wecom: [['webhook_url', '机器人 Webhook URL', false, true]],
   serverchan: [['key', 'SendKey', true, true]],

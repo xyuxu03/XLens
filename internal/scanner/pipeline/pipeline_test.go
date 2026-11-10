@@ -105,6 +105,16 @@ func TestTargetsToProbeTargets(t *testing.T) {
 	require.Len(t, urls, 5, "cidr targets are not probe targets")
 }
 
+func TestTargetsToProbeURLsPreservesOnlyExplicitURLs(t *testing.T) {
+	in := []json.RawMessage{
+		encode(t, model.Target{Type: model.TargetURL, Value: "https://x.example.com:8443/a?id=1"}),
+		encode(t, model.Target{Type: model.TargetDomain, Value: "example.com"}),
+		encode(t, model.Target{Type: model.TargetIP, Value: "1.2.3.4"}),
+	}
+	got := runConverter[model.ProbeTarget](t, "targets_to_probe_urls", in)
+	require.Equal(t, []model.ProbeTarget{{URL: "https://x.example.com:8443/a?id=1"}}, got)
+}
+
 func TestTargetsToResolveNamesFiltersHostnames(t *testing.T) {
 	in := []json.RawMessage{
 		encode(t, model.Target{Type: model.TargetDomain, Value: "example.com"}),

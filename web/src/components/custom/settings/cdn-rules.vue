@@ -159,8 +159,8 @@ const columns: DataTableColumns<Api.Rules.CDNRule> = [
     <NModal v-model:show="modal" preset="card" :title="editing ? '编辑 CDN 规则' : '新建 CDN 规则'" style="width: 560px" :bordered="false">
       <NForm label-placement="top" size="small" :show-feedback="false">
         <NFormItem label="厂商名称"><NInput v-model:value="form.provider" placeholder="Cloudflare / 阿里云 CDN" /></NFormItem>
-        <NFormItem label="IP CIDR（每行一个）"><NInput v-model:value="form.cidrs" type="textarea" :rows="5" class="font-mono" placeholder="103.21.244.0/22" /></NFormItem>
-        <NFormItem label="CNAME 后缀（每行一个）"><NInput v-model:value="form.cnameSuffixes" type="textarea" :rows="5" class="font-mono" placeholder="cdn.example.net" /></NFormItem>
+        <NFormItem label="IP CIDR"><NInput v-model:value="form.cidrs" type="textarea" :rows="5" class="font-mono" placeholder="103.21.244.0/22" /></NFormItem>
+        <NFormItem label="CNAME 后缀"><NInput v-model:value="form.cnameSuffixes" type="textarea" :rows="5" class="font-mono" placeholder="cdn.example.net" /></NFormItem>
         <NFormItem label="启用"><NSwitch v-model:value="form.enabled" /></NFormItem>
       </NForm>
       <template #footer>
@@ -170,8 +170,8 @@ const columns: DataTableColumns<Api.Rules.CDNRule> = [
 
     <NModal v-model:show="testVisible" preset="card" title="CDN 匹配测试" style="width: 520px" :bordered="false">
       <NForm label-placement="top" size="small" :show-feedback="false">
-        <NFormItem label="IP（每行一个）"><NInput v-model:value="testForm.ips" type="textarea" :rows="3" class="font-mono" /></NFormItem>
-        <NFormItem label="CNAME（每行一个）"><NInput v-model:value="testForm.cnames" type="textarea" :rows="3" class="font-mono" /></NFormItem>
+        <NFormItem label="IP"><NInput v-model:value="testForm.ips" type="textarea" :rows="3" class="font-mono" /></NFormItem>
+        <NFormItem label="CNAME"><NInput v-model:value="testForm.cnames" type="textarea" :rows="3" class="font-mono" /></NFormItem>
         <div class="flex-y-center justify-between">
           <NTag v-if="testResult" :type="testResult.matched ? 'success' : 'default'" :bordered="false">
             {{ testResult.matched ? `命中：${testResult.provider}` : '未命中' }}

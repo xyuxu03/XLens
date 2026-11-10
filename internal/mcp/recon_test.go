@@ -13,6 +13,25 @@ func TestCompactAssetMarksSubdomainConfidence(t *testing.T) {
 	require.Equal(t, "old.example.com [candidate:waybackarchive]", compactAsset(&asset.Asset{Type: asset.TypeSubdomain, Value: "old.example.com", Source: "waybackarchive"}))
 }
 
+func TestCapabilityPipeline(t *testing.T) {
+	for capability, want := range map[string]string{
+		"subdomain": "subdomain_enum", "resolve": "dns", "port": "port_scan",
+		"web": "http_probe", "tls": "tls_inspect", "crawl": "crawl", "nuclei": "vulnerability_scan",
+	} {
+		got, err := capabilityPipeline(capability)
+		require.NoError(t, err)
+		require.Equal(t, want, got)
+	}
+	_, err := capabilityPipeline("everything")
+	require.Error(t, err)
+}
+
+func TestReconCoreStagesIncludeBoundedSANExpansion(t *testing.T) {
+	for _, name := range []string{"san_resolve", "san_port", "san_http"} {
+		require.True(t, reconCoreStage(name), name)
+	}
+}
+
 func TestReconModeAndRate(t *testing.T) {
 	strategy, params, err := reconMode("quick")
 	require.NoError(t, err)

@@ -290,7 +290,7 @@ const columns = [
 
     <div v-if="checkedRowKeys.length" class="xl-selection-bar">
       <span class="text-xs opacity-60">已选 {{ checkedRowKeys.length }} 个资产组</span>
-      <NInput v-model:value="moveGroup" size="small" placeholder="目标集团（留空移出）" style="width: 180px" />
+      <NInput v-model:value="moveGroup" size="small" placeholder="目标集团" style="width: 180px" />
       <NButton size="small" @click="assignGroup">移动到集团</NButton>
       <NPopconfirm @positive-click="removeSelected">
         <template #trigger><NButton size="small">批量删除</NButton></template>
@@ -330,10 +330,10 @@ const columns = [
         <NFormItem label="资产组名称">
           <NInput v-model:value="createForm.name" placeholder="例如：某集团外部暴露面" @keyup.enter="submitCreate" />
         </NFormItem>
-        <NFormItem label="所属集团（可选）">
+        <NFormItem label="所属集团">
           <NInput v-model:value="createForm.group" placeholder="集团名称" />
         </NFormItem>
-        <NFormItem label="种子目标 / 资产范围（每行一个域名、IP 或 CIDR）">
+        <NFormItem label="种子目标 / 资产范围">
           <NInput v-model:value="createForm.scope" type="textarea" :rows="4" placeholder="example.com&#10;1.2.3.0/24" />
         </NFormItem>
         <NFormItem label="出站代理">

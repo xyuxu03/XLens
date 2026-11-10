@@ -155,14 +155,19 @@ type CrawlOptions struct {
 	// JSExtract scrapes endpoints from JS bodies (overlay: bool can only
 	// be turned on, never off).
 	JSExtract bool `json:"js_extract,omitempty"`
+	// JSLuice enables the deeper jsluice parser (overlay: on-only).
+	JSLuice bool `json:"jsluice,omitempty"`
+	// AutomaticFormFill submits forms (overlay: on-only; off by default).
+	AutomaticFormFill bool `json:"automatic_form_fill,omitempty"`
+	// MaxPages / MaxResults / MaxBodyBytes bound a crawl (zero = platform
+	// default).
+	MaxPages     int   `json:"max_pages,omitempty"`
+	MaxResults   int   `json:"max_results,omitempty"`
+	MaxBodyBytes int64 `json:"max_body_bytes,omitempty"`
 	// KnownFiles: "", "robots", "sitemap", "all" (empty = platform default).
 	KnownFiles string `json:"known_files,omitempty"`
 	// FormExtraction extracts form elements as endpoints (bool on-only).
 	FormExtraction bool `json:"form_extraction,omitempty"`
-	// Headless routes crawling through the browser engine (JS rendering
-	// for SPA targets); bool on-only overlay — the platform default comes
-	// from adapters.katana.headless at wiring time.
-	Headless bool `json:"headless,omitempty"`
 }
 
 // ExtractOptions gates the M6 extractor registry. GraphQL introspection is a
@@ -193,9 +198,9 @@ type BruteforceOptions struct {
 	UseMassdns   bool   `json:"use_massdns,omitempty"`
 }
 
-// FuzzOptions gates the directory/content fuzz stage (ffuf). The stage is
-// optional in the web/full discovery strategies; these options override the
-// platform defaults from adapters.ffuf at scan time.
+// FuzzOptions gates the directory/content fuzz stage (in-process fuzzer). The
+// stage is optional in the web/full discovery strategies; these options
+// override the platform defaults from adapters.fuzz at scan time.
 type FuzzOptions struct {
 	// Wordlist is a file path override (empty = embedded default).
 	Wordlist string `json:"wordlist,omitempty"`

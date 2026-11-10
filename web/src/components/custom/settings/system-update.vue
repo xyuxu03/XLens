@@ -35,11 +35,6 @@ function openRelease() {
             <NDescriptionsItem label="构建">{{ version.go_version }} · {{ version.goos }}/{{ version.goarch }}</NDescriptionsItem>
             <NDescriptionsItem label="Revision"><span class="font-mono text-xs">{{ version.build_revision || '—' }}</span></NDescriptionsItem>
             <NDescriptionsItem label="Schema">v{{ version.schema_version }}</NDescriptionsItem>
-            <NDescriptionsItem label="Chrome">
-              <NTag :type="version.chrome_available ? 'success' : 'default'" size="small" :bordered="false">
-                {{ version.chrome_available ? '可用' : '未安装' }}
-              </NTag>
-            </NDescriptionsItem>
           </NDescriptions>
           <div class="mt-16px flex gap-8px">
             <NButton size="small" type="primary" :loading="checking" @click="check">检查更新</NButton>

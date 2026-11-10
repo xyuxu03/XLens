@@ -24,8 +24,13 @@ type Request struct {
 	ProjectID string
 	Name      string
 	Targets   []*model.Target
-	Preset    string
-	Pipeline  string
+	// BatchID groups per-target scans created from one multi-target run.
+	BatchID string
+	// ScheduleID links the scan to its schedule (monitor/cron history).
+	ScheduleID    string
+	Preset        string
+	Pipeline      string
+	ExecutionMode model.ExecutionMode
 	// Template is an explicit pipeline template (ADR 0009 discovery
 	// strategies). When set it takes precedence over Pipeline; the scan's
 	// pipeline field records the template name either way.
@@ -166,8 +171,15 @@ func (p *Planner) Plan(req Request) (*Plan, error) {
 		return nil, err
 	}
 
+	mode := req.ExecutionMode
+	if mode == "" {
+		mode = model.ExecutionDAG
+	}
+	if mode != model.ExecutionDAG && mode != model.ExecutionRecipe {
+		return nil, fmt.Errorf("unknown execution mode %q", mode)
+	}
 	stages := make([]*model.Stage, 0, len(tmpl.Stages))
-	for _, st := range tmpl.Stages {
+	for i, st := range tmpl.Stages {
 		var fb *model.StageFeedback
 		if st.Feedback != nil && st.Feedback.Enabled {
 			fb = &model.StageFeedback{
@@ -181,6 +193,7 @@ func (p *Planner) Plan(req Request) (*Plan, error) {
 			ScanID:     scanID,
 			Name:       st.Name,
 			Capability: st.Capability,
+			Ordinal:    i + 1,
 			Status:     model.StagePending,
 			Deps:       depsOf(st),
 			Inputs:     inputsOf(st),
@@ -207,14 +220,17 @@ func (p *Planner) Plan(req Request) (*Plan, error) {
 		CreatedAt: now,
 	}
 	scan := &model.Scan{
-		ID:          scanID,
-		ProjectID:   req.ProjectID,
-		TargetSetID: targetSetID,
-		Pipeline:    tmpl.Name,
-		Policy:      snapshot,
-		Spec:        req.Spec,
-		Status:      model.ScanPending,
-		CreatedAt:   now,
+		ID:            scanID,
+		ProjectID:     req.ProjectID,
+		TargetSetID:   targetSetID,
+		BatchID:       req.BatchID,
+		ScheduleID:    req.ScheduleID,
+		Pipeline:      tmpl.Name,
+		ExecutionMode: mode,
+		Policy:        snapshot,
+		Spec:          req.Spec,
+		Status:        model.ScanPending,
+		CreatedAt:     now,
 	}
 	return &Plan{
 		Scan:      scan,

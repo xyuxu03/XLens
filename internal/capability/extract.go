@@ -6,6 +6,10 @@ import "context"
 // for specs plus the crawl records to mine.
 type ExtractQuery struct {
 	Origins []string
+	// Sites are live web roots to fetch directly (HTML + inline/external JS)
+	// before mining. This makes JS/API extraction independent of crawl: a
+	// quick scan or a crawler miss no longer yields an empty endpoint set.
+	Sites   []string
 	Records []ExtractRecord
 	// Gates mirror the policy extract options (GraphQL introspection is off
 	// by default, architecture §9).

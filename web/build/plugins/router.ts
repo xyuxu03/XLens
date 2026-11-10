@@ -27,7 +27,7 @@ export function setupElegantRouter() {
       const constantRoutes: RouteKey[] = ['login', '403', '404', '500'];
 
       /**
-       * ARL-style flat IA: exactly nine visible top-level menus.
+       * ARL-style flat IA with an optional AI analysis workspace.
        * Detail / editor pages stay hidden but highlight their parent menu.
        */
       const hiddenRoutes: Partial<Record<RouteKey, RouteKey>> = {
@@ -48,6 +48,7 @@ export function setupElegantRouter() {
         policies: 'mdi:tune-vertical',
         rules: 'mdi:library-outline',
         pipelines: 'mdi:sitemap-outline',
+        ai: 'mdi:brain',
         mcp: 'mdi:console-network-outline',
         'system-settings': 'mdi:cog-outline'
       };
@@ -61,8 +62,9 @@ export function setupElegantRouter() {
         policies: 6,
         rules: 7,
         pipelines: 8,
-        mcp: 9,
-        'system-settings': 10
+        ai: 9,
+        mcp: 10,
+        'system-settings': 11
       };
 
       /** primary list views stay alive across tab switches (ARL tab memory) */

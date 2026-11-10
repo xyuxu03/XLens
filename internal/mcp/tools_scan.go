@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"reflect"
+	"strings"
 	"time"
 
 	mcp "github.com/modelcontextprotocol/go-sdk/mcp"
@@ -99,6 +101,60 @@ func registerScanTools(s *mcp.Server, svc *service.Services) {
 			}))
 		})
 
+	type capabilityRunIn struct {
+		Capability string          `json:"capability" jsonschema:"subdomain|resolve|port|web|tls|crawl|nuclei"`
+		Targets    []string        `json:"targets" jsonschema:"domains, subdomains, IPs, CIDRs or URLs accepted by the selected capability"`
+		ProjectID  string          `json:"project_id,omitempty" jsonschema:"optional existing project; omit to create/reuse an exact scoped project"`
+		Rate       string          `json:"rate,omitempty" jsonschema:"slow|normal|fast; default normal"`
+		Name       string          `json:"name,omitempty"`
+		Override   json.RawMessage `json:"override,omitempty" jsonschema:"advanced strict policy override; unknown fields are rejected"`
+		Confirm    bool            `json:"confirm,omitempty" jsonschema:"set true to confirm a large CIDR expansion estimate"`
+	}
+	mcp.AddTool(s, catalogTool("capability_run"),
+		func(ctx context.Context, req *mcp.CallToolRequest, in capabilityRunIn) (*mcp.CallToolResult, any, error) {
+			if len(in.Targets) == 0 {
+				return toolOut(nil, errors.New("targets is required"))
+			}
+			capabilityName := strings.ToLower(strings.TrimSpace(in.Capability))
+			pipelineName, err := capabilityPipeline(capabilityName)
+			if err != nil {
+				return toolOut(nil, err)
+			}
+			rate := in.Rate
+			if rate == "" {
+				rate = "normal"
+			}
+			preset, err := reconRate(rate)
+			if err != nil {
+				return toolOut(nil, err)
+			}
+			projectID := in.ProjectID
+			createdProject := false
+			if projectID == "" {
+				projectID, createdProject, err = ensureReconProject(ctx, svc, in.Targets)
+				if err != nil {
+					return toolOut(nil, err)
+				}
+			}
+			res, err := scans.Create(ctx, service.CreateScanRequest{
+				ProjectID: projectID, Name: in.Name, Targets: in.Targets,
+				Pipeline: pipelineName, Preset: preset, Override: in.Override, Confirm: in.Confirm,
+			})
+			if err != nil {
+				return toolOut(res, err)
+			}
+			out := map[string]any{
+				"capability": capabilityName, "project_id": projectID, "rate": rate,
+				"created_project": createdProject, "next": "call recon_wait(run_id) or recon_status(run_id)",
+			}
+			if res != nil && res.Scan != nil {
+				out["run_id"] = res.Scan.ID
+				out["scan_id"] = res.Scan.ID
+				out["status"] = res.Scan.Status
+			}
+			return toolOut(out, nil)
+		})
+
 	type scanIDIn struct {
 		ScanID string `json:"scan_id" jsonschema:"full id (scan_<uuid>) or its public seq number (e.g. \"1\")"`
 	}
@@ -179,6 +235,27 @@ func registerScanTools(s *mcp.Server, svc *service.Services) {
 // ---------------------------------------------------------------------------
 // shared helpers (used across the mcp package)
 // ---------------------------------------------------------------------------
+
+func capabilityPipeline(name string) (string, error) {
+	switch strings.ToLower(strings.TrimSpace(name)) {
+	case "subdomain":
+		return "subdomain_enum", nil
+	case "resolve":
+		return "dns", nil
+	case "port":
+		return "port_scan", nil
+	case "web":
+		return "http_probe", nil
+	case "tls":
+		return "tls_inspect", nil
+	case "crawl":
+		return "crawl", nil
+	case "nuclei":
+		return "vulnerability_scan", nil
+	default:
+		return "", fmt.Errorf("unknown capability %q: want subdomain|resolve|port|web|tls|crawl|nuclei", name)
+	}
+}
 
 func scanStatusOutput(ctx context.Context, scans *service.ScanService, id string) (map[string]any, error) {
 	sc, err := scans.Get(ctx, id)

@@ -124,6 +124,16 @@ func TestHTTPRedirectAttribution(t *testing.T) {
 	})
 }
 
+func TestHTTPDerivesServiceFromARecord(t *testing.T) {
+	// httpx often has HostIP empty for hostname probes while A is populated.
+	// The service inventory must still be created.
+	out := HTTP(capability.ProbeResult{
+		URL: "http://a.example.com/", Scheme: "http", Port: "80",
+		A: []string{"1.2.3.4"}, StatusCode: 200,
+	})
+	require.NotNil(t, find(out, asset.TypeService, "1.2.3.4/80/http"))
+}
+
 func TestHTTPRedirectPreservesAlternatePort(t *testing.T) {
 	out := HTTP(capability.ProbeResult{
 		URL: "http://a.example.com:8080/", FinalURL: "https://www.example.com/",
@@ -242,11 +252,18 @@ func TestFingerprint(t *testing.T) {
 	require.Equal(t, true, out[0].Attrs["tls"])
 	require.NotContains(t, out[0].Attrs, "version")
 
-	// HTTP-family results are dropped: http_probe + wappalyzergo own web
-	// identity (no double engines, no racing conclusions).
-	for _, proto := range []string{"http", "https", "http2", "HTTP", ""} {
-		require.Empty(t, Fingerprint(capability.FingerprintResult{IP: "10.1.2.3", Port: 443, Protocol: proto}), proto)
+	// HTTP-family results still yield a service asset: http_probe owns the
+	// web identity (title/tech), but the service inventory must label the
+	// ip/port/scheme even when the fingerprint stage sees the same port.
+	for _, proto := range []string{"http", "https", "HTTP"} {
+		got := Fingerprint(capability.FingerprintResult{IP: "10.1.2.3", Port: 443, Protocol: proto})
+		require.Len(t, got, 1, proto)
+		require.Equal(t, asset.TypeService, got[0].Type)
 	}
+	got := Fingerprint(capability.FingerprintResult{IP: "10.1.2.3", Port: 443, Protocol: "http2", TLS: true})
+	require.Len(t, got, 1)
+	require.Equal(t, "10.1.2.3/443/https", got[0].Value)
+	require.Empty(t, Fingerprint(capability.FingerprintResult{IP: "10.1.2.3", Port: 443, Protocol: ""}))
 	require.Empty(t, Fingerprint(capability.FingerprintResult{IP: "10.1.2.3", Port: 0, Protocol: "ssh"}))
 }
 

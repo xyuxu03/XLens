@@ -236,6 +236,7 @@ const local: App.I18n.Schema = {
     policies: '扫描策略',
     rules: '规则与模板库',
     pipelines: '扫描编排',
+    ai: 'AI 暴露面分析',
     mcp: 'MCP 中心',
     'system-settings': '系统设置',
     profile: '资产画像',

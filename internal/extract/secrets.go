@@ -102,7 +102,13 @@ func RunSecrets(ctx context.Context, client *http.Client, req Request) []Secret 
 		if ctx.Err() != nil {
 			break
 		}
-		if r.URL == "" || !isJSAsset(r.URL) || seen[r.URL] {
+		if r.URL == "" {
+			continue
+		}
+		for _, src := range r.InlineJS {
+			out = append(out, mineSecrets(src, r.URL)...)
+		}
+		if !isJSAsset(r.URL) || seen[r.URL] {
 			continue
 		}
 		seen[r.URL] = true

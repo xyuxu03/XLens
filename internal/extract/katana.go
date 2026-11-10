@@ -53,7 +53,23 @@ func (e JSStaticExtractor) Extract(ctx context.Context, client *http.Client, req
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		if r.URL == "" || !isJSAsset(r.URL) || seen[r.URL] {
+		if r.URL == "" {
+			continue
+		}
+		// Inline scripts resolve against the page URL. They are the only JS
+		// surface a SPA may expose when its chunks are bundled at runtime.
+		if !seen["inline:"+r.URL] {
+			seen["inline:"+r.URL] = true
+			for _, src := range r.InlineJS {
+				for _, cand := range mineJS(src, r.URL) {
+					cand.From = r.URL
+					if err := emit(cand); err != nil {
+						return err
+					}
+				}
+			}
+		}
+		if !isJSAsset(r.URL) || seen[r.URL] {
 			continue
 		}
 		seen[r.URL] = true

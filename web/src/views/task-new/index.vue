@@ -2,6 +2,7 @@
 import { computed, onMounted, reactive, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import {
+  fetchCreateBatch,
   fetchCreateDiscovery,
   fetchCreateScan,
   fetchListCustomPipelines,
@@ -75,6 +76,8 @@ const customPresetUnavailable = computed(
 );
 
 const currentStrategy = computed(() => strategies.value.find(s => s.name === form.strategy));
+const supportsBrute = computed(() => ['subdomain', 'web', 'full', 'vuln'].includes(form.strategy));
+const hasAdvanced = computed(() => form.strategy === 'vuln' || supportsBrute.value);
 
 const strategyMeta: Record<string, { icon: string; color: string }> = {
   subdomain: { icon: 'mdi:domain', color: '#3b82f6' },
@@ -182,8 +185,9 @@ watch(() => route.query.preset, applyQueryPreset);
 /** discovery params: only the fields the user actually set (zero = defaults) */
 function buildParams(): Api.Meta.DiscoveryParams {
   const params: Api.Meta.DiscoveryParams = {};
-  if (advanced.max_rounds && advanced.max_rounds > 0) params.max_rounds = advanced.max_rounds;
-  if (advanced.max_jobs_per_stage && advanced.max_jobs_per_stage > 0)
+  if (form.strategy === 'vuln' && advanced.max_rounds && advanced.max_rounds > 0)
+    params.max_rounds = advanced.max_rounds;
+  if (form.strategy === 'vuln' && advanced.max_jobs_per_stage && advanced.max_jobs_per_stage > 0)
     params.max_jobs_per_stage = advanced.max_jobs_per_stage;
   if (form.strategy === 'vuln' && advanced.tags.trim()) {
     params.tags = advanced.tags
@@ -197,13 +201,39 @@ function buildParams(): Api.Meta.DiscoveryParams {
       .map(s => s.trim().toLowerCase())
       .filter(Boolean);
   }
-  if (!advanced.brute) params.no_brute = true;
+  if (supportsBrute.value && !advanced.brute) params.no_brute = true;
   if (form.strategy === 'vuln' && advanced.dast) params.dast = true;
   return params;
 }
 
 async function createDiscovery(confirm: boolean) {
   creating.value = true;
+  // 多目标按目标拆成独立任务，与 ARL 的任务模型一致：单个目标失败/停止不影响其他目标。
+  if (form.source === 'strategy' && targets.value.length > 1) {
+    const { data, error } = await fetchCreateBatch({
+      project_id: form.project_id,
+      name: form.name,
+      targets: targets.value,
+      strategy: form.strategy,
+      preset: form.preset as Api.Policy.PolicyPreset,
+      params: buildParams(),
+      confirm: true
+    });
+    creating.value = false;
+    if (error) return;
+    const started = data?.scans.length ?? 0;
+    if (!started) {
+      window.$message?.error('没有任务被创建，请检查目标是否有效');
+      return;
+    }
+    window.$message?.success(`已拆分为 ${started} 个任务`);
+    router.push(
+      data?.batch?.id
+        ? `/tasks?batch_id=${encodeURIComponent(data.batch.id)}`
+        : '/tasks'
+    );
+    return;
+  }
   const base = {
     project_id: form.project_id,
     name: form.name,
@@ -249,10 +279,10 @@ function confirmAndCreate() {
                 @update:value="handleProjectSelection"
               />
             </NFormItem>
-            <NFormItem label="名称（可选）">
+            <NFormItem label="名称">
               <NInput v-model:value="form.name" placeholder="发现任务名称" />
             </NFormItem>
-            <NFormItem label="目标（每行一个）">
+            <NFormItem label="目标">
               <NInput
                 v-model:value="form.targetsText"
                 type="textarea"
@@ -331,11 +361,11 @@ function confirmAndCreate() {
             </NFormItem>
 
             <!-- advanced (collapsed by default): depth / budget / vuln tags -->
-            <NCollapse v-if="form.source === 'strategy'">
+            <NCollapse v-if="form.source === 'strategy' && hasAdvanced">
               <NCollapseItem title="高级设置" name="advanced">
-                <NGrid :x-gap="12" cols="2">
+                <NGrid v-if="form.strategy === 'vuln'" :x-gap="12" cols="2">
                   <NGi>
-                    <NFormItem label="扩展深度（反馈轮次上限）">
+                    <NFormItem label="扩展深度">
                       <NInputNumber
                         v-model:value="advanced.max_rounds"
                         :min="1"
@@ -347,7 +377,7 @@ function confirmAndCreate() {
                     </NFormItem>
                   </NGi>
                   <NGi>
-                    <NFormItem label="作业预算（每阶段上限）">
+                    <NFormItem label="作业预算">
                       <NInputNumber
                         v-model:value="advanced.max_jobs_per_stage"
                         :min="1"
@@ -359,31 +389,24 @@ function confirmAndCreate() {
                     </NFormItem>
                   </NGi>
                 </NGrid>
-                <NFormItem v-if="form.strategy === 'vuln'" label="nuclei 模板 tags（自选）">
+                <NFormItem v-if="form.strategy === 'vuln'" label="模板 Tags">
                   <NInput
                     v-model:value="advanced.tags"
                     placeholder="默认精选：unauth, exposure, misconfig, default-login"
                   />
                 </NFormItem>
-                <NFormItem v-if="form.strategy === 'vuln'" label="severity 过滤（vuln）">
+                <NFormItem v-if="form.strategy === 'vuln'" label="严重度过滤">
                   <NInput
                     v-model:value="advanced.severities"
-                    placeholder="例：critical, high（默认不过滤，低危暴露不丢）"
+                    placeholder="例：critical, high；留空不过滤"
                   />
                 </NFormItem>
                 <NFormItem v-if="form.strategy === 'vuln'" label="DAST 深度检测">
                   <div class="flex items-center gap-3">
                     <NSwitch v-model:value="advanced.dast" size="small" />
-                    <span class="text-xs opacity-60">
-                      {{
-                        advanced.dast
-                          ? '追加 nuclei DAST/fuzzing 模板（sqli/xss/ssrf/ssti 等 251 个）并爬取带参 URL 做深度注入'
-                          : '关（仅精选未授权/暴露面/默认口令）'
-                      }}
-                    </span>
                   </div>
                 </NFormItem>
-                <NFormItem label="子域爆破">
+                <NFormItem v-if="supportsBrute" label="子域爆破">
                   <div class="flex items-center gap-3">
                     <NSwitch v-model:value="advanced.brute" size="small" />
                     <span class="text-xs opacity-60">{{ advanced.brute ? '开' : '关' }}</span>

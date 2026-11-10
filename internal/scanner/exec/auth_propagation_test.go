@@ -81,24 +81,24 @@ func TestAuthPropagationToAllCapabilities(t *testing.T) {
 	require.Equal(t, "Bearer tok", ex.q.Headers["Authorization"])
 }
 
-// TestCrawlHeadlessOverlay guards the headless tri-state: platform default
-// off (base query), scan override on via policy (批次 A2).
-func TestCrawlHeadlessOverlay(t *testing.T) {
+// TestCrawlJSLuiceOverlay guards the JSLuice tri-state: platform default
+// off (base query), scan override on via policy.
+func TestCrawlJSLuiceOverlay(t *testing.T) {
 	store := mem.New()
 	cr := &capturingCrawler{}
 	job := &model.Job{
 		ScanID: "s1", StageID: "st1", Capability: "crawl",
 		Inputs: json.RawMessage(`[{"url":"http://example.com"}]`),
-		Policy: json.RawMessage(`{"capability":{"headless":true}}`),
+		Policy: json.RawMessage(`{"capability":{"jsluice":true}}`),
 	}
 	require.NoError(t, exec.Crawl(cr, exec.CrawlQuery(policy.ExecutionPolicy{}, policy.CrawlOptions{})).
 		WithOutputs(store).Execute(context.Background(), job, mergerEmit(t, store, "crawl")))
-	require.True(t, cr.q.Headless)
+	require.True(t, cr.q.JSLuice)
 
 	// Without the override the platform default (off) holds.
 	cr2 := &capturingCrawler{}
 	job2 := &model.Job{ScanID: "s1", StageID: "st1", Capability: "crawl", Inputs: json.RawMessage(`[{"url":"http://example.com"}]`)}
 	require.NoError(t, exec.Crawl(cr2, exec.CrawlQuery(policy.ExecutionPolicy{}, policy.CrawlOptions{})).
 		WithOutputs(store).Execute(context.Background(), job2, mergerEmit(t, store, "crawl")))
-	require.False(t, cr2.q.Headless)
+	require.False(t, cr2.q.JSLuice)
 }

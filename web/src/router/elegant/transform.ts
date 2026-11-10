@@ -166,6 +166,7 @@ const routeMap: RouteMap = {
   "403": "/403",
   "404": "/404",
   "500": "/500",
+  "ai": "/ai",
   "asset-search": "/asset-search",
   "dashboard": "/dashboard",
   "group-detail": "/group-detail/:id",

@@ -305,9 +305,14 @@ func HTTP(r capability.ProbeResult) []asset.Finding {
 			Target:   asset.Ref{Type: asset.TypeWebApp, Value: origin},
 		})
 	}
-	// service (ip/port/scheme). httpx may omit Port for default 80/443 and
-	// Scheme when it can be inferred from the URL; derive both instead of
-	// silently losing the service asset for an otherwise successful probe.
+	// service (ip/port/scheme). httpx may omit Port for default 80/443,
+	// Scheme when it can be inferred from the URL, and HostIP entirely when
+	// the probe only records A/AAAA. Derive all three instead of silently
+	// losing the service asset for an otherwise successful probe.
+	hostIP := strings.TrimSpace(r.HostIP)
+	if hostIP == "" && len(r.A) > 0 {
+		hostIP = strings.TrimSpace(r.A[0])
+	}
 	port := r.Port
 	scheme := r.Scheme
 	if u, err := url.Parse(originalURL); err == nil {
@@ -329,8 +334,8 @@ func HTTP(r capability.ProbeResult) []asset.Finding {
 			port = "80"
 		}
 	}
-	if r.HostIP != "" && port != "" {
-		svc := fmt.Sprintf("%s/%s/%s", r.HostIP, port, scheme)
+	if hostIP != "" && port != "" {
+		svc := fmt.Sprintf("%s/%s/%s", hostIP, port, scheme)
 		out = append(out, asset.Finding{Type: asset.TypeService, Value: svc, Source: "http_probe"})
 		f.Relations = append(f.Relations, asset.FindingRelation{
 			Relation: asset.RelServedBy,
@@ -339,7 +344,7 @@ func HTTP(r capability.ProbeResult) []asset.Finding {
 		// url host resolves to ip
 		f.Relations = append(f.Relations, asset.FindingRelation{
 			Relation: asset.RelResolvesTo,
-			Target:   asset.Ref{Type: asset.TypeIP, Value: r.HostIP},
+			Target:   asset.Ref{Type: asset.TypeIP, Value: hostIP},
 		})
 	}
 	// technologies
@@ -498,8 +503,16 @@ func Fingerprint(r capability.FingerprintResult) []asset.Finding {
 	}
 	proto := strings.ToLower(strings.TrimSpace(r.Protocol))
 	switch proto {
-	case "", "http", "https", "http2":
+	case "":
 		return nil
+	case "http2":
+		// fingerprintx reports the HTTP/2 protocol without its scheme; TLS
+		// decides whether the service is https or http.
+		if r.TLS {
+			proto = "https"
+		} else {
+			proto = "http"
+		}
 	}
 	attrs := map[string]any{}
 	if r.Version != "" {

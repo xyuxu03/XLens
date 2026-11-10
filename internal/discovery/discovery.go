@@ -1,24 +1,22 @@
-// Package discovery defines the event-driven discovery strategies (ADR 0009):
-// the user-facing product concept that replaces manual pipeline selection.
+// Package discovery exposes the user-facing strategy catalog. Core asset-recon
+// strategies compile to fixed recon recipes: persisted phases execute in
+// ordinal order and certificate SANs expand exactly once. The legacy feedback
+// graph remains temporarily for the explicit vuln strategy only.
 //
-// A strategy materializes into a pipeline.Template whose expansion-prone
-// stages carry feedback edges and budgets: the existing scheduler feedback
-// mechanism (cursor-incremental re-opens, checkFeedback) then drives the
-// event-driven graph expansion — every settled upstream with new records
-// re-opens its consumers, bounded by MaxRounds/Budget, deduped by cursors.
-// The pipeline/Stage/Converter machinery becomes an internal implementation
-// detail: users pick a strategy, never a pipeline.
+// Pipeline/Stage/Converter types are internal implementation details; users
+// select a strategy and velocity, never an arbitrary pipeline.
 package discovery
 
 import (
 	"fmt"
 
+	"github.com/xyuxu/xlens/internal/recon"
 	"github.com/xyuxu/xlens/internal/scanner/pipeline"
 )
 
-// Params are the user-tunable strategy controls (the "advanced" panel):
-// depth ≈ feedback rounds per stage, budget = jobs per feedback round set.
-// Zero values fall back to the strategy defaults.
+// Params are user-tunable strategy controls. MaxRounds/MaxJobsPerStage are
+// legacy controls for vuln only; fixed asset-recon recipes reject them rather
+// than silently ignoring an operator's setting.
 type Params struct {
 	// MaxRounds caps feedback re-opens per stage (chain depth).
 	MaxRounds int `json:"max_rounds,omitempty"`
@@ -157,11 +155,9 @@ var strategies = map[string]Strategy{
 					{Name: "api", Capability: pipeline.CapAPIExtract, Optional: true, Feedback: pol(p, d), Inputs: []pipeline.InputEdge{
 						fb("crawl", ""),
 					}},
-					// Directory/content fuzzing (ffuf): optional, fed by the
-					// probed web roots. Disabled unless the operator sets
-					// adapters.ffuf.binary_path (the fuzz executor is dropped
-					// from the exec map when ffuf is absent, so this stage
-					// no-ops).
+					// Directory/content fuzzing: optional, fed by the
+					// in-process fuzzer (adapters.fuzz). The executor is
+					// dropped when fuzz is disabled, so this stage no-ops.
 					{Name: "fuzz", Capability: pipeline.CapFuzz, Optional: true, Feedback: pol(p, d), Inputs: []pipeline.InputEdge{
 						fb("http", "probe_records_to_fuzz_roots"),
 					}},
@@ -367,6 +363,16 @@ func List() []Strategy {
 // merged into the strategy defaults); no_brute drops the active subdomain
 // bruteforce stage and its consumer edges.
 func Template(name string, p Params) (pipeline.Template, error) {
+	// Core recon strategies use fixed, bounded recipes. The legacy graph
+	// builder remains temporarily for the explicit vuln strategy only.
+	if name != "vuln" {
+		if _, ok := strategies[name]; ok {
+			if p.MaxRounds != 0 || p.MaxJobsPerStage != 0 {
+				return pipeline.Template{}, fmt.Errorf("strategy %q uses a fixed recipe; max_rounds and max_jobs_per_stage apply only to the legacy vuln strategy", name)
+			}
+			return recon.Template(name, p.NoBrute)
+		}
+	}
 	s, ok := strategies[name]
 	if !ok {
 		return pipeline.Template{}, fmt.Errorf("unknown discovery strategy %q", name)

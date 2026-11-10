@@ -224,6 +224,11 @@ func Compile(spec Spec) CompileResult {
 				switch {
 				case len(cands) == 1:
 					e.Convert = cands[0] // auto-infer
+				case len(cands) > 1 && fromKind == InputTargets && info.Contract.Input == InputProbeTargets:
+					// Preserve the historical general target converter for existing
+					// specs. Fixed recipes explicitly select targets_to_probe_urls
+					// when they need URL-only inputs.
+					e.Convert = "targets_to_probe_targets"
 				case len(cands) > 1:
 					diag("error", "converter", st.Name, "inputs",
 						fmt.Sprintf("input kind mismatch (%s vs %s); pick a converter", fromKind, info.Contract.Input), cands...)

@@ -4,7 +4,7 @@ import { NTag, NCode, NCollapse, NCollapseItem, NDescriptions, NDescriptionsItem
 import { formatFromNow } from '@/utils/format';
 import { copyToClipboard } from '@/utils/clipboard';
 import { SEVERITY_STYLE } from './catalog';
-import { fetchAssetScreenshot, fetchCaptureScreenshot, fetchCreateFalsePositive, fetchUpdateAssetTags } from '@/service/api';
+import { fetchICP, fetchAssetScreenshot, fetchCaptureScreenshot, fetchCreateFalsePositive, fetchUpdateAssetTags } from '@/service/api';
 
 const props = defineProps<{
   show: boolean;
@@ -19,12 +19,64 @@ const capturingScreenshot = ref(false);
 // ---------------------------------------------------------------------------
 const editingTags = ref<string[]>([]);
 const savingTags = ref(false);
+
+// ---------------------------------------------------------------------------
+// ICP 备案（工信部）
+// ---------------------------------------------------------------------------
+const icpLoading = ref(false);
+const icpError = ref('');
+const icpResult = ref<Api.Enrich.ICPResult | null>(null);
+const canICP = computed(
+  () => ['domain', 'subdomain', 'webapp', 'url'].includes(props.asset?.type ?? '')
+);
+const icpDomain = computed(() => {
+  const raw = (props.asset?.value ?? '').trim();
+  const match = raw.match(/^(?:[a-z]+:\/\/)?([^/:?#]+)/i);
+  return (match?.[1] ?? '').replace(/\.$/, '');
+});
+const icpRecords = computed(() => icpResult.value?.records ?? []);
+
+function resetICP() {
+  icpResult.value = null;
+  icpError.value = '';
+  icpLoading.value = false;
+}
+
+function icpErrorMessage(err: unknown) {
+  const e = err as {
+    response?: { data?: { error?: string; detail?: string; retry_after_seconds?: number } };
+    msg?: string;
+    message?: string;
+  } | null;
+  const data = e?.response?.data;
+  if (data?.retry_after_seconds) {
+    return `工信部接口限流，请 ${Math.ceil(data.retry_after_seconds)} 秒后重试`;
+  }
+  return data?.error || e?.msg || e?.message || 'ICP 查询失败';
+}
+
+async function loadICP() {
+  if (!canICP.value || !icpDomain.value || icpLoading.value) return;
+  icpLoading.value = true;
+  icpError.value = '';
+  const { data, error } = await fetchICP(icpDomain.value);
+  icpLoading.value = false;
+  if (error) {
+    icpError.value = icpErrorMessage(error);
+    return;
+  }
+  icpResult.value = data ?? null;
+}
+
 watch(
   () => props.asset?.id,
   () => {
     editingTags.value = [...(props.asset?.tags ?? [])];
     if (screenshotURL.value) URL.revokeObjectURL(screenshotURL.value);
     screenshotURL.value = '';
+    resetICP();
+    void loadICP();
+    void loadExistingScreenshot();
   },
   { immediate: true }
 );
@@ -72,6 +124,15 @@ async function captureScreenshot(fullPage: boolean) {
     }
   }
   capturingScreenshot.value = false;
+}
+
+/** Show a previously captured screenshot without triggering a new capture. */
+async function loadExistingScreenshot() {
+  if (!props.asset || !canScreenshot.value) return;
+  const { data, error } = await fetchAssetScreenshot(props.asset.id);
+  if (error || !data || !props.asset) return;
+  if (screenshotURL.value) URL.revokeObjectURL(screenshotURL.value);
+  screenshotURL.value = URL.createObjectURL(data);
 }
 const references = computed(() => {
   const r = props.asset?.attrs?.reference;
@@ -207,6 +268,26 @@ async function copyCurl() {
             </NDropdown>
           </div>
           <NImage v-if="screenshotURL" :src="screenshotURL" :img-props="{ style: 'width:100%;border-radius:6px;border:1px solid var(--n-border-color)' }" />
+          <div v-if="canICP">
+            <div class="flex-y-center justify-between mb-6px">
+              <span class="text-xs opacity-50">ICP 备案</span>
+              <NButton size="tiny" text :loading="icpLoading" @click="loadICP">刷新</NButton>
+            </div>
+            <div v-if="icpLoading" class="text-sm opacity-60">查询中…</div>
+            <div v-else-if="icpError" class="text-sm text-red-500">{{ icpError }}</div>
+            <NDescriptions v-else-if="icpRecords.length" :column="1" label-placement="left" size="small" bordered>
+              <NDescriptionsItem v-for="(r, i) in icpRecords" :key="i" :label="r.domain || `记录 ${i + 1}`">
+                <div class="flex-col gap-2px">
+                  <span v-if="r.service_licence" class="font-mono text-xs">{{ r.service_licence }}</span>
+                  <span v-if="r.unit_name" class="text-sm">{{ r.unit_name }}</span>
+                  <span class="text-xs opacity-60">
+                    {{ [r.nature_name, r.main_licence, r.update_record_time].filter(Boolean).join(' · ') }}
+                  </span>
+                </div>
+              </NDescriptionsItem>
+            </NDescriptions>
+            <div v-else class="text-sm opacity-60">未查询到备案信息</div>
+          </div>
           <NDescriptions :column="1" label-placement="left" size="small" bordered>
             <NDescriptionsItem label="类型">{{ asset.type }}</NDescriptionsItem>
             <NDescriptionsItem label="来源">{{ asset.source ?? '—' }}</NDescriptionsItem>
@@ -222,7 +303,7 @@ async function copyCurl() {
             </NDescriptions>
           </div>
           <div>
-            <div class="text-xs opacity-50 mb-4px">标签（可自定义，回车创建）</div>
+            <div class="text-xs opacity-50 mb-4px">标签</div>
             <div class="flex gap-8px items-start">
               <NSelect v-model:value="editingTags" :options="tagOptions" multiple filterable tag size="small" placeholder="待测试 / 入口 / 自定义" class="flex-1" />
               <NButton size="small" type="primary" :loading="savingTags" @click="saveTags">保存</NButton>
@@ -233,10 +314,10 @@ async function copyCurl() {
     </NDrawerContent>
     <NModal v-model:show="suppressVisible" preset="card" title="加入误报黑名单" style="width: 480px" :bordered="false">
       <NForm label-placement="top" size="small" :show-feedback="false">
-        <NFormItem label="目标匹配（留空表示该模板全部目标）">
+        <NFormItem label="目标匹配">
           <NInput v-model:value="suppressForm.target" class="font-mono" />
         </NFormItem>
-        <NFormItem label="Matcher（可选）"><NInput v-model:value="suppressForm.matcher" class="font-mono" /></NFormItem>
+        <NFormItem label="Matcher"><NInput v-model:value="suppressForm.matcher" class="font-mono" /></NFormItem>
         <NFormItem label="误报原因"><NInput v-model:value="suppressForm.reason" type="textarea" :rows="3" /></NFormItem>
       </NForm>
       <template #footer>

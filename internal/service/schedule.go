@@ -168,6 +168,9 @@ func (s *ScheduleService) Fire(ctx context.Context, sc *model.Schedule) error {
 		Preset:    sc.Preset,
 		Strategy:  sc.Strategy,
 		Pipeline:  sc.Pipeline,
+		// The schedule link is what lets the monitor diff compare this run
+		// with the previous one.
+		ScheduleID: sc.ID,
 		// A schedule is a pre-authorized recurring job: skip the interactive
 		// expansion confirmation (budgets are the user's chosen scan spec).
 		Confirm: true,

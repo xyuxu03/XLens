@@ -68,9 +68,13 @@ type Scheduler struct {
 	// availableCaps reports which capabilities have an executor wired (nil =
 	// all capabilities available; non-nil = only the listed ones). Optional
 	// stages whose capability is not in this set are auto-skipped at
-	// materialization time so an unwired optional stage (e.g. fuzz when ffuf
-	// is not installed) never hangs the scan.
+	// materialization time so an unwired optional stage (e.g. fuzz when the
+	// fuzzer is disabled) never hangs the scan.
 	availableCaps map[string]struct{}
+	// onScanComplete runs after a scan reaches completed. It is invoked in a
+	// detached goroutine so enrichment (screenshots, notifications) cannot
+	// stall the control loop.
+	onScanComplete func(context.Context, string)
 }
 
 // New builds a Scheduler.
@@ -102,13 +106,21 @@ func New(store model.Store, q *queue.Queue, cfg Config, log *slog.Logger) *Sched
 func (s *Scheduler) WithClock(f func() time.Time) *Scheduler { s.now = f; return s }
 func (s *Scheduler) WithIDs(f func() string) *Scheduler      { s.newID = f; return s }
 
+// WithOnScanComplete registers a best-effort post-scan enrichment hook
+// (screenshots, notifications). It runs detached and must respect ctx.
+func (s *Scheduler) WithOnScanComplete(f func(context.Context, string)) *Scheduler {
+	s.onScanComplete = f
+	return s
+}
+
 // WithCancels injects the shared job-cancel registry (used by the worker pool).
 func (s *Scheduler) WithCancels(r *cancel.Registry) *Scheduler { s.cancelReg = r; return s }
 
 // WithCapabilities injects the set of capabilities that have an executor
 // wired (from the execs map). Optional stages whose capability is not in this
 // set are auto-skipped at materialization so an unwired optional stage (e.g.
-// fuzz when ffuf is not installed) never hangs the scan. nil or empty = all
+// fuzz when the in-process fuzzer is disabled) never hangs the scan. nil or
+// empty = all
 // capabilities are available (backward-compatible with tests that don't set
 // it).
 func (s *Scheduler) WithCapabilities(caps map[string]struct{}) *Scheduler {

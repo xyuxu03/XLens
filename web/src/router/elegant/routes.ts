@@ -40,6 +40,17 @@ export const generatedRoutes: GeneratedRoute[] = [
     }
   },
   {
+    name: 'ai',
+    path: '/ai',
+    component: 'layout.base$view.ai',
+    meta: {
+      title: 'ai',
+      i18nKey: 'route.ai',
+      icon: 'mdi:brain',
+      order: 9
+    }
+  },
+  {
     name: 'asset-search',
     path: '/asset-search',
     component: 'layout.base$view.asset-search',

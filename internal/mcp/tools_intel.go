@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"context"
+	"errors"
 
 	mcp "github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -71,4 +72,18 @@ func registerIntelTools(s *mcp.Server, svc *service.Services) {
 			ts, err := intel.HighValueTargets(ctx, pid, in.Limit)
 			return toolOut(listOut("targets", ts), err)
 		})
+
+	type lookupICPIn struct {
+		Domain string `json:"domain" jsonschema:"domain or URL to look up in the MIIT ICP registry (e.g. example.com)"`
+	}
+	mcp.AddTool(s, catalogTool("lookup_icp"),
+		func(ctx context.Context, req *mcp.CallToolRequest, in lookupICPIn) (*mcp.CallToolResult, any, error) {
+			if svc.ICPLookup == nil {
+				return toolOut(nil, errICPLookupDisabled)
+			}
+			res, err := svc.ICPLookup.Query(ctx, in.Domain)
+			return toolOut(res, err)
+		})
 }
+
+var errICPLookupDisabled = errors.New("ICP lookup is disabled")

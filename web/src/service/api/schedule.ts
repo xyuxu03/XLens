@@ -27,3 +27,10 @@ export function fetchSetScheduleEnabled(ref: string, enabled: boolean) {
 export function fetchRunScheduleNow(ref: string) {
   return request<Api.Schedule.Schedule>({ url: `/schedules/${encodeURIComponent(ref)}/run`, method: 'post' });
 }
+
+/** monitor diff between the two latest completed runs (GET /schedules/:ref/changes) */
+export function fetchScheduleChanges(ref: string) {
+  return request<{ items: Api.Schedule.AssetChange[] }>({
+    url: `/schedules/${encodeURIComponent(ref)}/changes`
+  });
+}

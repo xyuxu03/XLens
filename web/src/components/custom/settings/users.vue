@@ -14,7 +14,7 @@ const users = ref<Api.User.User[]>([]);
 
 const roleOptions = [
   { label: '系统管理员', value: 'system_admin' },
-  { label: '管理员（读写）', value: 'admin' },
+  { label: '管理员', value: 'admin' },
   { label: '只读', value: 'viewer' }
 ];
 

@@ -49,6 +49,9 @@ func (s *Scheduler) startScan(ctx context.Context, sc *model.Scan) error {
 // stages and then settles the scan. It loops until a fixed point because
 // settling one stage can unlock the next.
 func (s *Scheduler) driveRunning(ctx context.Context, sc *model.Scan, stages []*model.Stage) error {
+	if sc.ExecutionMode == model.ExecutionRecipe {
+		return s.driveRecipe(ctx, sc, stages)
+	}
 	const maxPasses = 64
 	for pass := 0; pass < maxPasses; pass++ {
 		changed := false
@@ -73,7 +76,7 @@ func (s *Scheduler) driveRunning(ctx context.Context, sc *model.Scan, stages []*
 				continue
 			}
 			// Auto-skip optional stages whose capability has no executor
-			// wired (e.g. fuzz when ffuf is not installed): mark done so the
+			// wired (e.g. fuzz when adapters.fuzz.enabled=false): mark done so the
 			// scan proceeds instead of hanging on a stage no worker leases.
 			if st.Optional && !s.capAvailable(st.Capability) {
 				if err := s.store.UpdateStageStatus(ctx, st.ID, model.StageDone, "capability not available"); err != nil {
@@ -251,7 +254,26 @@ func (s *Scheduler) settleScan(ctx context.Context, sc *model.Scan) error {
 	if status == model.ScanFailed {
 		_ = s.event(ctx, sc.ID, EvScanFailed, map[string]any{"error": errMsg})
 	}
+	s.fireComplete(sc.ID, status)
 	return s.reportProgress(ctx, sc.ID)
+}
+
+// fireComplete runs the optional post-scan hook detached from the control
+// loop. A panic in enrichment must never take the scheduler down.
+func (s *Scheduler) fireComplete(scanID string, status model.ScanStatus) {
+	if s.onScanComplete == nil || status != model.ScanCompleted {
+		return
+	}
+	go func() {
+		defer func() {
+			if r := recover(); r != nil {
+				s.log.Error("on_scan_complete panic", "panic", r, "scan", scanID)
+			}
+		}()
+		// Deliberately not tied to the scan context: enrichment continues
+		// after the scan is already terminal.
+		s.onScanComplete(context.Background(), scanID)
+	}()
 }
 
 // drainPausing waits for in-flight jobs to settle, then marks the scan paused.

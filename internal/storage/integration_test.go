@@ -115,7 +115,7 @@ func TestScanStageTargetRoundtrip(t *testing.T) {
 
 	scanID := fmt.Sprintf("sc-%d", suffix)
 	require.NoError(t, st.CreateScan(ctx, &model.Scan{
-		ID: scanID, ProjectID: pid, TargetSetID: tsID, Pipeline: "dns",
+		ID: scanID, ProjectID: pid, TargetSetID: tsID, Pipeline: "dns", ExecutionMode: model.ExecutionRecipe,
 		Policy: []byte(`{"name":"normal"}`), Status: model.ScanPending, CreatedAt: now,
 	}))
 	require.NoError(t, st.UpdateScanStatus(ctx, scanID, model.ScanRunning, ""))
@@ -123,12 +123,13 @@ func TestScanStageTargetRoundtrip(t *testing.T) {
 	s, err := st.GetScan(ctx, scanID)
 	require.NoError(t, err)
 	require.Equal(t, model.ScanRunning, s.Status)
+	require.Equal(t, model.ExecutionRecipe, s.ExecutionMode)
 	require.NotNil(t, s.StartedAt)
 	require.Equal(t, 1, s.Progress.Done)
 
 	stageID := fmt.Sprintf("stg-%d", suffix)
 	require.NoError(t, st.CreateStage(ctx, &model.Stage{
-		ID: stageID, ScanID: scanID, Name: "dns", Capability: "dnsx",
+		ID: stageID, ScanID: scanID, Name: "dns", Capability: "dnsx", Ordinal: 7,
 		Status: model.StagePending, Policy: []byte(`{}`), CreatedAt: now,
 	}))
 	require.NoError(t, st.UpdateStageStatus(ctx, stageID, model.StageRunning, ""))
@@ -136,6 +137,7 @@ func TestScanStageTargetRoundtrip(t *testing.T) {
 	stg, err := st.GetStage(ctx, stageID)
 	require.NoError(t, err)
 	require.Equal(t, model.StageRunning, stg.Status)
+	require.Equal(t, 7, stg.Ordinal)
 	require.Equal(t, 1, stg.Findings)
 
 	active, err := st.ListActiveScans(ctx)

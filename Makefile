@@ -13,7 +13,7 @@ LDFLAGS := -s -w -X github.com/xyuxu/xlens/internal/version.Version=$(VERSION)
 
 export PATH := $(HOME)/tools/go/bin:$(HOME)/go/bin:$(PATH)
 
-.PHONY: all build release release-web lint vet test run clean tidy build-syn ci
+.PHONY: all build release release-web lint vet test run clean tidy build-syn ci bench
 
 all: lint test build
 
@@ -59,6 +59,11 @@ test:
 
 run:
 	$(GO) run ./cmd/xlens web
+
+## bench: dev-only public-surface benchmark against a running XLens.
+## Requires XLENS_TOKEN when auth is enabled; targets live in bench/targets.txt.
+bench:
+	$(GO) run ./cmd/xlens-bench --targets bench/targets.txt --out bench/report.md
 
 migrate:
 	$(GO) run ./cmd/xlens migrate

@@ -148,7 +148,7 @@ async function setDefault(id: string) {
     return;
   }
   defaultProxy.value = data ?? { id: '', name: '', url: '' };
-  message.success(id ? `已将「${row?.name ?? id}」设为平台默认代理` : '已清除平台默认代理（未选择代理的项目直连）');
+  message.success(id ? `已将「${row?.name ?? id}」设为平台默认代理` : '已清除平台默认代理');
 }
 
 // ---------------------------------------------------------------------------
@@ -257,10 +257,9 @@ const columns = [
         <template #trigger>
           <SvgIcon icon="mdi:help-circle-outline" class="cursor-pointer text-base opacity-50 transition-opacity hover:opacity-90" />
         </template>
-        支持 http://、https://、socks5://。项目在「新建项目 / 项目详情」里选择代理（不选 = 平台默认，直连 =
-        显式直连）；naabu 仅支持 socks5，dnsx/tlsx 不走代理。
+        支持 http://、https://、socks5://。项目里选择代理；不选 = 平台默认，直连 = 显式直连。
         <br />
-        正在运行的扫描不受影响（其策略快照已固化），新扫描立即生效。
+        naabu 仅支持 socks5；dnsx/tlsx 直连。修改对新扫描生效。
       </NTooltip>
       <template v-if="defaultProxy.id">
         <span class="text-sm opacity-70">
@@ -321,7 +320,7 @@ const columns = [
           <NInput v-model:value="form.url" placeholder="http://127.0.0.1:7890 或 socks5://127.0.0.1:1080" size="small" />
         </NFormItem>
         <NFormItem label="备注">
-          <NInput v-model:value="form.note" placeholder="用途说明（可选）" size="small" />
+          <NInput v-model:value="form.note" placeholder="用途说明" size="small" />
         </NFormItem>
         <NFormItem label="启用">
           <NSwitch v-model:value="form.enabled" />

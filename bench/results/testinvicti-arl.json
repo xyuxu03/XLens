@@ -1,0 +1,88 @@
+{
+  "task_id": "6af2d79c11a787f6f0a52542",
+  "name": "bench-testinvicti-xlens-compare",
+  "status": "done",
+  "start_time": "2026-11-10 16:36:46",
+  "end_time": "2026-11-10 16:49:12",
+  "statistic": {
+    "site_cnt": 12,
+    "domain_cnt": 10,
+    "ip_cnt": 9,
+    "cert_cnt": 0,
+    "service_cnt": 2,
+    "fileleak_cnt": 0,
+    "url_cnt": 0,
+    "vuln_cnt": 0,
+    "npoc_service_cnt": 0,
+    "cip_cnt": 9,
+    "nuclei_result_cnt": 0,
+    "stat_finger_cnt": 24,
+    "wih_cnt": 3
+  },
+  "domains": [
+    "angular.testinvicti.com",
+    "aspnet.testinvicti.com",
+    "graphql.testinvicti.com",
+    "php.testinvicti.com",
+    "python.testinvicti.com",
+    "rest.testinvicti.com",
+    "testinvicti.com",
+    "vulnapi.testinvicti.com",
+    "webmail.testinvicti.com",
+    "www.testinvicti.com"
+  ],
+  "ips": [
+    "107.20.213.223",
+    "18.215.71.186",
+    "217.70.178.6",
+    "217.70.184.50",
+    "44.209.216.7",
+    "44.221.105.207",
+    "52.1.112.43",
+    "52.7.34.54",
+    "54.204.37.212"
+  ],
+  "ports": [
+    "107.20.213.223/443/http",
+    "107.20.213.223/80/http",
+    "18.215.71.186/80/http",
+    "217.70.178.6/443/https",
+    "217.70.178.6/80/http",
+    "217.70.184.50/80/http",
+    "44.209.216.7/80/http",
+    "44.221.105.207/443/http",
+    "44.221.105.207/80/http",
+    "52.1.112.43/80/http",
+    "52.7.34.54/80/http",
+    "54.204.37.212/443/http",
+    "54.204.37.212/80/http"
+  ],
+  "sites": [
+    "http://107.20.213.223",
+    "http://217.70.178.6",
+    "http://217.70.184.50",
+    "http://44.209.216.7",
+    "http://52.1.112.43",
+    "http://52.7.34.54",
+    "http://54.204.37.212",
+    "http://angular.testinvicti.com",
+    "http://graphql.testinvicti.com",
+    "http://php.testinvicti.com",
+    "http://python.testinvicti.com",
+    "http://webmail.testinvicti.com"
+  ],
+  "wih": [
+    {
+      "record_type": "domain",
+      "content": "nginx.org"
+    },
+    {
+      "record_type": "domain",
+      "content": "nginx.com"
+    },
+    {
+      "record_type": "domain",
+      "content": "fonts.googleapis.com"
+    }
+  ]
+}

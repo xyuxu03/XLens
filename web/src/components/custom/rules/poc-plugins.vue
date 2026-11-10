@@ -198,7 +198,7 @@ const columns: DataTableColumns<Api.Rules.PoCPlugin> = [
     <NModal v-model:show="editorVisible" preset="card" :title="editing ? `编辑 ${editing}` : '新建 Python PoC'" style="width: min(900px, calc(100vw - 32px))" :bordered="false">
       <NSpin :show="editorLoading">
         <NForm label-placement="top" size="small" :show-feedback="false">
-          <NFormItem label="插件文件名（字母、数字、下划线）"><NInput v-model:value="form.plugin_name" :disabled="!!editing" placeholder="example_poc.py" /></NFormItem>
+          <NFormItem label="插件文件名"><NInput v-model:value="form.plugin_name" :disabled="!!editing" placeholder="example_poc.py" /></NFormItem>
           <NFormItem label="Python 源码"><NInput v-model:value="form.content" type="textarea" :rows="24" class="font-mono text-12px" /></NFormItem>
         </NForm>
       </NSpin>

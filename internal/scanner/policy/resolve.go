@@ -160,8 +160,20 @@ func mergeCapability(base, over CapabilityOptions) CapabilityOptions {
 	if over.Crawl.JSExtract {
 		out.Crawl.JSExtract = true
 	}
-	if over.Crawl.Headless {
-		out.Crawl.Headless = true
+	if over.Crawl.JSLuice {
+		out.Crawl.JSLuice = true
+	}
+	if over.Crawl.AutomaticFormFill {
+		out.Crawl.AutomaticFormFill = true
+	}
+	if over.Crawl.MaxPages > 0 {
+		out.Crawl.MaxPages = over.Crawl.MaxPages
+	}
+	if over.Crawl.MaxResults > 0 {
+		out.Crawl.MaxResults = over.Crawl.MaxResults
+	}
+	if over.Crawl.MaxBodyBytes > 0 {
+		out.Crawl.MaxBodyBytes = over.Crawl.MaxBodyBytes
 	}
 	if len(over.Vuln.Tags) > 0 {
 		out.Vuln.Tags = over.Vuln.Tags

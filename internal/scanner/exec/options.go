@@ -85,7 +85,11 @@ func CrawlQuery(e policy.ExecutionPolicy, o policy.CrawlOptions) capability.Craw
 		KnownFiles:        o.KnownFiles,
 		FormExtraction:    o.FormExtraction,
 		ScrapeJSResponses: o.JSExtract,
-		Headless:          o.Headless,
+		JSLuice:           o.JSLuice,
+		AutomaticFormFill: o.AutomaticFormFill,
+		MaxPages:          o.MaxPages,
+		MaxResults:        o.MaxResults,
+		MaxBodyBytes:      o.MaxBodyBytes,
 	}
 	if o.RateLimit > 0 {
 		q.RateLimit = o.RateLimit
@@ -138,9 +142,9 @@ func ExtractQuery(e policy.ExecutionPolicy, o policy.ExtractOptions) capability.
 	}
 }
 
-// FuzzQuery builds the fuzz capability query (ffuf). The wordlist is a file
-// path here (the adapter handles the embedded-default fallback); threads and
-// max-time come from the FuzzOptions when set.
+// FuzzQuery builds the fuzz capability query. The wordlist is a file path
+// (the adapter handles the embedded-default fallback); threads and max-time
+// come from the FuzzOptions when set.
 func FuzzQuery(e policy.ExecutionPolicy, o policy.FuzzOptions) capability.FuzzQuery {
 	q := capability.FuzzQuery{
 		Wordlist:   o.Wordlist,
@@ -259,8 +263,20 @@ func overlayCrawlOptions(q capability.CrawlQuery, o policy.CrawlOptions) capabil
 	if o.JSExtract {
 		q.ScrapeJSResponses = true
 	}
-	if o.Headless {
-		q.Headless = true
+	if o.JSLuice {
+		q.JSLuice = true
+	}
+	if o.AutomaticFormFill {
+		q.AutomaticFormFill = true
+	}
+	if o.MaxPages > 0 {
+		q.MaxPages = o.MaxPages
+	}
+	if o.MaxResults > 0 {
+		q.MaxResults = o.MaxResults
+	}
+	if o.MaxBodyBytes > 0 {
+		q.MaxBodyBytes = o.MaxBodyBytes
 	}
 	return q
 }

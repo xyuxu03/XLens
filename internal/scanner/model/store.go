@@ -38,8 +38,12 @@ type ScanQuery struct {
 	// Pipelines filters by the scan's pipeline/strategy name (discovery
 	// runs carry the strategy name there, ADR 0009).
 	Pipelines []string
-	Limit     int
-	Offset    int
+	// BatchID filters scans belonging to a batch (multi-target run).
+	BatchID string
+	// ScheduleID filters scans fired by a schedule (monitor diff history).
+	ScheduleID string
+	Limit      int
+	Offset     int
 }
 
 type ObservationQuery struct {

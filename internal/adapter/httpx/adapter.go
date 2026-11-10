@@ -84,6 +84,8 @@ func (a *Adapter) Probe(ctx context.Context, q capability.ProbeQuery, emit func(
 		OutputIP:        true,
 		OutputCName:     true,
 		TLSGrab:         true,
+		Favicon:         true,
+		Jarm:            true,
 		// ResponseHeadersInStdout (misnamed; it's "populate ResponseHeaders on
 		// the Result") is required for r.ResponseHeaders/r.RawHeaders to fill —
 		// recon intelligence needs Server/WWW-Authenticate/X-Powered-By etc.

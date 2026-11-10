@@ -21,6 +21,7 @@ import (
 	"github.com/xyuxu/xlens/internal/capability"
 	"github.com/xyuxu/xlens/internal/core/asset"
 	"github.com/xyuxu/xlens/internal/core/audit"
+	"github.com/xyuxu/xlens/internal/enrich/icp"
 	"github.com/xyuxu/xlens/internal/scanner/count"
 	"github.com/xyuxu/xlens/internal/scanner/merger"
 	"github.com/xyuxu/xlens/internal/scanner/model"
@@ -47,6 +48,11 @@ type Services struct {
 	Dashboard *DashboardService
 	// Schedules manages periodic scans (M11). Nil when unsupported.
 	Schedules *ScheduleService
+	// Batches groups independent per-target scans from a multi-target
+	// submission. Nil when the store does not implement model.BatchStore.
+	Batches *BatchService
+	// Monitor computes per-schedule asset changes. Nil when unsupported.
+	Monitor *MonitorService
 	// Notifications manages outbound notification channels (M11). Wired by
 	// main (needs the console URL); nil disables the feature.
 	Notifications *NotificationService
@@ -80,10 +86,12 @@ type Services struct {
 	// templates). The upload endpoint extracts into it and refreshes
 	// VulnTemplateDirs/VulnConfigured in place (no restart required).
 	// Fingerprints manages the custom fingerprint rule library (ARL 指纹管理).
-	Fingerprints     *FingerprintService
-	FalsePositives   *FalsePositiveService
-	CDNs             *CDNService
-	Screenshots      *ScreenshotService
+	Fingerprints   *FingerprintService
+	FalsePositives *FalsePositiveService
+	CDNs           *CDNService
+	Screenshots    *ScreenshotService
+	// ICPLookup queries the MIIT filing registry (nil = disabled).
+	ICPLookup        *icp.Client
 	System           *SystemService
 	RuntimeConfig    *RuntimeConfigService
 	PoCs             *PoCStore
@@ -112,6 +120,14 @@ func New(store emitStore, projects asset.ProjectStore, queries asset.QueryStore,
 	var schedules *ScheduleService
 	if ss, ok := store.(model.ScheduleStore); ok {
 		schedules = NewScheduleService(ss, projects, log).WithScans(scans)
+	}
+	var batches *BatchService
+	if bs, ok := store.(model.BatchStore); ok {
+		batches = NewBatchService(bs, scans)
+	}
+	var monitor *MonitorService
+	if cs, ok := store.(model.ChangeStore); ok && schedules != nil {
+		monitor = NewMonitorService(cs, store, scans, schedules)
 	}
 	var notify model.NotifyStore
 	if ns, ok := store.(model.NotifyStore); ok {
@@ -161,6 +177,8 @@ func New(store emitStore, projects asset.ProjectStore, queries asset.QueryStore,
 		Policies:        policies,
 		Dashboard:       dashboard,
 		Schedules:       schedules,
+		Batches:         batches,
+		Monitor:         monitor,
 		Proxies:         proxies,
 		ProxyConfigured: func() bool { return proxies != nil && proxies.DefaultConfigured(context.Background()) },
 		Audit:           auditSvc,

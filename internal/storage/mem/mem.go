@@ -26,6 +26,8 @@ type Store struct {
 	edges     map[string]*asset.Edge
 
 	scans      map[string]*model.Scan
+	batches    map[string]*model.Batch
+	changes    []*model.AssetChange
 	stages     map[string]*model.Stage
 	jobs       map[string]*model.Job
 	jobOrder   []string
@@ -69,6 +71,7 @@ func New() *Store {
 		assetKeys:      map[string]string{},
 		edges:          map[string]*asset.Edge{},
 		scans:          map[string]*model.Scan{},
+		batches:        map[string]*model.Batch{},
 		stages:         map[string]*model.Stage{},
 		jobs:           map[string]*model.Job{},
 		targetSets:     map[string]*model.TargetSet{},
@@ -136,6 +139,142 @@ func cloneScan(s *model.Scan) *model.Scan {
 	cp := *s
 	cp.Policy = append([]byte(nil), s.Policy...)
 	return &cp
+}
+
+func cloneBatch(b *model.Batch) *model.Batch {
+	cp := *b
+	cp.Params = append([]byte(nil), b.Params...)
+	cp.Override = append([]byte(nil), b.Override...)
+	cp.ScanIDs = append([]string(nil), b.ScanIDs...)
+	if b.FinishedAt != nil {
+		t := *b.FinishedAt
+		cp.FinishedAt = &t
+	}
+	return &cp
+}
+
+func (s *Store) CreateBatch(_ context.Context, b *model.Batch) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, ok := s.batches[b.ID]; ok {
+		return model.ErrConflict
+	}
+	max := 0
+	for _, other := range s.batches {
+		if other.Seq > max {
+			max = other.Seq
+		}
+	}
+	b.Seq = max + 1
+	if b.CreatedAt.IsZero() {
+		b.CreatedAt = time.Now()
+	}
+	s.batches[b.ID] = cloneBatch(b)
+	return nil
+}
+
+func (s *Store) GetBatch(_ context.Context, id string) (*model.Batch, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	b, ok := s.batches[id]
+	if !ok {
+		return nil, model.ErrNotFound
+	}
+	return cloneBatch(b), nil
+}
+
+func (s *Store) GetBatchBySeq(_ context.Context, seq int) (*model.Batch, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	for _, b := range s.batches {
+		if b.Seq == seq {
+			return cloneBatch(b), nil
+		}
+	}
+	return nil, model.ErrNotFound
+}
+
+func (s *Store) ListBatches(_ context.Context, projectID string, limit, offset int) ([]*model.Batch, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	var out []*model.Batch
+	for _, b := range s.batches {
+		if projectID != "" && b.ProjectID != projectID {
+			continue
+		}
+		out = append(out, cloneBatch(b))
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Seq > out[j].Seq })
+	if offset < 0 {
+		offset = 0
+	}
+	if offset > len(out) {
+		return nil, nil
+	}
+	out = out[offset:]
+	if limit > 0 && len(out) > limit {
+		out = out[:limit]
+	}
+	return out, nil
+}
+
+func (s *Store) UpdateBatchStatus(_ context.Context, id string, status model.BatchStatus, finishedAt *time.Time) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	b, ok := s.batches[id]
+	if !ok {
+		return model.ErrNotFound
+	}
+	b.Status = status
+	b.FinishedAt = finishedAt
+	return nil
+}
+
+func cloneChange(c *model.AssetChange) *model.AssetChange {
+	cp := *c
+	if c.Diff != nil {
+		cp.Diff = cloneAttrs(c.Diff)
+	}
+	if c.Asset != nil {
+		cp.Asset = cloneAsset(c.Asset)
+	}
+	return &cp
+}
+
+func (s *Store) UpsertAssetChanges(_ context.Context, changes []*model.AssetChange) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	seen := map[string]bool{}
+	for _, c := range s.changes {
+		seen[string(c.ScheduleID)+"\x00"+string(c.ScanID)+"\x00"+string(c.AssetType)+"\x00"+c.AssetKey+"\x00"+string(c.ChangeType)] = true
+	}
+	created := 0
+	for _, c := range changes {
+		k := string(c.ScheduleID) + "\x00" + string(c.ScanID) + "\x00" + string(c.AssetType) + "\x00" + c.AssetKey + "\x00" + string(c.ChangeType)
+		if seen[k] {
+			continue
+		}
+		seen[k] = true
+		s.changes = append(s.changes, cloneChange(c))
+		created++
+	}
+	return created, nil
+}
+
+func (s *Store) ListAssetChanges(_ context.Context, scheduleID string, limit int) ([]*model.AssetChange, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	var out []*model.AssetChange
+	for _, c := range s.changes {
+		if c.ScheduleID == scheduleID {
+			out = append(out, cloneChange(c))
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].CreatedAt.After(out[j].CreatedAt) })
+	if limit > 0 && len(out) > limit {
+		out = out[:limit]
+	}
+	return out, nil
 }
 
 func cloneStage(st *model.Stage) *model.Stage {
@@ -604,6 +743,9 @@ func (s *Store) ListAssetEdges(_ context.Context, assetID string) ([]*asset.Edge
 func (s *Store) CreateScan(_ context.Context, sc *model.Scan) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if sc.ExecutionMode == "" {
+		sc.ExecutionMode = model.ExecutionDAG
+	}
 	if _, ok := s.scans[sc.ID]; ok {
 		return model.ErrConflict
 	}
@@ -648,6 +790,12 @@ func (s *Store) CountScans(_ context.Context, q model.ScanQuery) (int, error) {
 		if q.ProjectID != "" && sc.ProjectID != q.ProjectID {
 			continue
 		}
+		if q.BatchID != "" && sc.BatchID != q.BatchID {
+			continue
+		}
+		if q.ScheduleID != "" && sc.ScheduleID != q.ScheduleID {
+			continue
+		}
 		if len(q.Statuses) > 0 && !containsStatus(q.Statuses, sc.Status) {
 			continue
 		}
@@ -665,6 +813,12 @@ func (s *Store) ListScans(_ context.Context, q model.ScanQuery) ([]*model.Scan, 
 	var out []*model.Scan
 	for _, sc := range s.scans {
 		if q.ProjectID != "" && sc.ProjectID != q.ProjectID {
+			continue
+		}
+		if q.BatchID != "" && sc.BatchID != q.BatchID {
+			continue
+		}
+		if q.ScheduleID != "" && sc.ScheduleID != q.ScheduleID {
 			continue
 		}
 		if len(q.Statuses) > 0 && !containsStatus(q.Statuses, sc.Status) {
@@ -822,7 +976,15 @@ func (s *Store) ListStages(_ context.Context, scanID string) ([]*model.Stage, er
 			out = append(out, cloneStage(st))
 		}
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].CreatedAt.Before(out[j].CreatedAt) })
+	sort.Slice(out, func(i, j int) bool {
+		if !out[i].CreatedAt.Equal(out[j].CreatedAt) {
+			return out[i].CreatedAt.Before(out[j].CreatedAt)
+		}
+		if out[i].Ordinal != out[j].Ordinal {
+			return out[i].Ordinal < out[j].Ordinal
+		}
+		return out[i].ID < out[j].ID
+	})
 	return out, nil
 }
 

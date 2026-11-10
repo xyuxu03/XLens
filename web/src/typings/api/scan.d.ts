@@ -40,10 +40,13 @@ declare namespace Api {
       seq: number;
       project_id: string;
       target_set_id: string;
+      /** multi-target batch this scan belongs to */
+      batch_id?: string;
       /** optional on backends that include display/search fields in scan lists */
       name?: string;
       targets?: string[];
       pipeline: string;
+      execution_mode?: 'dag' | 'recipe';
       policy_snapshot?: Record<string, unknown>;
       /** resolved pipeline spec snapshot (ADR 0010 custom pipelines) */
       spec_snapshot?: Api.Pipeline.Spec;
@@ -82,6 +85,7 @@ declare namespace Api {
       scan_id: string;
       name: string;
       capability: string;
+      ordinal?: number;
       status: StageStatus;
       round: number;
       deps?: string[];
@@ -104,13 +108,6 @@ declare namespace Api {
     /** service.ScanDetail: a scan with its stages (flattened) */
     interface ScanDetail extends Scan {
       stages: Stage[];
-    }
-
-    /** service.ScanSummary — exact per-type counts + progress (no result pagination) */
-    interface ScanSummary {
-      scan_id: string;
-      asset_counts: Record<string, number>;
-      progress: ScanProgress;
     }
 
     /** model.Job */
@@ -236,6 +233,54 @@ declare namespace Api {
       project_id?: string;
       /** single status filter (backend takes one `status` query param) */
       status?: ScanStatus;
+      /** only scans fanned out from this batch */
+      batch_id?: string;
+    }
+
+    type BatchStatus = 'pending' | 'running' | 'partial' | 'completed' | 'failed' | 'cancelled';
+
+    /** model.Batch: one submission fanned out into independent per-target scans */
+    interface Batch {
+      id: string;
+      seq: number;
+      project_id: string;
+      name: string;
+      strategy: string;
+      preset?: string;
+      params?: Meta.DiscoveryParams;
+      status: BatchStatus;
+      target_count: number;
+      scan_ids?: string[];
+      created_at: string;
+      finished_at?: string;
+    }
+
+    /** service.CreateBatchRequest */
+    interface CreateBatchRequest {
+      project_id: string;
+      name?: string;
+      targets: string[];
+      strategy: string;
+      preset?: Policy.PolicyPreset;
+      params?: Meta.DiscoveryParams;
+      confirm?: boolean;
+    }
+
+    /** service.BatchView */
+    interface BatchView {
+      batch: Batch;
+      scans: Scan[];
+      /** per-target creation failures (partial create is still usable) */
+      errors?: Record<string, string>;
+    }
+
+    /** service.BatchResults */
+    interface BatchResults {
+      batch: Batch;
+      scans: Scan[];
+      asset_counts: Record<string, number>;
+      total: number;
+      errors?: Record<string, string>;
     }
   }
 }

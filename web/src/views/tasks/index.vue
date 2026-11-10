@@ -25,10 +25,25 @@ const router = useRouter();
 const projects = ref<Api.Project.Project[]>([]);
 const strategyTitles = ref<Record<string, string>>({});
 
-const filters = reactive<{ project_id: string; status: string }>({
+const filters = reactive<{ project_id: string; status: string; batch_id: string }>({
   project_id: (route.query.project_id as string) || '',
-  status: (route.query.status as string) || ''
+  status: (route.query.status as string) || '',
+  batch_id: (route.query.batch_id as string) || ''
 });
+
+watch(
+  () => route.query.batch_id,
+  value => {
+    filters.batch_id = typeof value === 'string' ? value : '';
+  }
+);
+
+function clearBatchFilter() {
+  filters.batch_id = '';
+  const query = { ...route.query };
+  delete query.batch_id;
+  router.replace({ path: route.path, query });
+}
 
 const {
   items: scans,
@@ -42,7 +57,8 @@ const {
 } = usePagedQuery<Api.Scan.Scan, Api.Scan.ListScansParams>({
   filters: computed(() => ({
     project_id: filters.project_id || undefined,
-    status: (filters.status || undefined) as Api.Scan.ScanStatus | undefined
+    status: (filters.status || undefined) as Api.Scan.ScanStatus | undefined,
+    batch_id: filters.batch_id || undefined
   })),
   fetcher: async q => {
     const { data, error } = await fetchListScansPaged(q);
@@ -436,6 +452,16 @@ const columns = [
         placeholder="当前页：任务名 / 目标 / Pipeline"
         style="width: 280px"
       />
+      <NTag
+        v-if="filters.batch_id"
+        size="small"
+        type="info"
+        :bordered="false"
+        closable
+        @close="clearBatchFilter"
+      >
+        批次 {{ filters.batch_id }}
+      </NTag>
     </div>
 
     <div

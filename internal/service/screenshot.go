@@ -127,6 +127,56 @@ func (s *ScreenshotService) Capture(ctx context.Context, projectRef, assetID str
 	return &ScreenshotResult{AssetID: assetID, URL: "/api/v1/screenshots/asset/" + url.PathEscape(assetID), CreatedAt: now}, nil
 }
 
+// CaptureScan screenshots up to limit distinct hosts discovered by a scan.
+// It is best-effort: one unreachable site must not stop the rest, and hosts
+// that already produced a capture are still re-captured (the operator sees
+// the latest view). Intended to run once when a scan reaches a terminal state.
+func (s *ScreenshotService) CaptureScan(ctx context.Context, scanID string, limit int) (int, error) {
+	if s.browser == nil || s.assets == nil {
+		return 0, nil
+	}
+	if limit <= 0 {
+		limit = 12
+	}
+	candidates, err := s.assets.ListAssets(ctx, asset.AssetQuery{
+		ScanID: scanID,
+		Types:  []asset.Type{asset.TypeWebApp, asset.TypeURL},
+		Limit:  200,
+	})
+	if err != nil {
+		return 0, err
+	}
+	seen := make(map[string]struct{}, len(candidates))
+	captured := 0
+	for _, a := range candidates {
+		if captured >= limit {
+			break
+		}
+		raw, ok := assetTarget(a)
+		if !ok || raw == "" {
+			continue
+		}
+		if !strings.Contains(raw, "://") {
+			raw = "http://" + raw
+		}
+		parsed, err := url.Parse(raw)
+		if err != nil || parsed.Host == "" {
+			continue
+		}
+		host := strings.ToLower(parsed.Hostname())
+		if _, dup := seen[host]; dup {
+			continue
+		}
+		seen[host] = struct{}{}
+		if _, err := s.Capture(ctx, a.ProjectID, a.ID, false); err != nil {
+			// Scope rejections and browser failures are per-asset; keep going.
+			continue
+		}
+		captured++
+	}
+	return captured, nil
+}
+
 // Path returns an existing capture for an asset after validating that the
 // asset still exists. It never accepts a client-provided filesystem path.
 func (s *ScreenshotService) Path(ctx context.Context, assetID string) (string, error) {

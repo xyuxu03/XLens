@@ -93,6 +93,7 @@ func init() {
 	register(Converter{Name: "targets_to_resolve_names", From: InputTargets, To: InputResolveNames, Fn: targetsToResolveNames})
 	register(Converter{Name: "targets_to_port_targets", From: InputTargets, To: InputPortTargets, Fn: targetsToPortTargets})
 	register(Converter{Name: "targets_to_probe_targets", From: InputTargets, To: InputProbeTargets, Fn: targetsToProbeTargets})
+	register(Converter{Name: "targets_to_probe_urls", From: InputTargets, To: InputProbeTargets, Fn: targetsToProbeURLs})
 	register(Converter{Name: "targets_to_tls_hosts", From: InputTargets, To: InputTLSHosts, Fn: targetsToTLSHosts})
 	register(Converter{Name: "targets_to_crawl_roots", From: InputTargets, To: InputCrawlRoots, Fn: targetsToCrawlRoots})
 	register(Converter{Name: "targets_to_vuln_targets", From: InputTargets, To: InputVulnTargets, Fn: targetsToVulnTargets})
@@ -104,6 +105,7 @@ func init() {
 	register(Converter{Name: "port_records_to_tls_hosts", From: InputPortRecords, To: InputTLSHosts, Fn: portRecordsToTLSHosts})
 	register(Converter{Name: "probe_records_to_tls_hosts", From: InputProbeRecords, To: InputTLSHosts, Fn: probeRecordsToTLSHosts})
 	register(Converter{Name: "probe_records_to_crawl_roots", From: InputProbeRecords, To: InputCrawlRoots, Fn: probeRecordsToCrawlRoots})
+	register(Converter{Name: "probe_records_to_crawl_records", From: InputProbeRecords, To: InputCrawlRecords, Fn: probeRecordsToCrawlRecords})
 	register(Converter{Name: "probe_records_to_fuzz_roots", From: InputProbeRecords, To: InputFuzzRoots, Fn: probeRecordsToFuzzRoots})
 	register(Converter{Name: "probe_records_to_vuln_targets", From: InputProbeRecords, To: InputVulnTargets, Fn: probeRecordsToVulnTargets})
 	register(Converter{Name: "crawl_records_to_vuln_targets", From: InputCrawlRecords, To: InputVulnTargets, Fn: crawlRecordsToVulnTargets})
@@ -159,6 +161,23 @@ func targetsToProbeTargets(items []json.RawMessage) ([]json.RawMessage, error) {
 		case model.TargetDomain, model.TargetSubdomain, model.TargetIP:
 			out = append(out, model.ProbeTarget{URL: hostPortURL("http", t.Value, 80)})
 			out = append(out, model.ProbeTarget{URL: hostPortURL("https", t.Value, 443)})
+		}
+	}
+	return encodeAll(out)
+}
+
+// targetsToProbeURLs preserves explicit URL targets, including their path and
+// query. Domain/IP targets use resolved/port-derived probes instead, avoiding
+// duplicate default-port requests in fixed recipes.
+func targetsToProbeURLs(items []json.RawMessage) ([]json.RawMessage, error) {
+	ts, err := decodeAll[model.Target](items)
+	if err != nil {
+		return nil, err
+	}
+	var out []model.ProbeTarget
+	for _, t := range ts {
+		if t.Type == model.TargetURL {
+			out = append(out, model.ProbeTarget{URL: t.Value})
 		}
 	}
 	return encodeAll(out)
@@ -361,6 +380,22 @@ func probeRecordsToCrawlRoots(items []json.RawMessage) ([]json.RawMessage, error
 		// endpoints and wastes a crawl budget slot.
 		if r.URL != "" && r.StatusCode > 0 && r.StatusCode < 500 {
 			out = append(out, model.CrawlRoot{URL: r.URL})
+		}
+	}
+	return encodeAll(out)
+}
+
+func probeRecordsToCrawlRecords(items []json.RawMessage) ([]json.RawMessage, error) {
+	recs, err := decodeAll[model.ProbeRecord](items)
+	if err != nil {
+		return nil, err
+	}
+	var out []model.CrawlRecord
+	for _, r := range recs {
+		// Keep 401/403 pages: their HTML/JS often still exposes the app's
+		// endpoint surface. Drop 5xx and no-response entries.
+		if r.URL != "" && r.StatusCode > 0 && r.StatusCode < 500 {
+			out = append(out, model.CrawlRecord{URL: r.URL, StatusCode: r.StatusCode})
 		}
 	}
 	return encodeAll(out)

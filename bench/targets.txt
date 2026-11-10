@@ -1,0 +1,4 @@
+# Authorized benchmark targets for XLens.
+# One target per line. Lines starting with # are ignored.
+# Only scan systems you are authorized to test.
+testinvicti.com

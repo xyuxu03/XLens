@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"os/exec"
 	"runtime"
 	"runtime/debug"
 	"strconv"
@@ -153,19 +152,18 @@ func durationMilliseconds(d time.Duration) float64 {
 
 // SystemVersion describes the running build and database schema.
 type SystemVersion struct {
-	Version         string `json:"version"`
-	GoVersion       string `json:"go_version"`
-	GOOS            string `json:"goos"`
-	GOARCH          string `json:"goarch"`
-	BuildRevision   string `json:"build_revision,omitempty"`
-	BuildTime       string `json:"build_time,omitempty"`
-	BuildDirty      bool   `json:"build_dirty"`
-	SchemaVersion   int64  `json:"schema_version"`
-	ChromeAvailable bool   `json:"chrome_available"`
+	Version       string `json:"version"`
+	GoVersion     string `json:"go_version"`
+	GOOS          string `json:"goos"`
+	GOARCH        string `json:"goarch"`
+	BuildRevision string `json:"build_revision,omitempty"`
+	BuildTime     string `json:"build_time,omitempty"`
+	BuildDirty    bool   `json:"build_dirty"`
+	SchemaVersion int64  `json:"schema_version"`
 }
 
-// Version returns build metadata from runtime/debug, the live goose schema
-// version, and whether a supported Chrome/Chromium executable is on PATH.
+// Version returns build metadata from runtime/debug and the live goose schema
+// version.
 func (s *SystemService) Version(ctx context.Context) (*SystemVersion, error) {
 	if s.db == nil {
 		return nil, fmt.Errorf("database is not configured")
@@ -176,15 +174,14 @@ func (s *SystemService) Version(ctx context.Context) (*SystemVersion, error) {
 	}
 	revision, buildTime, dirty := systemBuildInfo()
 	return &SystemVersion{
-		Version:         s.version,
-		GoVersion:       runtime.Version(),
-		GOOS:            runtime.GOOS,
-		GOARCH:          runtime.GOARCH,
-		BuildRevision:   revision,
-		BuildTime:       buildTime,
-		BuildDirty:      dirty,
-		SchemaVersion:   schemaVersion,
-		ChromeAvailable: systemChromeAvailable(),
+		Version:       s.version,
+		GoVersion:     runtime.Version(),
+		GOOS:          runtime.GOOS,
+		GOARCH:        runtime.GOARCH,
+		BuildRevision: revision,
+		BuildTime:     buildTime,
+		BuildDirty:    dirty,
+		SchemaVersion: schemaVersion,
 	}, nil
 }
 
@@ -204,18 +201,6 @@ func systemBuildInfo() (revision, buildTime string, dirty bool) {
 		}
 	}
 	return revision, buildTime, dirty
-}
-
-func systemChromeAvailable() bool {
-	for _, name := range []string{
-		"google-chrome", "google-chrome-stable", "chromium", "chromium-browser",
-		"chrome", "chrome-headless-shell",
-	} {
-		if _, err := exec.LookPath(name); err == nil {
-			return true
-		}
-	}
-	return false
 }
 
 // SystemReleaseAsset describes a downloadable artifact attached to a GitHub

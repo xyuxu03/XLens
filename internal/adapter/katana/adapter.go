@@ -4,10 +4,8 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
-	"math"
 	"net"
 	"net/url"
-	"os/exec"
 	"regexp"
 	"strings"
 	"sync"
@@ -19,7 +17,6 @@ import (
 	"github.com/projectdiscovery/goflags"
 	"github.com/projectdiscovery/gologger"
 	"github.com/projectdiscovery/gologger/levels"
-	"github.com/projectdiscovery/katana/pkg/engine/headless"
 	"github.com/projectdiscovery/katana/pkg/engine/standard"
 	"github.com/projectdiscovery/katana/pkg/output"
 	"github.com/projectdiscovery/katana/pkg/types"
@@ -27,8 +24,8 @@ import (
 	"github.com/xyuxu/xlens/internal/capability"
 )
 
-// crawler is the katana engine surface both the standard (net/http) and
-// headless (go-rod browser) engines implement.
+// crawler is the katana engine surface. XLens uses the standard (net/http)
+// engine only: no external browser, no headless fallback.
 type crawler interface {
 	Crawl(rootURL string) error
 	Close() error
@@ -48,23 +45,8 @@ func (d discardWriter) WriteErr(err *output.Error) error {
 }
 func (discardWriter) GetResultCount() int64 { return 0 }
 
-// chromeCandidates are the browser binaries the headless engine can drive
-// (go-rod launcher resolves them itself; this is the pre-flight existence
-// check so a missing browser degrades to the standard crawler with a Warn
-// instead of a failed job).
-var chromeCandidates = []string{
-	"google-chrome", "google-chrome-stable", "chromium", "chromium-browser",
-	"chrome", "chrome-headless-shell",
-}
-
-func chromeAvailable() bool {
-	for _, name := range chromeCandidates {
-		if _, err := exec.LookPath(name); err == nil {
-			return true
-		}
-	}
-	return false
-}
+// chromeCandidates are intentionally removed: XLens does not ship or require
+// an external browser. The crawler is the standard (net/http) engine only.
 
 const maxCrawlResults = 200
 
@@ -79,6 +61,14 @@ type Config struct {
 	// FormExtraction + ScrapeJSResponses default on (endpoint surface).
 	FormExtraction    bool
 	ScrapeJSResponses bool
+	// JSLuice enables the deeper jsluice parser (-jsl).
+	JSLuice bool
+	// AutomaticFormFill enables experimental form submission (-aff).
+	AutomaticFormFill bool
+	// MaxPages / MaxResults / MaxBodyBytes bound a single crawl.
+	MaxPages     int
+	MaxResults   int
+	MaxBodyBytes int64
 }
 
 type Adapter struct {
@@ -162,6 +152,15 @@ func New(cfg Config, log *slog.Logger) *Adapter {
 	if cfg.KnownFiles == "" {
 		cfg.KnownFiles = "all"
 	}
+	if cfg.MaxPages <= 0 {
+		cfg.MaxPages = 2000
+	}
+	if cfg.MaxResults <= 0 {
+		cfg.MaxResults = maxCrawlResults
+	}
+	if cfg.MaxBodyBytes <= 0 {
+		cfg.MaxBodyBytes = 8 << 20
+	}
 	if log == nil {
 		log = slog.Default()
 	}
@@ -185,27 +184,49 @@ func (a *Adapter) Crawl(ctx context.Context, q capability.CrawlQuery, emit func(
 	}
 	crawlCtx, stopCrawl := context.WithCancel(ctx)
 	defer stopCrawl()
+	maxResults := q.MaxResults
+	if maxResults <= 0 {
+		maxResults = a.cfg.MaxResults
+	}
+	if maxResults <= 0 {
+		maxResults = maxCrawlResults
+	}
+	maxPages := q.MaxPages
+	if maxPages <= 0 {
+		maxPages = a.cfg.MaxPages
+	}
+	if maxPages <= 0 {
+		maxPages = 2000
+	}
+	maxBody := q.MaxBodyBytes
+	if maxBody <= 0 {
+		maxBody = a.cfg.MaxBodyBytes
+	}
+	if maxBody <= 0 {
+		maxBody = 8 << 20
+	}
 	opts := &types.Options{
 		MaxDepth:       depth,
-		MaxDomainPages: 500,
+		MaxDomainPages: maxPages,
 		Timeout:        10,
 		Concurrency:    a.cfg.Concurrency,
 		Parallelism:    a.cfg.Concurrency,
 		RateLimit:      rateLimit,
 		Strategy:       "breadth-first",
 		FieldScope:     "rdn",
-		BodyReadSize:   math.MaxInt32,
+		BodyReadSize:   int(maxBody),
 		Silent:         true,
 		NoScope:        true,
 		Scope:          goflags.StringSlice{crawlScope(q.Root)},
 		// Endpoint surface (audit P0-B): known files (robots.txt/sitemap
 		// and friends), form extraction, and lightweight JS-body scraping.
-		// JSLuice is deliberately disabled: on large Nuxt bundles it blocked
-		// ParseResponse before any discovered <a> link could be enqueued.
+		// JSLuice is opt-in because on large Nuxt bundles it can block
+		// ParseResponse; when enabled it shares the same crawl budget.
 		KnownFiles:             knownFilesMode(q.KnownFiles, a.cfg.KnownFiles),
 		FormExtraction:         q.FormExtraction || a.cfg.FormExtraction,
 		ScrapeJSResponses:      q.ScrapeJSResponses || a.cfg.ScrapeJSResponses,
-		ScrapeJSLuiceResponses: false,
+		ScrapeJSLuiceResponses: q.JSLuice || a.cfg.JSLuice,
+		AutomaticFormFill:      q.AutomaticFormFill || a.cfg.AutomaticFormFill,
 		Context:                crawlCtx,
 		OnResult:               func(result output.Result) {},
 		OnSkipURL:              func(url string) { a.log.Debug("katana skip URL", "url", url) },
@@ -229,7 +250,7 @@ func (a *Adapter) Crawl(ctx context.Context, q capability.CrawlQuery, emit func(
 	resultCount := 0
 	var limitReached atomic.Bool
 	opts.OnResult = func(result output.Result) {
-		if result.Request == nil || result.Request.URL == "" || result.Response == nil || result.Response.Resp == nil {
+		if result.Request == nil || result.Request.URL == "" {
 			return
 		}
 		if !crawlURLAllowed(q.Root, result.Request.URL) {
@@ -240,7 +261,7 @@ func (a *Adapter) Crawl(ctx context.Context, q capability.CrawlQuery, emit func(
 		if emitErr != nil {
 			return
 		}
-		if resultCount >= maxCrawlResults {
+		if resultCount >= maxResults {
 			limitReached.Store(true)
 			stopCrawl()
 			return
@@ -252,6 +273,9 @@ func (a *Adapter) Crawl(ctx context.Context, q capability.CrawlQuery, emit func(
 			Tag:    result.Request.Tag,
 			Source: result.Request.Source,
 		}
+		// JS-derived endpoints frequently have no fetched Response. They are
+		// still valuable endpoint candidates; only response-derived extras
+		// (status/technologies/forms) require a Response.
 		if result.Response != nil {
 			cr.StatusCode = result.Response.StatusCode
 			cr.Technologies = result.Response.Technologies
@@ -269,20 +293,6 @@ func (a *Adapter) Crawl(ctx context.Context, q capability.CrawlQuery, emit func(
 		}
 	}
 
-	useHeadless := false
-	if q.Headless {
-		if !chromeAvailable() {
-			a.log.Warn("headless crawl requested but no Chrome/Chromium found on PATH; falling back to the standard crawler", "roots", q.Root)
-		} else {
-			// Engine-specific options must be set before NewCrawlerOptions;
-			// changing opts afterwards leaves the browser launcher unaware of
-			// the installed Chrome.
-			opts.Headless = true
-			opts.UseInstalledChrome = true
-			useHeadless = true
-		}
-	}
-
 	crawlerOptions, err := types.NewCrawlerOptions(opts)
 	if err != nil {
 		return fmt.Errorf("create crawler options: %w", err)
@@ -292,22 +302,12 @@ func (a *Adapter) Crawl(ctx context.Context, q capability.CrawlQuery, emit func(
 	// gologger.Silent() regardless of the verbosity level — swap it for a
 	// no-op so server logs stay clean (results ride OnResult).
 	crawlerOptions.OutputWriter = discardWriter{log: a.log}
-	var crawler crawler
-	if useHeadless {
-		hc, herr := headless.New(crawlerOptions)
-		if herr != nil {
-			return fmt.Errorf("create katana headless crawler: %w", herr)
-		}
-		crawler = hc
+	sc, serr := standard.New(crawlerOptions)
+	if serr != nil {
+		return fmt.Errorf("create katana crawler: %w", serr)
 	}
-	if crawler == nil {
-		sc, serr := standard.New(crawlerOptions)
-		if serr != nil {
-			return fmt.Errorf("create katana crawler: %w", serr)
-		}
-		crawler = sc
-	}
-	defer func() { _ = crawler.Close() }()
+	var engine crawler = sc
+	defer func() { _ = engine.Close() }()
 
 	done := make(chan error, 1)
 	go func() {
@@ -317,7 +317,7 @@ func (a *Adapter) Crawl(ctx context.Context, q capability.CrawlQuery, emit func(
 				done <- fmt.Errorf("katana panic: %v", r)
 			}
 		}()
-		done <- crawler.Crawl(q.Root)
+		done <- engine.Crawl(q.Root)
 	}()
 	select {
 	case err := <-done:

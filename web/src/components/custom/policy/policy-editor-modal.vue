@@ -203,7 +203,7 @@ async function save() {
             </div>
             <NGrid cols="1 m:2" :x-gap="12" responsive="screen">
               <NGi>
-                <NFormItem label="目标 include（每行一个）">
+                <NFormItem label="目标 include">
                   <NInput
                     v-model:value="form.target.include"
                     type="textarea"
@@ -213,7 +213,7 @@ async function save() {
                 </NFormItem>
               </NGi>
               <NGi>
-                <NFormItem label="目标 exclude（每行一个）">
+                <NFormItem label="目标 exclude">
                   <NInput v-model:value="form.target.exclude" type="textarea" :rows="3" placeholder="可选；排除目标" />
                 </NFormItem>
               </NGi>
@@ -327,7 +327,7 @@ async function save() {
             </div>
             <NGrid cols="1 m:2" :x-gap="12" responsive="screen">
               <NGi>
-                <NFormItem label="HTTP 请求头（Key: Value，每行一条）">
+                <NFormItem label="HTTP 请求头">
                   <NInput
                     v-model:value="form.capability.http.headers"
                     type="textarea"
@@ -338,7 +338,7 @@ async function save() {
                 </NFormItem>
               </NGi>
               <NGi>
-                <NFormItem label="扫描认证请求头（Key: Value，每行一条）">
+                <NFormItem label="认证请求头">
                   <NInput
                     v-model:value="form.auth.headers"
                     type="textarea"
@@ -482,17 +482,17 @@ async function save() {
                 </NFormItem>
               </NGi>
             </NGrid>
-            <NFormItem label="模板目录 template_dirs（每行一个）">
+            <NFormItem label="模板目录">
               <NInput
                 v-model:value="form.capability.vuln.template_dirs"
                 type="textarea"
                 :rows="3"
                 class="font-mono"
-                placeholder="留空使用平台已配置的 Nuclei 模板目录"
+                placeholder="留空使用平台模板目录"
               />
             </NFormItem>
             <NCheckbox v-model:checked="form.capability.capture.enabled" class="mb-3">
-              启用流量捕获（仅在包含 traffic_capture 阶段的 Pipeline 中生效）
+              启用流量捕获
             </NCheckbox>
             <NCollapse>
               <NCollapseItem title="漏洞扫描执行参数" name="execution">

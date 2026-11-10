@@ -18,7 +18,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
-	"github.com/xyuxu/xlens/internal/adapter/ffuf"
+	"github.com/xyuxu/xlens/internal/adapter/httpfuzz"
 	"github.com/xyuxu/xlens/internal/core/fingerprint"
 	"github.com/xyuxu/xlens/internal/discovery"
 	"github.com/xyuxu/xlens/internal/scanner/model"
@@ -551,7 +551,7 @@ var ruleDictionaries = map[string]struct {
 	Load  func() []string
 }{
 	"subdomain-brute": {"子域名爆破字典（内嵌）", discovery.DefaultBruteWords},
-	"file-fuzz":       {"目录/文件 fuzz 字典（内嵌）", ffuf.DefaultWordlist},
+	"file-fuzz":       {"目录/文件 fuzz 字典（内嵌）", httpfuzz.DefaultWordlist},
 }
 
 func (r *Router) dictionaryStore() *service.DictionaryStore {

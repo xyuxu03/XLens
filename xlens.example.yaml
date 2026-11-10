@@ -102,14 +102,21 @@ adapters:
     concurrency: 10
     # 打点增强（默认开）：known_files=爬 robots.txt/sitemap.xml 等入口文件；
     # form_extraction=表单/输入项提取为端点；scrape_js_responses=启用轻量
-    # JS 正则端点分析（JSLuice 默认关闭，避免大型 Nuxt 内联脚本阻塞链接入队）。
+    # JS 正则端点分析。
     known_files: "all"
     form_extraction: true
     scrape_js_responses: true
-    # breadth-first 优先一级入口；每次 crawl 最多保留 200 个范围内真实响应并停止后续抓取。
-    # headless 浏览器爬取（JS 渲染，SPA 路由可见）。默认关闭：需要本机
-    # 装有 Chrome/Chromium，缺失时自动回退标准爬虫（Warn 提示）。
-    headless: false
+    # JSLuice 深度 JS 解析（-jsl）。默认关：大型 bundle 内存开销高；
+    # standard/deep 可通过策略覆盖打开，受 max_body_bytes/结果上限约束。
+    jsluice: false
+    # 自动填表提交（-aff）。默认关：会修改目标数据。
+    automatic_form_fill: false
+    # 单次爬取预算：页数 / 结果数 / 响应体上限。
+    max_pages: 2000
+    max_results: 2000
+    max_body_bytes: 8388608
+    # breadth-first 优先一级入口。
+    # 已移除 headless：XLens 不依赖外部 Chrome/Chromium，固定使用标准爬虫。
   naabu:
     scan_mode: "c"
     rate: 1000
@@ -128,17 +135,29 @@ adapters:
   # 填文件路径则替换（每行一个词，# 开头为注释）。
   brute:
     wordlist: ""
-  ffuf:
-    # ffuf 二进制路径（可选 exec 接入）。留空 = fuzz 能力
-    # 关闭（web/full 策略的 optional fuzz 阶段 no-op，不影响其他功能）。
-    # 安装 ffuf 后指向其路径即启用目录/内容爆破。
-    binary_path: ""
-    # 自定义字典文件路径；留空 = 内置精选常见路径（~250 条：admin/config/
-    # api/docs/backup/git 等）。想用 SecLists 等深字典时指向其文件。
+  fuzz:
+    # 纯 Go 内置目录/文件发现（deep/full 策略自动执行）。
+    # 固定：一层、不递归、内嵌 1.3k 字典、20 并发、10s 请求超时、
+    # 每根 2000 候选、soft-404 基线。无需操作员配置。
+    # 仅可选覆盖字典文件；留空 = 内嵌默认。
     wordlist: ""
-    # 追加扩展名（逗号分隔），如 ".php,.bak,.old"
-    extensions: ""
-    # 每个根的并发线程数（ffuf -t）；0 = 40
-    threads: 40
-    # 每个根的最大耗时；0 = 30s
-    timeout: "30s"
+
+# 资产富化（外部查询）。
+enrich:
+  icp:
+    # 工信部备案查询（内置鉴权、滑块识别、限流、WAF 熔断与 12h 缓存）。
+    # 官方接口对出口 IP 极其敏感：直连最小间隔 2.7s，连续 8 次请求即可能触发 WAF。
+    enabled: true
+    proxy: ""
+    # 代理池（可选）。配置后请求走代理轮询，间隔降到 proxied_interval；
+    # 被拦截的代理在 waf_cooldown 内不再使用。
+    proxies: []
+    interval: 2700ms
+    proxied_interval: 600ms
+    timeout: 30s
+    # 触发 WAF / 业务限流后，该出口冷却时间（期间直接快速失败，不再请求）。
+    waf_cooldown: 5m
+    # 单次查询的滑块失败重试上限。
+    max_attempts: 8
+    # 轮询本机公网 IPv6 地址作为出口（需系统具备可用 IPv6）。
+    use_local_ipv6: false

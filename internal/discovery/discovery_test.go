@@ -21,10 +21,10 @@ func TestAllStrategiesValidate(t *testing.T) {
 	}
 }
 
-// TestParamsOverrideFeedback: user params (max_rounds / max_jobs_per_stage)
-// must land in every feedback policy of the materialized template.
+// TestParamsOverrideFeedback: legacy vuln feedback params remain compatible
+// while core asset-recon strategies use fixed recipes.
 func TestParamsOverrideFeedback(t *testing.T) {
-	tmpl, err := Template("web", Params{MaxRounds: 2, MaxJobsPerStage: 42})
+	tmpl, err := Template("vuln", Params{MaxRounds: 2, MaxJobsPerStage: 42})
 	require.NoError(t, err)
 	for _, st := range tmpl.Stages {
 		if st.Feedback == nil {
@@ -47,62 +47,56 @@ func TestWebStrategyNoPortScan(t *testing.T) {
 	}
 	var http *pipeline.StageTemplate
 	for i, st := range tmpl.Stages {
-		if st.Capability == pipeline.CapHTTPProbe {
+		if st.Name == "http" {
 			http = &tmpl.Stages[i]
 		}
 	}
 	require.NotNil(t, http, "web strategy must contain the http probe stage")
-	// The direct-probe edge: resolve records → probe targets, marked feedback
-	// so the stage re-opens whenever new hosts resolve.
-	require.Len(t, http.Inputs, 1)
-	require.Equal(t, "resolve", http.Inputs[0].From)
-	require.Equal(t, "resolve_records_to_probe_targets", http.Inputs[0].Convert)
-	require.True(t, http.Inputs[0].Feedback)
+	require.Len(t, http.Inputs, 2)
+	require.Equal(t, pipeline.TargetSetSource, http.Inputs[0].From)
+	require.Equal(t, "targets_to_probe_urls", http.Inputs[0].Convert)
+	require.Equal(t, "resolve", http.Inputs[1].From)
+	require.Equal(t, "resolve_records_to_probe_targets", http.Inputs[1].Convert)
+	require.False(t, http.Inputs[1].Feedback)
 }
 
-// TestChainStagesFeedbackDriven: every chain stage (http/tls/crawl/api in the
-// web strategy) carries a feedback edge — expansion is event-driven through
-// the scheduler's checkFeedback, not a fixed one-shot DAG.
-func TestChainStagesFeedbackDriven(t *testing.T) {
+// TestChainStagesAreFixed: core web phases consume settled upstream output
+// once, in order, instead of being re-opened by arbitrary feedback edges.
+func TestChainStagesAreFixed(t *testing.T) {
 	tmpl, err := Template("web", Params{})
 	require.NoError(t, err)
-	hasFB := func(cap string) bool {
-		for _, st := range tmpl.Stages {
-			if st.Capability != cap {
-				continue
-			}
-			for _, e := range st.Inputs {
-				if e.Feedback {
-					return true
-				}
-			}
+	for _, st := range tmpl.Stages {
+		require.Nil(t, st.Feedback, "stage %s", st.Name)
+		for _, e := range st.Inputs {
+			require.False(t, e.Feedback, "stage %s input %s", st.Name, e.From)
 		}
-		return false
-	}
-	for _, cap := range []string{pipeline.CapHTTPProbe, pipeline.CapTLSInspect, pipeline.CapCrawl, pipeline.CapAPIExtract} {
-		require.True(t, hasFB(cap), "%s stage must be feedback-driven", cap)
 	}
 }
 
-// TestSanFeedbackPresent: the certificate-SAN → resolve loop (the classic
-// event-driven expansion) exists in subdomain/web/full/tls strategies.
-func TestSanFeedbackPresent(t *testing.T) {
+// TestSanExpansionIsBounded: certificate SANs feed one explicit resolve phase
+// in each relevant recipe, never an unbounded feedback cycle.
+func TestSanExpansionIsBounded(t *testing.T) {
 	for _, name := range []string{"subdomain", "web", "full", "tls"} {
 		tmpl, err := Template(name, Params{})
 		require.NoError(t, err)
-		found := false
+		found := 0
 		for _, st := range tmpl.Stages {
-			if st.Capability != pipeline.CapResolve {
+			if st.Name != "san_resolve" {
 				continue
 			}
-			for _, e := range st.Inputs {
-				if e.Feedback && e.From == "tls" && e.Convert == "tls_records_to_resolve_names" {
-					found = true
-				}
-			}
+			found++
+			require.Nil(t, st.Feedback)
+			require.Equal(t, []pipeline.InputEdge{{From: "tls", Convert: "tls_records_to_resolve_names"}}, st.Inputs)
 		}
-		require.True(t, found, "strategy %s must close the SAN→resolve feedback loop", name)
+		require.Equal(t, 1, found, "strategy %s must expand SANs exactly once", name)
 	}
+}
+
+func TestFixedRecipeRejectsLegacyFeedbackParams(t *testing.T) {
+	_, err := Template("web", Params{MaxRounds: 2})
+	require.ErrorContains(t, err, "fixed recipe")
+	_, err = Template("full", Params{MaxJobsPerStage: 100})
+	require.ErrorContains(t, err, "fixed recipe")
 }
 
 func TestUnknownStrategy(t *testing.T) {
@@ -200,9 +194,8 @@ func TestLoadBruteWords(t *testing.T) {
 	require.Equal(t, []string{"custom1", "custom2"}, words)
 }
 
-// TestNetworkFullStrategiesFingerprint: the network and full strategies carry
-// the service fingerprint stage consuming port records via a feedback edge —
-// new ports from later feedback rounds are fingerprinted too.
+// TestNetworkFullStrategiesFingerprint: the network and full recipes carry a
+// service fingerprint phase consuming settled port records in fixed order.
 func TestNetworkFullStrategiesFingerprint(t *testing.T) {
 	for _, name := range []string{"network", "full"} {
 		t.Run(name, func(t *testing.T) {
@@ -220,13 +213,11 @@ func TestNetworkFullStrategiesFingerprint(t *testing.T) {
 			}
 			require.NotNil(t, fp, "fingerprint stage present")
 			require.NotNil(t, port, "port stage present")
-			// Single feedback edge from the port stage, no converter: the
-			// terminal capability consumes port records directly.
 			require.Len(t, fp.Inputs, 1)
 			require.Equal(t, "port", fp.Inputs[0].From)
 			require.Empty(t, fp.Inputs[0].Convert, "port_records kind is consumed as-is")
-			require.True(t, fp.Inputs[0].Feedback)
-			require.True(t, fp.Feedback.Enabled, "feedback policy paired with the edge")
+			require.False(t, fp.Inputs[0].Feedback)
+			require.Nil(t, fp.Feedback, "fixed recipes do not use feedback policies")
 		})
 	}
 }

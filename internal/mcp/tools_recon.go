@@ -72,6 +72,32 @@ func registerReconTools(s *sdkmcp.Server, svc *service.Services) {
 					return toolOut(nil, err)
 				}
 			}
+			// Multi-target submissions fan out into independent scans: a noisy
+			// target cannot block its siblings, and the batch remains one run
+			// id for the agent.
+			if len(in.Targets) > 1 && svc.Batches != nil {
+				reqBatch := service.CreateBatchRequest{
+					ProjectID: projectID, Name: in.Name, Targets: in.Targets,
+					Strategy: strategy, Preset: preset, Params: reqScan.Params, Confirm: true,
+				}
+				batch, berr := svc.Batches.Create(ctx, reqBatch)
+				if berr != nil {
+					return toolOut(nil, berr)
+				}
+				out := map[string]any{
+					"run_id": batch.Batch.ID, "batch_id": batch.Batch.ID,
+					"project_id": projectID, "mode": mode, "rate": rateName,
+					"strategy": strategy, "created_project": createdProject,
+					"target_count": batch.Batch.TargetCount,
+					"scan_count":   len(batch.Scans),
+					"status":       batch.Batch.Status,
+					"next":         "call recon_wait(run_id) or recon_status(run_id)",
+				}
+				if len(batch.Errors) > 0 {
+					out["errors"] = batch.Errors
+				}
+				return toolOut(out, nil)
+			}
 			res, err := svc.Scans.Create(ctx, reqScan)
 			if err != nil {
 				return toolOut(nil, err)
@@ -140,6 +166,16 @@ func registerReconTools(s *sdkmcp.Server, svc *service.Services) {
 		func(ctx context.Context, req *sdkmcp.CallToolRequest, in reconRunIn) (*sdkmcp.CallToolResult, any, error) {
 			if strings.TrimSpace(in.RunID) == "" {
 				return toolOut(nil, errors.New("run_id is required"))
+			}
+			if isBatchRun(in.RunID) && svc.Batches != nil {
+				view, err := svc.Batches.Stop(ctx, in.RunID)
+				if err != nil {
+					return toolOut(nil, err)
+				}
+				return toolOut(map[string]any{
+					"run_id": in.RunID, "batch_id": in.RunID,
+					"status": view.Batch.Status, "stopped": true,
+				}, nil)
 			}
 			return toolOut(statusOK("cancelled"), svc.Scans.Cancel(ctx, in.RunID))
 		})
@@ -272,13 +308,16 @@ func reconRunStatus(ctx context.Context, svc *service.Services, runID string) (m
 	if strings.TrimSpace(runID) == "" {
 		return nil, errors.New("run_id is required")
 	}
+	if isBatchRun(runID) {
+		return reconBatchStatus(ctx, svc, runID)
+	}
 	detail, err := svc.Scans.Get(ctx, runID)
 	if err != nil {
 		return nil, err
 	}
 	out := map[string]any{
 		"run_id": detail.ID, "project_id": detail.ProjectID, "name": detail.Name,
-		"status": detail.Status, "progress": detail.Progress,
+		"status": detail.Status, "execution_mode": detail.ExecutionMode, "progress": detail.Progress,
 		"started_at": detail.StartedAt, "finished_at": detail.FinishedAt,
 	}
 	if detail.Error != "" {
@@ -288,7 +327,7 @@ func reconRunStatus(ctx context.Context, svc *service.Services, runID string) (m
 	stageViews := make([]map[string]any, 0, len(detail.Stages))
 	for _, st := range detail.Stages {
 		stageViews = append(stageViews, map[string]any{
-			"name": st.Name, "status": st.Status, "round": st.Round,
+			"name": st.Name, "ordinal": st.Ordinal, "status": st.Status, "round": st.Round,
 			"jobs": st.TotalJobs, "done_jobs": st.DoneJobs, "failed_jobs": st.FailedJobs,
 			"findings": st.Findings, "error": st.Error,
 			"started_at": st.StartedAt, "finished_at": st.FinishedAt,
@@ -313,9 +352,45 @@ func reconRunStatus(ctx context.Context, svc *service.Services, runID string) (m
 	return out, nil
 }
 
+func isBatchRun(id string) bool {
+	return strings.HasPrefix(strings.TrimSpace(id), "batch_")
+}
+
+func reconBatchStatus(ctx context.Context, svc *service.Services, runID string) (map[string]any, error) {
+	if svc.Batches == nil {
+		return nil, errors.New("batch support is not configured")
+	}
+	view, err := svc.Batches.Get(ctx, runID)
+	if err != nil {
+		return nil, err
+	}
+	results, _ := svc.Batches.Results(ctx, runID)
+	scans := make([]map[string]any, 0, len(view.Scans))
+	for _, sc := range view.Scans {
+		scans = append(scans, map[string]any{
+			"scan_id": sc.ID, "status": sc.Status, "progress": sc.Progress, "error": sc.Error,
+		})
+	}
+	terminal := view.Batch.Status.Terminal()
+	out := map[string]any{
+		"run_id": view.Batch.ID, "batch_id": view.Batch.ID,
+		"project_id": view.Batch.ProjectID, "name": view.Batch.Name,
+		"status": view.Batch.Status, "target_count": view.Batch.TargetCount,
+		"scan_ids": view.Batch.ScanIDs, "scans": scans,
+		"started_at": view.Batch.CreatedAt, "finished_at": view.Batch.FinishedAt,
+		"terminal": terminal, "core_done": terminal, "enhancement_done": terminal,
+		"passive_provider_credentials": svc.SubfinderConfigured,
+	}
+	if results != nil {
+		out["asset_counts"] = results.AssetCounts
+	}
+	return out, nil
+}
+
 func reconCoreStage(name string) bool {
 	switch name {
-	case "subdomain", "brute", "resolve", "port", "fingerprint", "http", "tls":
+	case "subdomain", "brute", "resolve", "port", "fingerprint", "http", "tls",
+		"san_resolve", "san_port", "san_http":
 		return true
 	default:
 		return false
@@ -358,9 +433,118 @@ func reconSubdomainStats(ctx context.Context, svc *service.Services, projectID, 
 	return map[string]int{"total": total, "resolved": resolved, "candidates": candidates}, nil
 }
 
+func reconBatchResults(ctx context.Context, svc *service.Services, runID, view string, limit int) (map[string]any, error) {
+	if svc.Batches == nil {
+		return nil, errors.New("batch support is not configured")
+	}
+	viewData, err := svc.Batches.Get(ctx, runID)
+	if err != nil {
+		return nil, err
+	}
+	if limit <= 0 || limit > 200 {
+		limit = 50
+	}
+	view = strings.ToLower(strings.TrimSpace(view))
+	if view == "" {
+		view = "summary"
+	}
+	agg, _ := svc.Batches.Results(ctx, runID)
+	out := map[string]any{
+		"run_id": viewData.Batch.ID, "batch_id": viewData.Batch.ID,
+		"project_id": viewData.Batch.ProjectID, "status": viewData.Batch.Status,
+		"target_count": viewData.Batch.TargetCount, "view": view,
+		"scan_count": len(viewData.Scans),
+	}
+	scans := make([]map[string]any, 0, len(viewData.Scans))
+	for _, sc := range viewData.Scans {
+		scans = append(scans, map[string]any{"scan_id": sc.ID, "status": sc.Status, "error": sc.Error})
+	}
+	out["scans"] = scans
+	if agg != nil {
+		out["asset_counts"] = agg.AssetCounts
+	}
+	switch view {
+	case "summary":
+		if targets, err := svc.Intel.HighValueTargets(ctx, viewData.Batch.ProjectID, 10); err == nil {
+			out["high_value_targets"] = targets
+		}
+		if findings, err := svc.Intel.ListFindings(ctx, service.FindingsQuery{ProjectID: viewData.Batch.ProjectID, Limit: 10}); err == nil {
+			out["findings"] = findings
+		}
+		out["hint"] = "use view=web|subdomains|network|vulns|high_value|endpoints for details, or asset_profile(target) for one host"
+		return out, nil
+	case "high_value":
+		targets, err := svc.Intel.HighValueTargets(ctx, viewData.Batch.ProjectID, limit)
+		if err != nil {
+			return nil, err
+		}
+		out["targets"] = targets
+		return out, nil
+	case "vulns":
+		var findings []any
+		for _, sc := range viewData.Scans {
+			fs, err := svc.Intel.ListFindings(ctx, service.FindingsQuery{ProjectID: viewData.Batch.ProjectID, ScanID: sc.ID, Limit: limit})
+			if err != nil {
+				continue
+			}
+			for _, f := range fs {
+				findings = append(findings, f)
+				if len(findings) >= limit {
+					break
+				}
+			}
+			if len(findings) >= limit {
+				break
+			}
+		}
+		out["findings"] = findings
+		return out, nil
+	case "endpoints":
+		page, err := svc.Queries.ListEndpointsPage(ctx, model.EndpointQuery{ProjectID: viewData.Batch.ProjectID, Limit: limit})
+		if err != nil {
+			return nil, err
+		}
+		out["endpoints"] = page
+		out["scope"] = "project"
+		return out, nil
+	}
+	var types []asset.Type
+	switch view {
+	case "web":
+		types = []asset.Type{asset.TypeWebApp, asset.TypeURL}
+	case "subdomains":
+		types = []asset.Type{asset.TypeDomain, asset.TypeSubdomain}
+	case "network":
+		types = []asset.Type{asset.TypeIP, asset.TypePort, asset.TypeService}
+	default:
+		return nil, fmt.Errorf("unknown view %q: want summary|web|subdomains|network|vulns|high_value|endpoints", view)
+	}
+	var items []any
+	for _, sc := range viewData.Scans {
+		batchItems, err := reconAssetsCompact(ctx, svc, viewData.Batch.ProjectID, sc.ID, types, limit)
+		if err != nil {
+			continue
+		}
+		for _, item := range batchItems {
+			items = append(items, item)
+			if len(items) >= limit {
+				break
+			}
+		}
+		if len(items) >= limit {
+			break
+		}
+	}
+	out["items"] = items
+	return out, nil
+}
+
 func reconResults(ctx context.Context, svc *service.Services, runID, view string, limit int) (map[string]any, error) {
 	if strings.TrimSpace(runID) == "" {
 		return nil, errors.New("run_id is required")
+	}
+	if isBatchRun(runID) {
+		return reconBatchResults(ctx, svc, runID, view, limit)
 	}
 	detail, err := svc.Scans.Get(ctx, runID)
 	if err != nil {
@@ -461,6 +645,16 @@ func reconProfileProject(ctx context.Context, svc *service.Services, projectID, 
 		return svc.Projects.ResolveID(ctx, projectID)
 	}
 	if strings.TrimSpace(runID) != "" {
+		if isBatchRun(runID) {
+			if svc.Batches == nil {
+				return "", errors.New("batch support is not configured")
+			}
+			view, err := svc.Batches.Get(ctx, runID)
+			if err != nil {
+				return "", err
+			}
+			return view.Batch.ProjectID, nil
+		}
 		detail, err := svc.Scans.Get(ctx, runID)
 		if err != nil {
 			return "", err

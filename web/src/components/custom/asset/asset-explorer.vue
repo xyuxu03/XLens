@@ -114,7 +114,7 @@ async function loadCounts() {
     ...dimensions.value.filter(dim => dim.source).map(dim => fetchAssetTypeCountsFiltered({ ...params, source: dim.source }))
   ];
   const responses = await Promise.all(requests);
-  const next: Record<string, number> = { ...(responses[0]?.data ?? {}) };
+  const next: Record<string, number> = { ...responses[0]?.data };
   dimensions.value.filter(dim => dim.source).forEach((dim, index) => {
     const scoped = responses[index + 1]?.data ?? {};
     next[`dimension:${dim.key}`] = dim.types.reduce((sum, type) => sum + (scoped[type] ?? 0), 0);
@@ -513,7 +513,7 @@ const tableColumns = computed(() => {
 const scopeHint = computed(() => {
   if (props.scope === 'project') return '本资产组范围';
   if (props.scope === 'scan') return '本次任务范围';
-  return '全库范围（跨所有资产组）';
+  return '全库范围';
 });
 </script>
 

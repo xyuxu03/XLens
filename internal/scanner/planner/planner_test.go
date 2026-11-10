@@ -74,6 +74,26 @@ func TestPlanBatchDomainsFullRecon(t *testing.T) {
 	require.NotEmpty(t, sm["port"].Policy)
 }
 
+func TestPlanPersistsRecipeModeAndOrdinals(t *testing.T) {
+	plan, err := newPlanner().Plan(Request{
+		ProjectID: "p1", Pipeline: "service_scan", Preset: "normal",
+		ExecutionMode: model.ExecutionRecipe, Targets: mustParse(t, "192.0.2.1"),
+	})
+	require.NoError(t, err)
+	require.Equal(t, model.ExecutionRecipe, plan.Scan.ExecutionMode)
+	for i, st := range plan.Stages {
+		require.Equal(t, i+1, st.Ordinal)
+	}
+}
+
+func TestPlanRejectsUnknownExecutionMode(t *testing.T) {
+	_, err := newPlanner().Plan(Request{
+		Pipeline: "dns", Preset: "normal", ExecutionMode: "unknown",
+		Targets: mustParse(t, "example.com"),
+	})
+	require.Error(t, err)
+}
+
 func TestPlanCIDRServiceScan(t *testing.T) {
 	targets := mustParse(t, "192.168.1.0/24")
 	plan, err := newPlanner().Plan(Request{

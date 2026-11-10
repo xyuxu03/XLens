@@ -399,8 +399,8 @@ const errorList = computed(() => diagnostics.value.filter(d => d.severity === 'e
           <template #icon><SvgIcon icon="mdi:arrow-left" /></template>
           返回
         </NButton>
-        <NInput v-model:value="spec.name" size="small" placeholder="pipeline 名称（唯一）" style="width: 220px" />
-        <NInput v-model:value="spec.title" size="small" placeholder="标题（可选）" style="width: 200px" />
+        <NInput v-model:value="spec.name" size="small" placeholder="pipeline 名称" style="width: 220px" />
+        <NInput v-model:value="spec.title" size="small" placeholder="标题" style="width: 200px" />
       </div>
       <NSpace :size="8">
         <NTag v-if="errorList.length" type="error" size="small">{{ errorList.length }} 个错误</NTag>
@@ -415,7 +415,7 @@ const errorList = computed(() => diagnostics.value.filter(d => d.severity === 'e
     <div class="min-h-0 flex flex-1">
       <!-- capability palette -->
       <div class="w-52 shrink-0 overflow-y-auto border-r border-[rgba(128,128,128,0.15)] bg-gray-50/70 p-2">
-        <div class="mb-2 px-1 text-xs font-medium opacity-60">能力（点击添加）</div>
+        <div class="mb-2 px-1 text-xs font-medium opacity-60">能力</div>
         <div
           v-for="c in capabilities"
           :key="c.name"
@@ -540,7 +540,7 @@ const errorList = computed(() => diagnostics.value.filter(d => d.severity === 'e
                 v-model:value="inp.convert"
                 size="small"
                 clearable
-                placeholder="converter（留空自动推断）"
+                placeholder="converter"
                 :options="converterOptions(selectedStage!).map(c => ({ label: c.name, value: c.name }))"
                 @update:value="() => validate()"
               />
@@ -635,7 +635,7 @@ const errorList = computed(() => diagnostics.value.filter(d => d.severity === 'e
         <NFormItem label="项目">
           <NSelect v-model:value="runProject" :options="projects.map(p => ({ label: p.name, value: p.id }))" placeholder="选择项目" />
         </NFormItem>
-        <NFormItem label="目标（每行一个）">
+        <NFormItem label="目标">
           <NInput v-model:value="runTargets" type="textarea" :rows="5" placeholder="example.com&#10;1.2.3.0/24" size="small" />
         </NFormItem>
         <NFormItem label="速度档位">

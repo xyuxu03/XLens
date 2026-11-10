@@ -167,6 +167,7 @@ const progressPct = computed(() => {
         #{{ detail.seq }}
       </span>
       <NTag size="small" :type="statusMeta.color" :bordered="false">{{ statusMeta.label }}</NTag>
+      <NTag v-if="detail?.execution_mode === 'recipe'" size="small" type="info" :bordered="false">固定流程</NTag>
       <span v-if="detail" class="text-xs opacity-50">
         耗时 {{ formatDuration(detail.started_at, detail.finished_at) }}
       </span>
@@ -250,6 +251,12 @@ const progressPct = computed(() => {
     <div v-if="activeTab === 'stages'" class="flex-1 min-h-0 overflow-y-auto">
       <NDataTable
         :columns="[
+          {
+            title: '#',
+            key: 'ordinal',
+            width: 56,
+            render: (row: Api.Scan.Stage) => (row.ordinal ? String(row.ordinal).padStart(2, '0') : '—')
+          },
           { title: '阶段', key: 'name', minWidth: 160 },
           { title: '能力', key: 'capability', minWidth: 160 },
           {

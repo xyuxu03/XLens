@@ -68,12 +68,20 @@ type Record struct {
 	Method     string `json:"method,omitempty"`
 	StatusCode int    `json:"status_code,omitempty"`
 	Forms      []Form `json:"forms,omitempty"`
+	// InlineJS carries <script> bodies found on the page (page records only).
+	// They are mined with the page URL as the resolution base, so a SPA that
+	// ships its routes in an inline bundle still yields endpoints.
+	InlineJS []string `json:"inline_js,omitempty"`
 }
 
 // Request is the extractor input: the webapp origins to probe for specs and
 // the crawl records to mine.
 type Request struct {
 	Origins []string `json:"origins,omitempty"`
+	// Sites are live roots to fetch directly (HTML + scripts). The adapter
+	// augments Records with what it discovers, so every extractor sees the
+	// same expanded record set.
+	Sites   []string `json:"sites,omitempty"`
 	Records []Record `json:"records"`
 }
 

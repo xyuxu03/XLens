@@ -880,6 +880,8 @@ func highFreqPrefixes(samples []string, topN int) []string {
 // records are mined by the extractor registry; origins are derived from the
 // record URLs for spec probing. Secrets ride the same stage through a second
 // sink (capability "secret_extract") so both products share one fetch pass.
+const maxExtractSites = 200
+
 func APIExtract(x capability.APIExtractor, base capability.ExtractQuery) *Executor {
 	e := &Executor{capability: "api_extract"}
 	e.run = func(ctx context.Context, job *model.Job, records []json.RawMessage, emit model.EmitFunc) error {
@@ -888,20 +890,20 @@ func APIExtract(x capability.APIExtractor, base capability.ExtractQuery) *Execut
 			return err
 		}
 		jp, err := policyOf(job)
-		query := base
 		if err != nil {
 			return err
 		}
-		if o, oerr := capOpts[policy.ExtractOptions](jp); oerr != nil {
+		o, oerr := capOpts[policy.ExtractOptions](jp)
+		if oerr != nil {
 			return oerr
-		} else {
-			query = overlayExtractOptions(base, o)
 		}
+		query := overlayExtractOptions(base, o)
 		g := guardOf(jp.Enforcement)
 		q := query
 		q.Records = q.Records[:0]
 		q.Origins = q.Origins[:0]
 		seenOrigin := map[string]bool{}
+		seenSite := map[string]bool{}
 		var hosts []string
 		for _, r := range crawled {
 			if r.URL == "" {
@@ -920,11 +922,22 @@ func APIExtract(x capability.APIExtractor, base capability.ExtractQuery) *Execut
 				seenOrigin[origin] = true
 				q.Origins = append(q.Origins, origin)
 			}
+			// Direct site discovery roots: page-like URLs (not JS/CSS/images)
+			// are fetched by the extractor even when crawl records are sparse.
+			// This keeps JS/API coverage independent of the crawl stage. Cap
+			// the roots so a 2000-page crawl cannot turn one job into 2000
+			// extra page fetches.
+			if len(q.Sites) < maxExtractSites {
+				if site := pageLikeURL(r.URL); site != "" && !seenSite[site] && g.hostAllowed(site) {
+					seenSite[site] = true
+					q.Sites = append(q.Sites, site)
+				}
+			}
 			if h := urlHost(r.URL); h != "" {
 				hosts = append(hosts, h)
 			}
 		}
-		if len(q.Records) == 0 {
+		if len(q.Records) == 0 && len(q.Sites) == 0 {
 			return nil
 		}
 		if err := e.throttle(ctx, job, hosts); err != nil {
@@ -985,7 +998,29 @@ func urlHost(raw string) string {
 	return u.Hostname()
 }
 
-// Fuzz builds an Executor for the fuzz capability (ffuf directory/content
+// pageLikeURL returns the URL when it looks like an HTML page (no static
+// asset suffix). JS/CSS/images are skip: DiscoverSiteRecords would only fetch
+// and discard them.
+func pageLikeURL(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return ""
+	}
+	p := strings.ToLower(u.Path)
+	for _, ext := range []string{
+		".js", ".mjs", ".css", ".png", ".jpg", ".jpeg", ".gif", ".svg", ".ico",
+		".woff", ".woff2", ".ttf", ".eot", ".map", ".pdf", ".zip", ".gz",
+		".mp4", ".webm", ".webp", ".avif", ".xml", ".txt",
+	} {
+		if strings.HasSuffix(p, ext) {
+			return ""
+		}
+	}
+	u.Fragment = ""
+	return u.String()
+}
+
+// Fuzz builds an Executor for the fuzz capability (in-process directory/content
 // fuzzing). It decodes FuzzRoot records (live web origins from http_probe),
 // applies per-scan FuzzOptions over the platform defaults, guard-filters by
 // scope, throttles, routes through the guard proxy, and calls the fuzzer per
@@ -1036,15 +1071,15 @@ func Fuzz(f capability.WebFuzzer, base capability.FuzzQuery) *Executor {
 		}
 		defer gpRelease()
 		ah := authHeaders(jp)
-		// Collect roots into the query batch; ffuf runs one process per root
-		// inside the adapter, bounded by the job context.
+		// Collect roots into the query batch; the in-process fuzzer runs one
+		// worker pool per root, bounded by the job context.
 		rootURLs := make([]string, 0, len(allowed))
 		for _, r := range allowed {
 			rootURLs = append(rootURLs, r.URL)
 		}
 		// WAF / catch-all suppression: a WAF returning an identical page for
-		// every path would make ffuf "discover" thousands of fake endpoints.
-		// Drop catch-all origins before fuzzing (same probe as vuln_scan).
+		// every path would make the fuzzer "discover" thousands of fake
+		// endpoints. Drop catch-all origins before fuzzing.
 		rootURLs = dropCatchAllRoots(ctx, rootURLs, gp, ah, jp.Timeout)
 		if len(rootURLs) == 0 {
 			return nil

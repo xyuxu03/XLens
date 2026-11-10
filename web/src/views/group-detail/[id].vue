@@ -191,7 +191,7 @@ async function saveAuth() {
         <NTabs type="line" size="small">
           <NTabPane name="scope" tab="资产范围">
             <NForm label-placement="top" size="small" class="flex flex-col gap-12px">
-              <NFormItem label="种子目标 / 范围（每行一个域名、IP 或 CIDR）">
+              <NFormItem label="种子目标 / 范围">
                 <NInput v-model:value="scopeText" type="textarea" :rows="10" placeholder="example.com&#10;1.2.3.0/24" />
               </NFormItem>
               <NButton type="primary" :loading="scopeSaving" @click="saveScope">保存范围</NButton>
@@ -202,10 +202,10 @@ async function saveAuth() {
               <NFormItem label="出站代理">
                 <NSelect v-model:value="egressForm.proxyId" :options="proxyOptions()" />
               </NFormItem>
-              <NFormItem label="禁内网地址（RFC1918 / 环回 / 链路本地）">
+              <NFormItem label="禁内网地址">
                 <NSwitch v-model:value="egressForm.denyPrivate" />
               </NFormItem>
-              <NFormItem label="禁云元数据（169.254.169.254 等）">
+              <NFormItem label="禁云元数据">
                 <NSwitch v-model:value="egressForm.denyMetadata" />
               </NFormItem>
               <NButton type="primary" :loading="egressSaving" @click="saveEgress">保存出网策略</NButton>
@@ -217,11 +217,11 @@ async function saveAuth() {
                 {{ hasAuth ? '已启用' : '未配置' }}
               </NTag>
               <div>
-                <div class="mb-1 text-xs opacity-70">Cookie（原始 Cookie 头）</div>
+                <div class="mb-1 text-xs opacity-70">Cookie</div>
                 <NInput v-model:value="authCookies" type="textarea" :rows="3" placeholder="session=abc; token=xyz" />
               </div>
               <div>
-                <div class="mb-1 text-xs opacity-70">请求头（每行一个 Key: Value）</div>
+                <div class="mb-1 text-xs opacity-70">请求头</div>
                 <NInput v-model:value="authHeadersText" type="textarea" :rows="3" placeholder="Authorization: Bearer xxx" />
               </div>
               <NButton type="primary" :loading="authSaving" @click="saveAuth">保存认证配置</NButton>

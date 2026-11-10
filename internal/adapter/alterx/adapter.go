@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"sort"
 	"strings"
 	"sync"
 
@@ -20,7 +21,8 @@ const (
 	// Dictionary coverage is mandatory; permutation is a bounded enhancement.
 	// Capping it avoids spending most of a scan resolving low-value label
 	// combinations while preserving alterx's useful feedback discoveries.
-	maxPermutationLimit = 5000
+	maxPermutationLimit   = 5000
+	maxPermutationSamples = 64
 )
 
 type Adapter struct {
@@ -37,6 +39,36 @@ func New(log *slog.Logger) *Adapter {
 		gologger.DefaultLogger.SetMaxLevel(levels.LevelError)
 	})
 	return &Adapter{log: log}
+}
+
+// boundedPermutationSamples keeps the optional alterx enhancement bounded
+// even when passive sources return thousands of noisy names. Bare roots are
+// always retained; remaining samples are stable across runs.
+func boundedPermutationSamples(samples []string) []string {
+	seen := make(map[string]bool, len(samples))
+	var roots, other []string
+	for _, sample := range samples {
+		sample = strings.ToLower(strings.TrimSpace(sample))
+		if sample == "" || seen[sample] {
+			continue
+		}
+		seen[sample] = true
+		root, err := publicsuffix.EffectiveTLDPlusOne(sample)
+		if err == nil && root == sample {
+			roots = append(roots, sample)
+		} else {
+			other = append(other, sample)
+		}
+	}
+	sort.Strings(roots)
+	sort.Strings(other)
+	out := make([]string, 0, maxPermutationSamples)
+	out = append(out, roots...)
+	out = append(out, other...)
+	if len(out) > maxPermutationSamples {
+		out = out[:maxPermutationSamples]
+	}
+	return out
 }
 
 func (a *Adapter) Generate(ctx context.Context, q capability.GeneratorQuery, emit func(candidate string) error) error {
@@ -104,7 +136,7 @@ func (a *Adapter) Generate(ctx context.Context, q capability.GeneratorQuery, emi
 		permutationLimit = maxPermutationLimit
 	}
 	opts := alterxlib.Options{
-		Domains: q.Samples,
+		Domains: boundedPermutationSamples(q.Samples),
 		Limit:   permutationLimit,
 		Enrich:  true,
 	}

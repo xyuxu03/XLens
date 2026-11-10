@@ -41,5 +41,18 @@ declare namespace Api {
       run_at?: string;
       enabled?: boolean;
     }
+
+    /** One monitor-diff row between the two latest completed runs. */
+    interface AssetChange {
+      id: string;
+      project_id: string;
+      schedule_id: string;
+      scan_id: string;
+      asset_type: string;
+      asset_key: string;
+      change_type: 'new' | 'update' | 'removed' | 'reappeared';
+      diff?: Record<string, unknown>;
+      created_at: string;
+    }
   }
 }
