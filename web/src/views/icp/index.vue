@@ -51,7 +51,7 @@ watch(
 
 const statusCards = computed(() => [
   { key: '', label: '全部任务', value: total.value, icon: 'mdi:clipboard-list-outline', color: '#0ea5e9' },
-  { key: 'running', label: '查询中', value: (stats.value.running ?? 0) + (stats.value.pending ?? 0), icon: 'mdi:progress-clock', color: '#2080f0' },
+  { key: 'running', label: '查询中', value: stats.value.running ?? 0, icon: 'mdi:progress-clock', color: '#2080f0' },
   { key: 'completed', label: '已完成', value: stats.value.completed ?? 0, icon: 'mdi:check-circle-outline', color: '#16a34a' },
   { key: 'failed', label: '异常 / 停止', value: (stats.value.failed ?? 0) + (stats.value.stopped ?? 0), icon: 'mdi:alert-circle-outline', color: '#dc2626' }
 ]);
