@@ -164,10 +164,22 @@ func TestResolveRecordsToProbeTargets(t *testing.T) {
 		"https://web.example.com",
 		"http://web.example.com:8080",
 		"https://web.example.com:8443",
+		"http://web.example.com:2082",
+		"https://web.example.com:2083",
+		"http://web.example.com:2086",
+		"https://web.example.com:2087",
+		"http://web.example.com:2096",
+		"http://web.example.com:8880",
 		"http://v6.example.com",
 		"https://v6.example.com",
 		"http://v6.example.com:8080",
 		"https://v6.example.com:8443",
+		"http://v6.example.com:2082",
+		"https://v6.example.com:2083",
+		"http://v6.example.com:2086",
+		"https://v6.example.com:2087",
+		"http://v6.example.com:2096",
+		"http://v6.example.com:8880",
 	}, urls)
 }
 

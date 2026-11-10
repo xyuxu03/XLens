@@ -143,6 +143,7 @@ func (s *IntelService) ListFindings(ctx context.Context, q FindingsQuery) ([]*Fi
 	}
 	aq := asset.AssetQuery{
 		ProjectID: q.ProjectID,
+		ScanID:    q.ScanID,
 		Types:     []asset.Type{asset.TypeVulnerability},
 		Severity:  q.Severity,
 		Tag:       q.Tag,
@@ -157,9 +158,6 @@ func (s *IntelService) ListFindings(ctx context.Context, q FindingsQuery) ([]*Fi
 	}
 	out := make([]*Finding, 0, len(assets))
 	for _, a := range assets {
-		if q.ScanID != "" && a.SourceScanID != q.ScanID {
-			continue
-		}
 		f := findingFromAsset(a)
 		if f == nil {
 			continue

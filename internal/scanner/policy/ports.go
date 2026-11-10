@@ -20,6 +20,8 @@ const (
 var CommonPorts = []int{
 	// web
 	80, 443, 8000, 8080, 8443, 8888, 9000, 7001, 7080, 8161,
+	// Cloudflare / CDN alternate HTTP(S) ports used by ARL's web coverage.
+	2082, 2083, 2086, 2087, 2096, 8880,
 	// remote access
 	22, 23, 3389, 5900, 5901, 5985, 5986,
 	// databases

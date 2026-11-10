@@ -602,23 +602,13 @@ func Crawl(c capability.WebCrawler, base capability.CrawlQuery) *Executor {
 		}
 		defer gpRelease()
 		ah := authHeaders(jp)
-		// WAF / catch-all suppression: a WAF returning an identical page for
-		// every path would drown the crawl in stub pages and produce fake
-		// endpoints via api_extract. Drop catch-all origins before crawling
-		// (same probe as vuln_scan/fuzz).
-		rootURLs := make([]string, 0, len(allowed))
-		for _, r := range allowed {
-			rootURLs = append(rootURLs, r.URL)
-		}
-		survived := dropCatchAllRoots(ctx, rootURLs, gp, ah, jp.Timeout)
-		survivedSet := map[string]bool{}
-		for _, u := range survived {
-			survivedSet[u] = true
-		}
+		// Do not apply the vuln/fuzz catch-all prefilter to crawling. CDN and
+		// WAF challenge pages commonly look identical for random paths, but
+		// the root document, robots.txt, sitemap and real links still contain
+		// valid endpoints. Katana remains scope- and rate-limited, and its
+		// extracted links are verified downstream instead of dropping the
+		// entire origin before it can read anything.
 		for _, root := range allowed {
-			if !survivedSet[root.URL] {
-				continue
-			}
 			q := query
 			q.Root = root.URL
 			q.Proxy = gp
@@ -709,10 +699,9 @@ func vulnTargetOrigin(t string) string {
 }
 
 // dropCatchAllRoots filters out catch-all (WAF/stub) origins from a list of
-// root URLs. Shared by Fuzz and Crawl exec (and VulnScan's per-target loop):
-// the same probe that protects nuclei now protects ffuf and katana too —
-// a WAF that returns an identical page for every path produces thousands of
-// fake "endpoints" from a fuzz run and drowns the crawl in stub pages.
+// root URLs. Shared by Fuzz and VulnScan: a WAF that returns an identical
+// page for every path otherwise produces thousands of fake endpoints and
+// vulnerability matches. Crawl deliberately does not use this prefilter.
 //
 // probeTimeout is capped to 3s; results are cached per origin within this
 // call (one call = one job, so the cache is job-scoped, not cross-scan).

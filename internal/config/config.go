@@ -79,8 +79,8 @@ type BruteConfig struct {
 	Wordlist string `koanf:"wordlist"`
 }
 
-// FfufConfig gates the optional ffuf directory/content fuzzer (exec binary
-// approach, mirroring massdns). Empty binary_path = the fuzz capability is
+// FfufConfig gates the optional ffuf directory/content fuzzer through an
+// external binary. Empty binary_path = the fuzz capability is
 // dropped from the exec map at boot (the web/full strategies' optional fuzz
 // stage no-ops). Operators install ffuf and point this at the binary.
 type FfufConfig struct {

@@ -15,7 +15,13 @@ import (
 	"github.com/xyuxu/xlens/internal/capability"
 )
 
-const defaultLimit = 500000
+const (
+	defaultLimit = 500000
+	// Dictionary coverage is mandatory; permutation is a bounded enhancement.
+	// Capping it avoids spending most of a scan resolving low-value label
+	// combinations while preserving alterx's useful feedback discoveries.
+	maxPermutationLimit = 5000
+)
 
 type Adapter struct {
 	log *slog.Logger
@@ -48,9 +54,11 @@ func (a *Adapter) Generate(ctx context.Context, q capability.GeneratorQuery, emi
 	// every sample that IS its own registrable root, emit word.root from
 	// the wordlist; the resolve stage verifies them.
 	//
-	// Emission is word-major (outer loop = words) so a shared emission
-	// budget spreads evenly across roots: every bare root gets the top
-	// limit/roots words instead of the first roots hogging the whole list.
+	// Emission is word-major (outer loop = words) so roots advance through
+	// the dictionary together. Limit is a PER-ROOT dictionary budget, not a
+	// shared budget: a 20k-word dictionary must run completely for every
+	// authorized root in a multi-root scan. Alterx permutation retains its
+	// own independent limit below.
 	seen := make(map[string]struct{}, len(q.Words))
 	emitUnique := func(c string) error {
 		if c == "" {
@@ -74,27 +82,30 @@ func (a *Adapter) Generate(ctx context.Context, q capability.GeneratorQuery, emi
 		}
 		roots = append(roots, root)
 	}
-	n := 0
-dictionary:
+	usedWords := 0
 	for _, w := range q.Words {
+		if usedWords >= limit {
+			break
+		}
 		w = strings.ToLower(strings.TrimSpace(w))
 		if w == "" || strings.ContainsAny(w, "./") {
 			continue
 		}
 		for _, r := range roots {
-			if n >= limit {
-				break dictionary
-			}
 			if err := emitUnique(w + "." + r); err != nil {
 				return err
 			}
-			n++
 		}
+		usedWords++
 	}
 
+	permutationLimit := limit
+	if permutationLimit > maxPermutationLimit {
+		permutationLimit = maxPermutationLimit
+	}
 	opts := alterxlib.Options{
 		Domains: q.Samples,
-		Limit:   limit,
+		Limit:   permutationLimit,
 		Enrich:  true,
 	}
 	if len(q.Words) > 0 {
@@ -105,8 +116,9 @@ dictionary:
 		return fmt.Errorf("create mutator: %w", err)
 	}
 	ch := mutator.Execute(ctx)
+	n := 0
 	for candidate := range ch {
-		if n >= limit {
+		if n >= permutationLimit {
 			break
 		}
 		if err := emitUnique(candidate); err != nil {

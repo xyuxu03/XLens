@@ -951,7 +951,8 @@ func (s *ScanService) Results(ctx context.Context, scanID, assetType string, lim
 	if err != nil {
 		return nil, err
 	}
-	if _, err := s.store.GetScan(ctx, id); err != nil {
+	sc, err := s.store.GetScan(ctx, id)
+	if err != nil {
 		return nil, err
 	}
 	if limit <= 0 || limit > 1000 {
@@ -960,7 +961,7 @@ func (s *ScanService) Results(ctx context.Context, scanID, assetType string, lim
 	if offset < 0 {
 		offset = 0
 	}
-	q := asset.AssetQuery{ScanID: id, Limit: limit, Offset: offset}
+	q := asset.AssetQuery{ProjectID: sc.ProjectID, ScanID: id, Limit: limit, Offset: offset}
 	if assetType != "" {
 		if !asset.Type(assetType).Valid() {
 			return nil, errValidation("unknown asset type " + assetType)
@@ -1007,7 +1008,7 @@ func (s *ScanService) Summary(ctx context.Context, scanID string) (*ScanSummary,
 	if err != nil {
 		return nil, err
 	}
-	counts, err := countAssetsByTypeQuery(ctx, s.queries, asset.AssetQuery{ScanID: id})
+	counts, err := countAssetsByTypeQuery(ctx, s.queries, asset.AssetQuery{ProjectID: sc.ProjectID, ScanID: id})
 	if err != nil {
 		return nil, err
 	}

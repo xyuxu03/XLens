@@ -19,7 +19,7 @@ Domain → Subdomain → IP → Port → Service → URL → Technology/Certific
 - **发现策略**：`POST /api/v1/discoveries` + MCP `discover_assets`——目标 + 策略（subdomain/web/network/full/tls；vuln 显式主动检测）即自主扩展资产图（事件驱动、SAN 反哺、预算封顶），Pipeline 降级为内部实现
 - **采集引擎边界**：subfinder / dnsx / alterx / naabu / fingerprintx / httpx / tlsx / katana 负责信息收集，nuclei 仅用于显式 `vuln` 策略；已移除独立的 proxify 流量捕获与 interactsh OOB 组件，避免偏离 Agent 自动化资产发现主流程。
 - **认证扫描**：项目/扫描级 auth（headers/cookies）贯通 **http_probe / crawl / vuln_scan(nuclei) / api_extract** 四路（此前 api_extract 的 spec 探测不带 cookie，认证站点的 OpenAPI/GraphQL 文档静默 401）；`adapters.katana.headless` 开 JS 渲染爬取（默认关，缺浏览器自动回退）；扫描创建时 cookie 预检，401/403 → `auth_invalid` 扫描事件（过期会话不再静默）
-- **massdns 批量解析加速器（可选）**：`adapters.brute.massdns_path` 配置外部二进制后，≥200 名的解析批量经 massdns（命中集仍走 dnsx 补全 CNAME/CDN/泛解析过滤）；默认空 = 纯 Go 原生路径（单二进制形态不变），失败自动回退原生
+- **bulkdns 批量解析加速**：≥200 名的解析批量默认经公共 DoH（Google/Cloudflare，HTTP/2 持久连接）并保留系统 resolver 回退；显式配置 `adapters.dnsx.resolvers` 时改用指定 resolver，命中集仍走 dnsx 补全 CNAME/CDN/泛解析过滤。纯 Go 实现，无外部二进制依赖
 - 所有入口走同一 `planner→scheduler→queue→worker→exec→reduce→merger` 执行路径，无绕过
 
 ## 分层（depguard 编译期强制）

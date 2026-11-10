@@ -701,7 +701,11 @@ func buildExecutors(c *config.Config, layout *dirs.Layout, outputs exec.OutputSt
 	// Pure-Go bulk accelerator (replaces the external massdns binary):
 	// batches ≥ 200 names are resolved by an in-process worker pool, hits
 	// are enriched natively. No external binary to install or validate.
-	dnsAd.WithAccelerator(bulkdns.New(log, c.Adapters.DNSX.Concurrency*4), 200)
+	bulkResolver := bulkdns.New(log, c.Adapters.DNSX.Concurrency*4)
+	if len(c.Adapters.DNSX.Resolvers) == 0 {
+		bulkResolver.WithDNSOverHTTPS()
+	}
+	dnsAd.WithAccelerator(bulkResolver, 200)
 	httpAd := httpx.New(httpx.Config{}, log)
 	tlsAd, err := tlsx.New(tlsx.Config{}, log)
 	if err != nil {

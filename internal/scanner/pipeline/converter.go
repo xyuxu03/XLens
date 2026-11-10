@@ -479,7 +479,7 @@ func domainRecordsToResolveNames(items []json.RawMessage) ([]json.RawMessage, er
 
 func isTLSPort(port int) bool {
 	switch port {
-	case 443, 8443, 9443, 4443, 10443:
+	case 443, 2083, 2087, 2096, 8443, 9443, 4443, 10443:
 		return true
 	}
 	return false
@@ -509,8 +509,9 @@ func urlHostPort(raw string, def int) (string, int) {
 }
 
 // resolveRecordsToProbeTargets maps resolved hosts (name + at least one IP)
-// to direct HTTP probes on the common web ports — the "web discovery without
-// port scanning" path (ADR 0009): no port stage, probe 80/443/8080/8443.
+// to direct HTTP probes on common origin and CDN alternate web ports — the
+// "web discovery without port scanning" path (ADR 0009). Every probe keeps
+// the resolved DNS name so shared-IP vhosts receive the correct Host and SNI.
 func resolveRecordsToProbeTargets(items []json.RawMessage) ([]json.RawMessage, error) {
 	recs, err := decodeAll[model.ResolveRecord](items)
 	if err != nil {
@@ -524,7 +525,11 @@ func resolveRecordsToProbeTargets(items []json.RawMessage) ([]json.RawMessage, e
 		for _, p := range []struct {
 			scheme string
 			port   int
-		}{{"http", 80}, {"https", 443}, {"http", 8080}, {"https", 8443}} {
+		}{
+			{"http", 80}, {"https", 443}, {"http", 8080}, {"https", 8443},
+			{"http", 2082}, {"https", 2083}, {"http", 2086}, {"https", 2087},
+			{"http", 2096}, {"http", 8880},
+		} {
 			out = append(out, model.ProbeTarget{URL: hostPortURL(p.scheme, r.Name, p.port)})
 		}
 	}

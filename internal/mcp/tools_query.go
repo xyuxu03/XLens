@@ -32,6 +32,18 @@ func maskMCPAssets(ctx context.Context, items []*asset.Asset) []*asset.Asset {
 // shape: "sub.example.com", "https://x.com [200]", "[high] CVE-…").
 func compactAsset(a *asset.Asset) string {
 	switch a.Type {
+	case asset.TypeDomain, asset.TypeSubdomain:
+		if a.Source == "resolve" {
+			return a.Value + " [resolved]"
+		}
+		source := a.Source
+		if raw, ok := a.Attrs["source"].(string); ok && raw != "" {
+			source = raw
+		}
+		if source == "" {
+			source = "unknown"
+		}
+		return fmt.Sprintf("%s [candidate:%s]", a.Value, source)
 	case asset.TypeURL, asset.TypeWebApp:
 		if sc, ok := attrInt(a.Attrs, "status_code"); ok && sc != 0 {
 			return fmt.Sprintf("%s [%d]", a.Value, sc)

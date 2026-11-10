@@ -3,6 +3,9 @@ package exec_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 	"time"
 
@@ -57,6 +60,31 @@ func TestCrawlExecutor(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, urls, 1)
 	require.Equal(t, "https://example.com/a", urls[0].Value)
+}
+
+func TestCrawlDoesNotDropCatchAllChallengeOrigin(t *testing.T) {
+	t.Setenv("XLENS_WAF_PROBE", "")
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusForbidden)
+		_, _ = w.Write([]byte("identical CDN challenge"))
+	}))
+	defer server.Close()
+
+	store := mem.New()
+	c := &fakeCrawler{}
+	jobPolicy, err := json.Marshal(map[string]any{
+		"enforcement": policy.Enforcement{
+			ScopeCIDRs: []string{"127.0.0.1/32"},
+			Egress:     &policy.EgressRules{},
+		},
+	})
+	require.NoError(t, err)
+	job := &model.Job{
+		ScanID: "s1", StageID: "st1", Capability: "crawl",
+		Inputs: json.RawMessage(fmt.Sprintf(`[{"url":%q}]`, server.URL)), Policy: jobPolicy,
+	}
+	require.NoError(t, exec.Crawl(c, capability.CrawlQuery{}).Execute(context.Background(), job, mergerEmit(t, store, "crawl")))
+	require.Equal(t, []string{server.URL}, c.roots, "a shared WAF signature must not erase the whole crawl origin")
 }
 
 // fakeVulnScanner captures the targets it was asked to scan.

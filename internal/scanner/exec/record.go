@@ -20,7 +20,7 @@ func toRecords(capName string, result any) []json.RawMessage {
 		return marshal1(model.ResolveRecord{Name: r.Name, IPs: r.IPs, CNAME: r.CNAME, Wildcard: r.Wildcard})
 	case "port_scan":
 		r := result.(capability.PortResult)
-		return marshal1(model.PortRecord{IP: r.IP, Port: r.Port, Proto: r.Proto, TLS: r.TLS})
+		return marshal1(model.PortRecord{IP: r.IP, Host: r.Host, Port: r.Port, Proto: r.Proto, TLS: r.TLS})
 	case "http_probe":
 		r := result.(capability.ProbeResult)
 		return marshal1(model.ProbeRecord{

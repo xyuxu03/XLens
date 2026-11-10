@@ -125,7 +125,7 @@ var strategies = map[string]Strategy{
 	"web": {
 		Name:        "web",
 		Title:       "Web 资产发现",
-		Description: "子域名枚举 + 主动子域爆破 → DNS → HTTP 直探（80/443/8080/8443，不做端口扫描）→ TLS/爬取/Endpoint 与 API 提取/JS 秘密挖掘；证书 SAN 反哺新域名",
+		Description: "子域名枚举 + 主动子域爆破 → DNS → HTTP 直探（80/443/8080/8443 + CDN 备用 Web 端口，不做端口扫描）→ TLS/爬取/Endpoint 与 API 提取/JS 秘密挖掘；证书 SAN 反哺新域名",
 		Defaults:    Params{MaxRounds: 3, MaxJobsPerStage: 500},
 		build: func(p Params) pipeline.Template {
 			d := Params{MaxRounds: 3, MaxJobsPerStage: 500}

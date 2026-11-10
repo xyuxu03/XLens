@@ -45,24 +45,33 @@ func (s *Scheduler) fillStage(ctx context.Context, sc *model.Scan, st *model.Sta
 		if err != nil {
 			return err
 		}
-		records, newSeq, err := s.readSource(ctx, sc, source, lastSeq, byName)
-		if err != nil {
-			return err
-		}
-		if len(records) == 0 {
-			continue
-		}
-		converted, err := convertRecords(edge.Convert, records)
-		if err != nil {
-			return fmt.Errorf("stage %s edge %s: %w", st.Name, source, err)
-		}
-		n, err := s.enqueueBatches(ctx, sc, st, string(info.Contract.Input), converted, batch)
-		if err != nil {
-			return err
-		}
-		total += n
-		if err := s.store.SetStageCursor(ctx, st.ID, cursorKey, newSeq); err != nil {
-			return err
+		for {
+			records, newSeq, err := s.readSource(ctx, sc, source, lastSeq, byName)
+			if err != nil {
+				return err
+			}
+			if len(records) == 0 {
+				break
+			}
+			converted, err := convertRecords(edge.Convert, records)
+			if err != nil {
+				return fmt.Errorf("stage %s edge %s: %w", st.Name, source, err)
+			}
+			n, err := s.enqueueBatches(ctx, sc, st, string(info.Contract.Input), converted, batch)
+			if err != nil {
+				return err
+			}
+			total += n
+			if err := s.store.SetStageCursor(ctx, st.ID, cursorKey, newSeq); err != nil {
+				return err
+			}
+			// PageSize bounds one database read, not the number of records a
+			// stage may consume. Advancing only one page and then settling the
+			// stage silently orphaned every later brute candidate.
+			lastSeq = newSeq
+			if len(records) < s.cfg.PageSize {
+				break
+			}
 		}
 	}
 	if total > 0 {

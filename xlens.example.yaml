@@ -79,6 +79,8 @@ adapters:
       - bufferover      # 免费公开
     exclude_sources: []
   dnsx:
+    # 留空 = 大批量经公共 DoH（Google/Cloudflare）+ 系统 resolver 回退；
+    # 显式填写后改用指定 resolver（适用于内网 DNS 或自定义解析出口）。
     resolvers: []
     concurrency: 16
   nuclei:
@@ -99,11 +101,12 @@ adapters:
     rate_limit: 150
     concurrency: 10
     # 打点增强（默认开）：known_files=爬 robots.txt/sitemap.xml 等入口文件；
-    # form_extraction=表单/输入项提取为端点；scrape_js_responses=同时启用
-    # JS 正则与 jsluice AST 端点分析，结果携带来源与参数进入资产账本。
+    # form_extraction=表单/输入项提取为端点；scrape_js_responses=启用轻量
+    # JS 正则端点分析（JSLuice 默认关闭，避免大型 Nuxt 内联脚本阻塞链接入队）。
     known_files: "all"
     form_extraction: true
     scrape_js_responses: true
+    # breadth-first 优先一级入口；每次 crawl 最多保留 200 个范围内真实响应并停止后续抓取。
     # headless 浏览器爬取（JS 渲染，SPA 路由可见）。默认关闭：需要本机
     # 装有 Chrome/Chromium，缺失时自动回退标准爬虫（Warn 提示）。
     headless: false
@@ -121,15 +124,12 @@ adapters:
     ports: ""
     # naabu 简写："top-1000" 或 "full"（覆盖 preset）
     top_ports: ""
-  # 主动子域爆破字典（P2）：留空 = 内嵌精选字典（~200 词：环境层级/业务/中间件/企业门户）；
-  # 填文件路径则替换（每行一个词，# 开头为注释）
+  # 主动子域爆破字典（P2）：留空 = 内嵌约 19.7k 词字典，每个根域完整执行；
+  # 填文件路径则替换（每行一个词，# 开头为注释）。
   brute:
     wordlist: ""
-    # 可选 massdns 批量解析加速器（ADR 0012 §B）：配置外部 massdns 二进制
-    # 路径后，≥200 名的解析批量经它跑（命中集仍走 dnsx 补全 CNAME/CDN/
-    # 泛解析）；留空 = 纯 Go 原生路径（默认，保持单二进制形态）。
   ffuf:
-    # ffuf 二进制路径（exec 方式接入，同 massdns 模式）。留空 = fuzz 能力
+    # ffuf 二进制路径（可选 exec 接入）。留空 = fuzz 能力
     # 关闭（web/full 策略的 optional fuzz 阶段 no-op，不影响其他功能）。
     # 安装 ffuf 后指向其路径即启用目录/内容爆破。
     binary_path: ""

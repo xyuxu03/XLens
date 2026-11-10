@@ -5,6 +5,7 @@ package reduce
 
 import (
 	"fmt"
+	"net/url"
 	"strings"
 	"sync"
 
@@ -234,8 +235,15 @@ func HTTP(r capability.ProbeResult) []asset.Finding {
 	// https://ksyun.com/ would be recorded as "200 <final title>", the final
 	// host (www.ksyun.com) would never become its own asset, and the
 	// redirect intel would be lost.
+	originalURL := strings.TrimSpace(r.Input)
+	if originalURL == "" {
+		originalURL = r.URL
+	}
 	finalURL := strings.TrimSpace(r.FinalURL)
-	redirected := finalURL != "" && normalizeURLLoosely(finalURL) != normalizeURLLoosely(r.URL)
+	if finalURL == "" {
+		finalURL = r.URL
+	}
+	redirected := originalURL != "" && normalizeURLLoosely(originalURL) != normalizeURLLoosely(finalURL)
 	effURL := r.URL
 	if redirected {
 		effURL = finalURL
@@ -257,7 +265,7 @@ func HTTP(r capability.ProbeResult) []asset.Finding {
 		attrs["cdn"] = r.CDNName
 	}
 	if redirected {
-		attrs["redirected_from"] = r.URL
+		attrs["redirected_from"] = originalURL
 	}
 	// Recon intelligence: surface the curated response headers on both the URL
 	// and the webapp so agents can see backend/auth signals without re-probing.
@@ -297,13 +305,32 @@ func HTTP(r capability.ProbeResult) []asset.Finding {
 			Target:   asset.Ref{Type: asset.TypeWebApp, Value: origin},
 		})
 	}
-	// service (ip/port/scheme)
-	if r.HostIP != "" && r.Port != "" {
-		scheme := r.Scheme
-		if scheme == "" {
-			scheme = "http"
+	// service (ip/port/scheme). httpx may omit Port for default 80/443 and
+	// Scheme when it can be inferred from the URL; derive both instead of
+	// silently losing the service asset for an otherwise successful probe.
+	port := r.Port
+	scheme := r.Scheme
+	if u, err := url.Parse(originalURL); err == nil {
+		if port == "" {
+			port = u.Port()
 		}
-		svc := fmt.Sprintf("%s/%s/%s", r.HostIP, r.Port, scheme)
+		if scheme == "" {
+			scheme = u.Scheme
+		}
+	}
+	if scheme == "" {
+		scheme = "http"
+	}
+	if port == "" {
+		switch scheme {
+		case "https":
+			port = "443"
+		case "http":
+			port = "80"
+		}
+	}
+	if r.HostIP != "" && port != "" {
+		svc := fmt.Sprintf("%s/%s/%s", r.HostIP, port, scheme)
 		out = append(out, asset.Finding{Type: asset.TypeService, Value: svc, Source: "http_probe"})
 		f.Relations = append(f.Relations, asset.FindingRelation{
 			Relation: asset.RelServedBy,
@@ -364,13 +391,27 @@ func HTTP(r capability.ProbeResult) []asset.Finding {
 
 	// Redirector asset: the original URL, marked with where it sends callers
 	// (recovers the 3xx Location intel that follow_redirects hides) and edged
-	// to the final URL.
+	// to the final URL. Keep its origin as a webapp too: alternate ports are
+	// real listeners even when they redirect to the canonical site.
 	if redirected {
+		origin, originErr := asset.NormalizeOrigin(originalURL)
+		if originErr == nil {
+			out = append(out, asset.Finding{
+				Type: asset.TypeWebApp, Value: origin, Source: "http_probe",
+				Attrs: map[string]any{"redirect_to": effURL},
+			})
+		}
 		ra := asset.Finding{
 			Type:   asset.TypeURL,
-			Value:  r.URL,
+			Value:  originalURL,
 			Attrs:  map[string]any{"redirect_to": effURL},
 			Source: "http_probe",
+		}
+		if originErr == nil {
+			ra.Relations = append(ra.Relations, asset.FindingRelation{
+				Relation: asset.RelBelongsTo,
+				Target:   asset.Ref{Type: asset.TypeWebApp, Value: origin},
+			})
 		}
 		ra.Relations = append(ra.Relations, asset.FindingRelation{
 			Relation: asset.RelRedirectsTo,

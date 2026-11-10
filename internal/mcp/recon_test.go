@@ -4,7 +4,14 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
+	"github.com/xyuxu/xlens/internal/core/asset"
 )
+
+func TestCompactAssetMarksSubdomainConfidence(t *testing.T) {
+	require.Equal(t, "www.example.com [resolved]", compactAsset(&asset.Asset{Type: asset.TypeSubdomain, Value: "www.example.com", Source: "resolve"}))
+	require.Equal(t, "old.example.com [candidate:waybackarchive]", compactAsset(&asset.Asset{Type: asset.TypeSubdomain, Value: "old.example.com", Source: "waybackarchive"}))
+}
 
 func TestReconModeAndRate(t *testing.T) {
 	strategy, params, err := reconMode("quick")

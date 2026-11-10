@@ -66,7 +66,7 @@ sudo setcap cap_net_raw+ep ./xlens
 
 - **优雅停机**：SIGTERM → HTTP 先关；在途 job 由租约队列接管，重启后经 reaper 回收续跑
 - **升级**：替换二进制 → 重启（迁移自动执行）
-- **DNS**：若环境存在 fake-ip（Clash TUN 等），必须配置 `adapters.dnsx.resolvers` 直连 resolver
+- **DNS**：默认大批量解析走公共 DoH 并回退系统 resolver；若环境存在 fake-ip（Clash TUN 等）或必须使用内网 DNS，显式配置 `adapters.dnsx.resolvers` 直连 resolver
 - **日志**：`log.format: json` 可直接接采集；P1 起默认双写轮转文件
 - **浏览器策略**：katana 用纯 Go standard 引擎；nuclei headless 模板默认禁用，不下载 Chrome
 

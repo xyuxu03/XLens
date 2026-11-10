@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/projectdiscovery/goflags"
 	"github.com/projectdiscovery/gologger"
@@ -31,6 +32,20 @@ type Config struct {
 
 func DefaultConfig() Config {
 	return Config{Threads: 10, TimeoutSec: 60, MaxEnumMinutes: 8}
+}
+
+// sourceTimeout separates the job's overall deadline from each passive
+// source's HTTP timeout. A five-minute job must not turn into five minutes of
+// waiting for every slow source; the job context still enforces the total.
+func sourceTimeout(job time.Duration, configuredSec int) int {
+	timeout := configuredSec
+	if job > 0 {
+		seconds := int(job.Seconds())
+		if seconds > 0 && (timeout <= 0 || seconds < timeout) {
+			timeout = seconds
+		}
+	}
+	return timeout
 }
 
 type Adapter struct {
@@ -121,7 +136,7 @@ func (a *Adapter) Enumerate(ctx context.Context, q capability.SubdomainQuery, em
 			opts.ExcludeSources = goflags.StringSlice(a.cfg.ExcludeSources)
 		}
 		if q.Timeout > 0 {
-			opts.Timeout = int(q.Timeout.Seconds())
+			opts.Timeout = sourceTimeout(q.Timeout, a.cfg.TimeoutSec)
 		}
 		if proxy != "" {
 			opts.Proxy = proxy

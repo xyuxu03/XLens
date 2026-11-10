@@ -61,6 +61,10 @@ func New(cfg Config, log *slog.Logger) *Adapter {
 }
 
 func (a *Adapter) Scan(ctx context.Context, q capability.PortScanQuery, emit func(capability.PortResult) error) error {
+	targets, namesByIP := resolvePortTargets(ctx, q.Targets, net.DefaultResolver.LookupIPAddr)
+	if len(targets) == 0 {
+		return nil
+	}
 	scanType := q.Mode
 	if scanType == "" {
 		scanType = a.cfg.ScanType
@@ -70,7 +74,7 @@ func (a *Adapter) Scan(ctx context.Context, q capability.PortScanQuery, emit fun
 		ports = "80,443"
 	}
 	opts := &nrunner.Options{
-		Host:          goflags.StringSlice(q.Targets),
+		Host:          goflags.StringSlice(targets),
 		Ports:         ports,
 		TopPorts:      q.TopPorts,
 		ScanType:      scanType,
@@ -138,6 +142,9 @@ func (a *Adapter) Scan(ctx context.Context, q capability.PortScanQuery, emit fun
 			if h := strings.TrimSpace(hr.Host); h != "" && h != hr.IP && net.ParseIP(h) == nil {
 				r.Host = h
 			}
+			if r.Host == "" {
+				r.Host = namesByIP[hr.IP]
+			}
 			if err := emit(r); err != nil {
 				emitErr = err
 				return
@@ -174,4 +181,53 @@ func (a *Adapter) Scan(ctx context.Context, q capability.PortScanQuery, emit fun
 	emitMu.Lock()
 	defer emitMu.Unlock()
 	return emitErr
+}
+
+// resolvePortTargets keeps naabu independent from its built-in DNS path.
+// Public UDP resolvers are unavailable in some deployments, while the Go
+// system resolver works. The original DNS name is retained for vhost/SNI.
+// Unresolvable names are skipped; an empty batch is not a scan failure.
+func resolvePortTargets(ctx context.Context, targets []string, lookup func(context.Context, string) ([]net.IPAddr, error)) ([]string, map[string]string) {
+	seen := map[string]bool{}
+	namesByIP := map[string]string{}
+	out := make([]string, 0, len(targets))
+	add := func(ip, name string) {
+		if ip == "" || seen[ip] {
+			return
+		}
+		seen[ip] = true
+		out = append(out, ip)
+		if net.ParseIP(name) == nil {
+			namesByIP[ip] = name
+		}
+	}
+	for _, target := range targets {
+		target = strings.TrimSpace(target)
+		if target == "" {
+			continue
+		}
+		if net.ParseIP(strings.Trim(target, "[]")) != nil {
+			add(strings.Trim(target, "[]"), target)
+			continue
+		}
+		if _, _, err := net.ParseCIDR(target); err == nil || isIPRange(target) {
+			add(target, target)
+			continue
+		}
+		queryCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		records, err := lookup(queryCtx, target)
+		cancel()
+		if err != nil {
+			continue
+		}
+		for _, record := range records {
+			add(record.IP.String(), target)
+		}
+	}
+	return out, namesByIP
+}
+
+func isIPRange(target string) bool {
+	parts := strings.Split(target, "-")
+	return len(parts) == 2 && net.ParseIP(parts[0]) != nil && net.ParseIP(parts[1]) != nil
 }

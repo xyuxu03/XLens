@@ -43,7 +43,7 @@ func TestCommonPortsStringNotEmptyAndContains22(t *testing.T) {
 	if !contains(s, "22") {
 		t.Errorf("common ports missing 22 (SSH), got: %s", s)
 	}
-	for _, want := range []int{80, 443, 3389, 3306, 6379, 445, 6443} {
+	for _, want := range []int{80, 443, 3389, 3306, 6379, 445, 6443, 2082, 2083, 2086, 2087, 2096, 8880} {
 		if !contains(s, itoa(want)) {
 			t.Errorf("common ports missing %d, got: %s", want, s)
 		}

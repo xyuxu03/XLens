@@ -107,6 +107,33 @@ func TestIntelListFindings(t *testing.T) {
 	require.Len(t, byHost, 1)
 }
 
+func TestIntelListFindingsUsesObservationForRunFilter(t *testing.T) {
+	ctx := context.Background()
+	s := mem.New()
+	pid := seedProject(t, s)
+	value := "tpl-observed@https://a.example.com"
+	require.NoError(t, s.UpsertAsset(ctx, &asset.Asset{
+		ID: asset.ID(pid, asset.TypeVulnerability, value), ProjectID: pid,
+		Type: asset.TypeVulnerability, Value: value, SourceScanID: "scan_later_writer",
+		Attrs: map[string]any{"severity": "high"},
+	}))
+	require.NoError(t, s.UpsertAsset(ctx, &asset.Asset{
+		ID: asset.ID(pid, asset.TypeVulnerability, "tpl-other@https://a.example.com"), ProjectID: pid,
+		Type: asset.TypeVulnerability, Value: "tpl-other@https://a.example.com", SourceScanID: "scan_other",
+		Attrs: map[string]any{"severity": "critical"},
+	}))
+	require.NoError(t, s.RecordObservation(ctx, &model.Observation{
+		ID: "obs-run", ScanID: "scan_requested", SubjectType: asset.TypeVulnerability,
+		SubjectValue: value, State: "present", ObservedAt: time.Now(),
+	}))
+
+	svc := NewIntelService(NewQueryService(s, s))
+	findings, err := svc.ListFindings(ctx, FindingsQuery{ProjectID: pid, ScanID: "scan_requested", Limit: 50})
+	require.NoError(t, err)
+	require.Len(t, findings, 1)
+	require.Equal(t, "tpl-observed", findings[0].TemplateID)
+}
+
 func TestIntelHighValueTargets(t *testing.T) {
 	ctx := context.Background()
 	s := mem.New()

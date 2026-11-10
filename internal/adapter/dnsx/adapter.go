@@ -6,11 +6,13 @@ import (
 	"encoding/hex"
 	"fmt"
 	"log/slog"
+	"net"
 	"sort"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/miekg/dns"
 	dnsxlib "github.com/projectdiscovery/dnsx/libs/dnsx"
 	"github.com/projectdiscovery/retryabledns"
 
@@ -53,9 +55,8 @@ type bulkAccelerator interface {
 	BulkResolve(ctx context.Context, names, resolvers []string) (map[string][]string, error)
 }
 
-// WithAccelerator wires the bulk accelerator for batches
-// of at least min names. Small batches stay native (massdns's process
-// startup would dominate); nil accelerator keeps the pure-Go path.
+// WithAccelerator wires the bulk accelerator for batches of at least min
+// names. Small batches stay native; nil accelerator keeps the pure-Go path.
 func (a *Adapter) WithAccelerator(acc bulkAccelerator, min int) *Adapter {
 	if acc == nil || min <= 0 {
 		return a
@@ -77,6 +78,35 @@ type wildcardEntry struct {
 	expireAt time.Time
 }
 
+// defaultResolvers prefers the operating system's DNS configuration. Public
+// resolvers remain a fallback, not the default: many server and VPN
+// environments block outbound UDP/53 while the OS resolver works normally.
+func defaultResolvers() []string {
+	if resolvers := readSystemResolvers("/etc/resolv.conf"); len(resolvers) > 0 {
+		return resolvers
+	}
+	return append([]string(nil), dnsxlib.DefaultOptions.BaseResolvers...)
+}
+
+func readSystemResolvers(path string) []string {
+	cfg, err := dns.ClientConfigFromFile(path)
+	if err != nil {
+		return nil
+	}
+	port := cfg.Port
+	if port == "" {
+		port = "53"
+	}
+	out := make([]string, 0, len(cfg.Servers))
+	for _, server := range cfg.Servers {
+		if net.ParseIP(server) == nil {
+			continue
+		}
+		out = append(out, net.JoinHostPort(server, port))
+	}
+	return out
+}
+
 func New(cfg Config, log *slog.Logger) (*Adapter, error) {
 	if cfg.Timeout <= 0 {
 		cfg.Timeout = 5 * time.Second
@@ -92,8 +122,11 @@ func New(cfg Config, log *slog.Logger) (*Adapter, error) {
 	}
 	resolvers := cfg.Resolvers
 	if len(resolvers) == 0 {
-		resolvers = dnsxlib.DefaultOptions.BaseResolvers
+		resolvers = defaultResolvers()
 	}
+	// Keep the effective defaults on the adapter so per-job queries and the
+	// bulk accelerator use the same OS resolver path as the native client.
+	cfg.Resolvers = append([]string(nil), resolvers...)
 	opts := dnsxlib.Options{
 		BaseResolvers: resolvers,
 		MaxRetries:    cfg.MaxRetries,
@@ -129,7 +162,7 @@ func (a *Adapter) Resolve(ctx context.Context, q capability.ResolveQuery, emit f
 		resolvers = a.cfg.Resolvers
 	}
 	if len(resolvers) == 0 {
-		resolvers = dnsxlib.DefaultOptions.BaseResolvers
+		resolvers = defaultResolvers()
 	}
 	timeout := q.Timeout
 	if timeout <= 0 {
@@ -175,6 +208,12 @@ func (a *Adapter) Resolve(ctx context.Context, q capability.ResolveQuery, emit f
 	// gates are never skipped). Failures fall back to the native path.
 	if a.acc != nil && len(names) >= a.accMin {
 		if hits, err := a.acc.BulkResolve(ctx, names, resolvers); err != nil {
+			// Never start a second resolver on an already cancelled job. Apart
+			// from wasting work, that turned one deadline into two executions
+			// and obscured the real failure with another context error.
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
 			a.log.Warn("bulk acceleration failed, falling back to native resolve", "err", err)
 		} else if a.emitHits(ctx, client, hits, q, emit) {
 			return nil
@@ -303,9 +342,9 @@ func (a *Adapter) applyCustomCDN(result *capability.ResolveResult) {
 // Returns false when it could not run (caller falls back to native).
 func (a *Adapter) emitHits(ctx context.Context, client *dnsxlib.DNSX, hits map[string][]string, q capability.ResolveQuery, emit func(capability.ResolveResult) error) bool {
 	if len(hits) == 0 {
-		// massdns resolved nothing — that IS the answer for a brute batch
-		// (all candidates NXDOMAIN): report an empty result set, no native
-		// fallback would find more with the same resolvers.
+		// The bulk resolver found nothing — that IS the answer for a brute
+		// batch (all candidates NXDOMAIN): report an empty result set; a
+		// native fallback would find no more with the same resolvers.
 		return true
 	}
 	for _, name := range sortedNames(hits) {

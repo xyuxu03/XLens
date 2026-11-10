@@ -77,6 +77,11 @@ func TestHTTP(t *testing.T) {
 	require.NotNil(t, find(out, asset.TypeTechnology, "react"))
 	require.NotNil(t, find(out, asset.TypeCDN, "cloudflare"))
 
+	defaultHTTPS := HTTP(capability.ProbeResult{URL: "https://b.example.com/", HostIP: "1.2.3.5"})
+	require.NotNil(t, find(defaultHTTPS, asset.TypeService, "1.2.3.5/443/https"))
+	defaultHTTP := HTTP(capability.ProbeResult{URL: "http://b.example.com/", HostIP: "1.2.3.5"})
+	require.NotNil(t, find(defaultHTTP, asset.TypeService, "1.2.3.5/80/http"))
+
 	require.Empty(t, HTTP(capability.ProbeResult{}))
 }
 
@@ -104,9 +109,9 @@ func TestHTTPRedirectAttribution(t *testing.T) {
 	require.Equal(t, "金山云-全球高品质云服务专家", final.Attrs["title"])
 	require.Equal(t, "https://ksyun.com/", final.Attrs["redirected_from"])
 
-	// webapp origin follows the final URL, not the redirector
+	// Both the final app and the original listener origin remain visible.
 	require.NotNil(t, find(out, asset.TypeWebApp, "https://www.ksyun.com"))
-	require.Nil(t, find(out, asset.TypeWebApp, "https://ksyun.com"))
+	require.NotNil(t, find(out, asset.TypeWebApp, "https://ksyun.com"))
 
 	// redirector is marked + edged, never mislabeled with the final status
 	orig := find(out, asset.TypeURL, "https://ksyun.com/")
@@ -117,6 +122,29 @@ func TestHTTPRedirectAttribution(t *testing.T) {
 		Relation: asset.RelRedirectsTo,
 		Target:   asset.Ref{Type: asset.TypeURL, Value: "https://www.ksyun.com/"},
 	})
+}
+
+func TestHTTPRedirectPreservesAlternatePort(t *testing.T) {
+	out := HTTP(capability.ProbeResult{
+		URL: "http://a.example.com:8080/", FinalURL: "https://www.example.com/",
+		HostIP: "1.2.3.4", StatusCode: 200,
+	})
+	origin := find(out, asset.TypeWebApp, "http://a.example.com:8080")
+	require.NotNil(t, origin)
+	require.Equal(t, "https://www.example.com/", origin.Attrs["redirect_to"])
+	require.NotNil(t, find(out, asset.TypeService, "1.2.3.4/8080/http"))
+}
+
+func TestHTTPInputPreservesOriginalSchemeAndPort(t *testing.T) {
+	out := HTTP(capability.ProbeResult{
+		Input: "http://a.example.com", URL: "https://a.example.com", FinalURL: "",
+		HostIP: "1.2.3.4", StatusCode: 200,
+	})
+	origin := find(out, asset.TypeWebApp, "http://a.example.com")
+	require.NotNil(t, origin)
+	require.Equal(t, "https://a.example.com", origin.Attrs["redirect_to"])
+	require.NotNil(t, find(out, asset.TypeURL, "http://a.example.com"))
+	require.NotNil(t, find(out, asset.TypeService, "1.2.3.4/80/http"))
 }
 
 // TestHTTPRedirectSelfLoop: FinalURL equal to URL (trailing-slash variants

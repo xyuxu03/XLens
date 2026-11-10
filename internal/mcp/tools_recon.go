@@ -28,7 +28,7 @@ import (
 func registerReconTools(s *sdkmcp.Server, svc *service.Services) {
 	type reconStartIn struct {
 		Targets   []string `json:"targets" jsonschema:"domains, subdomains, IPs, CIDRs or URLs; multiple targets are one run"`
-		Mode      string   `json:"mode,omitempty" jsonschema:"quick|standard|deep; default standard. quick=passive web recon, standard=full web asset discovery without vulnerability scanning, deep=full network+web+nuclei"`
+		Mode      string   `json:"mode,omitempty" jsonschema:"quick|standard|deep; default standard. quick=passive web recon, standard=full web asset discovery without vulnerability scanning, deep=full network+web+TLS/endpoint discovery without vulnerability scanning"`
 		Rate      string   `json:"rate,omitempty" jsonschema:"slow|normal|fast; default normal. Controls velocity independently of collection depth"`
 		ProjectID string   `json:"project_id,omitempty" jsonschema:"optional existing project; omit to create/reuse a scoped project automatically"`
 		Name      string   `json:"name,omitempty" jsonschema:"optional human-readable run name"`
@@ -103,7 +103,7 @@ func registerReconTools(s *sdkmcp.Server, svc *service.Services) {
 
 	type reconWaitIn struct {
 		RunID          string `json:"run_id" jsonschema:"run id returned by recon_start"`
-		TimeoutSeconds int    `json:"timeout_seconds,omitempty" jsonschema:"maximum wait in seconds (default 60, max 300); returns current status on timeout"`
+		TimeoutSeconds int    `json:"timeout_seconds,omitempty" jsonschema:"maximum wait in seconds (default 900, max 3600); returns current status on timeout"`
 	}
 	sdkmcp.AddTool(s, catalogTool("recon_wait"),
 		func(ctx context.Context, req *sdkmcp.CallToolRequest, in reconWaitIn) (*sdkmcp.CallToolResult, any, error) {
@@ -112,10 +112,10 @@ func registerReconTools(s *sdkmcp.Server, svc *service.Services) {
 			}
 			seconds := in.TimeoutSeconds
 			if seconds <= 0 {
-				seconds = 60
+				seconds = 900
 			}
-			if seconds > 300 {
-				seconds = 300
+			if seconds > 3600 {
+				seconds = 3600
 			}
 			deadline := time.Now().Add(time.Duration(seconds) * time.Second)
 			for {
@@ -291,6 +291,8 @@ func reconRunStatus(ctx context.Context, svc *service.Services, runID string) (m
 			"name": st.Name, "status": st.Status, "round": st.Round,
 			"jobs": st.TotalJobs, "done_jobs": st.DoneJobs, "failed_jobs": st.FailedJobs,
 			"findings": st.Findings, "error": st.Error,
+			"started_at": st.StartedAt, "finished_at": st.FinishedAt,
+			"hint": reconStageHint(st.Name, st.Error),
 		})
 		if reconCoreStage(st.Name) && st.Status != model.StageDone {
 			coreDone = false
@@ -304,6 +306,10 @@ func reconRunStatus(ctx context.Context, svc *service.Services, runID string) (m
 	if sum, err := svc.Scans.Summary(ctx, runID); err == nil {
 		out["asset_counts"] = sum.AssetCounts
 	}
+	if stats, err := reconSubdomainStats(ctx, svc, detail.ProjectID, detail.ID); err == nil {
+		out["subdomain_stats"] = stats
+	}
+	out["passive_provider_credentials"] = svc.SubfinderConfigured
 	return out, nil
 }
 
@@ -314,6 +320,42 @@ func reconCoreStage(name string) bool {
 	default:
 		return false
 	}
+}
+
+func reconStageHint(stage, errText string) string {
+	if errText == "" {
+		return ""
+	}
+	lower := strings.ToLower(errText)
+	switch {
+	case strings.Contains(lower, "capability not available"):
+		return "optional capability is disabled; core recon results are unaffected"
+	case strings.Contains(lower, "deadline") || strings.Contains(lower, "timeout"):
+		return "stage timed out; inspect source health, resolver configuration and rate limits"
+	case strings.Contains(lower, "no valid ipv4") || strings.Contains(lower, "dns"):
+		return "check resolver configuration and whether the target still resolves"
+	case stage == "fuzz":
+		return "optional stage needs attention; install/configure it only if directory fuzzing is required"
+	default:
+		return "results may be incomplete; inspect the failed jobs and source health"
+	}
+}
+
+func reconSubdomainStats(ctx context.Context, svc *service.Services, projectID, scanID string) (map[string]int, error) {
+	types := []asset.Type{asset.TypeDomain, asset.TypeSubdomain}
+	total, err := svc.Queries.CountAssets(ctx, asset.AssetQuery{ProjectID: projectID, ScanID: scanID, Types: types})
+	if err != nil {
+		return nil, err
+	}
+	resolved, err := svc.Queries.CountAssets(ctx, asset.AssetQuery{ProjectID: projectID, ScanID: scanID, Types: types, Source: "resolve"})
+	if err != nil {
+		return nil, err
+	}
+	candidates := total - resolved
+	if candidates < 0 {
+		candidates = 0
+	}
+	return map[string]int{"total": total, "resolved": resolved, "candidates": candidates}, nil
 }
 
 func reconResults(ctx context.Context, svc *service.Services, runID, view string, limit int) (map[string]any, error) {
@@ -334,6 +376,9 @@ func reconResults(ctx context.Context, svc *service.Services, runID, view string
 	out := map[string]any{"run_id": detail.ID, "project_id": detail.ProjectID, "status": detail.Status, "view": view}
 	if sum, err := svc.Scans.Summary(ctx, runID); err == nil {
 		out["asset_counts"] = sum.AssetCounts
+	}
+	if stats, err := reconSubdomainStats(ctx, svc, detail.ProjectID, detail.ID); err == nil {
+		out["subdomain_stats"] = stats
 	}
 	switch view {
 	case "summary":
