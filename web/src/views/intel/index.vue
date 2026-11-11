@@ -1,11 +1,22 @@
 <script setup lang="ts">
-import { h, onMounted, ref } from 'vue';
-import { NButton, NTag } from 'naive-ui';
+import { computed, h, onMounted, ref } from 'vue';
+import { NButton, NPopconfirm, NSwitch, NTag } from 'naive-ui';
 import type { DataTableColumns } from 'naive-ui';
-import { fetchCVESearch, fetchGitHubSearch, fetchGitHubStatus } from '@/service/api';
+import {
+  fetchCVESearch,
+  fetchCreateIntelMonitor,
+  fetchDeleteIntelMonitor,
+  fetchGitHubSearch,
+  fetchGitHubStatus,
+  fetchIntelMonitorResults,
+  fetchIntelMonitors,
+  fetchRunIntelMonitor,
+  fetchSetIntelMonitorEnabled,
+  fetchUpdateIntelMonitor
+} from '@/service/api';
 import { formatFromNow } from '@/utils/format';
 
-const activeTab = ref<'github' | 'cve'>('github');
+const activeTab = ref<'github' | 'cve' | 'monitor'>('github');
 
 function requestErrorMessage(error: unknown) {
   const e = error as { response?: { data?: { error?: string; hint?: string } }; msg?: string; message?: string } | null;
@@ -109,7 +120,159 @@ const cveColumns: DataTableColumns<Api.Intel.CVEItem> = [
   { title: '描述', key: 'description', minWidth: 420, render: row => h('span', { class: 'text-sm' }, row.description || '—') }
 ];
 
-onMounted(loadGitHubStatus);
+
+// ---------------------------------------------------------------------------
+// monitors
+// ---------------------------------------------------------------------------
+const monitors = ref<Api.Intel.Monitor[]>([]);
+const monitorLoading = ref(false);
+const monitorModal = ref(false);
+const monitorSaving = ref(false);
+const editingMonitor = ref<Api.Intel.Monitor | null>(null);
+const monitorForm = ref<Api.Intel.MonitorRequest>({ name: '', kind: 'github', query: '', cron: '0 3 * * *', enabled: true });
+const kindOptions = [
+  { label: 'GitHub 代码泄露', value: 'github' },
+  { label: 'CVE 漏洞', value: 'cve' }
+];
+const cronPresets = [
+  { label: '每天 03:00', value: '0 3 * * *' },
+  { label: '每 6 小时', value: '0 */6 * * *' },
+  { label: '每 12 小时', value: '0 */12 * * *' },
+  { label: '每周一 03:00', value: '0 3 * * 1' }
+];
+
+async function loadMonitors() {
+  monitorLoading.value = true;
+  const { data, error } = await fetchIntelMonitors();
+  monitorLoading.value = false;
+  if (!error && data) monitors.value = data.items ?? [];
+}
+
+function openMonitorCreate() {
+  editingMonitor.value = null;
+  monitorForm.value = { name: '', kind: 'github', query: '', cron: '0 3 * * *', enabled: true };
+  monitorModal.value = true;
+}
+
+function openMonitorEdit(row: Api.Intel.Monitor) {
+  editingMonitor.value = row;
+  monitorForm.value = { name: row.name, kind: row.kind, query: row.query, cron: row.cron, enabled: row.enabled };
+  monitorModal.value = true;
+}
+
+async function saveMonitor() {
+  if (!monitorForm.value.query.trim()) {
+    window.$message?.warning('请输入查询内容');
+    return;
+  }
+  monitorSaving.value = true;
+  const { error } = editingMonitor.value
+    ? await fetchUpdateIntelMonitor(editingMonitor.value.id, monitorForm.value)
+    : await fetchCreateIntelMonitor(monitorForm.value);
+  monitorSaving.value = false;
+  if (error) {
+    window.$message?.error(requestErrorMessage(error));
+    return;
+  }
+  monitorModal.value = false;
+  window.$message?.success('已保存');
+  await loadMonitors();
+}
+
+async function toggleMonitor(row: Api.Intel.Monitor, enabled: boolean) {
+  const { error } = await fetchSetIntelMonitorEnabled(row.id, enabled);
+  if (!error) await loadMonitors();
+}
+
+async function runMonitor(row: Api.Intel.Monitor) {
+  const { error } = await fetchRunIntelMonitor(row.id);
+  if (error) {
+    window.$message?.error(requestErrorMessage(error));
+    return;
+  }
+  window.$message?.success('已执行');
+  await loadMonitors();
+}
+
+async function removeMonitor(row: Api.Intel.Monitor) {
+  const { error } = await fetchDeleteIntelMonitor(row.id);
+  if (!error) await loadMonitors();
+}
+
+const monitorDetailVisible = ref(false);
+const monitorDetailLoading = ref(false);
+const monitorDetail = ref<Api.Intel.MonitorView | null>(null);
+
+async function openMonitorDetail(row: Api.Intel.Monitor) {
+  monitorDetailVisible.value = true;
+  monitorDetailLoading.value = true;
+  const { data, error } = await fetchIntelMonitorResults(row.id);
+  monitorDetailLoading.value = false;
+  if (!error && data) monitorDetail.value = data;
+}
+
+const monitorColumns: DataTableColumns<Api.Intel.Monitor> = [
+  { title: 'ID', key: 'seq', width: 60, render: row => h('span', { class: 'font-mono tabular-nums' }, `${row.seq}`) },
+  {
+    title: '监控',
+    key: 'name',
+    minWidth: 180,
+    render: row =>
+      h('div', { class: 'flex-col' }, [
+        h('a', { class: 'font-medium text-primary', onClick: () => openMonitorDetail(row) }, row.name || row.query),
+        h('span', { class: 'font-mono text-xs opacity-50' }, row.query)
+      ])
+  },
+  {
+    title: '类型',
+    key: 'kind',
+    width: 130,
+    render: row => h(NTag, { size: 'small', type: row.kind === 'github' ? 'info' : 'warning', bordered: false }, { default: () => (row.kind === 'github' ? 'GitHub 泄露' : 'CVE') })
+  },
+  { title: 'Cron', key: 'cron', width: 130, render: row => h('span', { class: 'font-mono text-xs' }, row.cron) },
+  { title: '运行', key: 'run_count', width: 70, render: row => row.run_count },
+  { title: '上次运行', key: 'last_run_at', width: 120, render: row => (row.last_run_at ? formatFromNow(row.last_run_at) : '—') },
+  { title: '下次运行', key: 'next_run_at', width: 120, render: row => (row.enabled && row.next_run_at ? formatFromNow(row.next_run_at) : '—') },
+  { title: '启用', key: 'enabled', width: 70, render: row => h(NSwitch, { size: 'small', value: row.enabled, 'onUpdate:value': (v: boolean) => toggleMonitor(row, v) }) },
+  {
+    title: '操作',
+    key: 'actions',
+    width: 210,
+    fixed: 'right',
+    render: row =>
+      h('div', { class: 'xl-row-actions' }, [
+        h(NButton, { size: 'tiny', onClick: () => openMonitorDetail(row) }, { default: () => '结果' }),
+        h(NButton, { size: 'tiny', onClick: () => runMonitor(row) }, { default: () => '执行' }),
+        h(NButton, { size: 'tiny', onClick: () => openMonitorEdit(row) }, { default: () => '编辑' }),
+        h(NPopconfirm, { onPositiveClick: () => removeMonitor(row) }, {
+          trigger: () => h(NButton, { size: 'tiny' }, { default: () => '删除' }),
+          default: () => `删除监控「${row.name || row.query}」及其历史？`
+        })
+      ])
+  }
+];
+
+const monitorResults = computed(() => monitorDetail.value?.results ?? []);
+const monitorRuns = computed(() => monitorDetail.value?.runs ?? []);
+const resultColumns: DataTableColumns<Api.Intel.MonitorResult> = [
+  { title: '标题', key: 'title', minWidth: 260, render: row => h('a', { href: row.url, target: '_blank', rel: 'noopener noreferrer', class: 'font-mono text-xs text-primary hover:underline break-all' }, row.title) },
+  { title: '严重度', key: 'severity', width: 90, render: row => row.severity || '—' },
+  { title: '首次发现', key: 'first_seen', width: 120, render: row => formatFromNow(row.first_seen) },
+  { title: '最近发现', key: 'last_seen', width: 120, render: row => formatFromNow(row.last_seen) }
+];
+const runColumns: DataTableColumns<Api.Intel.MonitorRun> = [
+  { title: '状态', key: 'status', width: 90, render: row => h(NTag, { size: 'tiny', type: row.status === 'completed' ? 'success' : row.status === 'failed' ? 'error' : 'info', bordered: false }, { default: () => row.status }) },
+  { title: '总数', key: 'total', width: 80, render: row => row.total },
+  { title: '新增', key: 'new_count', width: 80, render: row => row.new_count },
+  { title: '开始', key: 'started_at', width: 160, render: row => formatFromNow(row.started_at) },
+  { title: '错误', key: 'error', minWidth: 200, render: row => row.error || '—' }
+];
+
+onMounted(() => {
+  void loadGitHubStatus();
+  void loadMonitors();
+});
+
 </script>
 
 <template>
@@ -125,6 +288,7 @@ onMounted(loadGitHubStatus);
       <NTabs v-model:value="activeTab" type="card" size="small" class="xl-tabs">
         <NTab name="github">GitHub 代码泄露</NTab>
         <NTab name="cve">CVE 漏洞</NTab>
+        <NTab name="monitor">监控任务</NTab>
       </NTabs>
 
       <template v-if="activeTab === 'github'">
@@ -157,7 +321,7 @@ onMounted(loadGitHubStatus);
         </div>
       </template>
 
-      <template v-else>
+      <template v-else-if="activeTab === 'cve'">
         <div class="xl-filter-panel">
           <NInput v-model:value="cveQuery" size="small" clearable placeholder="CVE 编号 / 关键字 / 产品" style="width: 360px" @keyup.enter="searchCVE" />
           <NButton size="small" type="primary" :loading="cveLoading" @click="searchCVE">搜索</NButton>
@@ -180,6 +344,92 @@ onMounted(loadGitHubStatus);
           </NDataTable>
         </div>
       </template>
+
+      <template v-else>
+        <div class="xl-filter-panel">
+          <NButton size="small" type="primary" @click="openMonitorCreate">
+            <template #icon><SvgIcon icon="mdi:plus" /></template>
+            新建监控
+          </NButton>
+          <NButton size="small" @click="loadMonitors">刷新</NButton>
+          <span class="text-xs opacity-60">{{ monitors.length }} 个监控</span>
+        </div>
+        <div class="xl-data-region">
+          <NDataTable
+            :columns="monitorColumns"
+            :data="monitors"
+            :loading="monitorLoading"
+            :bordered="false"
+            size="small"
+            :single-line="false"
+            flex-height
+            class="h-full"
+            :scroll-x="1180"
+            :row-key="(row: Api.Intel.Monitor) => row.id"
+          >
+            <template #empty><NEmpty description="暂无监控任务" /></template>
+          </NDataTable>
+        </div>
+      </template>
+
+      <NModal v-model:show="monitorModal" preset="card" :title="editingMonitor ? '编辑监控' : '新建监控'" style="width: 500px; max-width: calc(100vw - 32px)" :bordered="false">
+        <NForm label-placement="top" :show-feedback="false" size="small">
+          <NFormItem label="类型">
+            <NSelect v-model:value="monitorForm.kind" :options="kindOptions" />
+          </NFormItem>
+          <NFormItem label="名称">
+            <NInput v-model:value="monitorForm.name" placeholder="可选" />
+          </NFormItem>
+          <NFormItem label="查询内容">
+            <NInput v-model:value="monitorForm.query" class="font-mono" placeholder="域名 / 公司 / 关键字" />
+          </NFormItem>
+          <NFormItem label="执行周期">
+            <NSelect v-model:value="monitorForm.cron" :options="cronPresets" filterable tag />
+          </NFormItem>
+          <NFormItem label="启用">
+            <NSwitch v-model:value="monitorForm.enabled" />
+          </NFormItem>
+        </NForm>
+        <template #footer>
+          <div class="flex justify-end gap-8px">
+            <NButton @click="monitorModal = false">取消</NButton>
+            <NButton type="primary" :loading="monitorSaving" @click="saveMonitor">保存</NButton>
+          </div>
+        </template>
+      </NModal>
+
+      <NDrawer v-model:show="monitorDetailVisible" width="980" placement="right">
+        <NDrawerContent :title="monitorDetail?.monitor.name || monitorDetail?.monitor.query || '监控结果'" closable>
+          <div v-if="monitorDetail" class="flex-col gap-16px">
+            <div>
+              <div class="text-xs opacity-50 mb-6px">命中结果</div>
+              <NDataTable
+                :columns="resultColumns"
+                :data="monitorResults"
+                :loading="monitorDetailLoading"
+                :bordered="false"
+                size="small"
+                :single-line="false"
+                :max-height="400"
+                :scroll-x="760"
+              />
+            </div>
+            <div>
+              <div class="text-xs opacity-50 mb-6px">运行历史</div>
+              <NDataTable
+                :columns="runColumns"
+                :data="monitorRuns"
+                :loading="monitorDetailLoading"
+                :bordered="false"
+                size="small"
+                :single-line="false"
+                :max-height="300"
+                :scroll-x="780"
+              />
+            </div>
+          </div>
+        </NDrawerContent>
+      </NDrawer>
     </NCard>
   </div>
 </template>

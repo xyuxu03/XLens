@@ -10,6 +10,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"github.com/xyuxu/xlens/internal/enrich/github"
+	"github.com/xyuxu/xlens/internal/service"
 )
 
 // githubSearch searches public GitHub code for leaked assets. A token is
@@ -57,4 +58,93 @@ func (r *Router) cveSearch(c *gin.Context) {
 	defer cancel()
 	res, err := r.svc.CVE.Search(ctx, query, intQuery(c, "limit", 30))
 	response(c, res, err, http.StatusOK)
+}
+
+// ---------------------------------------------------------------------------
+// Scheduled intelligence monitors
+// ---------------------------------------------------------------------------
+
+func (r *Router) intelMonitorsConfigured(c *gin.Context) bool {
+	if r.svc.IntelMonitors == nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "intel monitors are not configured"})
+		return false
+	}
+	return true
+}
+
+func (r *Router) listIntelMonitors(c *gin.Context) {
+	if !r.intelMonitorsConfigured(c) {
+		return
+	}
+	items, err := r.svc.IntelMonitors.List(c.Request.Context())
+	response(c, gin.H{"items": items}, err, http.StatusOK)
+}
+
+func (r *Router) createIntelMonitor(c *gin.Context) {
+	if !r.intelMonitorsConfigured(c) {
+		return
+	}
+	var req service.IntelMonitorRequest
+	if !bind(c, &req) {
+		return
+	}
+	m, err := r.svc.IntelMonitors.Create(c.Request.Context(), req)
+	response(c, m, err, http.StatusCreated)
+}
+
+func (r *Router) getIntelMonitor(c *gin.Context) {
+	if !r.intelMonitorsConfigured(c) {
+		return
+	}
+	m, err := r.svc.IntelMonitors.Get(c.Request.Context(), c.Param("id"))
+	response(c, m, err, http.StatusOK)
+}
+
+func (r *Router) updateIntelMonitor(c *gin.Context) {
+	if !r.intelMonitorsConfigured(c) {
+		return
+	}
+	var req service.IntelMonitorRequest
+	if !bind(c, &req) {
+		return
+	}
+	m, err := r.svc.IntelMonitors.Update(c.Request.Context(), c.Param("id"), req)
+	response(c, m, err, http.StatusOK)
+}
+
+func (r *Router) deleteIntelMonitor(c *gin.Context) {
+	if !r.intelMonitorsConfigured(c) {
+		return
+	}
+	response(c, nil, r.svc.IntelMonitors.Delete(c.Request.Context(), c.Param("id")), http.StatusNoContent)
+}
+
+func (r *Router) enableIntelMonitor(c *gin.Context) {
+	if !r.intelMonitorsConfigured(c) {
+		return
+	}
+	var req struct {
+		Enabled bool `json:"enabled"`
+	}
+	if !bind(c, &req) {
+		return
+	}
+	m, err := r.svc.IntelMonitors.SetEnabled(c.Request.Context(), c.Param("id"), req.Enabled)
+	response(c, m, err, http.StatusOK)
+}
+
+func (r *Router) runIntelMonitor(c *gin.Context) {
+	if !r.intelMonitorsConfigured(c) {
+		return
+	}
+	run, err := r.svc.IntelMonitors.RunNow(c.Request.Context(), c.Param("id"))
+	response(c, run, err, http.StatusOK)
+}
+
+func (r *Router) intelMonitorResults(c *gin.Context) {
+	if !r.intelMonitorsConfigured(c) {
+		return
+	}
+	view, err := r.svc.IntelMonitors.Results(c.Request.Context(), c.Param("id"))
+	response(c, view, err, http.StatusOK)
 }

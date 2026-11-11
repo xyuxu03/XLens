@@ -48,6 +48,7 @@ import (
 	"github.com/xyuxu/xlens/internal/enrich/cve"
 	"github.com/xyuxu/xlens/internal/enrich/github"
 	"github.com/xyuxu/xlens/internal/enrich/icp"
+	"github.com/xyuxu/xlens/internal/enrich/monitor"
 	"github.com/xyuxu/xlens/internal/logging"
 	xlmcp "github.com/xyuxu/xlens/internal/mcp"
 	"github.com/xyuxu/xlens/internal/scanner/cancel"
@@ -526,6 +527,10 @@ func buildRuntime(ctx context.Context, c *config.Config, layout *dirs.Layout, lo
 		BaseURL: c.Enrich.CVE.BaseURL,
 		Timeout: c.Enrich.CVE.Timeout,
 	})
+	if ms, ok := any(store).(monitor.Store); ok {
+		svc.IntelMonitors = service.NewIntelMonitorService(ms, svc.GitHub, svc.CVE, log)
+		go svc.IntelMonitors.Run(ctx)
+	}
 	if ns, ok := any(store).(model.NotifyStore); ok {
 		svc.Notifications = service.NewNotificationService(ns, store, svc.Scans, c.Notify.ConsoleURL, log).WithAudit(svc.Audit)
 		go svc.Notifications.Run(ctx)

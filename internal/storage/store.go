@@ -37,6 +37,7 @@ type Store struct {
 	*CDNRepo
 	*FalsePositiveRepo
 	*ICPRepo
+	*IntelMonitorRepo
 }
 
 // NewStore builds the composed store over a shared database handle.
@@ -67,6 +68,7 @@ func NewStore(db *sql.DB) *Store {
 		CDNRepo:           NewCDNRepo(db),
 		FalsePositiveRepo: NewFalsePositiveRepo(db),
 		ICPRepo:           NewICPRepo(db),
+		IntelMonitorRepo:  NewIntelMonitorRepo(db),
 	}
 }
 

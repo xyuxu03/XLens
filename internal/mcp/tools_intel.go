@@ -110,6 +110,39 @@ func registerIntelTools(s *mcp.Server, svc *service.Services) {
 			res, err := svc.CVE.Search(ctx, in.Query, in.Limit)
 			return toolOut(res, err)
 		})
+
+	mcp.AddTool(s, catalogTool("list_intel_monitors"),
+		func(ctx context.Context, req *mcp.CallToolRequest, _ struct{}) (*mcp.CallToolResult, any, error) {
+			if svc.IntelMonitors == nil {
+				return toolOut(nil, errors.New("intel monitors are not configured"))
+			}
+			items, err := svc.IntelMonitors.List(ctx)
+			return toolOut(listOut("monitors", items), err)
+		})
+
+	type runMonitorIn struct {
+		ID string `json:"id" jsonschema:"monitor id (im_...) or public seq"`
+	}
+	mcp.AddTool(s, catalogTool("run_intel_monitor"),
+		func(ctx context.Context, req *mcp.CallToolRequest, in runMonitorIn) (*mcp.CallToolResult, any, error) {
+			if svc.IntelMonitors == nil {
+				return toolOut(nil, errors.New("intel monitors are not configured"))
+			}
+			run, err := svc.IntelMonitors.RunNow(ctx, in.ID)
+			return toolOut(run, err)
+		})
+
+	type monitorResultsIn struct {
+		ID string `json:"id" jsonschema:"monitor id (im_...) or public seq"`
+	}
+	mcp.AddTool(s, catalogTool("intel_monitor_results"),
+		func(ctx context.Context, req *mcp.CallToolRequest, in monitorResultsIn) (*mcp.CallToolResult, any, error) {
+			if svc.IntelMonitors == nil {
+				return toolOut(nil, errors.New("intel monitors are not configured"))
+			}
+			view, err := svc.IntelMonitors.Results(ctx, in.ID)
+			return toolOut(view, err)
+		})
 }
 
 var errICPLookupDisabled = errors.New("ICP lookup is disabled")

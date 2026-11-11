@@ -13,3 +13,36 @@ export function fetchGitHubStatus() {
 export function fetchCVESearch(q: string, limit = 30) {
   return request<Api.Intel.CVEResult>({ url: '/intel/cve/search', params: { q, limit } });
 }
+
+/** scheduled intelligence monitors */
+export function fetchIntelMonitors() {
+  return request<{ items: Api.Intel.Monitor[] }>({ url: '/intel/monitors' });
+}
+
+export function fetchCreateIntelMonitor(data: Api.Intel.MonitorRequest) {
+  return request<Api.Intel.Monitor>({ url: '/intel/monitors', method: 'post', data });
+}
+
+export function fetchUpdateIntelMonitor(id: string, data: Api.Intel.MonitorRequest) {
+  return request<Api.Intel.Monitor>({ url: `/intel/monitors/${encodeURIComponent(id)}`, method: 'put', data });
+}
+
+export function fetchDeleteIntelMonitor(id: string) {
+  return request<null>({ url: `/intel/monitors/${encodeURIComponent(id)}`, method: 'delete' });
+}
+
+export function fetchSetIntelMonitorEnabled(id: string, enabled: boolean) {
+  return request<Api.Intel.Monitor>({
+    url: `/intel/monitors/${encodeURIComponent(id)}/enable`,
+    method: 'post',
+    data: { enabled }
+  });
+}
+
+export function fetchRunIntelMonitor(id: string) {
+  return request<Api.Intel.MonitorRun>({ url: `/intel/monitors/${encodeURIComponent(id)}/run`, method: 'post' });
+}
+
+export function fetchIntelMonitorResults(id: string) {
+  return request<Api.Intel.MonitorView>({ url: `/intel/monitors/${encodeURIComponent(id)}/results` });
+}

@@ -38,5 +38,61 @@ declare namespace Api {
       items: CVEItem[];
       fetched_at: string;
     }
+
+    type MonitorKind = 'github' | 'cve';
+
+    interface Monitor {
+      id: string;
+      seq: number;
+      name: string;
+      kind: MonitorKind;
+      query: string;
+      cron: string;
+      enabled: boolean;
+      run_count: number;
+      last_run_at?: string;
+      next_run_at?: string;
+      last_error?: string;
+      created_at: string;
+      updated_at: string;
+    }
+
+    interface MonitorRequest {
+      name?: string;
+      kind?: MonitorKind;
+      query: string;
+      cron: string;
+      enabled?: boolean;
+    }
+
+    interface MonitorResult {
+      id: string;
+      monitor_id: string;
+      kind: MonitorKind;
+      fingerprint: string;
+      title: string;
+      url: string;
+      severity?: string;
+      description?: string;
+      first_seen: string;
+      last_seen: string;
+    }
+
+    interface MonitorRun {
+      id: string;
+      monitor_id: string;
+      status: 'running' | 'completed' | 'failed';
+      total: number;
+      new_count: number;
+      error?: string;
+      started_at: string;
+      finished_at?: string;
+    }
+
+    interface MonitorView {
+      monitor: Monitor;
+      results?: MonitorResult[];
+      runs?: MonitorRun[];
+    }
   }
 }

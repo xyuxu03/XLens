@@ -98,8 +98,10 @@ type Services struct {
 	// ICP is the asynchronous task queue behind the console ICP page.
 	ICP *ICPTaskService
 	// GitHub / CVE are free OSINT search clients (code leak + NVD).
-	GitHub           *github.Client
-	CVE              *cve.Client
+	GitHub *github.Client
+	CVE    *cve.Client
+	// IntelMonitors runs cron-scheduled GitHub/CVE monitors.
+	IntelMonitors    *IntelMonitorService
 	System           *SystemService
 	RuntimeConfig    *RuntimeConfigService
 	PoCs             *PoCStore

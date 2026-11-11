@@ -56,6 +56,9 @@ var toolCatalog = []ToolDescriptor{
 	{Name: "lookup_icp", Description: "Look up MIIT ICP filing records for a domain (registrant, filing number, nature, review date). The official registry is rate-limited: one domain per call, results cached; expect up to ~15s on a cold query.", ReadOnly: true, DefaultEnabled: true},
 	{Name: "search_github_leaks", Description: "Search public GitHub code for leaked references to a domain, company or keyword. Requires enrich.github.token; returns repo, path, file URL and rate-limit state.", ReadOnly: true, DefaultEnabled: true},
 	{Name: "search_cve", Description: "Search the free NVD CVE database by CVE id, product or keyword. Returns id, severity, CVSS score, description and reference URL.", ReadOnly: true, DefaultEnabled: true},
+	{Name: "list_intel_monitors", Description: "List scheduled GitHub/CVE intelligence monitors with cron, enabled state, last/next run and last error.", ReadOnly: true, DefaultEnabled: true},
+	{Name: "run_intel_monitor", Description: "Run one intelligence monitor immediately and persist new findings.", Mutating: true, DefaultEnabled: true},
+	{Name: "intel_monitor_results", Description: "Get one monitor's deduplicated findings and run history.", ReadOnly: true, DefaultEnabled: true},
 
 	{Name: "list_strategies", Description: "List the discovery strategies (subdomain|web|network|full|tls|vuln) with stage chains and default budgets — the input vocabulary for discover_assets.", ReadOnly: true, DefaultEnabled: true},
 	{Name: "list_capabilities", Description: "Platform readiness flags + capability registry. Check vuln_configured (false = nuclei has no templates — set adapters.nuclei.template_dirs or drop them into <data>/nuclei-templates/, else vuln strategy yields nothing) and subfinder_providers_configured (false = weak subdomain coverage) BEFORE running discovery; report missing prerequisites to the operator instead of burning a scan.", ReadOnly: true, DefaultEnabled: true},

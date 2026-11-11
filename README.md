@@ -26,7 +26,7 @@ Domain → Subdomain → IP → Port → Service → URL → Technology/Certific
 - **bulkdns 批量解析加速**：≥200 名的解析批量默认经公共 DoH（Google/Cloudflare，HTTP/2 持久连接）并保留系统 resolver 回退；显式配置 `adapters.dnsx.resolvers` 时改用指定 resolver，命中集仍走 dnsx 补全 CNAME/CDN/泛解析过滤。纯 Go 实现，无外部二进制依赖
 - 所有入口走同一 `planner→scheduler→queue→worker→exec→reduce→merger` 执行路径，无绕过
 
-- **免费情报监控**：控制台「情报监控」页提供 GitHub 公开代码泄露搜索（`enrich.github.token`）与 NVD CVE 搜索（可选 `enrich.cve.api_key`），MCP `search_github_leaks` / `search_cve` 同源
+- **免费情报监控**：控制台「情报监控」页提供 GitHub 公开代码泄露搜索（`enrich.github.token`）与 NVD CVE 搜索（可选 `enrich.cve.api_key`），MCP `search_github_leaks` / `search_cve` 同源；监控任务按 Cron 周期执行，结果去重并保留运行历史（`/api/v1/intel/monitors`）
 
 ## 分层（depguard 编译期强制）
 
