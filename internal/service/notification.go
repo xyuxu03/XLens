@@ -209,6 +209,31 @@ func (s *NotificationService) Resolve(ctx context.Context, ref string) (*model.N
 	return nil, errValidation("channel must be an id or seq")
 }
 
+// RawChannel returns the unmasked channel (inbound callback verification needs
+// the stored robot key/secret).
+func (s *NotificationService) RawChannel(ctx context.Context, ref string) (*model.NotificationChannel, error) {
+	if n, err := atoi(ref); err == nil {
+		ch, err := s.store.GetChannelBySeq(ctx, n)
+		if err != nil {
+			return nil, errNotFound("notification channel not found")
+		}
+		return ch, nil
+	}
+	ch, err := s.store.GetChannel(ctx, ref)
+	if err != nil {
+		return nil, errNotFound("notification channel not found")
+	}
+	return ch, nil
+}
+
+// SendChannel delivers one rendered message through a channel's sender.
+func (s *NotificationService) SendChannel(ctx context.Context, ch *model.NotificationChannel, msg notify.Message) error {
+	if ch == nil {
+		return errValidation("channel is required")
+	}
+	return notify.Send(ctx, s.http, ch.Kind, ch.Config, msg)
+}
+
 // Run is the delivery worker: it polls the global event feed for scan
 // completion/failure and dispatches notifications, advancing a persisted
 // cursor (restart-safe).

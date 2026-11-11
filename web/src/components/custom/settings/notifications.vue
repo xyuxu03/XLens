@@ -11,6 +11,7 @@ import {
   fetchUpdateChannel
 } from '@/service/api';
 import { formatFromNow } from '@/utils/format';
+import { copyToClipboard } from '@/utils/clipboard';
 import { useTablePage } from '@/composables/useTablePage';
 
 const loading = ref(false);
@@ -67,7 +68,7 @@ const kindFields: Record<string, [string, string, boolean, boolean][]> = {
   wps: [
     ['url', 'Webhook 地址', false, true],
     ['secret', '签名密钥', true, false],
-    ['key', '机器人 Key', false, false]
+    ['key', '机器人 Key', false, true]
   ],
   serverchan: [['key', 'SendKey', true, true]],
   telegram: [
@@ -150,6 +151,16 @@ async function testChannel(ch: Api.Notify.Channel) {
   window.$message?.success('测试消息已发送');
 }
 
+function callbackURL(row: Api.Notify.Channel) {
+  const origin = (import.meta.env.VITE_SERVICE_BASE_URL || window.location.origin).replace(/\/$/, '');
+  return `${origin}/api/v1/webhooks/wps/${row.id}`;
+}
+
+async function copyCallback(row: Api.Notify.Channel) {
+  const ok = await copyToClipboard(callbackURL(row));
+  window.$message?.[ok ? 'success' : 'error'](ok ? '回调地址已复制' : '复制失败');
+}
+
 const columns: DataTableColumns<Api.Notify.Channel> = [
   {
     title: '渠道',
@@ -169,6 +180,18 @@ const columns: DataTableColumns<Api.Notify.Channel> = [
         { class: 'flex flex-wrap gap-1' },
         (row.events || []).map(e => h(NTag, { size: 'tiny', bordered: false }, { default: () => eventLabel[e] || e }))
       )
+  },
+  {
+    title: '回调地址',
+    key: 'callback',
+    minWidth: 300,
+    render: row =>
+      row.kind === 'wps'
+        ? h('div', { class: 'flex items-center gap-4px' }, [
+            h('span', { class: 'font-mono text-xs break-all' }, callbackURL(row)),
+            h(NButton, { size: 'tiny', onClick: () => copyCallback(row) }, { default: () => '复制' })
+          ])
+        : '—'
   },
   {
     title: '更新于',
@@ -241,6 +264,9 @@ const columns: DataTableColumns<Api.Notify.Channel> = [
         <NFormItem v-for="[key, label, secret, required] in configFields" :key="key" :label="label" :required="required">
           <NInput v-model:value="form.config[key]" :type="secret ? 'password' : 'text'" :show-password-on="secret ? 'click' : undefined" size="small" />
         </NFormItem>
+        <NAlert v-if="form.kind === 'wps'" type="info" :bordered="false" class="mb-12px">
+          填写机器人 Key 后，可在列表复制回调地址，WPS 群 @机器人 即可让 AI 执行扫描。
+        </NAlert>
         <NFormItem label="订阅事件">
           <NCheckboxGroup v-model:value="form.events">
             <NSpace>

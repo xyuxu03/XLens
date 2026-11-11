@@ -23,7 +23,8 @@ func HTTPBasicAuth(cfg config.HTTPAuthConfig) gin.HandlerFunc {
 	}
 	challenge := fmt.Sprintf("Basic realm=%q, charset=\"UTF-8\"", realm)
 	return func(c *gin.Context) {
-		if !cfg.Enabled || isMCPBearerRequest(c.Request) || isAPIBearerRequest(c.Request) {
+		if !cfg.Enabled || isMCPBearerRequest(c.Request) || isAPIBearerRequest(c.Request) ||
+			strings.HasPrefix(c.Request.URL.Path, "/api/v1/webhooks/wps/") {
 			c.Next()
 			return
 		}

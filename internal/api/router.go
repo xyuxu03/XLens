@@ -77,6 +77,13 @@ func (r *Router) Mount(e *gin.Engine) {
 	open.POST("/auth/refreshToken", r.authRefresh)
 	open.GET("/auth/setup-status", r.authSetupStatus)
 
+	// WPS inbound webhook: WPS cannot send Bearer/Basic auth, so the
+	// unguessable channel id + robot_key are the credentials.
+	wps := e.Group("/api/v1")
+	wps.Use(LoginRateLimit())
+	wps.GET("/webhooks/wps/:id", r.wpsCallbackVerify)
+	wps.POST("/webhooks/wps/:id", r.wpsCallback)
+
 	api := e.Group("/api/v1")
 	api.Use(r.auth())
 	// Projects.
