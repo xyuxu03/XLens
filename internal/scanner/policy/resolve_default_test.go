@@ -26,7 +26,7 @@ func TestResolveWithPolicyDefaultPrecedence(t *testing.T) {
 	require.Equal(t, "stored", got.Name)
 	require.Equal(t, 9, got.Execution["resolve"].Concurrency, "request override wins")
 	require.Equal(t, 25.0, got.Execution["resolve"].QPS, "stored default wins over builtin preset")
-	require.Equal(t, 5*time.Second, got.Execution["resolve"].Timeout, "unset fields inherit the builtin preset")
+	require.Equal(t, 30*time.Second, got.Execution["resolve"].Timeout, "unset fields inherit the builtin preset")
 	require.Equal(t, 5, got.Capability.Crawl.Depth, "pipeline default remains above stored default")
 
 	// The original three-layer entrypoint keeps its pipeline-default semantics.

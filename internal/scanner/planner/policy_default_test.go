@@ -35,6 +35,6 @@ func TestPlanUsesStoredPolicyDefaultBelowRequestOverride(t *testing.T) {
 	require.Equal(t, "project-default", effective.Name)
 	require.Equal(t, 9, effective.Execution["resolve"].Concurrency, "request override wins")
 	require.Equal(t, 25.0, effective.Execution["resolve"].QPS, "stored default wins over preset")
-	require.Equal(t, 5*time.Second, effective.Execution["resolve"].Timeout, "preset fills unspecified fields")
+	require.Equal(t, 30*time.Second, effective.Execution["resolve"].Timeout, "preset fills unspecified fields")
 	require.Equal(t, 7, stored.Execution["resolve"].Concurrency, "planning does not mutate the stored layer")
 }

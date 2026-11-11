@@ -21,7 +21,7 @@ Domain → Subdomain → IP → Port → Service → URL → Technology/Certific
 - **截图与备案富化**：扫描完成后自动为前 12 个站点截图（需系统安装 Chromium/Chrome），资产详情可手动截取或查看已有截图；ICP 备案查询走工信部官方接口（内置滑块识别、串行限流、WAF 熔断冷却、代理/IPv6 轮询、12h 缓存），REST `GET /api/v1/icp?domain=`、MCP `lookup_icp`、控制台资产详情自动展示
 - **可选 AI 暴露面分析**：`/ai` 控制台与 `/api/v1/ai/*` 使用内嵌 Eino ADK + OpenAI 兼容端点，对固定扫描产生的 Service/WebApp/URL/Certificate 证据做只读服务理解；结果独立保存为“AI 推断（未验证）”，不直接改资产事实。按证据哈希缓存，模型故障不影响扫描；无多 Agent、无 Bash、无独立 Harness 服务
 - **Assist 有界补测**：`POST /api/v1/ai/assist/runs` 启动单 ChatModelAgent 调查，`/ai/actions/:id/approve|reject` 逐次审批。每轮仅一个结构化 Action、最多两轮，能力限 `subdomain|resolve|port|web|tls|crawl`，禁止 CIDR/range/ASN、自由 Override 和 Nuclei。审批经 SQLite Checkpoint 跨实例恢复；批准后才复用单能力 ScanService，扫描等待不调用模型，结果由 Reducer 写图。取消 AIRun 不会隐式取消已独立运行的扫描，停止 Action 才会请求取消关联扫描
-- **采集引擎边界**：subfinder / dnsx / alterx / naabu / fingerprintx / httpx / tlsx / katana 负责信息收集，nuclei 仅用于显式 `vuln` 策略；已移除独立的 proxify 流量捕获与 interactsh OOB 组件，避免偏离 Agent 自动化资产发现主流程。
+- **采集引擎边界**：subfinder / dnsx / alterx / naabu / fingerprintx / httpx / tlsx / katana 负责信息收集，nuclei 用于显式 `vuln` 策略与 `full` 策略的可选 vuln 阶段（full = 信息收集 + 精选漏洞扫描，无活跃 Web 资产时自动跳过）；已移除独立的 proxify 流量捕获与 interactsh OOB 组件，避免偏离 Agent 自动化资产发现主流程。
 - **认证扫描**：项目/扫描级 auth（headers/cookies）贯通 **http_probe / crawl / vuln_scan(nuclei) / api_extract** 四路（此前 api_extract 的 spec 探测不带 cookie，认证站点的 OpenAPI/GraphQL 文档静默 401）；`adapters.katana.headless` 开 JS 渲染爬取（默认关，缺浏览器自动回退）；扫描创建时 cookie 预检，401/403 → `auth_invalid` 扫描事件（过期会话不再静默）
 - **bulkdns 批量解析加速**：≥200 名的解析批量默认经公共 DoH（Google/Cloudflare，HTTP/2 持久连接）并保留系统 resolver 回退；显式配置 `adapters.dnsx.resolvers` 时改用指定 resolver，命中集仍走 dnsx 补全 CNAME/CDN/泛解析过滤。纯 Go 实现，无外部二进制依赖
 - 所有入口走同一 `planner→scheduler→queue→worker→exec→reduce→merger` 执行路径，无绕过

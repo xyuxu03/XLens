@@ -108,7 +108,7 @@ func (s *AIStore) CreateInsight(_ context.Context, in *ai.Insight) error {
 	if _, exists := s.insights[in.ID]; exists {
 		return model.ErrConflict
 	}
-	cached := s.findCachedLocked(in.ProjectID, in.AssetID, in.EvidenceHash, in.Provider, in.Model, in.PromptVersion)
+	cached := s.findCachedLocked(in.ProjectID, in.AssetID, in.Kind, in.EvidenceHash, in.Provider, in.Model, in.PromptVersion)
 	if cached != nil {
 		return model.ErrConflict
 	}
@@ -146,14 +146,18 @@ func (s *AIStore) ListInsights(_ context.Context, q ai.InsightQuery) ([]*ai.Insi
 }
 
 func (s *AIStore) FindCachedInsight(_ context.Context, projectID, assetID, evidenceHash, provider, modelName, promptVersion string) (*ai.Insight, error) {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	return cloneAIInsight(s.findCachedLocked(projectID, assetID, evidenceHash, provider, modelName, promptVersion)), nil
+	return s.FindCachedInsightKind(context.Background(), projectID, assetID, ai.KindServiceInsight, evidenceHash, provider, modelName, promptVersion)
 }
 
-func (s *AIStore) findCachedLocked(projectID, assetID, evidenceHash, provider, modelName, promptVersion string) *ai.Insight {
+func (s *AIStore) FindCachedInsightKind(_ context.Context, projectID, assetID, kind, evidenceHash, provider, modelName, promptVersion string) (*ai.Insight, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return cloneAIInsight(s.findCachedLocked(projectID, assetID, kind, evidenceHash, provider, modelName, promptVersion)), nil
+}
+
+func (s *AIStore) findCachedLocked(projectID, assetID, kind, evidenceHash, provider, modelName, promptVersion string) *ai.Insight {
 	for _, in := range s.insights {
-		if in.ProjectID == projectID && in.AssetID == assetID && in.Kind == ai.KindServiceInsight &&
+		if in.ProjectID == projectID && in.AssetID == assetID && in.Kind == kind &&
 			in.EvidenceHash == evidenceHash && in.Provider == provider && in.Model == modelName && in.PromptVersion == promptVersion {
 			return in
 		}

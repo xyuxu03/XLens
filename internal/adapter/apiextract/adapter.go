@@ -137,7 +137,7 @@ func (a *Adapter) Extract(ctx context.Context, q capability.ExtractQuery, endpoi
 	}
 	if q.Secrets {
 		for _, s := range extract.RunSecrets(ctx, client, req) {
-			if err := secrets(capability.SecretResult{Kind: s.Kind, Value: s.Value, From: s.From, Context: s.Context}); err != nil {
+			if err := secrets(capability.SecretResult{Kind: s.Kind, Value: s.Value, From: s.From, Context: s.Context, Confidence: s.Confidence, Risk: s.Risk}); err != nil {
 				return err
 			}
 		}

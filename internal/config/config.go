@@ -174,6 +174,11 @@ type SubfinderConfig struct {
 type DNSXConfig struct {
 	Resolvers   []string `koanf:"resolvers"`
 	Concurrency int      `koanf:"concurrency"`
+	// BulkConcurrency caps concurrent DNS queries in the in-process bulk
+	// accelerator across all resolve jobs (default 256). Unlike Concurrency
+	// (per-job native lookups) this is a process-wide ceiling for brute-force
+	// batches.
+	BulkConcurrency int `koanf:"bulk_concurrency"`
 	// MaxRetries bounds retries per resolver (default 4). Lower it to speed up
 	// brute-heavy runs where most candidates are NXDOMAIN.
 	MaxRetries int `koanf:"max_retries"`
@@ -251,15 +256,21 @@ func defaults() map[string]any {
 		"adapters.katana.max_results":         2000,
 		"adapters.katana.max_body_bytes":      int64(8 << 20),
 		"adapters.fuzz.wordlist":              "",
-		"enrich.icp.enabled":                  true,
-		"enrich.icp.proxy":                    "",
-		"enrich.icp.proxies":                  []string{},
-		"enrich.icp.interval":                 2700 * time.Millisecond,
-		"enrich.icp.proxied_interval":         600 * time.Millisecond,
-		"enrich.icp.timeout":                  30 * time.Second,
-		"enrich.icp.waf_cooldown":             5 * time.Minute,
-		"enrich.icp.max_attempts":             8,
-		"enrich.icp.use_local_ipv6":           false,
+		// DNS resolution tuning. bulk_concurrency caps concurrent DNS queries
+		// in the bulk accelerator across ALL resolve jobs; 256 is a safe
+		// default for the China-first public resolver pool (plain UDP/53).
+		// Raise it on fast links, lower it on constrained ones.
+		"adapters.dnsx.concurrency":      16,
+		"adapters.dnsx.bulk_concurrency": 256,
+		"enrich.icp.enabled":             true,
+		"enrich.icp.proxy":               "",
+		"enrich.icp.proxies":             []string{},
+		"enrich.icp.interval":            2700 * time.Millisecond,
+		"enrich.icp.proxied_interval":    600 * time.Millisecond,
+		"enrich.icp.timeout":             30 * time.Second,
+		"enrich.icp.waf_cooldown":        5 * time.Minute,
+		"enrich.icp.max_attempts":        8,
+		"enrich.icp.use_local_ipv6":      false,
 		// Default free passive subdomain sources (no API key required).
 		// These run even without a provider-config, restoring subdomain
 		// recall to ARL-class levels. Paid sources (fofa/quake/zoomeye/

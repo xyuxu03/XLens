@@ -449,21 +449,17 @@ func buildRuntime(ctx context.Context, c *config.Config, layout *dirs.Layout, lo
 	svc := service.New(store, store, store, pl, sch, asnResolver, log)
 	aiStore := storage.NewAIRepo(db)
 	aiSvc := xlai.NewService(aiStore, store, svc.Queries, einoadk.NewOpenAI).
-		WithAssist(service.NewAIReconRunner(svc.Scans), einoadk.NewAssistAgent, aiStore)
+		WithAssist(service.NewAIReconRunner(svc.Scans), einoadk.NewAssistAgent, aiStore).
+		WithJSEndpointSink(storage.NewEndpointRepo(db)).
+		WithChatExecutor(service.NewAIChatExecutor(svc.Queries, svc.Scans))
 	if err := aiSvc.RecoverAssist(ctx); err != nil {
 		log.Warn("recover AI assist actions", "err", err)
 	}
+	// XLens targets a zero-paid-dependency deployment: the built-in
+	// credential-free passive sources are the intended default, so a missing
+	// provider-config is normal and must not warn. The flag stays exposed via
+	// /capabilities and MCP list_capabilities for agents that care.
 	svc.SubfinderConfigured = subfinder.ProvidersConfigured(c.Adapters.Subfinder.ProviderConfig)
-	if !svc.SubfinderConfigured {
-		// Subdomain coverage is the root of the whole discovery chain; weak
-		// coverage here degrades everything downstream. Surface it loudly at
-		// boot (and via /capabilities → MCP list_capabilities) rather than
-		// letting an agent discover the gap mid-run.
-		log.Warn("subfinder has NO provider credentials — subdomain coverage will be weak",
-			"hint", "set adapters.subfinder.provider_config to a provider-config.yaml with API keys "+
-				"(e.g. chaos, virustotal, shodan, github, securitytrails — see https://docs.projectdiscovery.io/opensource/subfinder/install#post-installation-configuration), "+
-				"or drop the file at ~/.config/projectdiscovery/provider-config.yaml")
-	}
 	svc.VulnConfigured = vulnConfigured
 	svc.VulnTemplateDirs = vulnTemplateDirs
 	svc.VulnTemplateRoot = filepath.Join(layout.Data, "nuclei-templates")
@@ -475,6 +471,7 @@ func buildRuntime(ctx context.Context, c *config.Config, layout *dirs.Layout, lo
 		reduce.SetCDNMatcher(svc.CDNs.Match)
 	}
 	svc.Screenshots = service.NewScreenshotService(store, store, svc.Scans, httpx.New(httpx.Config{}, log), layout.Data)
+	aiJS := service.NewAIScanJS(svc.Queries, svc.Scans, aiSvc, log)
 	sch.WithOnScanComplete(func(ctx context.Context, scanID string) {
 		shotCtx, cancel := context.WithTimeout(ctx, 10*time.Minute)
 		defer cancel()
@@ -484,6 +481,11 @@ func buildRuntime(ctx context.Context, c *config.Config, layout *dirs.Layout, lo
 		} else if n > 0 {
 			log.Info("scan screenshots captured", "scan", scanID, "count", n)
 		}
+		// Optional AI JS enrichment: only runs when a model is configured and
+		// enabled; a failure here never affects the scan itself.
+		aiCtx, cancelAI := context.WithTimeout(ctx, 5*time.Minute)
+		defer cancelAI()
+		aiJS.Run(aiCtx, scanID)
 	})
 	if c.Enrich.ICP.Enabled {
 		if client, err := icp.New(icp.Config{
@@ -741,9 +743,16 @@ func buildExecutors(c *config.Config, layout *dirs.Layout, outputs exec.OutputSt
 	// Pure-Go bulk accelerator (replaces the external massdns binary):
 	// batches ≥ 200 names are resolved by an in-process worker pool, hits
 	// are enriched natively. No external binary to install or validate.
-	bulkResolver := bulkdns.New(log, c.Adapters.DNSX.Concurrency*4)
+	bulkResolver := bulkdns.New(log, c.Adapters.DNSX.BulkConcurrency)
 	if len(c.Adapters.DNSX.Resolvers) == 0 {
-		bulkResolver.WithDNSOverHTTPS()
+		// Zero-paid, region-agnostic default: resolve large brute batches
+		// against a China-first public resolver pool over UDP/53 (mirrors
+		// ARL-Next's dicts/dnsserver.txt) instead of the overseas DoH
+		// endpoints (dns.google / cloudflare-dns), which are unreachable on
+		// many networks (e.g. mainland China) and silently starved the whole
+		// discovery chain. DoH stays available as an explicit opt-in via
+		// WithDNSOverHTTPS and a configured adapters.dnsx.resolvers.
+		bulkResolver.WithPublicResolvers()
 	}
 	dnsAd.WithAccelerator(bulkResolver, 200)
 	httpAd := httpx.New(httpx.Config{}, log)

@@ -143,9 +143,13 @@ func (r *AIRepo) ListInsights(ctx context.Context, q ai.InsightQuery) ([]*ai.Ins
 }
 
 func (r *AIRepo) FindCachedInsight(ctx context.Context, projectID, assetID, evidenceHash, provider, modelName, promptVersion string) (*ai.Insight, error) {
+	return r.FindCachedInsightKind(ctx, projectID, assetID, ai.KindServiceInsight, evidenceHash, provider, modelName, promptVersion)
+}
+
+func (r *AIRepo) FindCachedInsightKind(ctx context.Context, projectID, assetID, kind, evidenceHash, provider, modelName, promptVersion string) (*ai.Insight, error) {
 	in, err := scanAIInsight(r.db.QueryRowContext(ctx, aiInsightSelect+` WHERE project_id=?
  AND asset_id=? AND kind=? AND evidence_hash=? AND provider=? AND model=? AND prompt_version=?`,
-		projectID, assetID, ai.KindServiceInsight, evidenceHash, provider, modelName, promptVersion))
+		projectID, assetID, kind, evidenceHash, provider, modelName, promptVersion))
 	if isNoRows(err) {
 		return nil, nil
 	}

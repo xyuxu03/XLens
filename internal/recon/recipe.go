@@ -57,6 +57,14 @@ func Template(strategy string, noBrute bool) (pipeline.Template, error) {
 				edge("crawl", ""),
 				edge("http", "probe_records_to_crawl_records"),
 				edge("san_http", "probe_records_to_crawl_records"))),
+			// full is the "everything" strategy: it carries a bounded,
+			// curated nuclei pass over live web assets (tags/severities come
+			// from the vuln policy override in service/scan.go). Optional so
+			// a scan with no live web targets simply skips it.
+			optional(stage("vuln", pipeline.CapVulnScan,
+				edge("http", "probe_records_to_vuln_targets"),
+				edge("san_http", "probe_records_to_vuln_targets"),
+				edge("crawl", "crawl_records_to_vuln_targets"))),
 			optional(stage("fuzz", pipeline.CapFuzz, edge("http", "probe_records_to_fuzz_roots"), edge("san_http", "probe_records_to_fuzz_roots"))),
 			optional(stage("asn", pipeline.CapASNResolve, edge("resolve", "resolve_records_to_asn_targets"))),
 		}

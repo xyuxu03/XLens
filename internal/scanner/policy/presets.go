@@ -13,7 +13,7 @@ var presets = map[string]ScanPolicy{
 		Execution: map[string]ExecutionPolicy{
 			"subdomain":           {Concurrency: 1, Timeout: 2 * time.Minute, Retry: 1, BatchSize: 1},
 			"generate":            {Concurrency: 2, Timeout: 10 * time.Minute, Retry: 0, BatchSize: 50000},
-			"resolve":             {Concurrency: 25, QPS: 50, Timeout: 5 * time.Second, Retry: 1, BatchSize: 50, Delay: 200 * time.Millisecond},
+			"resolve":             {Concurrency: 25, QPS: 50, Timeout: 15 * time.Second, Retry: 1, BatchSize: 50, Delay: 200 * time.Millisecond},
 			"port_scan":           {Concurrency: 4, PPS: 300, Timeout: 10 * time.Minute, Retry: 1, BatchSize: 1, Delay: 500 * time.Millisecond},
 			"http_probe":          {Concurrency: 25, QPS: 50, Timeout: 10 * time.Second, Retry: 1, BatchSize: 25, Delay: 200 * time.Millisecond},
 			"tls_inspect":         {Concurrency: 25, QPS: 50, Timeout: 10 * time.Second, Retry: 1, BatchSize: 25},
@@ -33,7 +33,7 @@ var presets = map[string]ScanPolicy{
 		Execution: map[string]ExecutionPolicy{
 			"subdomain":           {Concurrency: 2, Timeout: 5 * time.Minute, Retry: 2, BatchSize: 1},
 			"generate":            {Concurrency: 4, Timeout: 10 * time.Minute, Retry: 0, BatchSize: 50000},
-			"resolve":             {Concurrency: 200, QPS: 1000, Timeout: 5 * time.Second, Retry: 2, BatchSize: 200},
+			"resolve":             {Concurrency: 200, QPS: 1000, Timeout: 30 * time.Second, Retry: 2, BatchSize: 200},
 			"port_scan":           {Concurrency: 20, PPS: 2000, Timeout: 10 * time.Minute, Retry: 2, BatchSize: 1},
 			"http_probe":          {Concurrency: 100, QPS: 500, Timeout: 10 * time.Second, Retry: 2, BatchSize: 100},
 			"tls_inspect":         {Concurrency: 100, QPS: 500, Timeout: 10 * time.Second, Retry: 2, BatchSize: 100},
@@ -50,7 +50,7 @@ var presets = map[string]ScanPolicy{
 		Execution: map[string]ExecutionPolicy{
 			"subdomain":           {Concurrency: 4, Timeout: 10 * time.Minute, Retry: 3, BatchSize: 1},
 			"generate":            {Concurrency: 4, Timeout: 3 * time.Minute, Retry: 0, BatchSize: 20000},
-			"resolve":             {Concurrency: 500, QPS: 5000, Timeout: 5 * time.Second, Retry: 3, BatchSize: 500},
+			"resolve":             {Concurrency: 500, QPS: 5000, Timeout: 30 * time.Second, Retry: 3, BatchSize: 500},
 			"port_scan":           {Concurrency: 50, PPS: 10000, Timeout: 10 * time.Minute, Retry: 3, BatchSize: 1},
 			"http_probe":          {Concurrency: 300, QPS: 2000, Timeout: 10 * time.Second, Retry: 3, BatchSize: 200},
 			"tls_inspect":         {Concurrency: 250, QPS: 2000, Timeout: 10 * time.Second, Retry: 3, BatchSize: 200},

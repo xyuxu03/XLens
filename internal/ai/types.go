@@ -102,6 +102,7 @@ type Store interface {
 	GetInsight(context.Context, string) (*Insight, error)
 	ListInsights(context.Context, InsightQuery) ([]*Insight, error)
 	FindCachedInsight(ctx context.Context, projectID, assetID, evidenceHash, provider, model, promptVersion string) (*Insight, error)
+	FindCachedInsightKind(ctx context.Context, projectID, assetID, kind, evidenceHash, provider, model, promptVersion string) (*Insight, error)
 }
 
 type SettingsStore interface {

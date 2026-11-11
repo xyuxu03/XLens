@@ -85,6 +85,12 @@ func Secret(r capability.SecretResult) []asset.Finding {
 	attrs := map[string]any{
 		"kind": r.Kind,
 	}
+	if r.Confidence != "" {
+		attrs["confidence"] = r.Confidence
+	}
+	if r.Risk != "" {
+		attrs["risk"] = r.Risk
+	}
 	if r.From != "" {
 		attrs["from"] = r.From
 	}

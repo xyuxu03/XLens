@@ -27,6 +27,31 @@ var defaultDoHEndpoints = []string{
 	"https://cloudflare-dns.com/dns-query",
 }
 
+// defaultPublicResolvers is a China-first public resolver pool over plain
+// UDP/53, mirroring ARL-Next's dicts/dnsserver.txt: domestic resolvers come
+// first so bulk brute-force resolution works without any paid/keyed service
+// and without the overseas DoH endpoints (dns.google / cloudflare-dns) that
+// are unreachable on many networks (e.g. mainland China). Overseas resolvers
+// are kept as trailing fallbacks.
+var defaultPublicResolvers = []string{
+	"223.5.5.5:53",       // AliDNS
+	"223.6.6.6:53",       // AliDNS
+	"119.29.29.29:53",    // DNSPod
+	"182.254.116.116:53", // DNSPod
+	"114.114.114.114:53", // 114DNS
+	"114.114.115.115:53", // 114DNS
+	"180.76.76.76:53",    // Baidu DNS
+	"1.2.4.8:53",         // CNNIC
+	"210.2.4.8:53",       // CNNIC
+	"8.8.8.8:53",         // Google (fallback)
+	"8.8.4.4:53",         // Google (fallback)
+	"1.1.1.1:53",         // Cloudflare (fallback)
+	"1.0.0.1:53",         // Cloudflare (fallback)
+	"9.9.9.9:53",         // Quad9 (fallback)
+	"208.67.222.222:53",  // OpenDNS (fallback)
+	"208.67.220.220:53",  // OpenDNS (fallback)
+}
+
 // Accelerator resolves large name batches with a worker pool. The default
 // large-batch path uses free public DNS-over-HTTPS endpoints with an OS
 // resolver fallback; explicitly configured resolvers continue through
@@ -49,6 +74,11 @@ type Accelerator struct {
 	dohEndpoints []string
 	dohClient    *http.Client
 	dohNext      atomic.Uint64
+	// public selects the built-in China-first public resolver pool over
+	// UDP/53 (the default, ARL-style path). It is chosen only when the
+	// operator has not configured adapters.dnsx.resolvers.
+	public          bool
+	publicResolvers []string
 }
 
 // New builds the accelerator; concurrency defaults to 64 workers.
@@ -67,6 +97,17 @@ func New(log *slog.Logger, concurrency int) *Accelerator {
 // path also falls back to this resolver when every HTTPS endpoint fails.
 func (a *Accelerator) WithSystemResolver() *Accelerator {
 	a.system = true
+	return a
+}
+
+// WithPublicResolvers selects the built-in China-first public resolver pool
+// over UDP/53. This is the zero-paid, region-agnostic default for large brute
+// batches: plain DNS to a diverse resolver set keeps working when the
+// overseas DoH endpoints are blocked, and it never depends on API keys. It is
+// used only when no explicit adapters.dnsx.resolvers are configured.
+func (a *Accelerator) WithPublicResolvers() *Accelerator {
+	a.public = true
+	a.publicResolvers = append([]string(nil), defaultPublicResolvers...)
 	return a
 }
 
@@ -103,7 +144,11 @@ func (a *Accelerator) BulkResolve(ctx context.Context, names, resolvers []string
 	case a.system:
 		query = a.querySystem
 	default:
-		client, err := retryabledns.New(resolvers, a.maxRetries)
+		pool := resolvers
+		if a.public && len(a.publicResolvers) > 0 {
+			pool = a.publicResolvers
+		}
+		client, err := retryabledns.New(pool, a.maxRetries)
 		if err != nil {
 			return nil, err
 		}

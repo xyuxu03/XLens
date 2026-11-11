@@ -180,6 +180,8 @@ func (r *Router) Mount(e *gin.Engine) {
 	// Optional AI exposure analysis (independent from scan execution).
 	api.POST("/ai/runs", r.createAIRun)
 	api.POST("/ai/assist/runs", r.createAIAssistRun)
+	api.POST("/ai/js/analyze", r.createAIJSAnalyze)
+	api.POST("/ai/chat", r.createAIChat)
 	api.POST("/ai/runs/:id/cancel", r.cancelAIRun)
 	api.GET("/ai/actions", r.listAIActions)
 	api.GET("/ai/actions/:id", r.getAIAction)

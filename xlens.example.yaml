@@ -79,10 +79,14 @@ adapters:
       - bufferover      # 免费公开
     exclude_sources: []
   dnsx:
-    # 留空 = 大批量经公共 DoH（Google/Cloudflare）+ 系统 resolver 回退；
+    # resolvers 留空 = 大批量走内置「国内优先公共 resolver 池」(UDP/53，含
+    # 223.5.5.5 / 119.29.29.29 / 114.114.114.114 等，8.8.8.8 仅作兜底)。
     # 显式填写后改用指定 resolver（适用于内网 DNS 或自定义解析出口）。
     resolvers: []
+    # concurrency 是单作业原生解析并发；bulk_concurrency 是全体 resolve 作业
+    # 共享的批量解析总并发上限（默认 256）。提高可显著加速子域爆破，网络受限可调小。
     concurrency: 16
+    bulk_concurrency: 256
   nuclei:
     # 模板目录（nuclei 递归加载子目录，http/ dns/ dast/ 等无需 flatten）。
     # 留空 = 默认 <data>/nuclei-templates/；把官方 nuclei-templates 整个目录

@@ -93,6 +93,28 @@ func (r *Router) createAIAssistRun(c *gin.Context) {
 	respondAI(c, result, err, http.StatusOK)
 }
 
+// createAIJSAnalyze runs AI JS -> API extraction over caller-supplied JS
+// sources and (when the sink is wired) writes the validated endpoint
+// candidates as assets with source "ai".
+func (r *Router) createAIJSAnalyze(c *gin.Context) {
+	if !r.aiAvailable(c) {
+		return
+	}
+	var req xlai.JSAPIAnalyzeRequest
+	if !bind(c, &req) {
+		return
+	}
+	if strings.TrimSpace(req.ProjectID) == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "project_id is required"})
+		return
+	}
+	result, err := r.ai.AnalyzeJSEndpoints(c.Request.Context(), req)
+	if err == nil {
+		r.recordAudit(c, "ai_js_analyze_created", "ai_run", result.Run.ID, "project="+req.ProjectID)
+	}
+	respondAI(c, result, err, http.StatusOK)
+}
+
 func (r *Router) cancelAIRun(c *gin.Context) {
 	if !r.aiAvailable(c) {
 		return
@@ -188,6 +210,28 @@ func (r *Router) listAIInsights(c *gin.Context) {
 		Limit: intQuery(c, "limit", 20), Offset: intQuery(c, "offset", 0),
 	})
 	respondAI(c, insights, err, http.StatusOK)
+}
+
+// createAIChat runs the conversational intent router: the model turns a
+// natural-language goal into a small number of platform tool calls
+// (recon_start / search_assets / get_asset_overview / recon_status).
+func (r *Router) createAIChat(c *gin.Context) {
+	if !r.aiAvailable(c) {
+		return
+	}
+	var req xlai.ChatRequest
+	if !bind(c, &req) {
+		return
+	}
+	if strings.TrimSpace(req.ProjectID) == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "project_id is required"})
+		return
+	}
+	result, err := r.ai.Chat(c.Request.Context(), req)
+	if err == nil {
+		r.recordAudit(c, "ai_chat_run", "ai_run", result.Run.ID, "project="+req.ProjectID)
+	}
+	respondAI(c, result, err, http.StatusOK)
 }
 
 func respondAI(c *gin.Context, body any, err error, okStatus int) {

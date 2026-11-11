@@ -16,6 +16,11 @@ type Secret struct {
 	Value   string `json:"value"`
 	From    string `json:"from,omitempty"`
 	Context string `json:"context,omitempty"`
+	// Confidence/Risk annotate noise level without deleting the candidate:
+	// high = well-known secret format, medium = plausible, low = almost
+	// certainly noise (JS fragment, placeholder, or publishable key).
+	Confidence string `json:"confidence,omitempty"`
+	Risk       string `json:"risk,omitempty"`
 }
 
 // secretRule pairs a rule name with a high-precision regex. Rules favor
@@ -86,7 +91,8 @@ func mineSecrets(src, fromURL string) []Secret {
 			if len(snippet) > maxSecretContext {
 				snippet = snippet[:maxSecretContext]
 			}
-			out = append(out, Secret{Kind: rule.kind, Value: value, From: fromURL, Context: snippet})
+			confidence, risk := scoreSecret(rule.kind, value)
+			out = append(out, Secret{Kind: rule.kind, Value: value, From: fromURL, Context: snippet, Confidence: confidence, Risk: risk})
 		}
 	}
 	return out

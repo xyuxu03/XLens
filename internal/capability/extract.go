@@ -67,6 +67,9 @@ type SecretResult struct {
 	Value   string `json:"value"`
 	From    string `json:"from,omitempty"`
 	Context string `json:"context,omitempty"`
+	// Confidence/Risk annotate the candidate (high|medium|low); see extract.
+	Confidence string `json:"confidence,omitempty"`
+	Risk       string `json:"risk,omitempty"`
 }
 
 // DomainResult is one subdomain candidate mined from JS/HTML bodies (the

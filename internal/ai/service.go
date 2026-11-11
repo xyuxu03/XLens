@@ -41,6 +41,11 @@ type Service struct {
 	factory  ModelFactory
 	now      func() time.Time
 	assist   *assistRuntime
+	// jsSink persists JS-derived endpoint candidates (source=ai). Optional:
+	// nil keeps analysis read-only.
+	jsSink JSEndpointSink
+	// chatExec bridges the conversational intent router to platform tools.
+	chatExec ChatExecutor
 }
 
 func NewService(store Store, settings SettingsStore, assets AssetReader, factory ModelFactory) *Service {
