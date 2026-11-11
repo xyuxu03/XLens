@@ -6,13 +6,11 @@ import {
   fetchCreateDiscovery,
   fetchCreateScan,
   fetchListCustomPipelines,
-  fetchListCustomPolicies,
   fetchListPolicies,
   fetchListProjects,
   fetchListStrategies
 } from '@/service/api';
 import { formatCount, formatNsDuration } from '@/utils/format';
-import { customPolicyPreset, customPolicyRef, findCustomPolicy } from '@/components/custom/policy/model';
 
 const route = useRoute();
 const router = useRouter();
@@ -21,11 +19,6 @@ const projects = ref<Api.Project.Project[]>([]);
 const strategies = ref<Api.Meta.StrategyInfo[]>([]);
 const presets = ref<string[]>([]);
 const customPipelines = ref<Api.Pipeline.Detail[]>([]);
-const customPolicies = ref<Api.Policy.CustomPolicy[]>([]);
-const customPoliciesLoading = ref(false);
-const customPoliciesLoadedFor = ref('');
-const customPoliciesLoadFailed = ref(false);
-let customPolicySequence = 0;
 
 const form = reactive({
   project_id: '',
@@ -53,27 +46,7 @@ const creating = ref(false);
 const confirmVisible = ref(false);
 
 const projectOptions = computed(() => projects.value.map(p => ({ label: p.name, value: p.id })));
-const presetOptions = computed(() => {
-  const options = [
-    ...presets.value.map(preset => ({ label: `内置 · ${preset}`, value: preset })),
-    ...customPolicies.value.map(policy => ({
-      label: `自定义 · ${policy.name}（${policy.preset}）`,
-      value: customPolicyPreset(policy.id) as string
-    }))
-  ];
-  if (customPolicyRef(form.preset) && !options.some(option => option.value === form.preset)) {
-    options.push({ label: `自定义 · ${customPolicyRef(form.preset)}（未加载）`, value: form.preset });
-  }
-  return options;
-});
-const selectedCustomPolicy = computed(() => findCustomPolicy(customPolicies.value, form.preset));
-const customPresetUnavailable = computed(
-  () =>
-    Boolean(customPolicyRef(form.preset)) &&
-    customPoliciesLoadedFor.value === form.project_id &&
-    !customPoliciesLoading.value &&
-    !selectedCustomPolicy.value
-);
+const presetOptions = computed(() => presets.value.map(preset => ({ label: preset, value: preset })));
 
 const currentStrategy = computed(() => strategies.value.find(s => s.name === form.strategy));
 const supportsBrute = computed(() => ['subdomain', 'web', 'full', 'vuln'].includes(form.strategy));
@@ -105,7 +78,6 @@ const targets = computed(() =>
 const canStart = computed(() => {
   if (!targets.value.length || !form.project_id) return false;
   if (form.source === 'pipeline' && !form.pipeline) return false;
-  if (customPolicyRef(form.preset) && (!selectedCustomPolicy.value || customPoliciesLoading.value)) return false;
   return true;
 });
 
@@ -118,31 +90,7 @@ function applyQueryProject() {
 function applyQueryPreset() {
   const q = route.query.preset;
   if (typeof q !== 'string') return;
-  if (presets.value.includes(q) || customPolicyRef(q)) form.preset = q;
-}
-
-async function loadCustomPolicies() {
-  const currentProject = form.project_id;
-  const sequence = ++customPolicySequence;
-  customPoliciesLoadedFor.value = '';
-  customPoliciesLoadFailed.value = false;
-  customPolicies.value = [];
-  if (!currentProject) {
-    customPoliciesLoading.value = false;
-    return;
-  }
-  customPoliciesLoading.value = true;
-  const { data, error } = await fetchListCustomPolicies({ project_id: currentProject });
-  if (sequence !== customPolicySequence || currentProject !== form.project_id) return;
-  customPoliciesLoading.value = false;
-  customPoliciesLoadedFor.value = currentProject;
-  customPoliciesLoadFailed.value = Boolean(error);
-  if (!error && data) customPolicies.value = data;
-}
-
-function handleProjectSelection() {
-  if (customPolicyRef(form.preset)) form.preset = 'normal';
-  void loadCustomPolicies();
+  if (presets.value.includes(q)) form.preset = q;
 }
 
 onMounted(async () => {
@@ -169,15 +117,13 @@ onMounted(async () => {
     if (pipeRes.data.length) form.pipeline = pipeRes.data[0].pipeline.name;
   }
   applyQueryPreset();
-  await loadCustomPolicies();
 });
 
 watch(
   () => route.query.project_id,
-  async () => {
+  () => {
     applyQueryProject();
     applyQueryPreset();
-    await loadCustomPolicies();
   }
 );
 watch(() => route.query.preset, applyQueryPreset);
@@ -276,7 +222,6 @@ function confirmAndCreate() {
                 v-model:value="form.project_id"
                 :options="projectOptions"
                 placeholder="选择项目"
-                @update:value="handleProjectSelection"
               />
             </NFormItem>
             <NFormItem label="名称">
@@ -298,16 +243,6 @@ function confirmAndCreate() {
                 <NRadioButton value="strategy">发现策略</NRadioButton>
                 <NRadioButton value="pipeline" :disabled="!customPipelines.length">自定义 Pipeline</NRadioButton>
               </NRadioGroup>
-              <NButton
-                v-if="form.source === 'pipeline'"
-                text
-                type="primary"
-                size="tiny"
-                class="ml-2"
-                @click="router.push('/settings/pipelines')"
-              >
-                管理 Pipeline
-              </NButton>
             </NFormItem>
 
             <NFormItem v-if="form.source === 'pipeline'" label="Pipeline">
@@ -344,20 +279,11 @@ function confirmAndCreate() {
                 <NSelect
                   v-model:value="form.preset"
                   :options="presetOptions"
-                  :loading="customPoliciesLoading"
                   filterable
-                  placeholder="内置 Preset 或当前项目的自定义策略"
+                  placeholder="扫描策略"
                   class="flex-1"
                 />
-                <NButton size="small" @click="router.push('/policies')">管理策略</NButton>
               </div>
-              <NAlert v-if="customPresetUnavailable" type="warning" size="small" class="mt-2">
-                {{
-                  customPoliciesLoadFailed
-                    ? '当前项目的自定义策略加载失败，请重试或改用内置 Preset。'
-                    : '未在当前项目找到该自定义策略，请重新选择，避免跨项目引用。'
-                }}
-              </NAlert>
             </NFormItem>
 
             <!-- advanced (collapsed by default): depth / budget / vuln tags -->

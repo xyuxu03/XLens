@@ -233,16 +233,13 @@ const local: App.I18n.Schema = {
     'scan-detail': '任务详情',
     'asset-search': '资产搜索',
     schedules: '计划与调度',
-    policies: '扫描策略',
     rules: '规则与模板库',
-    pipelines: '扫描编排',
-    icp: 'ICP 备案',
+    icp: 'ICP备案查询',
     intel: '情报监控',
-    ai: 'AI 暴露面分析',
+    ai: 'AI对话',
     mcp: 'MCP 中心',
     'system-settings': '系统设置',
     profile: '资产画像',
-    'pipeline-editor': '编辑Pipeline',
   },
   page: {
     login: {

@@ -176,8 +176,6 @@ const routeMap: RouteMap = {
   "intel": "/intel",
   "login": "/login/:module(pwd-login|code-login|register|reset-pwd|bind-wechat)?",
   "mcp": "/mcp",
-  "pipeline-editor": "/pipeline-editor/:id",
-  "pipelines": "/pipelines",
   "policies": "/policies",
   "profile": "/profile",
   "rules": "/rules",

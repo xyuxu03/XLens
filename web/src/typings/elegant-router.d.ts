@@ -30,8 +30,6 @@ declare module "@elegant-router/types" {
     "intel": "/intel";
     "login": "/login/:module(pwd-login|code-login|register|reset-pwd|bind-wechat)?";
     "mcp": "/mcp";
-    "pipeline-editor": "/pipeline-editor/:id";
-    "pipelines": "/pipelines";
     "policies": "/policies";
     "profile": "/profile";
     "rules": "/rules";
@@ -84,8 +82,6 @@ declare module "@elegant-router/types" {
     | "intel"
     | "login"
     | "mcp"
-    | "pipeline-editor"
-    | "pipelines"
     | "policies"
     | "profile"
     | "rules"
@@ -123,8 +119,6 @@ declare module "@elegant-router/types" {
     | "icp"
     | "intel"
     | "mcp"
-    | "pipeline-editor"
-    | "pipelines"
     | "policies"
     | "profile"
     | "rules"

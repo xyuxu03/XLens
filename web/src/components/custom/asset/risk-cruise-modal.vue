@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, reactive, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
-import { fetchCreateScan, fetchListCustomPolicies, fetchListPolicies, fetchListProjects } from '@/service/api';
+import { fetchCreateScan, fetchListPolicies, fetchListProjects } from '@/service/api';
 import { SEVERITY_OPTIONS } from './catalog';
 import { buildRiskCruiseRequest, splitFilterValues } from './asset-query';
 
@@ -39,17 +39,7 @@ const presetOptions = ref([
   { label: 'aggressive', value: 'aggressive' }
 ]);
 
-const customPolicies = ref<Api.Policy.CustomPolicy[]>([]);
-const allPresetOptions = computed(() => [
-  ...presetOptions.value,
-  ...customPolicies.value.map(policy => ({ label: `自定义 · ${policy.name}`, value: `custom:${policy.id}` }))
-]);
-watch(() => form.project_id, async projectId => {
-  customPolicies.value = [];
-  if (!projectId) return;
-  const { data, error } = await fetchListCustomPolicies({ project_id: projectId });
-  if (!error && data) customPolicies.value = data;
-});
+const allPresetOptions = computed(() => presetOptions.value);
 
 const projectOptions = computed(() => {
   const options = projects.value.map(project => ({ label: project.name, value: project.id }));

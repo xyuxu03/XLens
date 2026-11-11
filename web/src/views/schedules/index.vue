@@ -7,7 +7,6 @@ import {
   fetchCreateSchedule,
   fetchDeleteSchedule,
   fetchListAssetsPaged,
-  fetchListCustomPolicies,
   fetchListCustomPipelines,
   fetchListPolicies,
   fetchListProjects,
@@ -71,7 +70,6 @@ watch(activeTab, () => {
 const modal = ref(false);
 const saving = ref(false);
 const editing = ref<Api.Schedule.Schedule | null>(null);
-const customPolicies = ref<Api.Policy.CustomPolicy[]>([]);
 const form = reactive({
   name: '',
   project_id: '',
@@ -85,16 +83,7 @@ const form = reactive({
   run_at: null as number | null,
   enabled: true
 });
-const presetOptions = computed(() => [
-  ...presets.value.map(value => ({ label: value, value })),
-  ...customPolicies.value.map(policy => ({ label: `自定义 · ${policy.name}`, value: `custom:${policy.id}` }))
-]);
-watch(() => form.project_id, async projectId => {
-  customPolicies.value = [];
-  if (!projectId) return;
-  const { data, error } = await fetchListCustomPolicies({ project_id: projectId });
-  if (!error && data) customPolicies.value = data;
-});
+const presetOptions = computed(() => presets.value.map(value => ({ label: value, value })));
 
 function openCreate() {
   editing.value = null;

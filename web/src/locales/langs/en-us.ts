@@ -237,16 +237,13 @@ const local: App.I18n.Schema = {
     'scan-detail': 'Task Detail',
     'asset-search': 'Asset Search',
     schedules: 'Schedules',
-    policies: 'Scan Policies',
     rules: 'Rules & Templates',
-    pipelines: 'Orchestration',
-    icp: 'ICP Lookup',
+    icp: 'ICP Filing Lookup',
     intel: 'Intel Monitor',
-    ai: 'AI Exposure Analysis',
+    ai: 'AI Chat',
     mcp: 'MCP Center',
     'system-settings': 'System Settings',
     profile: 'Asset Profile',
-    'pipeline-editor': 'Edit Pipeline',
   },
   page: {
     login: {

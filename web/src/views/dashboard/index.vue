@@ -486,7 +486,7 @@ onMounted(async () => {
         </NGridItem>
       </NGrid>
 
-      <NGrid cols="1 xl:3" :x-gap="12" :y-gap="12" responsive="screen">
+      <NGrid cols="1 xl:2" :x-gap="12" :y-gap="12" responsive="screen">
         <NGridItem :span="2">
           <NCard title="最近扫描" size="small" :bordered="false" class="card-wrapper dashboard-card">
             <template #header-extra>
@@ -505,7 +505,7 @@ onMounted(async () => {
         </NGridItem>
       </NGrid>
 
-      <NGrid cols="1 xl:3" :x-gap="12" :y-gap="12" responsive="screen">
+      <NGrid cols="1 xl:2" :x-gap="12" :y-gap="12" responsive="screen">
         <NGridItem>
           <NCard title="Web 指纹 TOP 5" size="small" :bordered="false" class="card-wrapper dashboard-card">
             <div ref="techChart" class="h-240px" />
@@ -532,41 +532,6 @@ onMounted(async () => {
               </div>
               <NEmpty v-if="!assetTypeTop.length" description="暂无资产" />
             </div>
-          </NCard>
-        </NGridItem>
-        <NGridItem>
-          <NCard title="最近事件" size="small" :bordered="false" class="card-wrapper dashboard-card">
-            <template #header-extra>
-              <NSelect v-model:value="eventType" :options="eventTypeOptions" size="tiny" class="w-104px" />
-            </template>
-            <div v-if="events.length" class="h-240px flex flex-col">
-              <div class="min-h-0 flex-1 overflow-y-auto pr-4px">
-                <div
-                  v-for="event in events"
-                  :key="event.seq"
-                  class="flex-col gap-3px border-0 border-b border-solid border-gray-200/60 py-7px cursor-pointer last:border-b-0 dark:border-gray-700/60"
-                  @click="openEventScan(event)"
-                >
-                  <div class="flex-y-center justify-between gap-8px">
-                    <NTag size="tiny" :type="eventTagType(event.type)" :bordered="false">{{ eventLabel(event.type) }}</NTag>
-                    <span class="shrink-0 text-11px opacity-45">{{ formatFromNow(event.created_at) }}</span>
-                  </div>
-                  <div class="truncate text-xs opacity-70" :title="eventSummary(event)">{{ eventSummary(event) }}</div>
-                </div>
-              </div>
-              <NButton
-                v-if="hasEarlierEvents"
-                size="tiny"
-                block
-                class="mt-4px shrink-0"
-                :loading="earlierLoading"
-                @click="loadEarlierEvents"
-              >
-                加载更早事件
-              </NButton>
-            </div>
-            <NEmpty v-else-if="!eventsLoading" description="暂无事件" class="h-240px justify-center" />
-            <div v-else class="h-240px flex-center"><NSpin size="small" /></div>
           </NCard>
         </NGridItem>
       </NGrid>

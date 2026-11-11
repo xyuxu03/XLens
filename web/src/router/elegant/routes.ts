@@ -47,7 +47,7 @@ export const generatedRoutes: GeneratedRoute[] = [
       title: 'ai',
       i18nKey: 'route.ai',
       icon: 'mdi:brain',
-      order: 9
+      order: 8
     }
   },
   {
@@ -105,7 +105,7 @@ export const generatedRoutes: GeneratedRoute[] = [
       title: 'icp',
       i18nKey: 'route.icp',
       icon: 'mdi:file-certificate-outline',
-      order: 4.5,
+      order: 6,
       keepAlive: true
     }
   },
@@ -128,8 +128,8 @@ export const generatedRoutes: GeneratedRoute[] = [
     meta: {
       title: 'intel',
       i18nKey: 'route.intel',
-      icon: 'mdi:shield-search-outline',
-      order: 4.6,
+      icon: 'mdi:shield-search',
+      order: 7,
       keepAlive: true
     }
   },
@@ -153,30 +153,7 @@ export const generatedRoutes: GeneratedRoute[] = [
       title: 'mcp',
       i18nKey: 'route.mcp',
       icon: 'mdi:console-network-outline',
-      order: 8
-    }
-  },
-  {
-    name: 'pipeline-editor',
-    path: '/pipeline-editor/:id',
-    component: 'layout.base$view.pipeline-editor',
-    props: true,
-    meta: {
-      title: 'pipeline-editor',
-      i18nKey: 'route.pipeline-editor',
-      hideInMenu: true,
-      activeMenu: 'pipelines'
-    }
-  },
-  {
-    name: 'pipelines',
-    path: '/pipelines',
-    component: 'layout.base$view.pipelines',
-    meta: {
-      title: 'pipelines',
-      i18nKey: 'route.pipelines',
-      icon: 'mdi:sitemap-outline',
-      order: 7
+      order: 11
     }
   },
   {
@@ -187,7 +164,7 @@ export const generatedRoutes: GeneratedRoute[] = [
       title: 'policies',
       i18nKey: 'route.policies',
       icon: 'mdi:tune-vertical',
-      order: 6
+      order: 9
     }
   },
   {
@@ -209,7 +186,7 @@ export const generatedRoutes: GeneratedRoute[] = [
       title: 'rules',
       i18nKey: 'route.rules',
       icon: 'mdi:library-outline',
-      order: 7
+      order: 10
     }
   },
   {
@@ -244,7 +221,7 @@ export const generatedRoutes: GeneratedRoute[] = [
       title: 'system-settings',
       i18nKey: 'route.system-settings',
       icon: 'mdi:cog-outline',
-      order: 9
+      order: 12
     }
   },
   {

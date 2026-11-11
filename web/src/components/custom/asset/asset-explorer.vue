@@ -705,5 +705,18 @@ const scopeHint = computed(() => {
 <style scoped>
 .asset-dimension-tabs :deep(.n-tabs-nav) {
   padding: 0 4px;
+  overflow: visible;
+}
+
+/* 12 个维度在窄屏/任务详情 compact 布局下会超出宽度；让页签横向滚动，
+   而不是被裁掉。 */
+.asset-dimension-tabs :deep(.n-tabs-nav-scroll-wrapper) {
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: thin;
+}
+
+.asset-dimension-tabs :deep(.n-tabs-nav-scroll-content) {
+  min-width: max-content;
 }
 </style>
