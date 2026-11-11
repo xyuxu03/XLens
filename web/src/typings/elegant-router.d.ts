@@ -27,6 +27,7 @@ declare module "@elegant-router/types" {
     "groups": "/groups";
     "icp": "/icp";
     "iframe-page": "/iframe-page/:url";
+    "intel": "/intel";
     "login": "/login/:module(pwd-login|code-login|register|reset-pwd|bind-wechat)?";
     "mcp": "/mcp";
     "pipeline-editor": "/pipeline-editor/:id";
@@ -80,6 +81,7 @@ declare module "@elegant-router/types" {
     | "groups"
     | "icp"
     | "iframe-page"
+    | "intel"
     | "login"
     | "mcp"
     | "pipeline-editor"
@@ -119,6 +121,7 @@ declare module "@elegant-router/types" {
     | "group-detail"
     | "groups"
     | "icp"
+    | "intel"
     | "mcp"
     | "pipeline-editor"
     | "pipelines"

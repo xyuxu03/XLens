@@ -49,6 +49,10 @@ watch(
   { immediate: true }
 );
 
+function queryTypeLabel(t: string) {
+  return ({ web: '网站', app: 'APP', mapp: '小程序', kapp: '快应用' } as Record<string, string>)[t] ?? t;
+}
+
 const statusCards = computed(() => [
   { key: '', label: '全部任务', value: total.value, icon: 'mdi:clipboard-list-outline', color: '#0ea5e9' },
   { key: 'running', label: '查询中', value: stats.value.running ?? 0, icon: 'mdi:progress-clock', color: '#2080f0' },
@@ -71,11 +75,18 @@ async function refresh() {
 // ---------------------------------------------------------------------------
 const createVisible = ref(false);
 const creating = ref(false);
-const form = reactive({ query: '', name: '', max_pages: 10 });
+const queryTypeOptions = [
+  { label: '网站', value: 'web' },
+  { label: 'APP', value: 'app' },
+  { label: '小程序', value: 'mapp' },
+  { label: '快应用', value: 'kapp' }
+];
+const form = reactive({ query: '', name: '', query_type: 'web' as Api.Enrich.ICPQueryType, max_pages: 10 });
 
 function openCreate() {
   form.query = '';
   form.name = '';
+  form.query_type = 'web';
   form.max_pages = 10;
   createVisible.value = true;
 }
@@ -90,6 +101,7 @@ async function submitCreate() {
   const { data, error } = await fetchCreateICPTask({
     query,
     name: form.name.trim() || undefined,
+    query_type: form.query_type,
     max_pages: form.max_pages || 10
   });
   creating.value = false;
@@ -170,7 +182,9 @@ async function openDetail(task: Api.Enrich.Task) {
 const detailRecords = computed(() => detail.value?.records ?? []);
 
 const detailColumns: DataTableColumns<Api.Enrich.ICPRecord> = [
-  { title: '域名', key: 'domain', minWidth: 190, render: row => h('span', { class: 'font-mono text-xs' }, row.domain || '—') },
+  { title: '类型', key: 'type', width: 80, render: () => detail.value ? queryTypeLabel(detail.value.query_type) : '—' },
+  { title: '域名 / 名称', key: 'domain', minWidth: 190, render: row => h('span', { class: 'font-mono text-xs' }, row.domain || row.service_name || row.app_name || '—') },
+  { title: '包名 / 版本', key: 'package_name', minWidth: 180, render: row => h('span', { class: 'font-mono text-xs' }, [row.package_name, row.version].filter(Boolean).join(' / ') || '—') },
   { title: '备案主体', key: 'unit_name', minWidth: 220, render: row => row.unit_name || '—' },
   { title: '主体性质', key: 'nature_name', width: 100, render: row => row.nature_name || '—' },
   { title: '服务备案号', key: 'service_licence', width: 190, render: row => h('span', { class: 'font-mono text-xs' }, row.service_licence || '—') },
@@ -224,6 +238,7 @@ async function exportBatch() {
 const columns: DataTableColumns<Api.Enrich.Task> = [
   { type: 'selection', width: 40 },
   { title: 'ID', key: 'seq', width: 60, render: row => h('span', { class: 'font-mono tabular-nums' }, `${row.seq}`) },
+  { title: '类型', key: 'query_type', width: 80, render: row => queryTypeLabel(row.query_type) },
   {
     title: '查询内容',
     key: 'query',
@@ -384,6 +399,9 @@ onMounted(() => void refresh());
 
       <NModal v-model:show="createVisible" preset="card" title="新建 ICP 查询" style="width: 480px; max-width: calc(100vw - 32px)" :bordered="false">
         <NForm label-placement="top" :show-feedback="false" size="small">
+          <NFormItem label="查询类型">
+            <NSelect v-model:value="form.query_type" :options="queryTypeOptions" />
+          </NFormItem>
           <NFormItem label="查询内容">
             <NInput v-model:value="form.query" class="font-mono" placeholder="example.com 或 企业名称" @keyup.enter="submitCreate" />
           </NFormItem>

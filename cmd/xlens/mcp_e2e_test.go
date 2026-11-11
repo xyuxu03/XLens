@@ -189,7 +189,7 @@ func TestMCPToolCount(t *testing.T) {
 		"create_project", "list_projects", "delete_project",
 		"discover_assets", "create_scan", "capability_run", "get_scan", "list_scans", "cancel_scan",
 		"wait_scan", "search_assets", "get_asset_overview", "get_asset_graph", "get_profile", "search_endpoints",
-		"get_target_card", "list_findings", "list_high_value_targets", "lookup_icp",
+		"get_target_card", "list_findings", "list_high_value_targets", "lookup_icp", "search_github_leaks", "search_cve",
 		"list_strategies", "list_capabilities", "list_pipelines", "list_proxies",
 	}
 	require.ElementsMatch(t, want, names, "MCP surface must stay at the six AI-first tools plus the lower-level power-user tools")

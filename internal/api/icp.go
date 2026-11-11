@@ -158,10 +158,17 @@ func (r *Router) batchExportICPTasks(c *gin.Context) {
 	var buf strings.Builder
 	buf.WriteString("\ufeff")
 	w := csv.NewWriter(&buf)
-	_ = w.Write([]string{"查询内容", "域名", "网站名称", "备案主体", "主体性质", "主备案号", "服务备案号", "内容类型", "审核时间", "限制访问"})
+	_ = w.Write([]string{"查询内容", "类型", "域名/名称", "包名", "版本", "网站名称", "备案主体", "主体性质", "主备案号", "服务备案号", "内容类型", "审核时间", "限制访问"})
 	for _, t := range tasks {
 		for _, rec := range t.Records {
-			_ = w.Write([]string{t.Query, rec.Domain, rec.ServiceName, rec.UnitName, rec.NatureName,
+			name := rec.Domain
+			if name == "" {
+				name = rec.ServiceName
+			}
+			if name == "" {
+				name = rec.AppName
+			}
+			_ = w.Write([]string{t.Query, icpTypeLabel(t.QueryType), name, rec.PackageName, rec.Version, rec.ServiceName, rec.UnitName, rec.NatureName,
 				rec.MainLicence, rec.ServiceLicence, rec.ContentTypeName, rec.UpdateRecordTime, rec.LimitAccess})
 		}
 	}
@@ -188,13 +195,33 @@ func (r *Router) exportICPTask(c *gin.Context) {
 	var buf strings.Builder
 	buf.WriteString("\ufeff") // BOM so Excel opens UTF-8 CSV correctly
 	w := csv.NewWriter(&buf)
-	_ = w.Write([]string{"域名", "网站名称", "备案主体", "主体性质", "主备案号", "服务备案号", "内容类型", "审核时间", "限制访问"})
+	_ = w.Write([]string{"类型", "域名/名称", "包名", "版本", "网站名称", "备案主体", "主体性质", "主备案号", "服务备案号", "内容类型", "审核时间", "限制访问"})
 	for _, rec := range t.Records {
-		_ = w.Write([]string{rec.Domain, rec.ServiceName, rec.UnitName, rec.NatureName,
+		name := rec.Domain
+		if name == "" {
+			name = rec.ServiceName
+		}
+		if name == "" {
+			name = rec.AppName
+		}
+		_ = w.Write([]string{icpTypeLabel(t.QueryType), name, rec.PackageName, rec.Version, rec.ServiceName, rec.UnitName, rec.NatureName,
 			rec.MainLicence, rec.ServiceLicence, rec.ContentTypeName, rec.UpdateRecordTime, rec.LimitAccess})
 	}
 	w.Flush()
 	c.Header("Content-Type", "text/csv; charset=utf-8")
 	c.Header("Content-Disposition", fmt.Sprintf(`attachment; filename="icp-%d.csv"`, t.Seq))
 	c.String(http.StatusOK, buf.String())
+}
+
+func icpTypeLabel(t string) string {
+	switch t {
+	case "app":
+		return "APP"
+	case "mapp":
+		return "小程序"
+	case "kapp":
+		return "快应用"
+	default:
+		return "网站"
+	}
 }

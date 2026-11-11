@@ -82,10 +82,51 @@ type Config struct {
 	UseLocalIPv6 bool
 }
 
+// ServiceType is the MIIT filing category.
+type ServiceType int
+
+const (
+	ServiceWeb      ServiceType = 1 // 网站
+	ServiceApp      ServiceType = 6 // APP
+	ServiceMiniApp  ServiceType = 7 // 小程序
+	ServiceQuickApp ServiceType = 8 // 快应用
+)
+
+// ParseServiceType accepts the console's short names (web|app|mapp|kapp).
+func ParseServiceType(name string) (ServiceType, error) {
+	switch strings.ToLower(strings.TrimSpace(name)) {
+	case "", "web", "website":
+		return ServiceWeb, nil
+	case "app":
+		return ServiceApp, nil
+	case "mapp", "mini", "miniapp":
+		return ServiceMiniApp, nil
+	case "kapp", "quick", "quickapp":
+		return ServiceQuickApp, nil
+	}
+	return 0, fmt.Errorf("unsupported icp query type %q", name)
+}
+
+func (s ServiceType) String() string {
+	switch s {
+	case ServiceApp:
+		return "app"
+	case ServiceMiniApp:
+		return "mapp"
+	case ServiceQuickApp:
+		return "kapp"
+	default:
+		return "web"
+	}
+}
+
 // Record is one normalized ICP filing row.
 type Record struct {
 	Domain           string         `json:"domain"`
 	ServiceName      string         `json:"service_name,omitempty"`
+	PackageName      string         `json:"package_name,omitempty"`
+	Version          string         `json:"version,omitempty"`
+	AppName          string         `json:"app_name,omitempty"`
 	UnitName         string         `json:"unit_name,omitempty"`
 	NatureName       string         `json:"nature_name,omitempty"`
 	MainLicence      string         `json:"main_licence,omitempty"`
@@ -241,12 +282,40 @@ func (c *Client) Query(ctx context.Context, keyword string) (*Result, error) {
 		cached.Cached = true
 		return cached, nil
 	}
-	res, err := c.queryPage(ctx, keyword, 1, defaultPageSize)
+	res, err := c.queryPage(ctx, keyword, ServiceWeb, 1, defaultPageSize)
 	if err != nil {
 		return nil, err
 	}
 	c.store(keyword, res)
 	return res, nil
+}
+
+// QueryPageType fetches one page of a given filing category.
+func (c *Client) QueryPageType(ctx context.Context, keyword string, st ServiceType, pageNum, pageSize int) (*Result, error) {
+	keyword = normalizeQueryForType(keyword, st)
+	if keyword == "" {
+		return nil, errors.New("icp query is empty")
+	}
+	if pageNum < 1 {
+		pageNum = 1
+	}
+	if pageSize < 1 {
+		pageSize = defaultPageSize
+	}
+	if pageSize > 26 {
+		pageSize = 26
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.queryPage(ctx, keyword, st, pageNum, pageSize)
+}
+
+func normalizeQueryForType(raw string, st ServiceType) string {
+	raw = strings.TrimSpace(raw)
+	if st == ServiceWeb {
+		return NormalizeKeyword(raw)
+	}
+	return raw
 }
 
 // QueryPage fetches one page without using or filling the result cache.
@@ -267,14 +336,21 @@ func (c *Client) QueryPage(ctx context.Context, keyword string, pageNum, pageSiz
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return c.queryPage(ctx, keyword, pageNum, pageSize)
+	return c.queryPage(ctx, keyword, ServiceWeb, pageNum, pageSize)
 }
 
 // QueryAll fetches up to maxPages pages. The registry requires a fresh slider
 // challenge for every page, so this is deliberately bounded; a failed later
 // page keeps the pages already collected instead of discarding them.
 func (c *Client) QueryAll(ctx context.Context, keyword string, maxPages int) (*Result, error) {
-	keyword = NormalizeKeyword(keyword)
+	return c.QueryAllType(ctx, keyword, ServiceWeb, maxPages)
+}
+
+// QueryAllType is QueryAll for a specific filing category. APP/小程序/快应用
+// rows are enriched with their detail endpoint (bounded by the page size) so
+// the console shows package/version/company fields.
+func (c *Client) QueryAllType(ctx context.Context, keyword string, st ServiceType, maxPages int) (*Result, error) {
+	keyword = normalizeQueryForType(keyword, st)
 	if keyword == "" {
 		return nil, errors.New("icp query is empty")
 	}
@@ -285,7 +361,7 @@ func (c *Client) QueryAll(ctx context.Context, keyword string, maxPages int) (*R
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
-	first, err := c.queryPage(ctx, keyword, 1, pageSize)
+	first, err := c.queryPage(ctx, keyword, st, 1, pageSize)
 	if err != nil {
 		return nil, err
 	}
@@ -299,7 +375,7 @@ func (c *Client) QueryAll(ctx context.Context, keyword string, maxPages int) (*R
 		totalPages = maxPages
 	}
 	for page := 2; page <= totalPages; page++ {
-		res, err := c.queryPage(ctx, keyword, page, pageSize)
+		res, err := c.queryPage(ctx, keyword, st, page, pageSize)
 		if err != nil {
 			// Partial collection is still useful; stop before a block can
 			// turn into a longer ban.
@@ -346,7 +422,7 @@ func (c *Client) store(key string, res *Result) {
 	c.cache[key] = cacheEntry{result: &copyRes, expires: time.Now().Add(c.cfg.CacheTTL)}
 }
 
-func (c *Client) queryPage(ctx context.Context, keyword string, pageNum, pageSize int) (*Result, error) {
+func (c *Client) queryPage(ctx context.Context, keyword string, st ServiceType, pageNum, pageSize int) (*Result, error) {
 	var lastErr error
 	for attempt := 0; attempt < c.cfg.MaxAttempts; attempt++ {
 		if attempt > 0 {
@@ -375,7 +451,7 @@ func (c *Client) queryPage(ctx context.Context, keyword string, pageNum, pageSiz
 			}
 			continue
 		}
-		list, total, err := c.queryByCondition(ctx, token, uuid, keyword, pageNum, pageSize)
+		list, total, err := c.queryByCondition(ctx, token, uuid, keyword, st, pageNum, pageSize)
 		if err != nil {
 			lastErr = err
 			if !c.canContinue(err) || ctx.Err() != nil {
@@ -385,6 +461,9 @@ func (c *Client) queryPage(ctx context.Context, keyword string, pageNum, pageSiz
 			// token on the next call.
 			c.token = ""
 			continue
+		}
+		if st != ServiceWeb && len(list) > 0 {
+			c.enrichAppDetails(ctx, token, uuid, st, list)
 		}
 		out := &Result{
 			Query:     keyword,
@@ -523,7 +602,7 @@ func (c *Client) fetchCaptcha(ctx context.Context, token string) (string, error)
 	return resp.Params.UUID, nil
 }
 
-func (c *Client) queryByCondition(ctx context.Context, token, uuid, keyword string, pageNum, pageSize int) ([]map[string]any, int, error) {
+func (c *Client) queryByCondition(ctx context.Context, token, uuid, keyword string, st ServiceType, pageNum, pageSize int) ([]map[string]any, int, error) {
 	if pageNum < 1 {
 		pageNum = 1
 	}
@@ -534,7 +613,7 @@ func (c *Client) queryByCondition(ctx context.Context, token, uuid, keyword stri
 		"pageNum":     strconv.Itoa(pageNum),
 		"pageSize":    strconv.Itoa(pageSize),
 		"unitName":    keyword,
-		"serviceType": 1,
+		"serviceType": int(st),
 	})
 	headers := captchaHeaders(token)
 	headers.Set("uuid", uuid)
@@ -570,6 +649,45 @@ func (c *Client) queryByCondition(ctx context.Context, token, uuid, keyword stri
 		total = len(resp.Params.List)
 	}
 	return resp.Params.List, total, nil
+}
+
+// enrichAppDetails fills APP/小程序/快应用 rows from the detail endpoint.
+// The list API only returns the filing header; package/version/company live
+// behind one request per row, so this is best-effort and stops on a WAF block.
+func (c *Client) enrichAppDetails(ctx context.Context, token, uuid string, st ServiceType, list []map[string]any) {
+	for _, item := range list {
+		if ctx.Err() != nil {
+			return
+		}
+		dataID := firstString(item, "dataId", "dataID", "id")
+		if dataID == "" {
+			continue
+		}
+		payload, _ := json.Marshal(map[string]any{"dataId": dataID, "serviceType": int(st)})
+		headers := captchaHeaders(token)
+		headers.Set("uuid", uuid)
+		headers.Set("sign", c.sign)
+		body, err := c.postJSON(ctx, "/icpAbbreviateInfo/queryDetailByAppAndMiniId", payload, headers)
+		if err != nil {
+			if errors.Is(err, ErrBlocked) {
+				return
+			}
+			continue
+		}
+		var resp struct {
+			Success bool           `json:"success"`
+			Msg     string         `json:"msg"`
+			Params  map[string]any `json:"params"`
+		}
+		if err := json.Unmarshal(body, &resp); err != nil || !resp.Success {
+			continue
+		}
+		for k, v := range resp.Params {
+			if _, exists := item[k]; !exists || item[k] == nil || item[k] == "" {
+				item[k] = v
+			}
+		}
+	}
 }
 
 func captchaHeaders(token string) http.Header {
@@ -820,8 +938,11 @@ func randomUUID() string {
 
 func normalizeRecord(raw map[string]any) Record {
 	return Record{
-		Domain:           firstString(raw, "domain", "domainName", "serviceName"),
+		Domain:           firstString(raw, "domain", "domainName"),
 		ServiceName:      firstString(raw, "serviceName", "websiteName"),
+		PackageName:      firstString(raw, "packageName", "package"),
+		Version:          firstString(raw, "version", "versionName"),
+		AppName:          firstString(raw, "appName", "serviceName"),
 		UnitName:         firstString(raw, "unitName", "companyName"),
 		NatureName:       firstString(raw, "natureName"),
 		MainLicence:      firstString(raw, "mainLicence", "liscense"),

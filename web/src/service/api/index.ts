@@ -18,6 +18,7 @@ export * from './proxy';
 export * from './rules';
 export * from './screenshot';
 export * from './icp';
+export * from './intel';
 export * from './system';
 export * from './cdn';
 export * from './dashboard';

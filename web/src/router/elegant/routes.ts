@@ -122,6 +122,18 @@ export const generatedRoutes: GeneratedRoute[] = [
     }
   },
   {
+    name: 'intel',
+    path: '/intel',
+    component: 'layout.base$view.intel',
+    meta: {
+      title: 'intel',
+      i18nKey: 'route.intel',
+      icon: 'mdi:shield-search-outline',
+      order: 4.6,
+      keepAlive: true
+    }
+  },
+  {
     name: 'login',
     path: '/login/:module(pwd-login|code-login|register|reset-pwd|bind-wechat)?',
     component: 'layout.base$view.login',

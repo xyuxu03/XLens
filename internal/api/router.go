@@ -212,6 +212,10 @@ func (r *Router) Mount(e *gin.Engine) {
 	api.POST("/icp/tasks/:id/retry", r.retryICPTask)
 	api.DELETE("/icp/tasks/:id", r.deleteICPTask)
 	api.GET("/icp/tasks/:id/export", r.exportICPTask)
+	// Free OSINT intelligence (GitHub code leaks + NVD CVE search).
+	api.GET("/intel/github/status", r.githubStatus)
+	api.GET("/intel/github/search", r.githubSearch)
+	api.GET("/intel/cve/search", r.cveSearch)
 	// 规则库（ARL 对齐）: Nuclei 模板检索/源码/统计 + 内嵌字典预览
 	api.GET("/rules/nuclei/templates", r.listNucleiTemplates)
 	api.POST("/rules/nuclei/templates", r.createNucleiTemplate)

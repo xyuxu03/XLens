@@ -30,7 +30,25 @@ type Config struct {
 
 // EnrichConfig configures outbound asset enrichment lookups.
 type EnrichConfig struct {
-	ICP ICPConfig `koanf:"icp"`
+	ICP    ICPConfig    `koanf:"icp"`
+	GitHub GitHubConfig `koanf:"github"`
+	CVE    CVEConfig    `koanf:"cve"`
+}
+
+// GitHubConfig configures free GitHub code-search leak monitoring. A token is
+// required; an empty token disables the feature in the console.
+type GitHubConfig struct {
+	Token   string        `koanf:"token"`
+	BaseURL string        `koanf:"base_url"`
+	Timeout time.Duration `koanf:"timeout"`
+}
+
+// CVEConfig configures NVD CVE search. The API is free without a key; a key
+// only raises the rate limit.
+type CVEConfig struct {
+	APIKey  string        `koanf:"api_key"`
+	BaseURL string        `koanf:"base_url"`
+	Timeout time.Duration `koanf:"timeout"`
 }
 
 // ICPConfig configures the MIIT ICP filing query client. The official API is

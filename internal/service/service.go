@@ -21,6 +21,8 @@ import (
 	"github.com/xyuxu/xlens/internal/capability"
 	"github.com/xyuxu/xlens/internal/core/asset"
 	"github.com/xyuxu/xlens/internal/core/audit"
+	"github.com/xyuxu/xlens/internal/enrich/cve"
+	"github.com/xyuxu/xlens/internal/enrich/github"
 	"github.com/xyuxu/xlens/internal/enrich/icp"
 	"github.com/xyuxu/xlens/internal/scanner/count"
 	"github.com/xyuxu/xlens/internal/scanner/merger"
@@ -94,7 +96,10 @@ type Services struct {
 	// and MCP lookup_icp (nil = disabled).
 	ICPLookup *icp.Client
 	// ICP is the asynchronous task queue behind the console ICP page.
-	ICP              *ICPTaskService
+	ICP *ICPTaskService
+	// GitHub / CVE are free OSINT search clients (code leak + NVD).
+	GitHub           *github.Client
+	CVE              *cve.Client
 	System           *SystemService
 	RuntimeConfig    *RuntimeConfigService
 	PoCs             *PoCStore

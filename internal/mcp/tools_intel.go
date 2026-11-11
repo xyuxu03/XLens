@@ -84,6 +84,32 @@ func registerIntelTools(s *mcp.Server, svc *service.Services) {
 			res, err := svc.ICPLookup.Query(ctx, in.Domain)
 			return toolOut(res, err)
 		})
+
+	type searchLeakIn struct {
+		Query string `json:"query" jsonschema:"domain, company or keyword to search in public GitHub code"`
+		Limit int    `json:"limit,omitempty" jsonschema:"max results (default 30, max 100)"`
+	}
+	mcp.AddTool(s, catalogTool("search_github_leaks"),
+		func(ctx context.Context, req *mcp.CallToolRequest, in searchLeakIn) (*mcp.CallToolResult, any, error) {
+			if svc.GitHub == nil {
+				return toolOut(nil, errors.New("GitHub search is not configured"))
+			}
+			res, err := svc.GitHub.Search(ctx, in.Query, in.Limit)
+			return toolOut(res, err)
+		})
+
+	type searchCVEIn struct {
+		Query string `json:"query" jsonschema:"CVE id, product or keyword"`
+		Limit int    `json:"limit,omitempty" jsonschema:"max results (default 30, max 100)"`
+	}
+	mcp.AddTool(s, catalogTool("search_cve"),
+		func(ctx context.Context, req *mcp.CallToolRequest, in searchCVEIn) (*mcp.CallToolResult, any, error) {
+			if svc.CVE == nil {
+				return toolOut(nil, errors.New("CVE search is not configured"))
+			}
+			res, err := svc.CVE.Search(ctx, in.Query, in.Limit)
+			return toolOut(res, err)
+		})
 }
 
 var errICPLookupDisabled = errors.New("ICP lookup is disabled")

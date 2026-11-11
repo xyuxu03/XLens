@@ -241,6 +241,7 @@ const local: App.I18n.Schema = {
     rules: 'Rules & Templates',
     pipelines: 'Orchestration',
     icp: 'ICP Lookup',
+    intel: 'Intel Monitor',
     ai: 'AI Exposure Analysis',
     mcp: 'MCP Center',
     'system-settings': 'System Settings',

@@ -3,6 +3,9 @@ declare namespace Api {
     interface ICPRecord {
       domain: string;
       service_name?: string;
+      package_name?: string;
+      version?: string;
+      app_name?: string;
       unit_name?: string;
       nature_name?: string;
       main_licence?: string;
@@ -22,6 +25,8 @@ declare namespace Api {
       pages?: number;
     }
 
+    type ICPQueryType = 'web' | 'app' | 'mapp' | 'kapp';
+
     type TaskStatus = 'pending' | 'running' | 'completed' | 'failed' | 'stopped';
 
     /** Asynchronous ICP lookup task (console "ICP 备案" page). */
@@ -31,7 +36,7 @@ declare namespace Api {
       project_id?: string;
       name?: string;
       query: string;
-      query_type: 'web';
+      query_type: ICPQueryType;
       status: TaskStatus;
       total: number;
       record_count: number;
@@ -62,6 +67,7 @@ declare namespace Api {
       project_id?: string;
       name?: string;
       query: string;
+      query_type?: ICPQueryType;
       max_pages?: number;
     }
   }

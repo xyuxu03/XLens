@@ -80,7 +80,14 @@ func newICPTaskID() string {
 }
 
 func (s *ICPTaskService) Create(ctx context.Context, req CreateICPTaskRequest) (*icp.Task, error) {
-	query := normalizeICPQuery(req.Query)
+	st, err := icp.ParseServiceType(req.QueryType)
+	if err != nil {
+		return nil, errValidation(err.Error())
+	}
+	query := strings.TrimSpace(req.Query)
+	if st == icp.ServiceWeb {
+		query = normalizeICPQuery(query)
+	}
 	if query == "" {
 		return nil, errValidation("query is required")
 	}
@@ -95,7 +102,7 @@ func (s *ICPTaskService) Create(ctx context.Context, req CreateICPTaskRequest) (
 		ProjectID: req.ProjectID,
 		Name:      strings.TrimSpace(req.Name),
 		Query:     query,
-		QueryType: "web",
+		QueryType: st.String(),
 		Status:    icp.TaskPending,
 		MaxPages:  req.MaxPages,
 		CreatedAt: time.Now().UTC(),
@@ -156,7 +163,8 @@ func (s *ICPTaskService) run(id string) {
 		return
 	}
 
-	res, err := s.client.QueryAll(ctx, t.Query, t.MaxPages)
+	st, _ := icp.ParseServiceType(t.QueryType)
+	res, err := s.client.QueryAllType(ctx, t.Query, st, t.MaxPages)
 	s.finish(id, icp.TaskCompleted, res, err)
 }
 

@@ -165,3 +165,13 @@ enrich:
     max_attempts: 8
     # 轮询本机公网 IPv6 地址作为出口（需系统具备可用 IPv6）。
     use_local_ipv6: false
+  # GitHub 代码泄露搜索（免费；需要 Token，未配置则控制台提示）。
+  github:
+    token: ""
+    base_url: "https://api.github.com"
+    timeout: 30s
+  # NVD CVE 搜索（免费；api_key 可选，仅提高限额）。
+  cve:
+    api_key: ""
+    base_url: "https://services.nvd.nist.gov/rest/json/cves/2.0"
+    timeout: 30s

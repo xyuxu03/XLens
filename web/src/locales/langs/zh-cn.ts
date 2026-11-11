@@ -237,6 +237,7 @@ const local: App.I18n.Schema = {
     rules: '规则与模板库',
     pipelines: '扫描编排',
     icp: 'ICP 备案',
+    intel: '情报监控',
     ai: 'AI 暴露面分析',
     mcp: 'MCP 中心',
     'system-settings': '系统设置',

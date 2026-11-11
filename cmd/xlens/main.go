@@ -45,6 +45,8 @@ import (
 	"github.com/xyuxu/xlens/internal/core/user"
 	"github.com/xyuxu/xlens/internal/dirs"
 	"github.com/xyuxu/xlens/internal/discovery"
+	"github.com/xyuxu/xlens/internal/enrich/cve"
+	"github.com/xyuxu/xlens/internal/enrich/github"
 	"github.com/xyuxu/xlens/internal/enrich/icp"
 	"github.com/xyuxu/xlens/internal/logging"
 	xlmcp "github.com/xyuxu/xlens/internal/mcp"
@@ -506,6 +508,24 @@ func buildRuntime(ctx context.Context, c *config.Config, layout *dirs.Layout, lo
 			}
 		}
 	}
+	ghToken := c.Enrich.GitHub.Token
+	if ghToken == "" {
+		ghToken = os.Getenv("GITHUB_TOKEN")
+	}
+	cveKey := c.Enrich.CVE.APIKey
+	if cveKey == "" {
+		cveKey = os.Getenv("NVD_API_KEY")
+	}
+	svc.GitHub = github.New(github.Config{
+		Token:   ghToken,
+		BaseURL: c.Enrich.GitHub.BaseURL,
+		Timeout: c.Enrich.GitHub.Timeout,
+	})
+	svc.CVE = cve.New(cve.Config{
+		APIKey:  cveKey,
+		BaseURL: c.Enrich.CVE.BaseURL,
+		Timeout: c.Enrich.CVE.Timeout,
+	})
 	if ns, ok := any(store).(model.NotifyStore); ok {
 		svc.Notifications = service.NewNotificationService(ns, store, svc.Scans, c.Notify.ConsoleURL, log).WithAudit(svc.Audit)
 		go svc.Notifications.Run(ctx)

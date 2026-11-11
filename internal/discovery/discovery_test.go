@@ -120,14 +120,18 @@ func TestVulnStrategyShape(t *testing.T) {
 	require.NotEmpty(t, DefaultVulnSeverities, "default severities required")
 }
 
-// TestFullStrategyIsReconOnly keeps asset discovery separate from active
-// vulnerability detection. Agents must opt into the vuln strategy explicitly.
-func TestFullStrategyIsReconOnly(t *testing.T) {
+// TestFullStrategyIncludesVuln: the full strategy runs curated nuclei tags
+// after the recon chain (the vuln strategy remains the explicit narrow path).
+func TestFullStrategyIncludesVuln(t *testing.T) {
 	tmpl, err := Template("full", Params{})
 	require.NoError(t, err)
+	found := false
 	for _, st := range tmpl.Stages {
-		require.NotEqual(t, pipeline.CapVulnScan, st.Capability, "full recon must not run nuclei implicitly")
+		if st.Capability == pipeline.CapVulnScan {
+			found = true
+		}
 	}
+	require.True(t, found, "full strategy must include vuln_scan")
 }
 
 // TestParamsTagsOverride: user tag selection lands in the params (the service
