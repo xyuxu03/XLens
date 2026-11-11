@@ -534,6 +534,9 @@ func buildRuntime(ctx context.Context, c *config.Config, layout *dirs.Layout, lo
 	if ns, ok := any(store).(model.NotifyStore); ok {
 		svc.Notifications = service.NewNotificationService(ns, store, svc.Scans, c.Notify.ConsoleURL, log).WithAudit(svc.Audit)
 		go svc.Notifications.Run(ctx)
+		if svc.IntelMonitors != nil {
+			svc.IntelMonitors.WithNotify(svc.Notifications.NotifyIntel)
+		}
 	}
 	if svc.Schedules != nil {
 		go runSchedules(ctx, svc.Schedules, log)

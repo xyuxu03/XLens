@@ -8,6 +8,8 @@ import (
 	"bytes"
 	"context"
 	"crypto/hmac"
+	"crypto/md5"
+	"crypto/sha1"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
@@ -29,11 +31,14 @@ const (
 	KindWeCom      = "wecom"
 	KindServerChan = "serverchan"
 	KindTelegram   = "telegram"
+	// KindWPS is the WPS 协作 webhook robot (markdown payload + optional
+	// Content-Md5/Date/Authorization signature).
+	KindWPS = "wps"
 )
 
 // Kinds lists the supported channel kinds.
 func Kinds() []string {
-	return []string{KindWebhook, KindFeishu, KindDingTalk, KindWeCom, KindServerChan, KindTelegram}
+	return []string{KindWebhook, KindFeishu, KindDingTalk, KindWeCom, KindServerChan, KindTelegram, KindWPS}
 }
 
 // configSpec is a channel kind's config contract: every key the sender reads,
@@ -52,6 +57,7 @@ var configSpecs = map[string]configSpec{
 	KindWeCom:      {required: []string{"webhook_url"}},
 	KindServerChan: {required: []string{"key"}},
 	KindTelegram:   {required: []string{"bot_token", "chat_id"}},
+	KindWPS:        {required: []string{"url"}, optional: []string{"secret", "key"}},
 }
 
 // ValidateConfig checks a channel config against its kind's contract: every
@@ -152,6 +158,8 @@ func Send(ctx context.Context, hc *http.Client, kind string, cfg map[string]any,
 		return sendServerChan(ctx, hc, cfg, msg)
 	case KindTelegram:
 		return sendTelegram(ctx, hc, cfg, msg)
+	case KindWPS:
+		return sendWPS(ctx, hc, cfg, msg)
 	default:
 		return fmt.Errorf("unknown channel kind %q", kind)
 	}
@@ -281,4 +289,45 @@ func sendTelegram(ctx context.Context, hc *http.Client, cfg map[string]any, msg 
 	}
 	body := map[string]any{"chat_id": chat, "text": msg.Text(), "disable_web_page_preview": true}
 	return postJSON(ctx, hc, "https://api.telegram.org/bot"+token+"/sendMessage", body, nil)
+}
+
+// sendWPS posts a WPS 协作 webhook robot markdown message. With a secret the
+// request carries the WPS signature headers (Content-Md5, Date,
+// Authorization = key:sha1(secret + contentMD5 + contentType + date)).
+func sendWPS(ctx context.Context, hc *http.Client, cfg map[string]any, msg Message) error {
+	rawURL := str(cfg, "url")
+	if rawURL == "" {
+		return fmt.Errorf("wps webhook url is required")
+	}
+	text := msg.Markdown()
+	if runes := []rune(text); len(runes) > 4900 {
+		text = string(runes[:4900]) + "…"
+	}
+	body, err := json.Marshal(map[string]any{
+		"msgtype":  "markdown",
+		"markdown": map[string]any{"text": text},
+	})
+	if err != nil {
+		return err
+	}
+	contentType := "application/json"
+	contentMD5 := md5.Sum(body)
+	md5Hex := hex.EncodeToString(contentMD5[:])
+	date := time.Now().UTC().Format(http.TimeFormat)
+	headers := map[string]string{
+		"Content-Type": contentType,
+		"Content-Md5":  md5Hex,
+		"Date":         date,
+	}
+	if secret := str(cfg, "secret"); secret != "" {
+		key := str(cfg, "key")
+		if key == "" {
+			if u, err := url.Parse(rawURL); err == nil {
+				key = u.Query().Get("key")
+			}
+		}
+		sig := sha1.Sum([]byte(secret + md5Hex + contentType + date))
+		headers["Authorization"] = key + ":" + hex.EncodeToString(sig[:])
+	}
+	return postRaw(ctx, hc, rawURL, contentType, body, headers)
 }

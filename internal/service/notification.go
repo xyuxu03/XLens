@@ -12,6 +12,7 @@ import (
 
 	"github.com/xyuxu/xlens/internal/core/asset"
 	"github.com/xyuxu/xlens/internal/core/audit"
+	"github.com/xyuxu/xlens/internal/enrich/monitor"
 	"github.com/xyuxu/xlens/internal/notify"
 	"github.com/xyuxu/xlens/internal/scanner/model"
 )
@@ -69,7 +70,7 @@ type NotificationChannelRequest struct {
 }
 
 // eventCatalog lists the subscribable event types.
-var eventCatalog = []string{"scan_completed", "scan_failed", "new_assets", "vuln_found"}
+var eventCatalog = []string{"scan_completed", "scan_failed", "new_assets", "vuln_found", "intel_new"}
 
 // secretKeys are masked on read (never returned to the client).
 var secretKeys = map[string]bool{"secret": true, "bot_token": true, "key": true, "token": true}
@@ -340,6 +341,60 @@ func (s *NotificationService) NotifyScan(ctx context.Context, scanID, eventType 
 			} else {
 				s.log.Debug("notification delivered", "channel", ch.ID, "event", evType)
 			}
+		}
+	}
+}
+
+// NotifyIntel dispatches new intelligence-monitor findings to subscribed
+// webhook/IM channels. Monitors are global (not project-scoped), so
+// project-scoped channels are skipped.
+func (s *NotificationService) NotifyIntel(ctx context.Context, m *monitor.Monitor, results []*monitor.Result) {
+	channels, err := s.store.ListEnabledChannels(ctx)
+	if err != nil || len(channels) == 0 || m == nil || len(results) == 0 {
+		return
+	}
+	kindLabel := "GitHub 代码泄露"
+	if m.Kind == monitor.KindCVE {
+		kindLabel = "CVE 漏洞"
+	}
+	msg := notify.Message{
+		Event: "intel_new",
+		Title: fmt.Sprintf("XLens 情报监控发现新结果：%s", m.Name),
+		Lines: []string{
+			fmt.Sprintf("类型：%s", kindLabel),
+			fmt.Sprintf("查询：%s", m.Query),
+			fmt.Sprintf("新增：%d 条", len(results)),
+		},
+	}
+	for i, r := range results {
+		if i >= 10 {
+			break
+		}
+		line := "· " + r.Title
+		if r.Severity != "" {
+			line = "· [" + r.Severity + "] " + r.Title
+		}
+		msg.Lines = append(msg.Lines, line)
+	}
+	if s.consoleURL != "" {
+		msg.URL = s.consoleURL + "/intel"
+	}
+	for _, ch := range channels {
+		if ch.ProjectID != "" {
+			continue
+		}
+		subscribed := false
+		for _, ev := range ch.Events {
+			if ev == "intel_new" {
+				subscribed = true
+				break
+			}
+		}
+		if !subscribed {
+			continue
+		}
+		if err := notify.Send(ctx, s.http, ch.Kind, ch.Config, msg); err != nil {
+			s.log.Warn("intel notification delivery failed", "channel", ch.ID, "kind", ch.Kind, "err", err)
 		}
 	}
 }

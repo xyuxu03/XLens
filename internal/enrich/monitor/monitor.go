@@ -86,4 +86,7 @@ type Store interface {
 	// ones, returning how many rows were newly inserted.
 	UpsertResults(ctx context.Context, monitorID string, kind Kind, items []Item, now time.Time) (int, error)
 	ListResults(ctx context.Context, monitorID string, limit int) ([]*Result, error)
+	// ListResultsSince returns results first seen at or after since (used to
+	// build the new-findings notification).
+	ListResultsSince(ctx context.Context, monitorID string, since time.Time) ([]*Result, error)
 }

@@ -37,7 +37,7 @@ const kindMeta: Record<string, { label: string; icon: string }> = {
   webhook: { label: 'Webhook', icon: 'mdi:webhook' },
   feishu: { label: '飞书', icon: 'simple-icons:feishu' },
   dingtalk: { label: '钉钉', icon: 'simple-icons:dingtalk' },
-  wecom: { label: '企业微信', icon: 'simple-icons:wechat' },
+  wps: { label: 'WPS 协作', icon: 'mdi:webhook' },
   serverchan: { label: 'Server酱', icon: 'mdi:bell-ring-outline' },
   telegram: { label: 'Telegram', icon: 'mdi:telegram' }
 };
@@ -46,13 +46,14 @@ const eventLabel: Record<string, string> = {
   scan_completed: '扫描完成',
   scan_failed: '扫描失败',
   new_assets: '新增资产',
-  vuln_found: '发现漏洞'
+  vuln_found: '发现漏洞',
+  intel_new: '情报监控新结果'
 };
 
 // kind → config fields ([key, label, secret?, required?])
 const kindFields: Record<string, [string, string, boolean, boolean][]> = {
   webhook: [
-    ['url', 'Webhook URL', false, true],
+    ['url', 'Webhook 回调地址', false, true],
     ['secret', '签名密钥', true, false]
   ],
   feishu: [
@@ -63,7 +64,11 @@ const kindFields: Record<string, [string, string, boolean, boolean][]> = {
     ['webhook_url', '机器人 Webhook URL', false, true],
     ['secret', '加签密钥', true, false]
   ],
-  wecom: [['webhook_url', '机器人 Webhook URL', false, true]],
+  wps: [
+    ['url', 'Webhook 地址', false, true],
+    ['secret', '签名密钥', true, false],
+    ['key', '机器人 Key', false, false]
+  ],
   serverchan: [['key', 'SendKey', true, true]],
   telegram: [
     ['bot_token', 'Bot Token', true, true],
@@ -86,7 +91,7 @@ const configFields = computed(() => kindFields[form.kind] || []);
 
 function openCreate() {
   editing.value = null;
-  Object.assign(form, { name: '', kind: kindsCatalog.value[0] || 'webhook', config: {}, events: ['scan_completed', 'new_assets'], enabled: true });
+  Object.assign(form, { name: '', kind: kindsCatalog.value[0] || 'webhook', config: {}, events: ['scan_completed', 'new_assets', 'intel_new'], enabled: true });
   modal.value = true;
 }
 

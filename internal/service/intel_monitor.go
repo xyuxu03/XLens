@@ -30,6 +30,7 @@ type IntelMonitorService struct {
 
 	mu      sync.Mutex
 	running map[string]context.CancelFunc
+	notify  func(context.Context, *monitor.Monitor, []*monitor.Result)
 }
 
 func NewIntelMonitorService(store monitor.Store, gh *github.Client, cv *cve.Client, log *slog.Logger) *IntelMonitorService {
@@ -41,6 +42,12 @@ func NewIntelMonitorService(store monitor.Store, gh *github.Client, cv *cve.Clie
 
 func (s *IntelMonitorService) WithClock(now func() time.Time) *IntelMonitorService {
 	s.now = now
+	return s
+}
+
+// WithNotify injects the new-findings notifier (webhook / IM channels).
+func (s *IntelMonitorService) WithNotify(fn func(context.Context, *monitor.Monitor, []*monitor.Result)) *IntelMonitorService {
+	s.notify = fn
 	return s
 }
 
@@ -260,6 +267,12 @@ func (s *IntelMonitorService) execute(ctx context.Context, m *monitor.Monitor) (
 	newCount := 0
 	if searchErr == nil {
 		newCount, searchErr = s.store.UpsertResults(ctx, m.ID, m.Kind, items, now)
+	}
+	if newCount > 0 && s.notify != nil {
+		if fresh, err := s.store.ListResultsSince(ctx, m.ID, now.Add(-time.Second)); err == nil && len(fresh) > 0 {
+			mc := *m
+			go s.notify(context.Background(), &mc, fresh)
+		}
 	}
 	finished := s.now().UTC()
 	run.FinishedAt = &finished

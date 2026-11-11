@@ -11,6 +11,8 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"strings"
+
 	"github.com/stretchr/testify/require"
 )
 
@@ -66,6 +68,33 @@ func TestFeishuAndDingTalkShapes(t *testing.T) {
 	require.NoError(t, Send(context.Background(), ds.Client(), KindDingTalk, map[string]any{"webhook_url": ds.URL, "secret": "SEC"}, Message{Title: "t", Lines: []string{"l"}}))
 	require.Contains(t, seenURL, "timestamp=")
 	require.Contains(t, seenURL, "sign=")
+}
+
+func TestWPSPayloadAndSignature(t *testing.T) {
+	var body []byte
+	var headers http.Header
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ = io.ReadAll(r.Body)
+		headers = r.Header.Clone()
+	}))
+	defer srv.Close()
+
+	msg := Message{Event: "intel_new", Title: "监控", Lines: []string{"发现 1 条"}}
+	require.NoError(t, Send(context.Background(), srv.Client(), KindWPS, map[string]any{
+		"url": srv.URL + "?key=ROBOT", "secret": "s3cr3t",
+	}, msg))
+
+	var payload struct {
+		MsgType  string `json:"msgtype"`
+		Markdown struct {
+			Text string `json:"text"`
+		} `json:"markdown"`
+	}
+	require.NoError(t, json.Unmarshal(body, &payload))
+	require.Equal(t, "markdown", payload.MsgType)
+	require.Contains(t, payload.Markdown.Text, "监控")
+	require.NotEmpty(t, headers.Get("Content-Md5"))
+	require.True(t, strings.HasPrefix(headers.Get("Authorization"), "ROBOT:"))
 }
 
 func TestUnknownKind(t *testing.T) {

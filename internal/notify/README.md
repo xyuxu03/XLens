@@ -18,14 +18,15 @@
 
 ## 对外契约（Use this package）
 
-- `Kinds() []string`：返回全部支持的 kind：`webhook`、`feishu`、`dingtalk`、`wecom`、`serverchan`、`telegram`，顺序固定。
+- `Kinds() []string`：返回全部支持的 kind：`webhook`、`feishu`、`dingtalk`、`wecom`、`serverchan`、`telegram`、`wps`，顺序固定。
 - `ValidateConfig(kind string, cfg map[string]any) error`：未知 kind、缺失必填键、必填值为空字符串、非字符串值、未知键都会返回错误。各 kind 契约：
   - `webhook`：必填 `url`，可选 `secret`；
   - `feishu`：必填 `webhook_url`，可选 `secret`；
   - `dingtalk`：必填 `webhook_url`，可选 `secret`；
   - `wecom`：必填 `webhook_url`；
   - `serverchan`：必填 `key`；
-  - `telegram`：必填 `bot_token`、`chat_id`。
+  - `telegram`：必填 `bot_token`、`chat_id`；
+  - `wps`：必填 `url`，可选 `secret`、`key`（WPS 协作 webhook 机器人，markdown 载荷 + 签名头）。
 - `Send(ctx, hc *http.Client, kind string, cfg map[string]any, msg Message) error`：`hc == nil` 时使用 `http.DefaultClient`；未知 kind 返回错误；HTTP 状态非 2xx 时读取最多 512 字节响应体并返回 `channel returned <code>: <body>`。请求绑定 `ctx`，取消会中止投递；本函数不重试、不超时（由传入 client/ctx 控制）。
 - `Message{Event, Title, Lines, URL}`：`Text()` 输出 `Title` + 逐行 `Lines` + 可选 `URL`；`Markdown()` 输出加粗标题、`- ` 列表项与 `[查看详情](URL)`。
 - `sendWebhook`：把 `Message` 序列化为 JSON POST 到 `url`；始终带 `X-XLens-Event: <event>`；配置 `secret` 时附加 `X-XLens-Signature: sha256=<hex(HMAC-SHA256(secret, body))>`，接收方应对原始 body 重新计算。

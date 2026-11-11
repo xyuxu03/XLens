@@ -201,6 +201,14 @@ func scanIntelResult(row *sql.Rows) (*monitor.Result, error) {
 	return &r, nil
 }
 
+func (r *IntelMonitorRepo) ListResultsSince(ctx context.Context, monitorID string, since time.Time) ([]*monitor.Result, error) {
+	rows, err := r.db.QueryContext(ctx, intelResultSelect+` WHERE monitor_id = ? AND first_seen >= ? ORDER BY first_seen DESC LIMIT 100`, monitorID, formatTime(since))
+	if err != nil {
+		return nil, err
+	}
+	return collect(rows, scanIntelResult)
+}
+
 func (r *IntelMonitorRepo) ListResults(ctx context.Context, monitorID string, limit int) ([]*monitor.Result, error) {
 	if limit <= 0 || limit > 2000 {
 		limit = 500
