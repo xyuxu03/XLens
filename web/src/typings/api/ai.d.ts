@@ -9,8 +9,6 @@ declare namespace Api {
       | 'failed'
       | 'cancelled'
       | 'interrupted';
-    type ActionStatus = 'proposed' | 'approved' | 'running' | 'done' | 'failed' | 'rejected' | 'cancelled';
-    type Confidence = 'low' | 'medium' | 'high';
 
     interface Config {
       enabled: boolean;
@@ -21,6 +19,8 @@ declare namespace Api {
       clear_api_key?: boolean;
       timeout_seconds: number;
       max_output_tokens: number;
+      /** 人物设定（角色卡），仅影响 AI 对话的语气与风格；留空使用默认助手 */
+      persona?: string;
     }
 
     interface PublicConfig extends Omit<Config, 'api_key' | 'clear_api_key'> {
@@ -50,76 +50,82 @@ declare namespace Api {
       finished_at?: string;
     }
 
-    interface InsightPayload {
-      service_name: string;
-      technologies: string[];
-      purpose: string;
-      priority: 'low' | 'normal' | 'high';
-      rationale: string;
-      evidence_refs: string[];
-    }
-
-    interface Insight {
-      id: string;
-      run_id: string;
-      project_id: string;
-      asset_id: string;
-      kind: string;
-      summary: string;
-      labels: string[];
-      confidence: Confidence;
-      verification: 'inferred' | 'verified' | 'rejected';
-      evidence_refs: string[];
-      payload: InsightPayload;
-      provider: string;
-      model: string;
-      prompt_version: string;
-      evidence_hash: string;
-      created_at: string;
-    }
-
-    interface AnalyzeResult {
-      run: Run;
-      insight: Insight;
-    }
-
-    interface ActionResult {
-      scan_id: string;
-      status: string;
-      asset_total: number;
-      asset_counts: Record<string, number>;
-      assets: Array<{ id: string; type: string; value: string }>;
-    }
-
-    interface Action {
-      id: string;
-      run_id: string;
-      project_id: string;
-      round: number;
-      capability: 'subdomain' | 'resolve' | 'port' | 'web' | 'tls' | 'crawl';
-      targets: string[];
-      rate: 'slow' | 'normal';
-      reason: string;
-      evidence_refs: string[];
-      status: ActionStatus;
-      recon_run_id?: string;
-      result_summary?: ActionResult;
-      error?: string;
-      dedupe_key: string;
-      created_at: string;
-      decided_at?: string;
-      finished_at?: string;
-    }
-
-    interface AssistRunResult {
-      run: Run;
-      actions: Action[];
-    }
-
     interface TestResult {
       content: string;
       input_tokens: number;
       output_tokens: number;
+    }
+
+    interface ChatMessage {
+      role: string;
+      content: string;
+    }
+
+    interface ChatRequest {
+      /** 省略即全局会话，工具可查看全部项目。 */
+      project_id?: string;
+      /** 省略即默认会话（当前只支持单一会话）。 */
+      conversation_id?: string;
+      message: string;
+      history?: ChatMessage[];
+    }
+
+    interface ChatToolCall {
+      name: string;
+      args: Record<string, unknown>;
+      result: string;
+    }
+
+    /** 已持久化的对话消息（刷新后可恢复）。 */
+    interface StoredChatMessage {
+      id: string;
+      conversation_id: string;
+      role: 'user' | 'assistant';
+      content: string;
+      tool_calls?: ChatToolCall[];
+      error?: boolean;
+      created_at: string;
+    }
+
+    interface ChatMessageList {
+      items: StoredChatMessage[];
+    }
+
+    interface ClearChatResult {
+      deleted: number;
+    }
+
+    interface ChatResponse {
+      answer: string;
+      tool_calls: ChatToolCall[];
+      run: Run;
+    }
+
+    /** 流式对话事件：delta 增量文本 / tool 工具调用完成 / done 结束 / error 失败。 */
+    type ChatEventType = 'delta' | 'tool' | 'done' | 'error';
+
+    interface ChatEvent {
+      type: ChatEventType;
+      /** delta：本次新增的答案文本 */
+      text?: string;
+      /** tool：刚执行完的工具调用 */
+      tool_call?: ChatToolCall;
+      /** done：完整响应 */
+      response?: ChatResponse;
+      /** error：失败原因 */
+      error?: string;
+    }
+
+    /** 「一键获取模型」返回的端点模型条目；仅 id 必有，其余字段视端点披露情况。 */
+    interface DiscoveredModel {
+      id: string;
+      name?: string;
+      context_window?: number;
+      max_tokens?: number;
+    }
+
+    interface ModelList {
+      models: DiscoveredModel[];
     }
   }
 }

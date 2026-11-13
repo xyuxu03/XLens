@@ -1,0 +1,25 @@
+id: jboss-unauth
+info:
+  name: 'jboss-unauth'
+  author: xlens
+  severity: medium
+  reference:
+  - https://xz.aliyun.com/t/6103
+  tags: xlens-seed
+http:
+- method: GET
+  path:
+  - '{{BaseURL}}/jmx-console/'
+  matchers-condition: and
+  matchers:
+  - type: status
+    status:
+    - 200
+  - type: word
+    part: body
+    words:
+    - jboss.management.local
+  - type: word
+    part: body
+    words:
+    - jboss.web

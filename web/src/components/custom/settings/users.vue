@@ -4,6 +4,7 @@ import { useRoute } from 'vue-router';
 import { NButton, NModal, NForm, NFormItem, NInput, NSelect, NTag, useMessage } from 'naive-ui';
 import type { FormInst } from 'naive-ui';
 import { fetchListUsers, fetchCreateUser, fetchPatchUser } from '@/service/api';
+import { MODAL_WIDTH } from '@/constants/ui';
 import { useTablePage } from '@/composables/useTablePage';
 import { formatFromNow } from '@/utils/format';
 
@@ -64,12 +65,24 @@ async function submitCreate() {
 // row actions: password / role / disable
 // ---------------------------------------------------------------------------
 
-async function changePassword(row: Api.User.User) {
-  const pw = window.prompt(`为 ${row.username} 设置新密码，至少 8 位`);
-  if (!pw) return;
-  const { error } = await fetchPatchUser(row.id, { password: pw });
-  if (!error) message.success('密码已更新');
-  load();
+const resetTarget = ref<Api.User.User | null>(null);
+const resetPassword = ref('');
+const resetting = ref(false);
+function openResetPassword(row: Api.User.User) {
+  resetTarget.value = row;
+  resetPassword.value = '';
+}
+async function submitResetPassword() {
+  if (resetPassword.value.length < 8) {
+    message.warning('密码至少 8 位');
+    return;
+  }
+  resetting.value = true;
+  const { error } = await fetchPatchUser(resetTarget.value!.id, { password: resetPassword.value });
+  resetting.value = false;
+  if (error) return;
+  message.success('密码已更新');
+  resetTarget.value = null;
 }
 
 // system_admin accounts are protected server-side (no demote/disable);
@@ -119,7 +132,7 @@ const columns = [
     width: 300,
     render: (row: Api.User.User) => {
       const actions = [
-        h(NButton, { size: 'small', onClick: () => changePassword(row) }, { default: () => '改密码' })
+        h(NButton, { size: 'tiny', quaternary: true, onClick: () => openResetPassword(row) }, { default: () => '改密码' })
       ];
       if (row.role !== 'system_admin') {
         actions.push(
@@ -132,7 +145,7 @@ const columns = [
           }),
           h(
             NButton,
-            { size: 'tiny', onClick: () => toggleDisabled(row) },
+            { size: 'tiny', quaternary: true, type: row.disabled ? undefined : 'warning', onClick: () => toggleDisabled(row) },
             { default: () => (row.disabled ? '启用' : '禁用') }
           )
         );
@@ -173,16 +186,16 @@ const columns = [
       </NPagination>
     </div>
 
-    <NModal v-model:show="showCreate" preset="card" title="新建账号" class="w-420px">
+    <NModal v-model:show="showCreate" preset="card" title="新建账号" :style="{ width: `${MODAL_WIDTH.form}px`, maxWidth: 'calc(100vw - 40px)' }">
       <NForm ref="createRef" :model="createForm" label-placement="top" :show-feedback="false">
         <NFormItem label="用户名" path="username" :rule="{ required: true, message: '请输入用户名' }">
-          <NInput v-model:value="createForm.username" placeholder="用户名" size="small" />
+          <NInput v-model:value="createForm.username" placeholder="用户名" />
         </NFormItem>
         <NFormItem label="密码" path="password" :rule="{ required: true, message: '请输入密码，至少 8 位' }">
-          <NInput v-model:value="createForm.password" type="password" show-password-on="click" placeholder="至少 8 位" size="small" />
+          <NInput v-model:value="createForm.password" type="password" show-password-on="click" placeholder="至少 8 位" />
         </NFormItem>
         <NFormItem label="角色" path="role">
-          <NSelect v-model:value="createForm.role" :options="roleOptions" size="small" />
+          <NSelect v-model:value="createForm.role" :options="roleOptions" />
         </NFormItem>
         <div class="flex justify-end gap-2">
           <NButton @click="showCreate = false">取消</NButton>
@@ -190,7 +203,17 @@ const columns = [
         </div>
       </NForm>
     </NModal>
+
+    <NModal :show="Boolean(resetTarget)" preset="card" :title="`重置密码 · ${resetTarget?.username ?? ''}`" :style="{ width: `${MODAL_WIDTH.form}px`, maxWidth: 'calc(100vw - 40px)' }" @update:show="resetTarget = null">
+      <NForm label-placement="top" :show-feedback="false">
+        <NFormItem label="新密码">
+          <NInput v-model:value="resetPassword" type="password" show-password-on="click" placeholder="至少 8 位" @keyup.enter="submitResetPassword" />
+        </NFormItem>
+        <div class="flex justify-end gap-8px">
+          <NButton @click="resetTarget = null">取消</NButton>
+          <NButton type="primary" :loading="resetting" :disabled="resetPassword.length < 8" @click="submitResetPassword">确认</NButton>
+        </div>
+      </NForm>
+    </NModal>
   </div>
 </template>
-
-<style scoped></style>

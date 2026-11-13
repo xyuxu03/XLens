@@ -1,0 +1,22 @@
+id: couchdb-unauth
+info:
+  name: CouchDB 未授权访问
+  author: xlens
+  severity: high
+  description: CouchDB /_config 未认证可读，泄露节点配置；通常也意味着数据库可直接读写。
+  tags: xlens-seed,unauth,couchdb
+http:
+  - method: GET
+    path:
+      - "{{BaseURL}}/_config"
+    matchers-condition: and
+    matchers:
+      - type: status
+        status:
+          - 200
+      - type: word
+        part: body
+        words:
+          - "httpd_design_handlers"
+          - "replicator_manager"
+        condition: and

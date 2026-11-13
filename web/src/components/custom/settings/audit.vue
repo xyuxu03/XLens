@@ -2,12 +2,14 @@
 import { h, onMounted, reactive, ref } from 'vue';
 import { NButton, NDatePicker, NInput, NSelect, NTag, useMessage } from 'naive-ui';
 import type { DataTableColumns, PaginationProps } from 'naive-ui';
-import { fetchAuditLogs } from '@/service/api';
+import { deleteAuditLogs, fetchAuditLogs } from '@/service/api';
 import { formatDateTime } from '@/utils/format';
 
 const message = useMessage();
 const loading = ref(false);
 const entries = ref<Api.Audit.LogEntry[]>([]);
+const checkedRowKeys = ref<string[]>([]);
+const deleting = ref(false);
 
 // Filter set (server-side): action, actor, time window.
 const action = ref<string | null>(null);
@@ -37,7 +39,8 @@ const actionMeta: Record<string, { label: string; kind: 'success' | 'error' | 'w
   proxy_updated: { label: '更新代理', kind: 'warning' },
   proxy_deleted: { label: '删除代理', kind: 'error' },
   proxy_default_updated: { label: '设置默认代理', kind: 'warning' },
-  capture_updated: { label: '修改流量捕获', kind: 'warning' }
+  capture_updated: { label: '修改流量捕获', kind: 'warning' },
+  audit_logs_deleted: { label: '删除审计日志', kind: 'error' }
 };
 const actionOptions = Object.entries(actionMeta).map(([value, m]) => ({ label: m.label, value }));
 
@@ -87,17 +90,34 @@ async function load() {
   loading.value = false;
 }
 
-function resetFilters() {
-  action.value = null;
-  actor.value = '';
-  range.value = null;
-  pagination.page = 1;
-  load();
+function removeSelected() {
+  const count = checkedRowKeys.value.length;
+  if (!count || deleting.value) return;
+  window.$dialog?.warning({
+    title: '删除审计日志',
+    content: `确认删除选中的 ${count} 条日志？此操作不可恢复。`,
+    positiveText: '删除',
+    negativeText: '取消',
+    onPositiveClick: async () => {
+      deleting.value = true;
+      const { data, error } = await deleteAuditLogs(checkedRowKeys.value);
+      deleting.value = false;
+      if (error || !data) {
+        message.error('删除审计日志失败');
+        return;
+      }
+      checkedRowKeys.value = [];
+      if (entries.value.length === count && (pagination.page ?? 1) > 1) pagination.page = (pagination.page ?? 1) - 1;
+      message.success(`已删除 ${data.deleted} 条日志`);
+      await load();
+    }
+  });
 }
 
 const rowKey = (row: Api.Audit.LogEntry) => row.id;
 
 const columns: DataTableColumns<Api.Audit.LogEntry> = [
+  { type: 'selection', width: 36, fixed: 'left' },
   {
     title: '时间',
     key: 'created_at',
@@ -137,12 +157,12 @@ const columns: DataTableColumns<Api.Audit.LogEntry> = [
       row.object_type
         ? h(
             'span',
-            { class: 'text-12px break-all', title: row.object_id },
+            { class: 'block truncate text-12px', title: `${row.object_type}:${row.object_id || ''}` },
             `${row.object_type}:${row.object_id && row.object_id.length > 18 ? `${row.object_id.slice(0, 8)}…` : row.object_id}`
           )
         : h('span', { class: 'opacity-60' }, '—')
   },
-  { title: '详情', key: 'detail', minWidth: 200, render: row => h('span', { class: 'text-12px break-all' }, row.detail || '—') },
+  { title: '详情', key: 'detail', minWidth: 200, ellipsis: { tooltip: true }, render: row => h('span', { class: 'block truncate text-12px', title: row.detail || '—' }, row.detail || '—') },
   { title: '来源 IP', key: 'ip', width: 120, render: row => row.ip || '—' }
 ];
 
@@ -151,7 +171,26 @@ onMounted(load);
 
 <template>
   <div class="xl-tab-stack h-full min-h-0">
-    <div class="xl-page-header">
+    <PageHeader title="审计日志" description="登录、配置变更与扫描操作记录">
+      <template #actions>
+        <NButton
+          size="small"
+          type="error"
+          :disabled="!checkedRowKeys.length"
+          :loading="deleting"
+          @click="removeSelected"
+        >
+          <template #icon><SvgIcon icon="mdi:delete-outline" /></template>
+          {{ checkedRowKeys.length ? `删除选中 (${checkedRowKeys.length})` : '删除日志' }}
+        </NButton>
+        <NButton size="small" :loading="loading" @click="load">
+          <template #icon><SvgIcon icon="mdi:refresh" /></template>
+          刷新
+        </NButton>
+      </template>
+    </PageHeader>
+
+    <div class="xl-filter-bar">
       <NSelect
         v-model:value="action"
         :options="actionOptions"
@@ -165,7 +204,7 @@ onMounted(load);
         v-model:value="actor"
         placeholder="操作者"
         size="small"
-        class="w-140px shrink-0"
+        class="xl-control-input"
         clearable
         @keyup-enter="pagination.page = 1; load()"
         @clear="pagination.page = 1; load()"
@@ -178,25 +217,23 @@ onMounted(load);
         class="w-320px shrink-0"
         @update:value="pagination.page = 1; load()"
       />
-      <div class="flex-1" />
-      <NSpace :size="8" class="shrink-0" :wrap="false">
-        <NButton size="small" @click="resetFilters">重置</NButton>
-        <NButton size="small" type="primary" @click="load">刷新</NButton>
-      </NSpace>
     </div>
 
     <div class="xl-data-region">
       <NDataTable
+        v-model:checked-row-keys="checkedRowKeys"
         :columns="columns"
         :data="entries"
         :loading="loading"
         :row-key="rowKey"
         :pagination="pagination"
         remote
-        :scroll-x="1000"
+        :scroll-x="1036"
         flex-height
         class="h-full"
-      />
+      >
+        <template #empty><NEmpty description="暂无审计日志" /></template>
+      </NDataTable>
     </div>
   </div>
 </template>

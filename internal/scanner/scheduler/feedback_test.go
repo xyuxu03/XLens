@@ -18,8 +18,8 @@ import (
 	"github.com/xyuxu/xlens/internal/scanner/queue"
 	"github.com/xyuxu/xlens/internal/scanner/scheduler"
 	"github.com/xyuxu/xlens/internal/scanner/worker"
-	"github.com/xyuxu/xlens/internal/service"
-	"github.com/xyuxu/xlens/internal/storage/mem"
+	"github.com/xyuxu/xlens/internal/service/contract"
+	"github.com/xyuxu/xlens/internal/storage/storagetest"
 )
 
 // fakeCrawler is a no-op WebCrawler for pipeline wiring.
@@ -43,7 +43,8 @@ func (apiExtractExec) Execute(ctx context.Context, job *model.Job, emit model.Em
 // budget is accounted, findings are backfilled to the stage, and the scan
 // still settles to completed.
 func TestSchedulerFeedbackLoop(t *testing.T) {
-	store := mem.New()
+	store := storagetest.Open(t)
+	storagetest.SeedProject(t, store, "p1")
 	q := queue.New(store, queue.WithLeaseTTL(2*time.Second))
 
 	resolver := &capability.FakeResolver{Results: map[string]capability.ResolveResult{
@@ -78,7 +79,7 @@ func TestSchedulerFeedbackLoop(t *testing.T) {
 	sch := scheduler.New(store, q, scheduler.Config{PollInterval: 15 * time.Millisecond}, nil).
 		WithCancels(reg).
 		WithFindings(findings)
-	emit := service.NewEmitFactory(store, store, findings, nil)
+	emit := contract.NewEmitFactory(store, store, findings, nil)
 	pool := worker.New(q, execs, emit, worker.Config{
 		Owner: "w", PollInterval: 10 * time.Millisecond, LeaseTTL: 2 * time.Second,
 	}, nil).WithCancels(reg)
@@ -89,7 +90,7 @@ func TestSchedulerFeedbackLoop(t *testing.T) {
 	go func() { _ = pool.Run(ctx) }()
 
 	// The real emit factory resolves the job's scan + project (scope/egress).
-	require.NoError(t, store.CreateProject(ctx, &asset.Project{ID: "p1", Name: "feedback-test"}))
+	// The project is already seeded above (SeedProject).
 
 	plan := persistPlan(t, store, "full_recon", []string{"example.com"})
 

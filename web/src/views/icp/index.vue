@@ -1,453 +1,292 @@
 <script setup lang="ts">
-import { computed, h, onMounted, reactive, ref, watch } from 'vue';
-import { NButton, NPopconfirm, NSpace, NTag } from 'naive-ui';
+import { computed, h, ref } from 'vue';
+import { NAlert, NButton, NDataTable, NInput, NInputGroup, NSpin, NTag } from 'naive-ui';
 import type { DataTableColumns } from 'naive-ui';
-import {
-  fetchBatchExportICPTasks,
-  fetchBatchICPTasks,
-  fetchCreateICPTask,
-  fetchDeleteICPTask,
-  fetchExportICPTask,
-  fetchGetICPTask,
-  fetchListICPTasks,
-  fetchRetryICPTask,
-  fetchStopICPTask
-} from '@/service/api';
-import { formatDuration, formatFromNow } from '@/utils/format';
-import { usePagedQuery } from '@/composables/usePagedQuery';
-import { usePolling } from '@/composables/usePolling';
+import { fetchICP } from '@/service/api';
+import { formatDateTime } from '@/utils/format';
+import PageHero, { type HeroStat } from '@/components/custom/layout/page-hero.vue';
+import EmptyState from '@/components/custom/ui/empty-state.vue';
 
-const statusMeta: Record<Api.Enrich.TaskStatus, { label: string; type: 'default' | 'info' | 'success' | 'warning' | 'error' }> = {
-  pending: { label: '排队中', type: 'warning' },
-  running: { label: '查询中', type: 'info' },
-  completed: { label: '已完成', type: 'success' },
-  failed: { label: '失败', type: 'error' },
-  stopped: { label: '已停止', type: 'default' }
-};
+const RECENT_KEY = 'xlens:icp-recent';
 
-const filters = reactive({ status: '', q: '' });
-const stats = ref<Record<string, number>>({});
+const keyword = ref('');
+const loading = ref(false);
+const result = ref<Api.Enrich.ICPResult | null>(null);
+const errorMessage = ref('');
+const recent = ref<string[]>(loadRecent());
 
-const { items, total, page, pageSize, pageSizes, loading, load, reload } = usePagedQuery<Api.Enrich.Task, { status?: string; q?: string }>({
-  filters: computed(() => ({ status: filters.status || undefined, q: filters.q || undefined })),
-  fetcher: async q => {
-    const { data, error } = await fetchListICPTasks(q);
-    if (data?.stats) stats.value = data.stats;
-    return error ? { error } : { data };
+function loadRecent(): string[] {
+  try {
+    const list: unknown = JSON.parse(localStorage.getItem(RECENT_KEY) || '[]');
+    return Array.isArray(list) ? list.filter((x): x is string => typeof x === 'string').slice(0, 8) : [];
+  } catch {
+    return [];
   }
-});
-
-const autoRefresh = ref(true);
-const polling = usePolling(() => load(), { interval: 5000, immediate: false });
-watch(
-  [autoRefresh, items],
-  () => {
-    const active = items.value.some(t => t.status === 'pending' || t.status === 'running');
-    if (autoRefresh.value && active) polling.start();
-    else polling.stop();
-  },
-  { immediate: true }
-);
-
-function queryTypeLabel(t: string) {
-  return ({ web: '网站', app: 'APP', mapp: '小程序', kapp: '快应用' } as Record<string, string>)[t] ?? t;
 }
 
-const statusCards = computed(() => [
-  { key: '', label: '全部任务', value: total.value, icon: 'mdi:clipboard-list-outline', color: '#0ea5e9' },
-  { key: 'running', label: '查询中', value: stats.value.running ?? 0, icon: 'mdi:progress-clock', color: '#2080f0' },
-  { key: 'completed', label: '已完成', value: stats.value.completed ?? 0, icon: 'mdi:check-circle-outline', color: '#16a34a' },
-  { key: 'failed', label: '异常 / 停止', value: (stats.value.failed ?? 0) + (stats.value.stopped ?? 0), icon: 'mdi:alert-circle-outline', color: '#dc2626' }
+function remember(query: string) {
+  recent.value = [query, ...recent.value.filter(x => x !== query)].slice(0, 8);
+  localStorage.setItem(RECENT_KEY, JSON.stringify(recent.value));
+}
+
+function clearRecent() {
+  recent.value = [];
+  localStorage.removeItem(RECENT_KEY);
+}
+
+function errorText(error: unknown) {
+  // 后端对限流（429）已返回中文提示（含冷却说明），这里尽量透传
+  const err = error as { msg?: string; message?: string } | null;
+  return err?.msg || err?.message || '查询失败，请稍后重试';
+}
+
+async function search(query = keyword.value) {
+  const q = query.trim();
+  if (!q || loading.value) return;
+  keyword.value = q;
+  loading.value = true;
+  result.value = null;
+  errorMessage.value = '';
+  const { data, error } = await fetchICP(q);
+  loading.value = false;
+  if (error || !data) {
+    errorMessage.value = errorText(error);
+    return;
+  }
+  result.value = data;
+  remember(q);
+}
+
+const mono = (text?: string) => h('span', { class: 'xl-mono block truncate', title: text || '—' }, text || '—');
+
+const columns: DataTableColumns<Api.Enrich.ICPRecord> = [
+  {
+    title: '域名 / 名称',
+    key: 'domain',
+    minWidth: 170,
+    ellipsis: { tooltip: true },
+    render: row => mono(row.domain || row.app_name || row.service_name)
+  },
+  {
+    title: '网站 / 应用名称',
+    key: 'service_name',
+    minWidth: 150,
+    ellipsis: { tooltip: true },
+    render: row => row.service_name || row.app_name || '—'
+  },
+  {
+    title: '备案主体',
+    key: 'unit_name',
+    minWidth: 210,
+    ellipsis: { tooltip: true },
+    render: row => h('span', { class: 'font-medium', title: row.unit_name || '—' }, row.unit_name || '—')
+  },
+  {
+    title: '主体性质',
+    key: 'nature_name',
+    width: 100,
+    render: row => h(NTag, { size: 'small', bordered: false, round: true }, { default: () => row.nature_name || '—' })
+  },
+  { title: '服务备案号', key: 'service_licence', width: 190, render: row => mono(row.service_licence) },
+  { title: '主备案号', key: 'main_licence', width: 170, render: row => mono(row.main_licence) },
+  { title: '审核时间', key: 'update_record_time', width: 130, render: row => row.update_record_time || '—' }
+];
+
+const records = computed(() => result.value?.records ?? []);
+const unitCount = computed(() => new Set(records.value.map(r => r.unit_name).filter(Boolean)).size);
+const siteCount = computed(() => records.value.filter(r => r.domain || r.service_name || r.app_name).length);
+const examples = ['example.com', 'baidu.com', '腾讯科技'];
+
+const heroStats = computed<HeroStat[]>(() => [
+  { icon: 'mdi:database-outline', label: '备案记录', value: (result.value?.total ?? 0).toLocaleString(), tone: 'primary' },
+  { icon: 'mdi:domain', label: '网站 / APP', value: siteCount.value.toLocaleString(), tone: 'info' },
+  { icon: 'mdi:account-group-outline', label: '备案主体', value: unitCount.value.toLocaleString(), tone: 'success' },
+  {
+    icon: 'mdi:shield-check-outline',
+    label: '数据来源',
+    value: result.value ? (result.value.cached ? '缓存' : '实时') : '待查询',
+    tone: result.value?.cached ? 'warning' : 'default'
+  }
 ]);
 
-function requestErrorMessage(error: unknown) {
-  return String(
-    (error as { msg?: string; message?: string })?.msg || (error as { message?: string })?.message || '请求失败'
-  );
+function useExample(value: string) {
+  keyword.value = value;
+  void search(value);
 }
 
-async function refresh() {
-  await load();
+function clearAll() {
+  keyword.value = '';
+  result.value = null;
+  errorMessage.value = '';
 }
 
-// ---------------------------------------------------------------------------
-// create
-// ---------------------------------------------------------------------------
-const createVisible = ref(false);
-const creating = ref(false);
-const queryTypeOptions = [
-  { label: '网站', value: 'web' },
-  { label: 'APP', value: 'app' },
-  { label: '小程序', value: 'mapp' },
-  { label: '快应用', value: 'kapp' }
-];
-const form = reactive({ query: '', name: '', query_type: 'web' as Api.Enrich.ICPQueryType, max_pages: 10 });
-
-function openCreate() {
-  form.query = '';
-  form.name = '';
-  form.query_type = 'web';
-  form.max_pages = 10;
-  createVisible.value = true;
-}
-
-async function submitCreate() {
-  const query = form.query.trim();
-  if (!query) {
-    window.$message?.warning('请输入域名或企业名称');
-    return;
-  }
-  creating.value = true;
-  const { data, error } = await fetchCreateICPTask({
-    query,
-    name: form.name.trim() || undefined,
-    query_type: form.query_type,
-    max_pages: form.max_pages || 10
-  });
-  creating.value = false;
-  if (error) {
-    window.$message?.error(requestErrorMessage(error));
-    return;
-  }
-  createVisible.value = false;
-  window.$message?.success('查询任务已创建');
-  if (data) void openDetail(data);
-  await reload();
-}
-
-// ---------------------------------------------------------------------------
-// actions
-// ---------------------------------------------------------------------------
-async function stopTask(task: Api.Enrich.Task) {
-  const { error } = await fetchStopICPTask(task.id);
-  if (error) {
-    window.$message?.error(requestErrorMessage(error));
-    return;
-  }
-  window.$message?.success('已请求停止');
-  await load();
-}
-
-async function retryTask(task: Api.Enrich.Task) {
-  const { error } = await fetchRetryICPTask(task.id);
-  if (error) {
-    window.$message?.error(requestErrorMessage(error));
-    return;
-  }
-  window.$message?.success('已重新排队');
-  await load();
-}
-
-async function removeTask(task: Api.Enrich.Task) {
-  const { error } = await fetchDeleteICPTask(task.id);
-  if (error) {
-    window.$message?.error(requestErrorMessage(error));
-    return;
-  }
-  window.$message?.success('任务已删除');
-  await load();
-}
-
-async function exportTask(task: Api.Enrich.Task, format: 'csv' | 'json') {
-  const { data, error } = await fetchExportICPTask(task.id, format);
-  if (error || !data) {
-    window.$message?.error(requestErrorMessage(error));
-    return;
-  }
-  const url = URL.createObjectURL(data);
-  const link = document.createElement('a');
-  link.href = url;
-  link.download = `icp-${task.seq}.${format}`;
-  document.body.appendChild(link);
-  link.click();
-  link.remove();
+/** 导出当前结果（纯前端生成，不额外占用后端限流额度） */
+function exportRecords() {
+  if (!records.value.length) return;
+  const header = ['domain', 'service_name', 'unit_name', 'nature_name', 'service_licence', 'main_licence', 'update_record_time'];
+  const rows = records.value.map(record => [
+    record.domain ?? '',
+    record.service_name ?? record.app_name ?? '',
+    record.unit_name ?? '',
+    record.nature_name ?? '',
+    record.service_licence ?? '',
+    record.main_licence ?? '',
+    record.update_record_time ?? ''
+  ]);
+  const csv = [header, ...rows].map(row => row.map(value => `"${String(value).replace(/"/g, '""')}"`).join(',')).join('\n');
+  const url = URL.createObjectURL(new Blob([`﻿${csv}`], { type: 'text/csv;charset=utf-8' }));
+  const anchor = document.createElement('a');
+  anchor.href = url;
+  anchor.download = `xlens-icp-${result.value?.query ?? 'result'}-${Date.now()}.csv`;
+  anchor.click();
   URL.revokeObjectURL(url);
 }
-
-// ---------------------------------------------------------------------------
-// detail
-// ---------------------------------------------------------------------------
-const detailVisible = ref(false);
-const detailLoading = ref(false);
-const detail = ref<Api.Enrich.Task | null>(null);
-
-async function openDetail(task: Api.Enrich.Task) {
-  detailVisible.value = true;
-  detailLoading.value = true;
-  const { data, error } = await fetchGetICPTask(task.id);
-  detailLoading.value = false;
-  if (!error && data) detail.value = data;
-}
-
-const detailRecords = computed(() => detail.value?.records ?? []);
-
-const detailColumns: DataTableColumns<Api.Enrich.ICPRecord> = [
-  { title: '类型', key: 'type', width: 80, render: () => detail.value ? queryTypeLabel(detail.value.query_type) : '—' },
-  { title: '域名 / 名称', key: 'domain', minWidth: 190, render: row => h('span', { class: 'font-mono text-xs' }, row.domain || row.service_name || row.app_name || '—') },
-  { title: '包名 / 版本', key: 'package_name', minWidth: 180, render: row => h('span', { class: 'font-mono text-xs' }, [row.package_name, row.version].filter(Boolean).join(' / ') || '—') },
-  { title: '备案主体', key: 'unit_name', minWidth: 220, render: row => row.unit_name || '—' },
-  { title: '主体性质', key: 'nature_name', width: 100, render: row => row.nature_name || '—' },
-  { title: '服务备案号', key: 'service_licence', width: 190, render: row => h('span', { class: 'font-mono text-xs' }, row.service_licence || '—') },
-  { title: '主备案号', key: 'main_licence', width: 170, render: row => h('span', { class: 'font-mono text-xs' }, row.main_licence || '—') },
-  { title: '审核时间', key: 'update_record_time', width: 150, render: row => row.update_record_time || '—' }
-];
-
-// ---------------------------------------------------------------------------
-// batch
-// ---------------------------------------------------------------------------
-const checkedRowKeys = ref<string[]>([]);
-const batchBusy = ref(false);
-
-async function runBatch(action: 'stop' | 'retry' | 'delete') {
-  if (!checkedRowKeys.value.length || batchBusy.value) return;
-  batchBusy.value = true;
-  const { data, error } = await fetchBatchICPTasks(action, checkedRowKeys.value);
-  batchBusy.value = false;
-  if (error) {
-    window.$message?.error(requestErrorMessage(error));
-    return;
-  }
-  const labels = { stop: '停止', retry: '重试', delete: '删除' };
-  window.$message?.[data?.failed ? 'warning' : 'success'](
-    `${labels[action]}成功 ${data?.succeeded ?? 0} 项${data?.failed ? `，失败 ${data.failed} 项` : ''}`
-  );
-  checkedRowKeys.value = [];
-  await load();
-}
-
-async function exportBatch() {
-  if (!checkedRowKeys.value.length) return;
-  const { data, error } = await fetchBatchExportICPTasks(checkedRowKeys.value);
-  if (error || !data) {
-    window.$message?.error(requestErrorMessage(error));
-    return;
-  }
-  const url = URL.createObjectURL(data);
-  const link = document.createElement('a');
-  link.href = url;
-  link.download = 'icp-tasks.csv';
-  document.body.appendChild(link);
-  link.click();
-  link.remove();
-  URL.revokeObjectURL(url);
-}
-
-// ---------------------------------------------------------------------------
-// table
-// ---------------------------------------------------------------------------
-const columns: DataTableColumns<Api.Enrich.Task> = [
-  { type: 'selection', width: 40 },
-  { title: 'ID', key: 'seq', width: 60, render: row => h('span', { class: 'font-mono tabular-nums' }, `${row.seq}`) },
-  { title: '类型', key: 'query_type', width: 80, render: row => queryTypeLabel(row.query_type) },
-  {
-    title: '查询内容',
-    key: 'query',
-    minWidth: 220,
-    render: row =>
-      h('div', { class: 'flex-col' }, [
-        h('a', { class: 'font-medium text-primary', onClick: () => openDetail(row) }, row.query || '—'),
-        row.name ? h('span', { class: 'text-xs opacity-50' }, row.name) : null
-      ])
-  },
-  {
-    title: '状态',
-    key: 'status',
-    width: 100,
-    render: row => {
-      const meta = statusMeta[row.status] ?? statusMeta.pending;
-      return h(NTag, { size: 'small', type: meta.type, bordered: false }, { default: () => meta.label });
-    }
-  },
-  {
-    title: '备案记录',
-    key: 'record_count',
-    width: 110,
-    render: row => h('span', { class: 'tabular-nums' }, `${row.record_count}${row.total > row.record_count ? ` / ${row.total}` : ''}`)
-  },
-  { title: '页数', key: 'pages', width: 70, render: row => row.pages || '—' },
-  {
-    title: '耗时',
-    key: 'duration',
-    width: 100,
-    render: row => formatDuration(row.started_at, row.finished_at)
-  },
-  { title: '创建', key: 'created_at', width: 120, render: row => formatFromNow(row.created_at) },
-  {
-    title: '操作',
-    key: 'actions',
-    width: 230,
-    fixed: 'right',
-    render: row => {
-      const btns = [
-        h(NButton, { size: 'tiny', onClick: () => openDetail(row) }, { default: () => '详情' }),
-        h(NButton, { size: 'tiny', onClick: () => exportTask(row, 'csv') }, { default: () => '导出' })
-      ];
-      if (row.status === 'pending' || row.status === 'running') {
-        btns.push(h(NButton, { size: 'tiny', onClick: () => stopTask(row) }, { default: () => '停止' }));
-      } else {
-        btns.push(h(NButton, { size: 'tiny', onClick: () => retryTask(row) }, { default: () => '重试' }));
-      }
-      btns.push(
-        h(
-          NPopconfirm,
-          { onPositiveClick: () => removeTask(row) },
-          {
-            trigger: () => h(NButton, { size: 'tiny' }, { default: () => '删除' }),
-            default: () => `删除查询「${row.query}」？`
-          }
-        )
-      );
-      return h('div', { class: 'xl-row-actions' }, btns);
-    }
-  }
-];
-
-onMounted(() => void refresh());
 </script>
 
 <template>
-  <div class="h-full">
-    <NCard size="small" :bordered="false" class="xl-workbench" content-class="xl-workbench__content">
-      <div class="xl-page-header">
-        <span class="xl-page-title">
-          <SvgIcon icon="mdi:file-certificate-outline" class="text-20px" />
-          ICP 备案
-        </span>
-        <div class="xl-page-actions">
-          <div class="flex-y-center gap-6px text-xs opacity-70">
-            <NSwitch v-model:value="autoRefresh" size="small" />
-            自动刷新
-          </div>
-          <NButton size="small" @click="refresh">
-            <template #icon><SvgIcon icon="mdi:refresh" /></template>
-            刷新
-          </NButton>
-          <NButton size="small" type="primary" @click="openCreate">
-            <template #icon><SvgIcon icon="mdi:plus" /></template>
-            新建查询
-          </NButton>
-        </div>
-      </div>
+  <div class="xl-page">
+    <PageHero
+      title="ICP 备案查询"
+      description="输入域名、网站名称或企业名称，直接获取工信部备案记录"
+      icon="mdi:file-certificate-outline"
+      :stats="heroStats"
+    />
 
-      <div class="grid grid-cols-2 gap-12px shrink-0 md:grid-cols-4">
-        <div
-          v-for="card in statusCards"
-          :key="card.key"
-          class="xl-stat-card"
-          :class="{ 'is-active': filters.status === card.key }"
-          @click="filters.status = card.key"
-        >
-          <SvgIcon :icon="card.icon" class="text-26px shrink-0" :style="{ color: card.color }" />
-          <div class="flex-col">
-            <div class="text-20px font-600 tabular-nums leading-tight">{{ card.value }}</div>
-            <div class="text-xs opacity-60">{{ card.label }}</div>
-          </div>
-        </div>
-      </div>
-
-      <div v-if="checkedRowKeys.length" class="xl-selection-bar">
-        <span class="text-sm">已选 {{ checkedRowKeys.length }} 项</span>
-        <NButton size="small" :disabled="batchBusy" @click="runBatch('stop')">停止</NButton>
-        <NButton size="small" :disabled="batchBusy" @click="runBatch('retry')">重试</NButton>
-        <NButton size="small" :disabled="batchBusy" @click="exportBatch">导出</NButton>
-        <NPopconfirm @positive-click="runBatch('delete')">
-          <template #trigger>
-            <NButton size="small" :disabled="batchBusy">删除</NButton>
-          </template>
-          删除选中的 {{ checkedRowKeys.length }} 项查询？
-        </NPopconfirm>
-        <NButton size="small" :disabled="batchBusy" @click="checkedRowKeys = []">清空</NButton>
-        <NTag v-if="batchBusy" size="small" type="info" :bordered="false">处理中…</NTag>
-      </div>
-
-      <div class="xl-filter-panel">
-        <NInput v-model:value="filters.q" size="small" clearable placeholder="域名 / 企业名称" style="width: 260px" />
-        <NSelect
-          v-model:value="filters.status"
-          size="small"
+    <div class="xl-filter-bar xl-filter-bar--card">
+      <NInputGroup class="icp-search">
+        <NInput
+          v-model:value="keyword"
+          class="font-mono"
+          placeholder="example.com / 网站名称 / 企业名称"
           clearable
-          placeholder="状态"
-          :options="Object.entries(statusMeta).map(([value, meta]) => ({ label: meta.label, value }))"
-          style="width: 130px"
-        />
+          @keyup.enter="search()"
+        >
+          <template #prefix><SvgIcon icon="mdi:magnify" class="text-16px opacity-60" /></template>
+        </NInput>
+        <NButton type="primary" :loading="loading" :disabled="!keyword.trim()" @click="search()">查询</NButton>
+        <NButton :disabled="!keyword && !result" @click="clearAll">清空</NButton>
+      </NInputGroup>
+      <div class="flex-1" />
+      <NTag size="small" type="info" :bordered="false" round>实时查询</NTag>
+    </div>
+
+    <div v-if="recent.length" class="icp-recent">
+      <span class="xl-page-desc">最近查询</span>
+      <NTag
+        v-for="item in recent"
+        :key="item"
+        size="small"
+        :bordered="false"
+        class="cursor-pointer"
+        round
+        @click="search(item)"
+      >
+        {{ item }}
+      </NTag>
+      <NButton text size="tiny" class="xl-page-desc" @click="clearRecent">清空</NButton>
+    </div>
+
+    <NAlert v-if="errorMessage" type="error" :bordered="false">{{ errorMessage }}</NAlert>
+
+    <template v-if="result">
+      <div class="icp-summary">
+        <span class="icp-summary__query xl-mono">「{{ result.query }}」</span>
+        <span class="xl-page-desc">
+          共 <b class="icp-summary__count xl-num">{{ result.total }}</b> 条记录
+        </span>
+        <NTag v-if="result.cached" size="small" type="info" :bordered="false" round>缓存结果</NTag>
+        <div class="flex-1" />
+        <span class="xl-page-desc">更新于 {{ formatDateTime(result.fetched_at) }}</span>
+        <NButton size="small" :disabled="!records.length" @click="exportRecords">
+          <template #icon><SvgIcon icon="mdi:download-outline" /></template>
+          导出 CSV
+        </NButton>
       </div>
 
-      <div class="xl-data-region">
+      <div class="xl-data-region icp-table">
         <NDataTable
-          v-model:checked-row-keys="checkedRowKeys"
           :columns="columns"
-          :data="items"
-          :loading="loading"
+          :data="records"
           :bordered="false"
           size="small"
           :single-line="false"
-          flex-height
-          class="h-full"
-          :scroll-x="1180"
-          :row-key="(row: Api.Enrich.Task) => row.id"
+          :scroll-x="1120"
+          :max-height="560"
         >
-          <template #empty><NEmpty description="暂无查询任务" /></template>
+          <template #empty>
+            <EmptyState compact icon="mdi:file-certificate-outline" title="未查询到备案记录" description="请确认域名或企业名称拼写是否正确。" />
+          </template>
         </NDataTable>
       </div>
+    </template>
 
-      <div class="xl-pagination">
-        <div class="flex-1" />
-        <NPagination v-model:page="page" v-model:page-size="pageSize" :item-count="total" :page-sizes="pageSizes" show-size-picker>
-          <template #prefix>共 {{ total }} 条</template>
-        </NPagination>
-      </div>
+    <div v-else-if="loading" class="xl-panel icp-placeholder">
+      <NSpin size="large" description="正在向工信部接口查询，首次查询可能需要几十秒…" />
+    </div>
 
-      <NModal v-model:show="createVisible" preset="card" title="新建 ICP 查询" style="width: 480px; max-width: calc(100vw - 32px)" :bordered="false">
-        <NForm label-placement="top" :show-feedback="false" size="small">
-          <NFormItem label="查询类型">
-            <NSelect v-model:value="form.query_type" :options="queryTypeOptions" />
-          </NFormItem>
-          <NFormItem label="查询内容">
-            <NInput v-model:value="form.query" class="font-mono" placeholder="example.com 或 企业名称" @keyup.enter="submitCreate" />
-          </NFormItem>
-          <NFormItem label="名称">
-            <NInput v-model:value="form.name" placeholder="可选" />
-          </NFormItem>
-          <NFormItem label="最多页数">
-            <NInputNumber v-model:value="form.max_pages" :min="1" :max="30" class="w-full" />
-          </NFormItem>
-        </NForm>
-        <template #footer>
-          <div class="flex justify-end gap-8px">
-            <NButton @click="createVisible = false">取消</NButton>
-            <NButton type="primary" :loading="creating" @click="submitCreate">开始查询</NButton>
-          </div>
-        </template>
-      </NModal>
-
-      <NDrawer v-model:show="detailVisible" width="980" placement="right">
-        <NDrawerContent :title="detail ? `#${detail.seq} · ${detail.query}` : 'ICP 查询详情'" closable>
-          <div v-if="detail" class="flex-col gap-12px">
-            <div class="flex-y-center gap-8px flex-wrap">
-              <NTag :type="statusMeta[detail.status]?.type ?? 'default'" size="small" :bordered="false">
-                {{ statusMeta[detail.status]?.label ?? detail.status }}
-              </NTag>
-              <span class="text-sm opacity-70">{{ detail.record_count }} 条记录 · {{ detail.pages || 0 }} 页</span>
-              <span v-if="detail.error" class="text-sm text-red-500">{{ detail.error }}</span>
-              <div class="flex-1" />
-              <NButton size="small" @click="exportTask(detail, 'csv')">导出 CSV</NButton>
-              <NButton size="small" @click="exportTask(detail, 'json')">导出 JSON</NButton>
-            </div>
-            <NDataTable
-              :columns="detailColumns"
-              :data="detailRecords"
-              :loading="detailLoading"
-              :bordered="false"
-              size="small"
-              :single-line="false"
-              :max-height="620"
-              :scroll-x="1050"
-            />
-          </div>
-        </NDrawerContent>
-      </NDrawer>
-    </NCard>
+    <div v-else class="xl-panel icp-placeholder">
+      <EmptyState
+        icon="mdi:file-certificate-outline"
+        title="输入域名、网站名称或企业名称开始查询"
+        description="数据来自工信部 ICP/IP 地址/域名信息备案管理系统。"
+      >
+        <NButton v-for="item in examples" :key="item" size="small" secondary @click="useExample(item)">
+          {{ item }}
+        </NButton>
+      </EmptyState>
+    </div>
   </div>
 </template>
 
-<style scoped></style>
+<style scoped>
+.icp-search {
+  width: 520px;
+  max-width: 100%;
+  flex: 0 1 520px;
+}
+
+.icp-recent {
+  display: flex;
+  flex-shrink: 0;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 0 2px;
+}
+
+/* 查询摘要：一行信息 + 右侧操作，不再单独占一层卡片 */
+.icp-summary {
+  display: flex;
+  flex-shrink: 0;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 0 2px;
+}
+
+.icp-summary__query {
+  color: var(--xl-text);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.icp-summary__count {
+  color: rgb(var(--primary-color));
+  font-size: 14px;
+  font-weight: 650;
+}
+
+/* 表格按内容高度撑开，数据多时在 560px 内滚动 */
+.icp-table {
+  flex: 0 1 auto;
+}
+
+.icp-placeholder {
+  display: flex;
+  min-height: 320px;
+  flex: 1;
+  align-items: center;
+  justify-content: center;
+  padding: 40px 24px;
+}
+</style>

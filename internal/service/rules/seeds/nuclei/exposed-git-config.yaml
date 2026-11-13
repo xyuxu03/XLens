@@ -1,0 +1,22 @@
+id: exposed-git-config
+info:
+  name: .git 配置泄漏
+  author: xlens
+  severity: high
+  description: 检测到对外的 .git/config，通常意味着整个源代码仓库可被拉取，泄露源码与凭据。
+  tags: xlens-seed,exposure,git
+http:
+  - method: GET
+    path:
+      - "{{BaseURL}}/.git/config"
+    matchers-condition: and
+    matchers:
+      - type: status
+        status:
+          - 200
+      - type: word
+        part: body
+        words:
+          - "[core]"
+          - "repositoryformatversion"
+        condition: and

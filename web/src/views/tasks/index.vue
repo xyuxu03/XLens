@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { computed, h, onMounted, reactive, ref, watch } from 'vue';
-import { NTag, NProgress, NButton, NPopconfirm } from 'naive-ui';
-import { useRoute, useRouter } from 'vue-router';
+import { NTag, NProgress, NButton, NPopconfirm, NTooltip } from 'naive-ui';
+import SvgIcon from '@/components/custom/svg-icon.vue';
+import { useRouter } from 'vue-router';
 import {
   fetchListScansPaged,
   fetchListProjects,
@@ -15,34 +16,59 @@ import {
   fetchBatchScans
 } from '@/service/api';
 import { scanStatusMeta, formatDuration, formatFromNow } from '@/utils/format';
+import { strategyMetaOf } from '@/constants/scan';
+import type { HeroStat } from '@/components/custom/layout/page-hero.vue';
+import PageHero from '@/components/custom/layout/page-hero.vue';
+import StatusTag from '@/components/custom/ui/status-tag.vue';
 import { usePagedQuery } from '@/composables/usePagedQuery';
 import { usePolling } from '@/composables/usePolling';
-import { fetchDashboardOverview } from '@/service/api/dashboard';
+import { enumQuery, stringQuery, useRouteQueryState } from '@/composables/useRouteQueryState';
 
-const route = useRoute();
 const router = useRouter();
 
 const projects = ref<Api.Project.Project[]>([]);
 const strategyTitles = ref<Record<string, string>>({});
 
-const filters = reactive<{ project_id: string; status: string; batch_id: string }>({
-  project_id: (route.query.project_id as string) || '',
-  status: (route.query.status as string) || '',
-  batch_id: (route.query.batch_id as string) || ''
-});
+const SCAN_STATUSES = [
+  '',
+  'pending',
+  'running',
+  'pausing',
+  'paused',
+  'cancelling',
+  'completed',
+  'failed',
+  'cancelled'
+] as const;
 
-watch(
-  () => route.query.batch_id,
-  value => {
-    filters.batch_id = typeof value === 'string' ? value : '';
-  }
-);
+/**
+ * The URL owns every filter that must survive a refresh or a deep link from the
+ * dashboard. Selections and dialogs stay component-local.
+ */
+const filters = useRouteQueryState({
+  project_id: stringQuery(),
+  status: enumQuery(SCAN_STATUSES, ''),
+  batch_id: stringQuery()
+});
 
 function clearBatchFilter() {
   filters.batch_id = '';
-  const query = { ...route.query };
-  delete query.batch_id;
-  router.replace({ path: route.path, query });
+}
+
+/** 各状态的全局任务数：hero 指标用，与当前分页无关。 */
+const statusCounts = reactive({ running: 0, pending: 0, completed: 0, failed: 0 });
+
+async function loadStatusCounts() {
+  const statuses = ['running', 'pending', 'completed', 'failed'] as const;
+  const results = await Promise.all(
+    statuses.map(status =>
+      fetchListScansPaged({ status, limit: 1, offset: 0, project_id: filters.project_id || undefined })
+    )
+  );
+  statuses.forEach((status, index) => {
+    const res = results[index];
+    if (!res.error && res.data) statusCounts[status] = res.data.total;
+  });
 }
 
 const {
@@ -68,10 +94,12 @@ const {
 
 /** Deliberately client-only: the backend list endpoint has no keyword parameter. */
 const clientPageKeyword = ref('');
+const clientStrategy = ref('');
 const clientPageFilteredScans = computed(() => {
   const keyword = clientPageKeyword.value.trim().toLowerCase();
-  if (!keyword) return scans.value;
   return scans.value.filter(scan => {
+    if (clientStrategy.value && scan.pipeline !== clientStrategy.value) return false;
+    if (!keyword) return true;
     const searchText = [
       scan.name,
       scan.pipeline,
@@ -86,10 +114,15 @@ const clientPageFilteredScans = computed(() => {
   });
 });
 
+const strategyOptions = computed(() => [
+  { label: '全部策略', value: '' },
+  ...Object.entries(strategyTitles.value).map(([name, title]) => ({ label: title, value: name }))
+]);
+
 const autoRefresh = ref(true);
 const polling = usePolling(
   async () => {
-    await Promise.all([load(), loadStatusCounts()]);
+    await load();
   },
   { interval: 9000, immediate: false }
 );
@@ -103,7 +136,7 @@ watch(
 );
 
 const projectOptions = computed(() => [
-  { label: '全部资产组', value: '' },
+  { label: '全部项目', value: '' },
   ...projects.value.map(p => ({ label: p.name, value: p.id }))
 ]);
 const statusOptions = [
@@ -118,41 +151,8 @@ const statusOptions = [
   { label: '已取消', value: 'cancelled' }
 ];
 
-const globalStatusCounts = ref<Record<string, number>>({});
-const allTasksTotal = computed(() => Object.values(globalStatusCounts.value).reduce((sum, value) => sum + value, 0));
-async function loadStatusCounts() {
-  const { data, error } = await fetchDashboardOverview({ project_id: filters.project_id || undefined, days: 7 });
-  if (!error && data) globalStatusCounts.value = data.scan_status_counts;
-}
-watch(() => filters.project_id, () => void loadStatusCounts(), { immediate: true });
-
-/** ARL-style status metric cards: click to filter */
-const statusCards = computed(() => [
-  { key: '', label: '全部任务', value: allTasksTotal.value, icon: 'mdi:clipboard-list-outline', color: '#0ea5e9' },
-  {
-    key: 'running',
-    label: '进行中',
-    value: ['pending', 'running', 'pausing'].reduce((sum, status) => sum + (globalStatusCounts.value[status] ?? 0), 0),
-    icon: 'mdi:play-circle-outline',
-    color: '#2080f0'
-  },
-  {
-    key: 'completed',
-    label: '已完成',
-    value: globalStatusCounts.value.completed ?? 0,
-    icon: 'mdi:check-circle-outline',
-    color: '#16a34a'
-  },
-  {
-    key: 'failed',
-    label: '异常 / 停止',
-    value: (globalStatusCounts.value.failed ?? 0) + (globalStatusCounts.value.cancelled ?? 0),
-    icon: 'mdi:alert-circle-outline',
-    color: '#dc2626'
-  }
-]);
-
 onMounted(async () => {
+  void loadStatusCounts();
   const [projRes, stratRes] = await Promise.all([fetchListProjects(), fetchListStrategies()]);
   if (!projRes.error && projRes.data) projects.value = projRes.data;
   if (!stratRes.error && stratRes.data) {
@@ -161,6 +161,72 @@ onMounted(async () => {
     strategyTitles.value = map;
   }
 });
+
+const heroStats = computed<HeroStat[]>(() => [
+  {
+    icon: 'mdi:clipboard-list-outline',
+    label: '全部任务',
+    value: total.value,
+    tone: 'primary',
+    clickable: true,
+    active: !filters.status
+  },
+  {
+    icon: 'mdi:progress-clock',
+    label: '运行中',
+    value: statusCounts.running,
+    tone: 'info',
+    clickable: true,
+    active: filters.status === 'running'
+  },
+  {
+    icon: 'mdi:timer-sand',
+    label: '等待执行',
+    value: statusCounts.pending,
+    tone: 'warning',
+    clickable: true,
+    active: filters.status === 'pending'
+  },
+  {
+    icon: 'mdi:check-circle-outline',
+    label: '已完成',
+    value: statusCounts.completed,
+    tone: 'success',
+    clickable: true,
+    active: filters.status === 'completed'
+  },
+  {
+    icon: 'mdi:alert-circle-outline',
+    label: '执行失败',
+    value: statusCounts.failed,
+    tone: 'error',
+    clickable: true,
+    active: filters.status === 'failed'
+  }
+]);
+
+const statStatus: Record<string, string> = {
+  全部任务: '',
+  运行中: 'running',
+  等待执行: 'pending',
+  已完成: 'completed',
+  执行失败: 'failed'
+};
+
+function onStatClick(stat: HeroStat) {
+  filters.status = (statStatus[stat.label] ?? '') as (typeof SCAN_STATUSES)[number];
+  void reload();
+}
+
+function resetFilters() {
+  filters.project_id = '';
+  filters.status = '';
+  filters.batch_id = '';
+  clientPageKeyword.value = '';
+  clientStrategy.value = '';
+  void reload();
+  void loadStatusCounts();
+}
 
 function requestErrorMessage(error: unknown) {
   return String(
@@ -253,132 +319,130 @@ async function runBatchAction(action: Api.Scan.BatchScanAction) {
     failureVisible.value = true;
     window.$message?.error(`${batchLabels[action]}失败 ${failures.length} 项`);
   }
-  await Promise.all([load(), loadStatusCounts()]);
+  await load();
 }
 
 const columns = [
-  { type: 'selection' as const, width: 40, fixed: 'left' as const },
+  { type: 'selection' as const, width: 36, fixed: 'left' as const },
   {
     title: 'ID',
     key: 'seq',
-    width: 60,
+    width: 50,
     render: (row: Api.Scan.Scan) => h('span', { class: 'font-mono tabular-nums' }, `${row.seq}`)
   },
   {
     title: '任务',
-    key: 'pipeline',
-    minWidth: 180,
+    key: 'name',
+    minWidth: 140,
+    ellipsis: { tooltip: true },
     render: (row: Api.Scan.Scan) => {
       const title = row.name || strategyTitles.value[row.pipeline] || row.pipeline;
-      return h('div', { class: 'flex-col' }, [
-        h('a', { class: 'font-medium text-primary', onClick: () => router.push(`/scan-detail/${row.seq}`) }, title),
-        row.name ? h('span', { class: 'font-mono text-xs opacity-50' }, row.pipeline) : null,
-        row.targets?.length ? h('span', { class: 'text-xs opacity-50 truncate' }, row.targets.join(' ')) : null
+      return h('a', {
+        class: 'block truncate font-medium text-primary',
+        title,
+        onClick: () => router.push(`/scan-detail/${row.seq}`)
+      }, title);
+    }
+  },
+  {
+    title: '策略',
+    key: 'strategy',
+    width: 100,
+    render: (row: Api.Scan.Scan) => {
+      const meta = strategyMetaOf(row.pipeline);
+      return h('div', { class: 'flex items-center gap-2' }, [
+        h(SvgIcon, { icon: meta.icon, class: 'text-14px shrink-0', style: { color: meta.color } }),
+        h('span', { class: 'truncate text-xs' }, strategyTitles.value[row.pipeline] || row.pipeline)
       ]);
     }
   },
   {
-    title: '所属资产组',
+    title: '目标',
+    key: 'targets',
+    minWidth: 140,
+    render: (row: Api.Scan.Scan) => {
+      const targets = row.targets ?? [];
+      if (!targets.length) return h('span', { class: 'opacity-40' }, '—');
+      const label = targets.length > 1 ? `${targets[0]} +${targets.length - 1}` : targets[0];
+      return h(
+        NTooltip,
+        { trigger: 'hover', style: { maxWidth: '520px' } },
+        {
+          trigger: () => h('span', { class: 'block max-w-220px truncate font-mono text-xs' }, label),
+          default: () => h('div', { class: 'max-h-240px overflow-y-auto whitespace-pre-wrap break-all font-mono text-xs' }, targets.join('\n'))
+        }
+      );
+    }
+  },
+  {
+    title: '所属项目',
     key: 'project_id',
-    width: 150,
+    width: 120,
+    ellipsis: { tooltip: true },
     render: (row: Api.Scan.Scan) => projects.value.find(p => p.id === row.project_id)?.name ?? '—'
   },
   {
     title: '状态',
     key: 'status',
-    width: 100,
+    width: 90,
     render: (row: Api.Scan.Scan) => {
       const m = scanStatusMeta(row.status);
-      return h(NTag, { size: 'small', type: m.color, bordered: false }, { default: () => m.label });
+      return h(StatusTag, { label: m.label, tone: m.color });
     }
   },
   {
     title: '进度',
     key: 'progress',
-    width: 170,
+    width: 140,
     render: (row: Api.Scan.Scan) =>
       h('div', { class: 'flex items-center gap-2' }, [
         h(NProgress, {
           type: 'line',
           percentage: row.progress.total_jobs ? Math.round((row.progress.done / row.progress.total_jobs) * 100) : 0,
-          height: 4,
+          height: 6,
           showIndicator: false,
           class: 'flex-1'
         }),
         h(
           'span',
-          { class: 'font-mono text-xs opacity-70 tabular-nums' },
+          { class: 'xl-mono opacity-70 tabular-nums' },
           `${row.progress.done}/${row.progress.total_jobs}`
         )
       ])
   },
-  { title: '发现', key: 'findings', width: 70, render: (row: Api.Scan.Scan) => row.progress.findings },
+  { title: '发现', key: 'findings', width: 60, render: (row: Api.Scan.Scan) => row.progress.findings },
   {
     title: '耗时',
     key: 'duration',
-    width: 100,
-    render: (row: Api.Scan.Scan) => formatDuration(row.started_at, row.finished_at)
+    width: 82,
+    render: (row: Api.Scan.Scan) => {
+      const duration = formatDuration(row.started_at, row.finished_at).replaceAll(' ', '');
+      return h('span', { class: 'block whitespace-nowrap font-mono text-xs tabular-nums', title: duration }, duration);
+    }
   },
-  { title: '创建', key: 'created_at', width: 110, render: (row: Api.Scan.Scan) => formatFromNow(row.created_at) },
+  { title: '创建', key: 'created_at', width: 78, render: (row: Api.Scan.Scan) => formatFromNow(row.created_at) },
   {
     title: '操作',
     key: 'actions',
-    width: 210,
+    width: 160,
     fixed: 'right' as const,
     render: (row: Api.Scan.Scan) => {
-      const btns = [
-        h(
-          NButton,
-          { size: 'tiny', onClick: () => router.push(`/scan-detail/${row.seq}`) },
-          { default: () => '详情' }
-        )
-      ];
-      if (['running', 'pending'].includes(row.status)) {
-        btns.push(
-          h(
-            NButton,
-            { size: 'tiny', onClick: () => doAction(row, 'pause') },
-            { default: () => '暂停' }
-          )
-        );
-      }
-      if (row.status === 'paused') {
-        btns.push(
-          h(
-            NButton,
-            { size: 'tiny', onClick: () => doAction(row, 'resume') },
-            { default: () => '恢复' }
-          )
-        );
-      }
-      if (row.status === 'failed') {
-        btns.push(
-          h(
-            NButton,
-            { size: 'tiny', onClick: () => doAction(row, 'retry') },
-            { default: () => '重试' }
-          )
-        );
-      }
-      if (['running', 'paused', 'pending'].includes(row.status)) {
-        btns.push(
-          h(
-            NButton,
-            { size: 'tiny', onClick: () => doAction(row, 'cancel') },
-            { default: () => '停止' }
-          )
-        );
-      }
+      const rowBtn = (label: string, onClick: () => void, danger = false) =>
+        h(NButton, { size: 'tiny', quaternary: true, ...(danger ? { type: 'error' as const } : {}), onClick }, { default: () => label });
+      const btns = [rowBtn('详情', () => router.push(`/scan-detail/${row.seq}`))];
+      if (['running', 'pending'].includes(row.status)) btns.push(rowBtn('暂停', () => doAction(row, 'pause')));
+      if (row.status === 'paused') btns.push(rowBtn('恢复', () => doAction(row, 'resume')));
+      if (row.status === 'failed') btns.push(rowBtn('重试', () => doAction(row, 'retry')));
+      if (['running', 'paused', 'pending'].includes(row.status)) btns.push(rowBtn('停止', () => doAction(row, 'cancel')));
       if (['completed', 'failed', 'cancelled'].includes(row.status)) {
-        btns.push(
-          h(NButton, { size: 'small', onClick: () => restartScan(row) }, { default: () => '重跑' })
-        );
+        btns.push(rowBtn('重跑', () => restartScan(row)));
         btns.push(
           h(
             NPopconfirm,
             { onPositiveClick: () => removeScan(row) },
             {
-              trigger: () => h(NButton, { size: 'small' }, { default: () => '删除' }),
+              trigger: () =>
+                h(NButton, { size: 'tiny', quaternary: true, type: 'error' }, { default: () => '删除' }),
               default: () => h('span', {}, `删除扫描 #${row.seq} 的记录？`)
             }
           )
@@ -393,65 +457,45 @@ const columns = [
 <template>
   <div class="h-full">
     <NCard size="small" :bordered="false" class="xl-workbench" content-class="xl-workbench__content">
-    <div class="xl-page-header">
-      <span class="xl-page-title">
-        <SvgIcon icon="mdi:radar" class="text-20px" />
-        任务管理
-      </span>
-      <div class="xl-page-actions">
-        <div class="flex-y-center gap-6px text-xs opacity-70">
-          <NSwitch v-model:value="autoRefresh" size="small" />
-          自动刷新
-        </div>
-        <NButton size="small" @click="reload">
-          <template #icon><SvgIcon icon="mdi:refresh" /></template>
-          刷新
-        </NButton>
-        <NButton size="small" type="primary" @click="router.push('/task-new')">
-          <template #icon><SvgIcon icon="mdi:plus" /></template>
-          新建任务
-        </NButton>
-      </div>
-    </div>
+    <PageHero
+      title="任务管理"
+      description="统一管理扫描任务，实时掌握任务状态与进度"
+      icon="mdi:clipboard-text-clock-outline"
+      :stats="heroStats"
+      @stat-click="onStatClick"
+    />
 
-    <div class="grid grid-cols-2 gap-12px shrink-0 md:grid-cols-4">
-      <div
-        v-for="card in statusCards"
-        :key="card.key"
-        class="xl-stat-card"
-        :class="{ 'is-active': filters.status === card.key }"
-        @click="filters.status = card.key"
-      >
-        <SvgIcon :icon="card.icon" class="text-26px shrink-0" :style="{ color: card.color }" />
-        <div class="flex-col">
-          <div class="text-20px font-600 tabular-nums leading-tight">{{ card.value }}</div>
-          <div class="text-xs opacity-60">{{ card.label }}</div>
-        </div>
-      </div>
-    </div>
-
-    <div class="xl-filter-panel">
+    <div class="xl-filter-bar xl-filter-bar--card">
       <NSelect
         v-model:value="filters.project_id"
         :options="projectOptions"
         size="small"
-        placeholder="资产组"
-        style="width: 180px"
+        placeholder="项目"
+        class="xl-control-input"
       />
       <NSelect
         v-model:value="filters.status"
         :options="statusOptions"
         size="small"
         placeholder="状态"
-        style="width: 150px"
+        class="xl-control-select"
+      />
+      <NSelect
+        v-model:value="clientStrategy"
+        :options="strategyOptions"
+        size="small"
+        placeholder="扫描策略"
+        class="xl-control-select"
       />
       <NInput
         v-model:value="clientPageKeyword"
         size="small"
         clearable
-        placeholder="当前页：任务名 / 目标 / Pipeline"
-        style="width: 280px"
-      />
+        placeholder="搜索任务名 / 目标 / Pipeline"
+        class="xl-control-search"
+      >
+        <template #prefix><SvgIcon icon="mdi:magnify" class="text-16px opacity-60" /></template>
+      </NInput>
       <NTag
         v-if="filters.batch_id"
         size="small"
@@ -462,6 +506,19 @@ const columns = [
       >
         批次 {{ filters.batch_id }}
       </NTag>
+      <div class="flex-1" />
+      <div class="flex-y-center shrink-0 gap-6px whitespace-nowrap text-xs text-secondary">
+        <NSwitch v-model:value="autoRefresh" size="small" />
+        自动刷新
+      </div>
+      <NButton size="small" @click="resetFilters">
+        <template #icon><SvgIcon icon="mdi:filter-off-outline" /></template>
+        重置
+      </NButton>
+      <NButton size="small" type="primary" @click="router.push('/task-new')">
+        <template #icon><SvgIcon icon="mdi:plus" /></template>
+        新建任务
+      </NButton>
     </div>
 
     <div
@@ -475,7 +532,7 @@ const columns = [
       <NButton size="small" :disabled="batchBusy" @click="runBatchAction('retry')">重试</NButton>
       <NPopconfirm @positive-click="runBatchAction('delete')">
         <template #trigger>
-          <NButton size="small" :disabled="batchBusy">删除</NButton>
+          <NButton size="small" type="error" :disabled="batchBusy">删除</NButton>
         </template>
         删除选中的 {{ checkedRowKeys.length }} 项扫描记录？
       </NPopconfirm>
@@ -494,10 +551,19 @@ const columns = [
         :single-line="false"
         flex-height
         class="h-full"
-        :scroll-x="1400"
+        :scroll-x="1196"
         :row-key="(row: Api.Scan.Scan) => row.id"
       >
-        <template #empty><NEmpty description="暂无任务" /></template>
+        <template #empty>
+          <EmptyState
+            compact
+            icon="mdi:clipboard-text-clock-outline"
+            title="暂无任务"
+            description="调整筛选条件，或新建一个资产发现任务。"
+          >
+            <NButton size="small" type="primary" @click="router.push('/task-new')">新建任务</NButton>
+          </EmptyState>
+        </template>
       </NDataTable>
     </div>
 
@@ -518,8 +584,7 @@ const columns = [
       v-model:show="failureVisible"
       preset="card"
       title="批量操作失败项"
-      size="small"
-      style="width: 560px; max-width: calc(100vw - 32px)"
+      style="width: 680px; max-width: calc(100vw - 32px)"
     >
       <div class="max-h-300px overflow-y-auto flex-col gap-8px">
         <div v-for="item in batchFailures" :key="item.id" class="text-sm">

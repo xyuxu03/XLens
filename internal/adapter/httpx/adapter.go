@@ -161,12 +161,18 @@ func (a *Adapter) Probe(ctx context.Context, q capability.ProbeQuery, emit func(
 // deliberately set (not merely Options.Proxy): every redirect and subresource
 // stays inside the caller's scope/egress guard proxy.
 func (a *Adapter) Screenshot(ctx context.Context, q capability.ScreenshotQuery) ([]byte, error) {
+	png, _, err := a.ScreenshotHTML(ctx, q)
+	return png, err
+}
+
+// ScreenshotHTML captures a page and returns both the PNG and rendered HTML.
+func (a *Adapter) ScreenshotHTML(ctx context.Context, q capability.ScreenshotQuery) ([]byte, string, error) {
 	if strings.TrimSpace(q.Target) == "" {
-		return nil, fmt.Errorf("screenshot target is empty")
+		return nil, "", fmt.Errorf("screenshot target is empty")
 	}
 	browser, err := runner.NewBrowser(q.Proxy, true, nil)
 	if err != nil {
-		return nil, fmt.Errorf("start local Chrome (install chromium/google-chrome): %w", err)
+		return nil, "", fmt.Errorf("start local Chrome (install chromium/google-chrome): %w", err)
 	}
 	defer browser.Close()
 	timeout := q.Timeout
@@ -182,17 +188,17 @@ func (a *Adapter) Screenshot(ctx context.Context, q capability.ScreenshotQuery) 
 	if idle <= 0 {
 		idle = time.Second
 	}
-	png, _, _, err := browser.ScreenshotWithBody(q.Target, timeout, idle, capability.HeaderPairs(q.Headers), q.FullPage, nil)
+	png, body, _, err := browser.ScreenshotWithBody(q.Target, timeout, idle, capability.HeaderPairs(q.Headers), q.FullPage, nil)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	if len(png) == 0 {
-		return nil, fmt.Errorf("screenshot is empty")
+		return nil, "", fmt.Errorf("screenshot is empty")
 	}
 	if len(png) > 20<<20 {
-		return nil, fmt.Errorf("screenshot exceeds 20MB")
+		return nil, "", fmt.Errorf("screenshot exceeds 20MB")
 	}
-	return png, nil
+	return png, body, nil
 }
 
 // cdnOutput makes the policy switch effective: an empty value leaves httpx's
@@ -226,6 +232,13 @@ func (a *Adapter) applyCustomCDN(result *capability.ProbeResult) {
 	result.CDN = true
 }
 
+func truncateBody(body string, limit int) string {
+	if len(body) <= limit {
+		return body
+	}
+	return body[:limit]
+}
+
 func timeoutSec(q time.Duration, def time.Duration) time.Duration {
 	if q <= 0 {
 		q = def
@@ -246,6 +259,7 @@ func toProbeResult(r runner.Result) capability.ProbeResult {
 		Port:            r.Port,
 		StatusCode:      r.StatusCode,
 		Title:           r.Title,
+		Body:            truncateBody(r.ResponseBody, 2<<20),
 		WebServer:       r.WebServer,
 		ContentLength:   int64(r.ContentLength),
 		ResponseTime:    r.ResponseTime,

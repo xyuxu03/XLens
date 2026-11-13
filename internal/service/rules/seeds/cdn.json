@@ -1,0 +1,46 @@
+[
+  { "provider": "Cloudflare", "cname_suffixes": ["cloudflare.net", "cloudflare.com"], "enabled": true },
+  {
+    "provider": "Akamai",
+    "cname_suffixes": [
+      "akamai.net",
+      "akamaiedge.net",
+      "akadns.net",
+      "akamaized.net",
+      "edgekey.net",
+      "edgesuite.net"
+    ],
+    "enabled": true
+  },
+  { "provider": "Fastly", "cname_suffixes": ["fastly.net", "fastlylb.net"], "enabled": true },
+  { "provider": "Amazon CloudFront", "cname_suffixes": ["cloudfront.net"], "enabled": true },
+  { "provider": "Azure CDN", "cname_suffixes": ["azureedge.net"], "enabled": true },
+  { "provider": "Imperva", "cname_suffixes": ["incapdns.net"], "enabled": true },
+  { "provider": "Sucuri", "cname_suffixes": ["sucuri.net"], "enabled": true },
+  { "provider": "KeyCDN", "cname_suffixes": ["kxcdn.com"], "enabled": true },
+  { "provider": "Bunny CDN", "cname_suffixes": ["b-cdn.net"], "enabled": true },
+  { "provider": "StackPath", "cname_suffixes": ["stackpathdns.com"], "enabled": true },
+  { "provider": "CDN77", "cname_suffixes": ["cdn77.org"], "enabled": true },
+
+  {
+    "provider": "阿里云 CDN",
+    "cname_suffixes": ["kunlun.com", "alikunlun.com", "kunlunaq.com", "kunluncan.com", "alicdn.com"],
+    "enabled": true
+  },
+  {
+    "provider": "腾讯云 CDN",
+    "cname_suffixes": ["dnsv1.com", "cdntip.com", "spcdntip.com", "tencdns.com"],
+    "enabled": true
+  },
+  { "provider": "七牛云 CDN", "cname_suffixes": ["qiniudns.com", "qiniucdn.com", "qncdn.com"], "enabled": true },
+  { "provider": "又拍云 CDN", "cname_suffixes": ["aicdn.com", "upcdn.net"], "enabled": true },
+  { "provider": "华为云 CDN", "cname_suffixes": ["cdnhwc1.com", "hwcdn.net", "hwcdn.cn"], "enabled": true },
+  { "provider": "金山云 CDN", "cname_suffixes": ["ks-cdn.com"], "enabled": true },
+  { "provider": "百度云加速", "cname_suffixes": ["yunjiasu-cdn.net", "bdydns.com"], "enabled": true },
+  {
+    "provider": "网宿科技",
+    "cname_suffixes": ["wscdns.com", "wscdns.cn", "wsdvs.com", "lxdns.com"],
+    "enabled": true
+  },
+  { "provider": "白山云", "cname_suffixes": ["bsclink.cn", "baishancloud.com"], "enabled": true }
+]

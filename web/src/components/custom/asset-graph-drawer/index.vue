@@ -66,7 +66,7 @@ function goProfile(a: Api.Asset.Asset) {
 
 <template>
   <NDrawer v-model:show="show" :width="420" placement="right">
-    <NDrawerContent title="资产关系图" closable>
+    <NDrawerContent title="关联资产" closable>
       <NSpin :show="loading">
         <div v-if="graph" class="flex flex-col gap-4">
           <NCard size="small" :bordered="true">
@@ -82,14 +82,14 @@ function goProfile(a: Api.Asset.Asset) {
 
           <div v-for="g in relationGroups" :key="g.relation" class="flex flex-col gap-1.5">
             <div class="flex items-center gap-2">
-              <span class="text-xs font-medium opacity-70">{{ relationLabels[g.relation] || g.relation }}</span>
+              <span class="text-xs font-medium text-secondary">{{ relationLabels[g.relation] || g.relation }}</span>
               <NTag size="tiny" :bordered="false" round>{{ g.peers.length }}</NTag>
             </div>
             <div class="flex flex-col gap-1">
               <div
                 v-for="p in g.peers"
                 :key="p.id"
-                class="flex cursor-pointer items-center gap-2 rounded border border-[rgba(128,128,128,0.15)] px-2 py-1.5 transition hover:border-primary hover:bg-primary-50"
+                class="flex cursor-pointer items-center gap-2 rounded border border-[var(--xl-border)] px-2 py-1.5 transition hover:border-primary hover:bg-[var(--xl-inset)]"
                 @click="goProfile(p)"
               >
                 <NTag size="tiny" :bordered="false" class="shrink-0">{{ p.type }}</NTag>
@@ -105,5 +105,3 @@ function goProfile(a: Api.Asset.Asset) {
     </NDrawerContent>
   </NDrawer>
 </template>
-
-<style scoped></style>

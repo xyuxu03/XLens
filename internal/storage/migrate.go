@@ -97,7 +97,7 @@ func immediateTx(ctx context.Context, db *sql.DB, fn func(conn *sql.Conn) error)
 	committed := false
 	defer func() {
 		if !committed {
-			_, _ = conn.ExecContext(context.Background(), "ROLLBACK")
+			_, _ = conn.ExecContext(context.Background(), "ROLLBACK") //nolint:contextcheck // rollback must run even when ctx is cancelled
 		}
 	}()
 	if err := fn(conn); err != nil {

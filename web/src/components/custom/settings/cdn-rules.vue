@@ -86,11 +86,11 @@ async function runTest() {
 
 const columns: DataTableColumns<Api.Rules.CDNRule> = [
   { type: 'selection', width: 36 },
-  { title: 'CDN 厂商', key: 'provider', minWidth: 160, render: row => h('a', { class: 'text-primary', onClick: () => openEdit(row) }, row.provider) },
+  { title: 'CDN 厂商', key: 'provider', minWidth: 160, ellipsis: { tooltip: true }, render: row => h('a', { class: 'text-primary', onClick: () => openEdit(row) }, row.provider) },
   {
     title: 'IP CIDR',
     key: 'cidrs',
-    minWidth: 220,
+    minWidth: 220, ellipsis: { tooltip: true },
     render: row => h('div', { class: 'flex flex-wrap gap-4px' }, row.cidrs.length
       ? row.cidrs.slice(0, 4).map(value => h(NTag, { size: 'tiny', bordered: false }, { default: () => value }))
       : '—')
@@ -98,7 +98,7 @@ const columns: DataTableColumns<Api.Rules.CDNRule> = [
   {
     title: 'CNAME 后缀',
     key: 'cname_suffixes',
-    minWidth: 220,
+    minWidth: 220, ellipsis: { tooltip: true },
     render: row => h('div', { class: 'flex flex-wrap gap-4px' }, row.cname_suffixes.length
       ? row.cname_suffixes.slice(0, 4).map(value => h(NTag, { size: 'tiny', bordered: false }, { default: () => value }))
       : '—')
@@ -156,8 +156,8 @@ const columns: DataTableColumns<Api.Rules.CDNRule> = [
       </NDataTable>
     </div>
 
-    <NModal v-model:show="modal" preset="card" :title="editing ? '编辑 CDN 规则' : '新建 CDN 规则'" style="width: 560px" :bordered="false">
-      <NForm label-placement="top" size="small" :show-feedback="false">
+    <NModal v-model:show="modal" preset="card" :title="editing ? '编辑 CDN 规则' : '新建 CDN 规则'" style="width: 680px; max-width: calc(100vw - 40px)" :bordered="false">
+      <NForm label-placement="top" :show-feedback="false">
         <NFormItem label="厂商名称"><NInput v-model:value="form.provider" placeholder="Cloudflare / 阿里云 CDN" /></NFormItem>
         <NFormItem label="IP CIDR"><NInput v-model:value="form.cidrs" type="textarea" :rows="5" class="font-mono" placeholder="103.21.244.0/22" /></NFormItem>
         <NFormItem label="CNAME 后缀"><NInput v-model:value="form.cnameSuffixes" type="textarea" :rows="5" class="font-mono" placeholder="cdn.example.net" /></NFormItem>
@@ -168,8 +168,8 @@ const columns: DataTableColumns<Api.Rules.CDNRule> = [
       </template>
     </NModal>
 
-    <NModal v-model:show="testVisible" preset="card" title="CDN 匹配测试" style="width: 520px" :bordered="false">
-      <NForm label-placement="top" size="small" :show-feedback="false">
+    <NModal v-model:show="testVisible" preset="card" title="CDN 匹配测试" style="width: 640px; max-width: calc(100vw - 40px)" :bordered="false">
+      <NForm label-placement="top" :show-feedback="false">
         <NFormItem label="IP"><NInput v-model:value="testForm.ips" type="textarea" :rows="3" class="font-mono" /></NFormItem>
         <NFormItem label="CNAME"><NInput v-model:value="testForm.cnames" type="textarea" :rows="3" class="font-mono" /></NFormItem>
         <div class="flex-y-center justify-between">

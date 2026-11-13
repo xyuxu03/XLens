@@ -18,12 +18,17 @@ import (
 
 	"github.com/gin-gonic/gin"
 
-	"github.com/xyuxu/xlens/internal/adapter/httpfuzz"
+	// TODO(W3): sink the built-in fuzz dictionary behind service so the API
+	// layer stops reaching into an adapter. Tracked as the one known api-mcp-thin
+	// violation (see docs module map / internal/api/README.md).
+	"github.com/xyuxu/xlens/internal/adapter/httpfuzz" //nolint:depguard
 	"github.com/xyuxu/xlens/internal/core/fingerprint"
 	"github.com/xyuxu/xlens/internal/discovery"
 	"github.com/xyuxu/xlens/internal/scanner/model"
 	"github.com/xyuxu/xlens/internal/scanner/policy"
-	"github.com/xyuxu/xlens/internal/service"
+	"github.com/xyuxu/xlens/internal/service/contract"
+	"github.com/xyuxu/xlens/internal/service/rules"
+	"github.com/xyuxu/xlens/internal/service/scan"
 )
 
 // ---------------------------------------------------------------------------
@@ -41,6 +46,46 @@ type nucleiTemplate struct {
 	Description string   `json:"description,omitempty"`
 	Managed     bool     `json:"managed"`
 	Enabled     bool     `json:"enabled"`
+	// Origin splits the managed root into the two UI collections:
+	// "community" is the official nuclei-templates archive, "custom" is a
+	// ported/self-authored template under xlens-seeds/ or custom/.
+	Origin string `json:"origin"`
+}
+
+// normalizeTemplateID keeps the seed namespace while dropping the historical
+// xray marker, so existing deployments render clean IDs without a migration.
+func normalizeTemplateID(id string) string {
+	return strings.ReplaceAll(strings.TrimSpace(id), "xlens-seed-xray-", "xlens-seed-")
+}
+
+// normalizeTemplateName drops the legacy "[xray 移植] " display prefix.
+func normalizeTemplateName(name string) string {
+	return strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(name), "[xray 移植]"))
+}
+
+// templateOrigin classifies an indexed file by where it lives under the
+// managed root. Official syncs keep the archive layout, while seeds and
+// user-created templates use the xlens-seeds/ and custom/ prefixes.
+func templateOrigin(path, managedRoot, disabledRoot string, forceManaged bool) string {
+	base := ""
+	if managedRoot != "" && rules.PathWithin(managedRoot, path) {
+		base = managedRoot
+	} else if forceManaged && disabledRoot != "" {
+		base = disabledRoot
+	}
+	if base == "" {
+		return "community"
+	}
+	rel, err := filepath.Rel(filepath.Clean(base), filepath.Clean(path))
+	if err != nil {
+		return "community"
+	}
+	switch strings.Split(filepath.ToSlash(rel), "/")[0] {
+	case "xlens-seeds", "custom":
+		return "custom"
+	default:
+		return "community"
+	}
 }
 
 var templateCache struct {
@@ -51,8 +96,8 @@ var templateCache struct {
 	loadErr error
 }
 
-func (r *Router) templateStore() *service.TemplateStore {
-	return service.NewTemplateStore(r.svc.VulnTemplateRoot)
+func (r *Router) templateStore() *rules.TemplateStore {
+	return rules.NewTemplateStore(r.svc.VulnTemplateRoot)
 }
 
 func (r *Router) templateReadRoots() []string {
@@ -128,7 +173,7 @@ func (r *Router) loadNucleiTemplates(refresh bool) ([]nucleiTemplate, error) {
 			if ext != ".yaml" && ext != ".yml" {
 				return nil
 			}
-			if info, statErr := d.Info(); statErr != nil || info.Size() > service.MaxNucleiTemplateBytes {
+			if info, statErr := d.Info(); statErr != nil || info.Size() > rules.MaxNucleiTemplateBytes {
 				return nil
 			}
 			raw, readErr := os.ReadFile(path) // #nosec G304 -- operator-configured template root
@@ -138,14 +183,15 @@ func (r *Router) loadNucleiTemplates(refresh bool) ([]nucleiTemplate, error) {
 				}
 				return nil
 			}
-			meta, parseErr := service.ParseNucleiTemplate(raw)
+			meta, parseErr := rules.ParseNucleiTemplate(raw)
 			if parseErr != nil {
 				return nil
 			}
 			out = append(out, nucleiTemplate{
-				Path: path, ID: meta.ID, Name: meta.Name, Severity: meta.Severity,
-				Description: meta.Description, Tags: meta.Tags, Enabled: enabled,
-				Managed: forceManaged || service.PathWithin(managedRoot, path),
+				Path: path, ID: normalizeTemplateID(meta.ID), Name: normalizeTemplateName(meta.Name),
+				Severity: meta.Severity, Description: meta.Description, Tags: meta.Tags, Enabled: enabled,
+				Managed: forceManaged || rules.PathWithin(managedRoot, path),
+				Origin:  templateOrigin(path, managedRoot, disabledRoot, forceManaged),
 			})
 			return nil
 		})
@@ -203,7 +249,10 @@ func (r *Router) listNucleiTemplates(c *gin.Context) {
 		if !includeDisabled && !t.Enabled {
 			continue
 		}
-		if scope == "custom" && !t.Managed {
+		if scope == "custom" && t.Origin != "custom" {
+			continue
+		}
+		if scope == "community" && t.Origin != "community" {
 			continue
 		}
 		if c.Query("managed") == "1" && !t.Managed {
@@ -248,10 +297,15 @@ func (r *Router) listNucleiTemplates(c *gin.Context) {
 func (r *Router) nucleiTemplateStats(c *gin.Context) {
 	items, _ := r.loadNucleiTemplates(false)
 	bySeverity := map[string]int{}
-	active, managed, disabled := 0, 0, 0
+	active, managed, disabled, custom, community := 0, 0, 0, 0, 0
 	for _, t := range items {
 		if t.Managed {
 			managed++
+		}
+		if t.Origin == "custom" {
+			custom++
+		} else {
+			community++
 		}
 		if !t.Enabled {
 			disabled++
@@ -262,7 +316,7 @@ func (r *Router) nucleiTemplateStats(c *gin.Context) {
 	}
 	c.JSON(http.StatusOK, gin.H{
 		"total": active, "dirs": r.svc.VulnTemplateDirs, "by_severity": bySeverity,
-		"managed": managed, "disabled": disabled,
+		"managed": managed, "disabled": disabled, "custom": custom, "community": community,
 	})
 }
 
@@ -274,13 +328,13 @@ func ruleMutationError(c *gin.Context, err error) {
 		return
 	case errors.Is(err, os.ErrNotExist):
 		c.JSON(http.StatusNotFound, gin.H{"error": "rule file not found"})
-	case errors.Is(err, service.ErrRuleReadOnly):
+	case errors.Is(err, rules.ErrRuleReadOnly):
 		c.JSON(http.StatusForbidden, gin.H{"error": err.Error()})
-	case errors.Is(err, service.ErrRulePath):
+	case errors.Is(err, rules.ErrRulePath):
 		c.JSON(http.StatusForbidden, gin.H{"error": err.Error()})
-	case errors.Is(err, service.ErrRuleConflict):
+	case errors.Is(err, rules.ErrRuleConflict):
 		c.JSON(http.StatusConflict, gin.H{"error": err.Error()})
-	case service.IsValidation(err):
+	case contract.IsValidation(err):
 		c.JSON(http.StatusUnprocessableEntity, gin.H{"error": err.Error()})
 	default:
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
@@ -294,15 +348,15 @@ func (r *Router) nucleiTemplateSource(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "path is required"})
 		return
 	}
-	raw, _, err := service.ReadTemplateFile(r.templateReadRoots(), path)
+	raw, _, err := rules.ReadTemplateFile(r.templateReadRoots(), path)
 	if err != nil {
 		ruleMutationError(c, err)
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{
 		"path": path, "source": string(raw),
-		"managed": service.PathWithin(r.svc.VulnTemplateRoot, path) || service.PathWithin(r.templateStore().DisabledRoot(), path),
-		"enabled": !service.PathWithin(r.templateStore().DisabledRoot(), path),
+		"managed": rules.PathWithin(r.svc.VulnTemplateRoot, path) || rules.PathWithin(r.templateStore().DisabledRoot(), path),
+		"enabled": !rules.PathWithin(r.templateStore().DisabledRoot(), path),
 	})
 }
 
@@ -385,7 +439,7 @@ func (r *Router) downloadNucleiTemplate(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "path is required"})
 		return
 	}
-	raw, _, err := service.ReadTemplateFile(r.templateReadRoots(), path)
+	raw, _, err := rules.ReadTemplateFile(r.templateReadRoots(), path)
 	if err != nil {
 		ruleMutationError(c, err)
 		return
@@ -414,7 +468,7 @@ func (r *Router) exportNucleiTemplates(c *gin.Context) {
 	seen := map[string]bool{}
 	totalSize := 0
 	for _, path := range req.Paths {
-		raw, root, err := service.ReadTemplateFile(r.templateReadRoots(), path)
+		raw, root, err := rules.ReadTemplateFile(r.templateReadRoots(), path)
 		if err != nil {
 			ruleMutationError(c, err)
 			return
@@ -430,7 +484,7 @@ func (r *Router) exportNucleiTemplates(c *gin.Context) {
 			return
 		}
 		name := filepath.ToSlash(rel)
-		if service.PathWithin(r.templateStore().DisabledRoot(), path) {
+		if rules.PathWithin(r.templateStore().DisabledRoot(), path) {
 			name = "disabled/" + name
 		}
 		if seen[name] {
@@ -493,16 +547,16 @@ func (r *Router) dryRunNucleiTemplate(c *gin.Context) {
 		c.JSON(http.StatusUnprocessableEntity, gin.H{"error": "DryRun accepts one domain, IP or URL target, not an expansive target"})
 		return
 	}
-	if service.PathWithin(r.templateStore().DisabledRoot(), req.Path) {
+	if rules.PathWithin(r.templateStore().DisabledRoot(), req.Path) {
 		c.JSON(http.StatusUnprocessableEntity, gin.H{"error": "disabled templates cannot be dry-run; enable the template first"})
 		return
 	}
-	raw, _, err := service.ReadTemplateFile(r.svc.VulnTemplateDirs, req.Path)
+	raw, _, err := rules.ReadTemplateFile(r.svc.VulnTemplateDirs, req.Path)
 	if err != nil {
 		ruleMutationError(c, err)
 		return
 	}
-	meta, err := service.ValidateNucleiTemplate(raw)
+	meta, err := rules.ValidateNucleiTemplate(raw)
 	if err != nil {
 		ruleMutationError(c, err)
 		return
@@ -525,7 +579,7 @@ func (r *Router) dryRunNucleiTemplate(c *gin.Context) {
 		ruleMutationError(c, err)
 		return
 	}
-	res, err := r.svc.Scans.Create(c.Request.Context(), service.CreateScanRequest{
+	res, err := r.svc.Scans.Create(c.Request.Context(), scan.CreateScanRequest{
 		ProjectID: req.ProjectID,
 		Name:      "DryRun: " + meta.ID,
 		Targets:   []string{req.Target},
@@ -543,23 +597,23 @@ func (r *Router) dryRunNucleiTemplate(c *gin.Context) {
 }
 
 // ---------------------------------------------------------------------------
-// 文本字典：内嵌默认 + data/dictionaries/<name>.txt 自定义覆盖。
+// 文本字典：内置默认 + data/dictionaries/<name>.txt 自定义覆盖。
 // ---------------------------------------------------------------------------
 
 var ruleDictionaries = map[string]struct {
 	Title string
 	Load  func() []string
 }{
-	"subdomain-brute": {"子域名爆破字典（内嵌）", discovery.DefaultBruteWords},
-	"file-fuzz":       {"目录/文件 fuzz 字典（内嵌）", httpfuzz.DefaultWordlist},
+	"subdomain-brute": {"子域名爆破字典", discovery.DefaultBruteWords},
+	"file-fuzz":       {"目录/文件 fuzz 字典", httpfuzz.DefaultWordlist},
 }
 
-func (r *Router) dictionaryStore() *service.DictionaryStore {
+func (r *Router) dictionaryStore() *rules.DictionaryStore {
 	root := ""
 	if r.svc.VulnTemplateRoot != "" {
 		root = filepath.Join(filepath.Dir(filepath.Clean(r.svc.VulnTemplateRoot)), "dictionaries")
 	}
-	return service.NewDictionaryStore(root)
+	return rules.NewDictionaryStore(root)
 }
 
 func (r *Router) dictionaryText(name string) ([]byte, bool, error) {
@@ -590,7 +644,7 @@ func (r *Router) listDictionaries(c *gin.Context) {
 			return
 		}
 		out = append(out, gin.H{
-			"name": name, "title": d.Title, "count": len(service.DictionaryLines(data)),
+			"name": name, "title": d.Title, "count": len(rules.DictionaryLines(data)),
 			"custom": custom, "size": len(data),
 		})
 	}
@@ -609,7 +663,7 @@ func (r *Router) previewDictionary(c *gin.Context) {
 		ruleMutationError(c, err)
 		return
 	}
-	words := service.DictionaryLines(data)
+	words := rules.DictionaryLines(data)
 	search := strings.ToLower(strings.TrimSpace(c.Query("search")))
 	filtered := make([]string, 0, len(words))
 	for _, w := range words {
@@ -636,7 +690,7 @@ func (r *Router) dictionarySource(c *gin.Context) {
 		ruleMutationError(c, err)
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"name": name, "content": string(data), "custom": custom, "size": len(data), "count": len(service.DictionaryLines(data))})
+	c.JSON(http.StatusOK, gin.H{"name": name, "content": string(data), "custom": custom, "size": len(data), "count": len(rules.DictionaryLines(data))})
 }
 
 func (r *Router) saveDictionary(c *gin.Context) {
@@ -656,7 +710,7 @@ func (r *Router) saveDictionary(c *gin.Context) {
 		ruleMutationError(c, err)
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"name": req.Name, "saved": true, "custom": true, "count": len(service.DictionaryLines([]byte(req.Content)))})
+	c.JSON(http.StatusOK, gin.H{"name": req.Name, "saved": true, "custom": true, "count": len(rules.DictionaryLines([]byte(req.Content)))})
 }
 
 func (r *Router) uploadDictionary(c *gin.Context) {
@@ -673,7 +727,7 @@ func (r *Router) uploadDictionary(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "multipart field 'file' is required"})
 		return
 	}
-	if fh.Size > service.MaxDictionaryBytes {
+	if fh.Size > rules.MaxDictionaryBytes {
 		c.JSON(http.StatusRequestEntityTooLarge, gin.H{"error": "dictionary exceeds the 4MB limit"})
 		return
 	}
@@ -683,7 +737,7 @@ func (r *Router) uploadDictionary(c *gin.Context) {
 		return
 	}
 	defer func() { _ = src.Close() }()
-	data, err := io.ReadAll(io.LimitReader(src, service.MaxDictionaryBytes+1))
+	data, err := io.ReadAll(io.LimitReader(src, rules.MaxDictionaryBytes+1))
 	if err != nil {
 		ruleMutationError(c, err)
 		return
@@ -692,7 +746,7 @@ func (r *Router) uploadDictionary(c *gin.Context) {
 		ruleMutationError(c, err)
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"name": name, "uploaded": true, "custom": true, "count": len(service.DictionaryLines(data)), "size": len(data)})
+	c.JSON(http.StatusOK, gin.H{"name": name, "uploaded": true, "custom": true, "count": len(rules.DictionaryLines(data)), "size": len(data)})
 }
 
 func (r *Router) exportDictionary(c *gin.Context) {
@@ -751,7 +805,7 @@ func (r *Router) uploadNucleiTemplates(c *gin.Context) {
 			return
 		}
 	case ".yaml", ".yml":
-		if fh.Size > service.MaxNucleiTemplateBytes {
+		if fh.Size > rules.MaxNucleiTemplateBytes {
 			c.JSON(http.StatusRequestEntityTooLarge, gin.H{"error": "a single template must be <= 1MB"})
 			return
 		}
@@ -761,14 +815,14 @@ func (r *Router) uploadNucleiTemplates(c *gin.Context) {
 			return
 		}
 		defer func() { _ = src.Close() }()
-		data, err := io.ReadAll(io.LimitReader(src, service.MaxNucleiTemplateBytes+1))
+		data, err := io.ReadAll(io.LimitReader(src, rules.MaxNucleiTemplateBytes+1))
 		if err != nil {
 			ruleMutationError(c, err)
 			return
 		}
 		rel := filepath.Join("custom", filepath.Base(fh.Filename))
 		_, _, err = r.templateStore().Create(rel, data)
-		if errors.Is(err, service.ErrRuleConflict) {
+		if errors.Is(err, rules.ErrRuleConflict) {
 			_, err = r.templateStore().Update(filepath.Join(root, rel), data)
 		}
 		if err != nil {
@@ -799,14 +853,14 @@ func extractZipTemplates(zr *zip.Reader, root string) (int, error) {
 	}
 	extracted := 0
 	totalUncompressed := uint64(0)
-	store := service.NewTemplateStore(root)
+	store := rules.NewTemplateStore(root)
 	for _, f := range zr.File {
 		if f.FileInfo().IsDir() {
 			continue
 		}
 		name := filepath.ToSlash(f.Name)
 		if strings.HasPrefix(name, "/") || strings.Contains(name, ":") || strings.Contains(name, `\`) {
-			return extracted, fmt.Errorf("%w: unsafe entry path %s", service.ErrRulePath, f.Name)
+			return extracted, fmt.Errorf("%w: unsafe entry path %s", rules.ErrRulePath, f.Name)
 		}
 		unsafe := false
 		for _, part := range strings.Split(name, "/") {
@@ -816,30 +870,37 @@ func extractZipTemplates(zr *zip.Reader, root string) (int, error) {
 			}
 		}
 		if unsafe {
-			return extracted, fmt.Errorf("%w: unsafe entry path %s", service.ErrRulePath, f.Name)
+			return extracted, fmt.Errorf("%w: unsafe entry path %s", rules.ErrRulePath, f.Name)
 		}
 		ext := strings.ToLower(filepath.Ext(name))
 		if ext != ".yaml" && ext != ".yml" {
 			continue
 		}
-		if f.UncompressedSize64 > service.MaxNucleiTemplateBytes {
+		if f.UncompressedSize64 > rules.MaxNucleiTemplateBytes {
 			continue // skip oversized entries rather than failing the batch
 		}
 		rc, err := f.Open()
 		if err != nil {
 			return extracted, err
 		}
-		data, err := io.ReadAll(io.LimitReader(rc, service.MaxNucleiTemplateBytes+1))
+		data, err := io.ReadAll(io.LimitReader(rc, rules.MaxNucleiTemplateBytes+1))
 		_ = rc.Close()
 		if err != nil {
 			return extracted, err
 		}
-		if len(data) > service.MaxNucleiTemplateBytes {
+		if len(data) > rules.MaxNucleiTemplateBytes {
 			continue
 		}
 		totalUncompressed += uint64(len(data))
 		if totalUncompressed > 256<<20 {
 			return extracted, fmt.Errorf("archive expands beyond the 256MB template limit")
+		}
+		// Community archives contain non-template YAML too (.github workflows,
+		// profiles, helper configs). Parse before import and skip them instead
+		// of aborting the whole sync on the first non-template file. Parse (not
+		// full Validate) keeps id-only intranet templates importable.
+		if _, err := rules.ParseNucleiTemplate(data); err != nil {
+			continue
 		}
 		if _, err := store.Import(filepath.FromSlash(name), data); err != nil {
 			return extracted, err
@@ -853,7 +914,7 @@ func extractZipTemplates(zr *zip.Reader, root string) (int, error) {
 }
 
 // ---------------------------------------------------------------------------
-// 指纹库（ARL 指纹管理对齐）: CRUD + 批量删除 + 导入导出。
+// 指纹库 ARL 对齐: CRUD + 批量删除 + 导入导出。
 // ---------------------------------------------------------------------------
 
 func (r *Router) fingerprintReady(c *gin.Context) bool {
@@ -869,7 +930,25 @@ func (r *Router) listFingerprints(c *gin.Context) {
 		return
 	}
 	rules, err := r.svc.Fingerprints.List(c.Request.Context())
-	response(c, gin.H{"items": rules, "total": len(rules)}, err, http.StatusOK)
+	if err != nil {
+		response(c, nil, err, http.StatusOK)
+		return
+	}
+	keyword := strings.ToLower(strings.TrimSpace(c.Query("q")))
+	filtered := rules
+	if keyword != "" {
+		filtered = make([]fingerprint.Rule, 0, len(rules))
+		for _, rule := range rules {
+			if strings.Contains(strings.ToLower(rule.Name+" "+rule.Pattern), keyword) {
+				filtered = append(filtered, rule)
+			}
+		}
+	}
+	total := len(filtered)
+	offset := intQuery(c, "offset", 0)
+	limit := intQuery(c, "limit", 50)
+	start, end, limit := pageBounds(total, offset, limit, 50, 500)
+	response(c, gin.H{"items": filtered[start:end], "total": total, "offset": start, "limit": limit}, nil, http.StatusOK)
 }
 
 func (r *Router) createFingerprint(c *gin.Context) {

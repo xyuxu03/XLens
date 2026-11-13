@@ -9,7 +9,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"github.com/xyuxu/xlens/internal/ai"
-	"github.com/xyuxu/xlens/internal/storage/mem"
+	"github.com/xyuxu/xlens/internal/storage"
 )
 
 type fakeAgentStep struct {
@@ -153,14 +153,14 @@ func assistProposal(capability, target string) *ai.ActionProposal {
 	}
 }
 
-func newAssistTestService(t *testing.T, factory *fakeAssistFactory, runner *fakeReconRunner) (*ai.Service, *mem.AIStore) {
+func newAssistTestService(t *testing.T, factory *fakeAssistFactory, runner *fakeReconRunner) (*ai.Service, *storage.Store) {
 	t.Helper()
 	svc, _, store, _ := newTestService(t, &fakeCompleter{})
 	svc.WithAssist(runner, factory.New, store)
 	return svc, store
 }
 
-func waitRunStatus(t *testing.T, store *mem.AIStore, runID string, status ai.RunStatus) *ai.Run {
+func waitRunStatus(t *testing.T, store *storage.Store, runID string, status ai.RunStatus) *ai.Run {
 	t.Helper()
 	var run *ai.Run
 	require.Eventually(t, func() bool {

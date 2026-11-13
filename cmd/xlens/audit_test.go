@@ -20,6 +20,7 @@ import (
 	"github.com/xyuxu/xlens/internal/scanner/model"
 	"github.com/xyuxu/xlens/internal/scanner/planner"
 	"github.com/xyuxu/xlens/internal/service"
+	"github.com/xyuxu/xlens/internal/service/notify"
 	"github.com/xyuxu/xlens/internal/storage"
 )
 
@@ -42,7 +43,7 @@ func TestAuditLogSQLite(t *testing.T) {
 	svc := service.New(store, store, store, planner.New(mapcidr.New()), nil, nil, nil)
 	// Channels CRUD records audit entries too; wire the notification service
 	// (main does this post-New when the store supports NotifyStore).
-	svc.Notifications = service.NewNotificationService(store, store, svc.Scans, "", nil).WithAudit(svc.Audit)
+	svc.Notifications = notify.NewNotificationService(store, store, svc.Scans, "", nil).WithAudit(svc.Audit)
 
 	gin.SetMode(gin.TestMode)
 	router := gin.New()
@@ -188,4 +189,34 @@ func TestAuditLogSQLite(t *testing.T) {
 	// Bad since → 422.
 	code, body = do("GET", "/api/v1/audit-logs?since=not-a-date", adminTok, "")
 	require.Equal(t, http.StatusUnprocessableEntity, code, string(body))
+
+	// Selected deletion follows the same system_admin gate; the delete action
+	// itself leaves a fresh audit record attributed to the administrator.
+	code, body = do("POST", "/api/v1/audit-logs/delete", viewerTok, `{"ids":["`+lf.ID+`"]}`)
+	require.Equal(t, http.StatusForbidden, code, string(body))
+	code, body = do("POST", "/api/v1/audit-logs/delete", "master-token", `{"ids":["`+lf.ID+`"]}`)
+	require.Equal(t, http.StatusForbidden, code, string(body))
+	code, body = do("POST", "/api/v1/audit-logs/delete", adminTok, `{"ids":["not-a-uuid"]}`)
+	require.Equal(t, http.StatusUnprocessableEntity, code, string(body))
+
+	payload, err := json.Marshal(map[string][]string{"ids": {lf.ID, lf.ID}})
+	require.NoError(t, err)
+	code, body = do("POST", "/api/v1/audit-logs/delete", adminTok, string(payload))
+	require.Equal(t, http.StatusOK, code, string(body))
+	var deleted struct {
+		Deleted int `json:"deleted"`
+	}
+	require.NoError(t, json.Unmarshal(body, &deleted))
+	require.Equal(t, 1, deleted.Deleted, "duplicate IDs must be deleted once")
+
+	code, body = do("GET", "/api/v1/audit-logs?action="+audit.ActionLoginFailed, adminTok, "")
+	require.Equal(t, http.StatusOK, code)
+	require.NoError(t, json.Unmarshal(body, &entries))
+	require.Empty(t, entries)
+
+	code, body = do("GET", "/api/v1/audit-logs?action="+audit.ActionAuditLogsDeleted, adminTok, "")
+	require.Equal(t, http.StatusOK, code)
+	require.NoError(t, json.Unmarshal(body, &entries))
+	require.Len(t, entries, 1)
+	require.Equal(t, "root", entries[0].Actor)
 }

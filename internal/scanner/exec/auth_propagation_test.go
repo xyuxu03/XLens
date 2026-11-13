@@ -11,13 +11,13 @@ import (
 	"github.com/xyuxu/xlens/internal/scanner/exec"
 	"github.com/xyuxu/xlens/internal/scanner/model"
 	"github.com/xyuxu/xlens/internal/scanner/policy"
-	"github.com/xyuxu/xlens/internal/storage/mem"
+	"github.com/xyuxu/xlens/internal/storage/storagetest"
 )
 
 // authedJob builds a job whose policy snapshot carries auth material.
 func authedJob(capabilityName string, inputs json.RawMessage) *model.Job {
 	return &model.Job{
-		ScanID: "s1", StageID: "st1", Capability: capabilityName, Inputs: inputs,
+		ScanID: "s1", StageID: "st-s1", Capability: capabilityName, Inputs: inputs,
 		Policy: json.RawMessage(`{"auth":{"headers":{"Authorization":"Bearer tok"},"cookies":"session=abc"}}`),
 	}
 }
@@ -50,7 +50,9 @@ func (c *capturingExtractor) Extract(_ context.Context, q capability.ExtractQuer
 // api_extract (previously unauthenticated, silently 401-ing behind
 // session-protected API documents).
 func TestAuthPropagationToAllCapabilities(t *testing.T) {
-	store := mem.New()
+	store := storagetest.Open(t)
+	storagetest.SeedProject(t, store, "p1")
+	storagetest.SeedScan(t, store, "p1", "s1")
 
 	cr := &capturingCrawler{}
 	require.NoError(t, exec.Crawl(cr, exec.CrawlQuery(policy.ExecutionPolicy{}, policy.CrawlOptions{})).
@@ -84,10 +86,12 @@ func TestAuthPropagationToAllCapabilities(t *testing.T) {
 // TestCrawlJSLuiceOverlay guards the JSLuice tri-state: platform default
 // off (base query), scan override on via policy.
 func TestCrawlJSLuiceOverlay(t *testing.T) {
-	store := mem.New()
+	store := storagetest.Open(t)
+	storagetest.SeedProject(t, store, "p1")
+	storagetest.SeedScan(t, store, "p1", "s1")
 	cr := &capturingCrawler{}
 	job := &model.Job{
-		ScanID: "s1", StageID: "st1", Capability: "crawl",
+		ScanID: "s1", StageID: "st-s1", Capability: "crawl",
 		Inputs: json.RawMessage(`[{"url":"http://example.com"}]`),
 		Policy: json.RawMessage(`{"capability":{"jsluice":true}}`),
 	}
@@ -97,7 +101,7 @@ func TestCrawlJSLuiceOverlay(t *testing.T) {
 
 	// Without the override the platform default (off) holds.
 	cr2 := &capturingCrawler{}
-	job2 := &model.Job{ScanID: "s1", StageID: "st1", Capability: "crawl", Inputs: json.RawMessage(`[{"url":"http://example.com"}]`)}
+	job2 := &model.Job{ScanID: "s1", StageID: "st-s1", Capability: "crawl", Inputs: json.RawMessage(`[{"url":"http://example.com"}]`)}
 	require.NoError(t, exec.Crawl(cr2, exec.CrawlQuery(policy.ExecutionPolicy{}, policy.CrawlOptions{})).
 		WithOutputs(store).Execute(context.Background(), job2, mergerEmit(t, store, "crawl")))
 	require.False(t, cr2.q.JSLuice)

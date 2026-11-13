@@ -1,0 +1,20 @@
+id: ecshop-login-sqli
+info:
+    name: ecshop-login-sqli
+    author: xlens
+    severity: high
+    reference:
+        - https://phishingkittracker.blogspot.com/2019/08/userphp-ecshop-sql-injection-2017.html
+    tags: xlens-seed,ecshop-login-sqli
+variables:
+    r1: '{{rand_int(10000,99999)}}'
+http:
+    - id: r0
+      method: GET
+      path:
+        - '{{BaseURL}}/'
+      matchers-condition: and
+      matchers:
+        - type: dsl
+          dsl:
+            - contains(body, to_string(substr(md5(to_string(r1)), 1, 32)))

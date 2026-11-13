@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/xyuxu/xlens/internal/enrich/monitor"
+	"github.com/xyuxu/xlens/internal/service/notify"
 	"github.com/xyuxu/xlens/internal/storage"
 )
 
@@ -37,9 +38,9 @@ func TestNotifyIntelWebhook(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	svc := NewNotificationService(store, store, nil, "http://console", slog.Default())
+	svc := notify.NewNotificationService(store, store, nil, "http://console", slog.Default())
 	enabled := true
-	_, err = svc.Create(ctx, NotificationChannelRequest{
+	_, err = svc.Create(ctx, notify.NotificationChannelRequest{
 		Name: "hook", Kind: "webhook", Config: map[string]any{"url": srv.URL},
 		Events: []string{"intel_new"}, Enabled: &enabled,
 	})

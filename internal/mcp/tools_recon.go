@@ -19,6 +19,11 @@ import (
 	"github.com/xyuxu/xlens/internal/scanner/model"
 	"github.com/xyuxu/xlens/internal/scanner/target"
 	"github.com/xyuxu/xlens/internal/service"
+	"github.com/xyuxu/xlens/internal/service/intel"
+	"github.com/xyuxu/xlens/internal/service/orchestration"
+	"github.com/xyuxu/xlens/internal/service/project"
+	"github.com/xyuxu/xlens/internal/service/rules"
+	"github.com/xyuxu/xlens/internal/service/scan"
 )
 
 // registerReconTools is the AI-first task surface. It deliberately hides
@@ -62,7 +67,7 @@ func registerReconTools(s *sdkmcp.Server, svc *service.Services) {
 			if err != nil {
 				return toolOut(nil, err)
 			}
-			reqScan := service.CreateScanRequest{
+			reqScan := scan.CreateScanRequest{
 				ProjectID: projectID, Name: in.Name, Targets: in.Targets,
 				Strategy: strategy, Preset: preset, Confirm: true,
 			}
@@ -76,7 +81,7 @@ func registerReconTools(s *sdkmcp.Server, svc *service.Services) {
 			// target cannot block its siblings, and the batch remains one run
 			// id for the agent.
 			if len(in.Targets) > 1 && svc.Batches != nil {
-				reqBatch := service.CreateBatchRequest{
+				reqBatch := orchestration.CreateBatchRequest{
 					ProjectID: projectID, Name: in.Name, Targets: in.Targets,
 					Strategy: strategy, Preset: preset, Params: reqScan.Params, Confirm: true,
 				}
@@ -212,10 +217,10 @@ func registerReconTools(s *sdkmcp.Server, svc *service.Services) {
 		})
 }
 
-func reconMode(mode string) (strategy string, params *service.DiscoveryParams, err error) {
+func reconMode(mode string) (strategy string, params *rules.DiscoveryParams, err error) {
 	switch mode {
 	case "quick":
-		return "web", &service.DiscoveryParams{NoBrute: true}, nil
+		return "web", &rules.DiscoveryParams{NoBrute: true}, nil
 	case "standard":
 		return "web", nil, nil
 	case "deep":
@@ -294,7 +299,7 @@ func ensureReconProject(ctx context.Context, svc *service.Services, raw []string
 			return p.ID, false, nil
 		}
 	}
-	p, err := svc.Projects.Create(ctx, service.CreateProjectRequest{
+	p, err := svc.Projects.Create(ctx, project.CreateProjectRequest{
 		Name: name, ScopeDomains: domains, ScopeCIDRs: cidrs,
 		EgressPolicy: map[string]any{"deny_private": true, "deny_metadata": true},
 	})
@@ -468,7 +473,7 @@ func reconBatchResults(ctx context.Context, svc *service.Services, runID, view s
 		if targets, err := svc.Intel.HighValueTargets(ctx, viewData.Batch.ProjectID, 10); err == nil {
 			out["high_value_targets"] = targets
 		}
-		if findings, err := svc.Intel.ListFindings(ctx, service.FindingsQuery{ProjectID: viewData.Batch.ProjectID, Limit: 10}); err == nil {
+		if findings, err := svc.Intel.ListFindings(ctx, intel.FindingsQuery{ProjectID: viewData.Batch.ProjectID, Limit: 10}); err == nil {
 			out["findings"] = findings
 		}
 		out["hint"] = "use view=web|subdomains|network|vulns|high_value|endpoints for details, or asset_profile(target) for one host"
@@ -483,7 +488,7 @@ func reconBatchResults(ctx context.Context, svc *service.Services, runID, view s
 	case "vulns":
 		var findings []any
 		for _, sc := range viewData.Scans {
-			fs, err := svc.Intel.ListFindings(ctx, service.FindingsQuery{ProjectID: viewData.Batch.ProjectID, ScanID: sc.ID, Limit: limit})
+			fs, err := svc.Intel.ListFindings(ctx, intel.FindingsQuery{ProjectID: viewData.Batch.ProjectID, ScanID: sc.ID, Limit: limit})
 			if err != nil {
 				continue
 			}
@@ -572,13 +577,13 @@ func reconResults(ctx context.Context, svc *service.Services, runID, view string
 		if items, err := reconAssetsCompact(ctx, svc, detail.ProjectID, detail.ID, []asset.Type{asset.TypeWebApp}, 20); err == nil {
 			out["webapps"] = items
 		}
-		if findings, err := svc.Intel.ListFindings(ctx, service.FindingsQuery{ProjectID: detail.ProjectID, ScanID: detail.ID, Limit: 10}); err == nil {
+		if findings, err := svc.Intel.ListFindings(ctx, intel.FindingsQuery{ProjectID: detail.ProjectID, ScanID: detail.ID, Limit: 10}); err == nil {
 			out["findings"] = findings
 		}
 		out["hint"] = "use view=web|subdomains|network|vulns|high_value|endpoints for details, or asset_profile(target) for one host"
 		return out, nil
 	case "vulns":
-		findings, err := svc.Intel.ListFindings(ctx, service.FindingsQuery{ProjectID: detail.ProjectID, ScanID: detail.ID, Limit: limit})
+		findings, err := svc.Intel.ListFindings(ctx, intel.FindingsQuery{ProjectID: detail.ProjectID, ScanID: detail.ID, Limit: limit})
 		if err != nil {
 			return nil, err
 		}
@@ -609,7 +614,7 @@ func reconResults(ctx context.Context, svc *service.Services, runID, view string
 	}
 }
 
-func reconAssetResult(ctx context.Context, svc *service.Services, out map[string]any, detail *service.ScanDetail, types []asset.Type, limit int) (map[string]any, error) {
+func reconAssetResult(ctx context.Context, svc *service.Services, out map[string]any, detail *scan.ScanDetail, types []asset.Type, limit int) (map[string]any, error) {
 	items, err := reconAssetsCompact(ctx, svc, detail.ProjectID, detail.ID, types, limit)
 	if err != nil {
 		return nil, err

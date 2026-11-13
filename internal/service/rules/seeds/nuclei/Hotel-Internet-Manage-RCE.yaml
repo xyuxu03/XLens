@@ -1,0 +1,22 @@
+id: hotel-internet-manage-rce
+info:
+    name: Hotel-Internet-Manage-RCE
+    author: xlens
+    severity: high
+    reference:
+        - http://118.190.97.19:88/qingy/Web%E5%AE%89%E5%85%A8
+    tags: xlens-seed,Hotel-Internet-Manage-RCE
+http:
+    - id: r0
+      method: GET
+      path:
+        - '{{BaseURL}}/'
+      matchers-condition: and
+      matchers:
+        - type: status
+          status:
+            - 200
+        - type: word
+          part: body
+          words:
+            - parent.doTestResult

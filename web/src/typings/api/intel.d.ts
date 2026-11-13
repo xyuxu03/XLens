@@ -96,3 +96,17 @@ declare namespace Api {
     }
   }
 }
+
+declare namespace Api {
+  namespace Enrich {
+    interface EnrichmentStatus {
+      github_configured: boolean;
+      cve_configured: boolean;
+    }
+
+    interface EnrichmentConfig {
+      github_token?: string;
+      cve_api_key?: string;
+    }
+  }
+}

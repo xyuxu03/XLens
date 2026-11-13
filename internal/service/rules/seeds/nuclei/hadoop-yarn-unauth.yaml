@@ -1,0 +1,30 @@
+id: hadoop-yarn-unauth
+info:
+  name: 'hadoop-yarn-unauth'
+  author: xlens
+  severity: medium
+  reference:
+  - https://github.com/vulhub/vulhub/tree/master/hadoop/unauthorized-yarn
+  tags: xlens-seed
+http:
+- method: GET
+  path:
+  - '{{BaseURL}}/ws/v1/cluster/info'
+  headers:
+    Content-Type: application/json
+  matchers-condition: and
+  matchers:
+  - type: status
+    status:
+    - 200
+  - type: dsl
+    dsl:
+    - contains(content_type, 'json')
+  - type: word
+    part: body
+    words:
+    - resourceManagerVersionBuiltOn
+  - type: word
+    part: body
+    words:
+    - hadoopVersion

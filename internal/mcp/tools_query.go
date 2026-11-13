@@ -13,6 +13,7 @@ import (
 	"github.com/xyuxu/xlens/internal/core/user"
 	"github.com/xyuxu/xlens/internal/scanner/model"
 	"github.com/xyuxu/xlens/internal/service"
+	"github.com/xyuxu/xlens/internal/service/contract"
 )
 
 // ---------------------------------------------------------------------------
@@ -76,7 +77,7 @@ func attrInt(attrs map[string]any, key string) (int, bool) {
 
 // assetPageOut renders the pagination envelope for assets: compact items by
 // default, full records when verbose.
-func assetPageOut(p *service.Page[*asset.Asset], verbose bool) any {
+func assetPageOut(p *contract.Page[*asset.Asset], verbose bool) any {
 	if !verbose {
 		items := make([]any, 0, len(p.Items))
 		for _, a := range p.Items {
@@ -143,7 +144,7 @@ func compactProfile(ctx context.Context, v any, verbose bool) any {
 
 // endpointPageOut renders the endpoint pagination envelope (compact by
 // default: "METHOD URL [status] (auth)" strings).
-func endpointPageOut(p *service.Page[*model.Endpoint], verbose bool) any {
+func endpointPageOut(p *contract.Page[*model.Endpoint], verbose bool) any {
 	if verbose {
 		return p
 	}
@@ -317,5 +318,34 @@ func registerQueryTools(s *mcp.Server, svc *service.Services) {
 				return toolOut(nil, err)
 			}
 			return toolOut(endpointPageOut(p, in.Verbose), nil)
+		})
+
+	type searchAICandidatesIn struct {
+		ProjectID string `json:"project_id,omitempty" jsonschema:"optional project id; defaults to the token's project scope"`
+		RunID     string `json:"run_id,omitempty" jsonschema:"only candidates produced by this AI run"`
+		Promoted  string `json:"promoted,omitempty" jsonschema:"true = reproduced by a rule parser (promoted), false = still AI-only; empty = all"`
+		Limit     int    `json:"limit,omitempty" jsonschema:"page size (default 50, max 200)"`
+		Offset    int    `json:"offset,omitempty" jsonschema:"page cursor"`
+	}
+	mcp.AddTool(s, catalogTool("search_ai_candidates"),
+		func(ctx context.Context, req *mcp.CallToolRequest, in searchAICandidatesIn) (*mcp.CallToolResult, any, error) {
+			pid, err := resolveProject(ctx, in.ProjectID)
+			if err != nil {
+				return toolOut(nil, err)
+			}
+			q := model.EndpointCandidateQuery{ProjectID: pid, RunID: in.RunID, Limit: in.Limit, Offset: in.Offset}
+			switch strings.ToLower(strings.TrimSpace(in.Promoted)) {
+			case "1", "true":
+				v := true
+				q.Promoted = &v
+			case "0", "false":
+				v := false
+				q.Promoted = &v
+			}
+			page, err := queries.ListEndpointCandidates(ctx, q)
+			if err != nil {
+				return toolOut(nil, err)
+			}
+			return toolOut(page, nil)
 		})
 }

@@ -1,0 +1,29 @@
+id: kafka-manager-unauth
+info:
+  name: 'kafka-manager-unauth'
+  author: xlens
+  severity: medium
+  reference:
+  - https://blog.csdn.net/qq_36923426/article/details/111361158
+  tags: xlens-seed
+http:
+- method: GET
+  path:
+  - '{{BaseURL}}/'
+  matchers-condition: and
+  matchers:
+  - type: status
+    status:
+    - 200
+  - type: word
+    part: body
+    words:
+    - Kafka Manager</a>
+  - type: word
+    part: body
+    words:
+    - <title>Kafka Manager</title>
+  - type: word
+    part: body
+    words:
+    - Add Cluster

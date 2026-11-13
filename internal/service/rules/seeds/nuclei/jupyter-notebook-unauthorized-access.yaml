@@ -1,0 +1,27 @@
+id: jupyter-notebook-unauthorized-access
+info:
+    name: jupyter-notebook-unauthorized-access
+    author: xlens
+    severity: medium
+    reference:
+        - https://vulhub.org/#/environments/jupyter/notebook-rce/
+    tags: xlens-seed,jupyter-notebook-unauthorized-access
+http:
+    - id: r0
+      method: GET
+      path:
+        - '{{BaseURL}}/terminals/3'
+      matchers-condition: and
+      matchers:
+        - type: status
+          status:
+            - 200
+        - type: word
+          part: body
+          words:
+            - terminals/websocket
+        - type: word
+          part: body
+          words:
+            - 'Password:'
+          negative: true

@@ -13,7 +13,8 @@ import (
 	"github.com/xyuxu/xlens/internal/core/asset"
 	"github.com/xyuxu/xlens/internal/scanner/model"
 	"github.com/xyuxu/xlens/internal/scanner/queue"
-	"github.com/xyuxu/xlens/internal/storage/mem"
+	"github.com/xyuxu/xlens/internal/storage"
+	"github.com/xyuxu/xlens/internal/storage/storagetest"
 )
 
 type fakeExec struct {
@@ -36,7 +37,7 @@ func seed(t *testing.T, q *queue.Queue, cap string, records []any) {
 
 func collectEmit() (EmitFactory, *collected) {
 	c := &collected{}
-	return func(job *model.Job) (model.EmitFunc, error) {
+	return func(_ context.Context, job *model.Job) (model.EmitFunc, error) {
 		return func(ctx context.Context, f asset.Finding) error {
 			c.mu.Lock()
 			defer c.mu.Unlock()
@@ -52,7 +53,7 @@ type collected struct {
 }
 
 func TestPoolExecutesAndCompletes(t *testing.T) {
-	store := mem.New()
+	store := storagetest.Open(t)
 	seedWorkerScan(t, store)
 	q := NewQ(t, store)
 	seed(t, q, "resolve", []any{model.ResolveName{Name: "a.example.com"}})
@@ -87,7 +88,7 @@ func TestPoolExecutesAndCompletes(t *testing.T) {
 }
 
 func TestPoolRetriesOnFailure(t *testing.T) {
-	store := mem.New()
+	store := storagetest.Open(t)
 	seedWorkerScan(t, store)
 	q := NewQ(t, store)
 	seed(t, q, "resolve", []any{model.ResolveName{Name: "a.example.com"}})
@@ -122,7 +123,7 @@ func TestPoolRetriesOnFailure(t *testing.T) {
 // A panicking executor must be recovered into a job failure (retried), never
 // crash the process (audit P1-1).
 func TestPoolRecoversExecutorPanic(t *testing.T) {
-	store := mem.New()
+	store := storagetest.Open(t)
 	seedWorkerScan(t, store)
 	q := NewQ(t, store)
 	seed(t, q, "resolve", []any{model.ResolveName{Name: "a.example.com"}})
@@ -155,17 +156,27 @@ func TestPoolRecoversExecutorPanic(t *testing.T) {
 }
 
 // seedWorkerScan creates a running scan so jobs referencing it are leasable.
-func seedWorkerScan(t *testing.T, store *mem.Store) {
+func seedWorkerScan(t *testing.T, store *storage.Store) {
 	t.Helper()
+	storagetest.SeedProject(t, store, "p1")
+	if err := store.CreateTargetSet(context.Background(), &model.TargetSet{
+		ID: "ts1", ProjectID: "p1", Name: "ts1", Origin: "inline", CreatedAt: time.Now(),
+	}, nil); err != nil {
+		t.Fatal(err)
+	}
 	err := store.CreateScan(context.Background(), &model.Scan{
 		ID: "s1", ProjectID: "p1", TargetSetID: "ts1", Pipeline: "test",
 		Status: model.ScanRunning, CreatedAt: time.Now(),
 	})
 	require.NoError(t, err)
+	require.NoError(t, store.CreateStage(context.Background(), &model.Stage{
+		ID: "st1", ScanID: "s1", Name: "st1", Capability: "resolve",
+		Status: model.StageRunning, CreatedAt: time.Now(),
+	}))
 }
 
 // NewQ is a test helper constructing a queue with short lease TTL.
-func NewQ(t *testing.T, store *mem.Store) *queue.Queue {
+func NewQ(t *testing.T, store *storage.Store) *queue.Queue {
 	t.Helper()
 	return queue.New(store, queue.WithLeaseTTL(time.Second), queue.WithMaxAttempts(3))
 }

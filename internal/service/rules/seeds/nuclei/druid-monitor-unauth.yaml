@@ -1,0 +1,30 @@
+id: druid-monitor-unauth
+info:
+    name: druid-monitor-unauth
+    author: xlens
+    severity: medium
+    reference:
+        - https://github.com/alibaba/druid
+    tags: xlens-seed,druid-monitor-unauth
+http:
+    - id: r0
+      method: GET
+      path:
+        - '{{BaseURL}}/druid/index.html'
+      matchers-condition: and
+      matchers:
+        - type: status
+          status:
+            - 200
+        - type: word
+          part: body
+          words:
+            - Druid Stat Index
+        - type: word
+          part: body
+          words:
+            - DruidVersion
+        - type: word
+          part: body
+          words:
+            - DruidDrivers

@@ -1,0 +1,23 @@
+id: h3c-imc-rce
+info:
+    name: h3c-imc-rce
+    author: xlens
+    severity: high
+    reference:
+        - https://mp.weixin.qq.com/s/BP9_H3lpluqIwL5OMIJlIw
+    tags: xlens-seed,h3c-imc-rce
+variables:
+    r1: '{{rand_base(8)}}'
+    r2: '{{rand_base(8)}}'
+    r3: '{{rand_base(8)}}'
+    r4: '{{rand_base(8)}}'
+http:
+    - id: r0
+      method: GET
+      path:
+        - '{{BaseURL}}/'
+      matchers-condition: and
+      matchers:
+        - type: dsl
+          dsl:
+            - status_code == 200 && (contains(body, to_string(r1 + r3 + "^" + r4)) || contains(body, to_string(r1 + "${" + r2 + "}" + r3 + r4)))

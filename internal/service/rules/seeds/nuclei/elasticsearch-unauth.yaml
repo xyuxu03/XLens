@@ -1,0 +1,24 @@
+id: elasticsearch-unauth
+info:
+  name: Elasticsearch 未授权访问
+  author: xlens
+  severity: high
+  description: Elasticsearch 未启用认证，根路径直接返回集群信息，数据可被任意读写。
+  tags: xlens-seed,unauth,elasticsearch
+http:
+  - method: GET
+    path:
+      - "{{BaseURL}}/"
+    matchers-condition: and
+    matchers:
+      - type: status
+        status:
+          - 200
+      - type: word
+        part: body
+        words:
+          - "You Know, for Search"
+      - type: word
+        part: header
+        words:
+          - "application/json"

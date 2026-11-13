@@ -124,18 +124,17 @@ async function createRiskScan(confirm = false) {
     v-model:show="visible"
     preset="card"
     title="风险巡航"
-    size="small"
-    style="width: 520px; max-width: calc(100vw - 32px)"
+    style="width: 640px; max-width: calc(100vw - 32px)"
   >
-    <NForm size="small" label-placement="top" :show-feedback="false">
-      <NGrid :x-gap="12" :y-gap="8" cols="2">
+    <NForm label-placement="top" :show-feedback="false">
+      <NGrid :x-gap="16" :y-gap="16" cols="2">
         <NGi :span="2">
           <NFormItem label="任务名">
             <NInput v-model:value="form.name" placeholder="风险巡航任务" clearable />
           </NFormItem>
         </NGi>
         <NGi>
-          <NFormItem label="资产组" required>
+          <NFormItem label="项目" required>
             <NSelect
               v-model:value="form.project_id"
               :options="projectOptions"

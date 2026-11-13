@@ -8,12 +8,12 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/xyuxu/xlens/internal/core/user"
-	"github.com/xyuxu/xlens/internal/storage/mem"
+	"github.com/xyuxu/xlens/internal/storage/storagetest"
 )
 
 func newService(t *testing.T) *Service {
 	t.Helper()
-	store := mem.New()
+	store := storagetest.Open(t)
 	tm, err := NewTokenManager([]byte("0123456789abcdef0123456789abcdef"), time.Hour, 24*time.Hour)
 	require.NoError(t, err)
 	s := NewService(store, tm, nil)

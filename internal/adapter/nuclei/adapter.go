@@ -142,7 +142,7 @@ func (a *Adapter) engineFor(dirs []string, headers []string) (*nucleilib.ThreadS
 	if len(headers) > 0 {
 		opts = append(opts, nucleilib.WithHeaders(headers))
 	}
-	e, err := nucleilib.NewThreadSafeNucleiEngineCtx(context.Background(), opts...)
+	e, err := nucleilib.NewThreadSafeNucleiEngineCtx(context.Background(), opts...) //nolint:contextcheck
 	if err != nil {
 		return nil, fmt.Errorf("create nuclei engine: %w", err)
 	}

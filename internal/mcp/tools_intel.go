@@ -7,6 +7,7 @@ import (
 	mcp "github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/xyuxu/xlens/internal/service"
+	"github.com/xyuxu/xlens/internal/service/intel"
 )
 
 // registerIntelTools registers the recon-intelligence tools: the aggregated,
@@ -14,7 +15,7 @@ import (
 // XLens from "a scanner wrapper" into "the attack-surface intelligence layer"
 // (架构重心转移).
 func registerIntelTools(s *mcp.Server, svc *service.Services) {
-	intel := svc.Intel
+	svcIntel := svc.Intel
 	resolveProject := func(ctx context.Context, id string) (string, error) {
 		return svc.Projects.ResolveID(ctx, id)
 	}
@@ -31,7 +32,7 @@ func registerIntelTools(s *mcp.Server, svc *service.Services) {
 			if err != nil {
 				return toolOut(nil, err)
 			}
-			card, err := intel.TargetCard(ctx, pid, in.Target, in.Limit)
+			card, err := svcIntel.TargetCard(ctx, pid, in.Target, in.Limit)
 			if err == nil && card != nil {
 				card.Secrets = maskMCPAssets(ctx, card.Secrets)
 			}
@@ -52,7 +53,7 @@ func registerIntelTools(s *mcp.Server, svc *service.Services) {
 			if err != nil {
 				return toolOut(nil, err)
 			}
-			fs, err := intel.ListFindings(ctx, service.FindingsQuery{
+			fs, err := svcIntel.ListFindings(ctx, intel.FindingsQuery{
 				ProjectID: pid, Severity: in.Severity, Tag: in.Tag, Host: in.Host, Limit: in.Limit,
 			})
 			return toolOut(listOut("findings", fs), err)
@@ -69,7 +70,7 @@ func registerIntelTools(s *mcp.Server, svc *service.Services) {
 			if err != nil {
 				return toolOut(nil, err)
 			}
-			ts, err := intel.HighValueTargets(ctx, pid, in.Limit)
+			ts, err := svcIntel.HighValueTargets(ctx, pid, in.Limit)
 			return toolOut(listOut("targets", ts), err)
 		})
 

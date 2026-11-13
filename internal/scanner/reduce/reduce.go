@@ -255,6 +255,12 @@ func HTTP(r capability.ProbeResult) []asset.Finding {
 	if r.Title != "" {
 		attrs["title"] = r.Title
 	}
+	if r.Body != "" {
+		attrs["body"] = r.Body
+	}
+	if r.FavIconHash != "" {
+		attrs["favicon_hash"] = r.FavIconHash
+	}
 	if r.WebServer != "" {
 		attrs["webserver"] = r.WebServer
 	}
@@ -361,8 +367,9 @@ func HTTP(r capability.ProbeResult) []asset.Finding {
 		seenTech[t] = struct{}{}
 		technologies = append(technologies, t)
 	}
-	// custom fingerprint library (user-managed rules): hits join the same
-	// technology stream as the built-in wappalyzer/httpx detections.
+	// Fingerprint library (seeded from ARL/fscan on first boot, then fully
+	// operator-managed): hits join the same technology stream as the embedded
+	// wappalyzer/httpx detections.
 	if techMatcher != nil {
 		for _, name := range techMatcher(attrs) {
 			t := strings.TrimSpace(name)

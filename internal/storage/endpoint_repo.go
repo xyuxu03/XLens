@@ -42,7 +42,18 @@ ON CONFLICT (project_id, method, url) DO UPDATE SET
     last_seen = excluded.last_seen`,
 		e.ID, e.ProjectID, e.Method, e.URL, mustJSON(params), e.ContentType, e.StatusCode, e.AuthRequired,
 		e.Source, e.Confidence, e.From, formatTime(e.FirstSeen), formatTime(e.LastSeen))
-	return err
+	if err != nil {
+		return err
+	}
+	// A deterministic rule parser reproduced this endpoint: the matching AI
+	// candidate is now evidence-backed and can be marked as promoted.
+	_, _ = r.db.ExecContext(ctx, `
+UPDATE ai_endpoint_candidate
+SET promoted_endpoint_id = (SELECT id FROM endpoint WHERE project_id = ? AND method = ? AND url = ?),
+    updated_at = ?
+WHERE project_id = ? AND method = ? AND url = ? AND promoted_endpoint_id = ''`,
+		e.ProjectID, e.Method, e.URL, formatTime(e.LastSeen), e.ProjectID, e.Method, e.URL)
+	return nil
 }
 
 const endpointSelect = `SELECT id, project_id, method, url, params, content_type, status_code, auth_required, source, confidence, from_url, first_seen, last_seen FROM endpoint`

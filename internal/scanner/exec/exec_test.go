@@ -12,12 +12,13 @@ import (
 	"github.com/xyuxu/xlens/internal/scanner/exec"
 	"github.com/xyuxu/xlens/internal/scanner/merger"
 	"github.com/xyuxu/xlens/internal/scanner/model"
-	"github.com/xyuxu/xlens/internal/storage/mem"
+	"github.com/xyuxu/xlens/internal/storage"
+	"github.com/xyuxu/xlens/internal/storage/storagetest"
 )
 
-func mergerEmit(t *testing.T, store *mem.Store, capability string) model.EmitFunc {
+func mergerEmit(t *testing.T, store *storage.Store, capability string) model.EmitFunc {
 	t.Helper()
-	m := merger.New(store, merger.Config{ProjectID: "p1", ScanID: "s1", StageID: "st1", Capability: capability}, nil)
+	m := merger.New(store, merger.Config{ProjectID: "p1", ScanID: "s1", StageID: "st-s1", Capability: capability}, nil)
 	return func(ctx context.Context, f asset.Finding) error {
 		_, err := m.Process(ctx, f)
 		return err
@@ -25,7 +26,9 @@ func mergerEmit(t *testing.T, store *mem.Store, capability string) model.EmitFun
 }
 
 func TestResolveExecutorEndToEnd(t *testing.T) {
-	store := mem.New()
+	store := storagetest.Open(t)
+	storagetest.SeedProject(t, store, "p1")
+	storagetest.SeedScan(t, store, "p1", "s1")
 	ex := exec.Resolve(&capability.FakeResolver{Results: map[string]capability.ResolveResult{
 		"a.example.com": {IPs: []string{"8.8.8.8"}, CNAME: "cdn.example.net"},
 	}}, capability.ResolveQuery{})
@@ -44,7 +47,9 @@ func TestResolveExecutorEndToEnd(t *testing.T) {
 }
 
 func TestPortExecutorEndToEnd(t *testing.T) {
-	store := mem.New()
+	store := storagetest.Open(t)
+	storagetest.SeedProject(t, store, "p1")
+	storagetest.SeedScan(t, store, "p1", "s1")
 	ex := exec.Port(fakePortScanner{results: []capability.PortResult{
 		{IP: "8.8.8.8", Port: 443, Proto: "tcp", TLS: true},
 	}}, capability.PortScanQuery{})

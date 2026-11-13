@@ -12,7 +12,7 @@ import (
 	"github.com/xyuxu/xlens/internal/scanner/exec"
 	"github.com/xyuxu/xlens/internal/scanner/model"
 	"github.com/xyuxu/xlens/internal/scanner/policy"
-	"github.com/xyuxu/xlens/internal/storage/mem"
+	"github.com/xyuxu/xlens/internal/storage/storagetest"
 )
 
 type barrierGenerator struct {
@@ -30,7 +30,14 @@ func (g *barrierGenerator) Generate(_ context.Context, _ capability.GeneratorQue
 // flushed independently; a shared pendingFlush would let one job overwrite
 // the other and silently drop a stage's records.
 func TestSinkConcurrentJobsFlushIndependentTails(t *testing.T) {
-	store := mem.New()
+	store := storagetest.Open(t)
+	storagetest.SeedProject(t, store, "p1")
+	storagetest.SeedScan(t, store, "p1", "scan")
+	for _, stID := range []string{"stage-a", "stage-b"} {
+		require.NoError(t, store.CreateStage(context.Background(), &model.Stage{
+			ID: stID, ScanID: "scan", Name: stID, Capability: "generate", Status: model.StageRunning,
+		}))
+	}
 	gen := &barrierGenerator{started: make(chan struct{}, 2), release: make(chan struct{})}
 	executor := exec.Generate(gen, exec.GeneratorQuery(policy.ExecutionPolicy{}, policy.BruteforceOptions{})).WithOutputs(store)
 

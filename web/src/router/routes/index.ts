@@ -57,6 +57,19 @@ function normalizeConstantRoute(route: ElegantRoute): ElegantRoute {
 export function getAuthVueRoutes(routes: ElegantConstRoute[]) {
   const vueRoutes = transformElegantRoutesToVueRoutes(routes, layouts, views);
 
+  // 系统设置是多级路由：父级默认跳到第一个子页；?tab= 是旧式深链（页面内
+  // Tab 时代的产物），映射到对应子路由，老的分享链接/书签继续可用。
+  const settingsRoute = vueRoutes.find(r => r.name === 'system-settings');
+  if (settingsRoute) {
+    settingsRoute.redirect = to => {
+      const tab = typeof to.query.tab === 'string' ? to.query.tab : '';
+      if (tab && /^[a-z]+$/.test(tab)) {
+        return { path: `/system-settings/${tab}`, query: {} };
+      }
+      return { path: '/system-settings/proxy', query: {} };
+    };
+  }
+
   const assetTabs: Record<string, string> = {
     domains: 'subdomain',
     ips: 'ip',
@@ -79,11 +92,12 @@ export function getAuthVueRoutes(routes: ElegantConstRoute[]) {
     { path: '/settings', redirect: '/system-settings' },
     { path: '/settings/scan', redirect: '/task-new' },
     { path: '/policies', redirect: '/task-new' },
-    { path: '/settings/mcp', redirect: '/mcp' },
-    { path: '/settings/notifications', redirect: '/system-settings?tab=notifications' },
-    { path: '/settings/proxy', redirect: '/system-settings?tab=proxy' },
-    { path: '/settings/users', redirect: '/system-settings?tab=users' },
-    { path: '/settings/audit', redirect: '/system-settings?tab=audit' },
+    { path: '/mcp', redirect: '/system-settings/mcp' },
+    { path: '/settings/mcp', redirect: '/system-settings/mcp' },
+    { path: '/settings/notifications', redirect: '/system-settings/notifications' },
+    { path: '/settings/proxy', redirect: '/system-settings/proxy' },
+    { path: '/settings/users', redirect: '/system-settings/users' },
+    { path: '/settings/audit', redirect: '/system-settings/audit' },
     ...Object.entries(assetTabs).map(([old, tab]) => ({
       path: `/assets/${old}`,
       redirect: `/asset-search?tab=${tab}`

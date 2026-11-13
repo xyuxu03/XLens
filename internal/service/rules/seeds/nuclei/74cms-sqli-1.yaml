@@ -1,0 +1,20 @@
+id: 74cms-sqli-1
+info:
+    name: 74cms-sqli-1
+    author: xlens
+    severity: high
+    reference:
+        - https://www.uedbox.com/post/29340
+    tags: xlens-seed,74cms-sqli-1
+variables:
+    rand: '{{rand_int(200000000,210000000)}}'
+http:
+    - id: r0
+      method: GET
+      path:
+        - '{{BaseURL}}/'
+      matchers-condition: and
+      matchers:
+        - type: dsl
+          dsl:
+            - contains(body, to_string(md5(to_string(rand))))

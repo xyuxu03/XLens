@@ -11,7 +11,7 @@ import (
 
 	"github.com/xyuxu/xlens/internal/core/asset"
 	"github.com/xyuxu/xlens/internal/scanner/model"
-	"github.com/xyuxu/xlens/internal/service"
+	"github.com/xyuxu/xlens/internal/service/notify"
 )
 
 // blockingExec holds its job until the context dies, keeping the scan
@@ -85,7 +85,7 @@ func TestDeleteScanAndProjectSQLite(t *testing.T) {
 	// A channel bound to the project is detached (not destroyed) on delete.
 	// The notification service is wired like main does (storage implements
 	// model.NotifyStore); no worker loop needed for this test.
-	rt.svc.Notifications = service.NewNotificationService(rt.store, rt.store, rt.svc.Scans, "", nil)
+	rt.svc.Notifications = notify.NewNotificationService(rt.store, rt.store, rt.svc.Scans, "", nil)
 	code, body = rt.do(t, "POST", "/api/v1/notifications/channels",
 		`{"name":"hook","kind":"webhook","config":{"url":"https://example.com/hook"},"events":["scan_completed"],"project_id":`+jsonString(proj.ID)+`}`, auth)
 	require.Equal(t, http.StatusCreated, code, string(body))

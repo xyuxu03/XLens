@@ -20,8 +20,9 @@ import (
 	"github.com/xyuxu/xlens/internal/scanner/queue"
 	"github.com/xyuxu/xlens/internal/scanner/scheduler"
 	"github.com/xyuxu/xlens/internal/scanner/worker"
-	"github.com/xyuxu/xlens/internal/service"
-	"github.com/xyuxu/xlens/internal/storage/mem"
+	"github.com/xyuxu/xlens/internal/service/contract"
+	"github.com/xyuxu/xlens/internal/service/intel"
+	"github.com/xyuxu/xlens/internal/storage/storagetest"
 )
 
 // crawlFake emits fixed crawl records pointing at the fixture server.
@@ -63,7 +64,7 @@ func TestApiDiscoveryEndToEnd(t *testing.T) {
 	}))
 	t.Cleanup(fixture.Close)
 
-	store := mem.New()
+	store := storagetest.Open(t)
 	require.NoError(t, store.CreateProject(context.Background(), &asset.Project{ID: "p1", Name: "m6"}))
 	q := queue.New(store, queue.WithLeaseTTL(2*time.Second))
 
@@ -80,7 +81,7 @@ func TestApiDiscoveryEndToEnd(t *testing.T) {
 	reg := cancel.New()
 	sch := scheduler.New(store, q, scheduler.Config{PollInterval: 15 * time.Millisecond}, nil).
 		WithCancels(reg).WithFindings(findings)
-	emit := service.NewEmitFactory(store, store, findings, nil)
+	emit := contract.NewEmitFactory(store, store, findings, nil)
 	pool := worker.New(q, execs, emit, worker.Config{
 		Owner: "w", PollInterval: 10 * time.Millisecond, LeaseTTL: 2 * time.Second,
 	}, nil).WithCancels(reg)
@@ -167,7 +168,7 @@ func TestApiDiscoveryEndToEnd(t *testing.T) {
 	require.True(t, sawEdge, "endpoint belongs_to webapp edge")
 
 	// QueryService surface.
-	queries := service.NewQueryService(store, store)
+	queries := intel.NewQueryService(store, store)
 	apis, err := queries.ListAPIs(context.Background(), "p1", 100)
 	require.NoError(t, err)
 	require.NotEmpty(t, apis)

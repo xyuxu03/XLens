@@ -13,7 +13,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"github.com/xyuxu/xlens/internal/enrich/icp"
-	"github.com/xyuxu/xlens/internal/service"
+	"github.com/xyuxu/xlens/internal/service/platform"
 )
 
 // queryICP looks up MIIT ICP filings for a domain. It is intentionally a
@@ -68,7 +68,7 @@ func (r *Router) createICPTask(c *gin.Context) {
 	if !r.icpTasksConfigured(c) {
 		return
 	}
-	var req service.CreateICPTaskRequest
+	var req platform.CreateICPTaskRequest
 	if !bind(c, &req) {
 		return
 	}

@@ -48,14 +48,17 @@ type ProbeQuery struct {
 }
 
 type ProbeResult struct {
-	Input         string
-	URL           string
-	Host          string
-	HostIP        string
-	Scheme        string
-	Port          string
-	StatusCode    int
-	Title         string
+	Input      string
+	URL        string
+	Host       string
+	HostIP     string
+	Scheme     string
+	Port       string
+	StatusCode int
+	Title      string
+	// Body is the (bounded) response body used by ARL-compatible
+	// fingerprint rules. It is never persisted as-is.
+	Body          string
 	WebServer     string
 	ContentLength int64
 	ResponseTime  string
@@ -98,6 +101,9 @@ type ScreenshotQuery struct {
 
 type Screenshotter interface {
 	Screenshot(ctx context.Context, q ScreenshotQuery) ([]byte, error)
+	// ScreenshotHTML captures the same page and also returns the rendered
+	// HTML, used for browser-side technology fingerprinting.
+	ScreenshotHTML(ctx context.Context, q ScreenshotQuery) ([]byte, string, error)
 }
 
 // FingerprintQuery asks the service fingerprinter to identify the protocol

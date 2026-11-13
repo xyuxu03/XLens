@@ -1,0 +1,46 @@
+id: active-directory-certsrv-detect
+info:
+    name: active-directory-certsrv-detect
+    author: xlens
+    severity: info
+    reference:
+        - https://www.cnblogs.com/EasonJim/p/6859345.html
+    tags: xlens-seed,active-directory-certsrv-detect
+http:
+    - id: r0
+      method: GET
+      path:
+        - '{{BaseURL}}/'
+      matchers-condition: and
+      matchers:
+        - type: status
+          status:
+            - 401
+        - type: word
+          part: header
+          words:
+            - Server
+        - type: regex
+          part: header
+          regex:
+            - (?im)^Server:\s*.*Microsoft-IIS
+        - type: word
+          part: body
+          words:
+            - '401 - '
+        - type: word
+          part: header
+          words:
+            - Www-Authenticate
+        - type: regex
+          part: header
+          regex:
+            - (?im)^Www-Authenticate:\s*.*Negotiate
+        - type: word
+          part: header
+          words:
+            - Www-Authenticate
+        - type: regex
+          part: header
+          regex:
+            - (?im)^Www-Authenticate:\s*.*NTLM

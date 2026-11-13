@@ -8,13 +8,13 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/xyuxu/xlens/internal/core/user"
-	"github.com/xyuxu/xlens/internal/storage/mem"
+	"github.com/xyuxu/xlens/internal/storage/storagetest"
 )
 
 // TestMCPTokenServiceIssueAuthorizeRevoke covers mint → authorize → revoke
 // plus the enabled switch, all against the in-memory token store.
 func TestMCPTokenServiceIssueAuthorizeRevoke(t *testing.T) {
-	store := mem.New()
+	store := storagetest.Open(t)
 	svc := NewMCPTokenService(store)
 	ctx := context.Background()
 
@@ -56,7 +56,7 @@ func TestMCPTokenServiceIssueAuthorizeRevoke(t *testing.T) {
 }
 
 func TestMCPEnabledPersistsAcrossServiceInstances(t *testing.T) {
-	store := mem.New()
+	store := storagetest.Open(t)
 	svc := NewMCPTokenService(store)
 	svc.SetEnabled(false)
 	require.False(t, NewMCPTokenService(store).Enabled())
@@ -70,7 +70,7 @@ func TestMCPEnabledPersistsAcrossServiceInstances(t *testing.T) {
 // TestMCPAuthorizedPaths verifies the gate accepts the static master token,
 // console-issued tokens, and rejects everything else.
 func TestMCPAuthorizedPaths(t *testing.T) {
-	store := mem.New()
+	store := storagetest.Open(t)
 	svc := NewMCPTokenService(store)
 	ctx := context.Background()
 	issued, err := svc.Issue(ctx, "agent")
@@ -89,7 +89,7 @@ func TestMCPAuthorizedPaths(t *testing.T) {
 }
 
 func TestMCPPrincipalRejectsViewerJWT(t *testing.T) {
-	store := mem.New()
+	store := storagetest.Open(t)
 	tm, err := NewTokenManager([]byte("mcp-viewer-test-secret-0123456789"), time.Hour, 24*time.Hour)
 	require.NoError(t, err)
 	accounts := NewService(store, tm, nil)

@@ -13,7 +13,7 @@ async function ruleFileRequest(path: string, init?: RequestInit): Promise<Blob> 
     } catch {
       // The endpoint may return a plain-text proxy error.
     }
-    throw new Error(message || `请求失败（${res.status}）`);
+    throw new Error(message || `请求失败：HTTP ${res.status}`);
   }
   return res.blob();
 }
@@ -22,7 +22,7 @@ function queryPath(path: string, params: Record<string, string>) {
   return `${path}?${new URLSearchParams(params).toString()}`;
 }
 
-/** Nuclei 模板检索（scope=custom 时包含 disabled 文件）。 */
+/** Nuclei 模板检索；scope=custom 时包含 disabled 文件。 */
 export function fetchNucleiTemplates(params?: Api.Rules.TemplateQuery) {
   return request<Api.Rules.TemplatePage>({ url: '/rules/nuclei/templates', params });
 }
@@ -72,15 +72,25 @@ export function fetchDryRunNucleiTemplate(data: Api.Rules.DryRunRequest) {
   return request<Api.Rules.DryRunResult>({ url: '/rules/nuclei/dry-run', method: 'post', data });
 }
 
-export function fetchSyncNucleiTemplates() {
-  return request<{ extracted: number; total: number; source: string }>({ url: '/rules/nuclei/sync', method: 'post', timeout: 600000 });
+/** 启动后台模板同步；不传 source_url 时后端按内置源列表自动回退。 */
+export function fetchSyncNucleiTemplates(sourceUrl?: string) {
+  return request<Api.Rules.SyncStatus>({
+    url: '/rules/nuclei/sync',
+    method: 'post',
+    data: sourceUrl ? { source_url: sourceUrl } : undefined
+  });
+}
+
+/** 查询后台同步状态；请求取消或页面切换不会取消后端下载。 */
+export function fetchNucleiSyncStatus() {
+  return request<Api.Rules.SyncStatus>({ url: '/rules/nuclei/sync' });
 }
 
 export function fetchNucleiStats() {
   return request<Api.Rules.Stats>({ url: '/rules/nuclei/stats' });
 }
 
-/** 上传模板包 / 单模板（multipart file）。 */
+/** 上传模板包 / 单模板，multipart file。 */
 export async function uploadNucleiTemplates(file: File): Promise<{ extracted: number; total: number }> {
   const form = new FormData();
   form.append('file', file);
@@ -90,7 +100,7 @@ export async function uploadNucleiTemplates(file: File): Promise<{ extracted: nu
     body: form
   });
   const data = await res.json();
-  if (!res.ok) throw new Error(data?.error || `上传失败（${res.status}）`);
+  if (!res.ok) throw new Error(data?.error || `上传失败：HTTP ${res.status}`);
   return data;
 }
 
@@ -132,7 +142,7 @@ export async function uploadDictionary(name: string, file: File) {
     body: form
   });
   const data = await res.json();
-  if (!res.ok) throw new Error(data?.error || `字典上传失败（${res.status}）`);
+  if (!res.ok) throw new Error(data?.error || `字典上传失败：HTTP ${res.status}`);
   return data as { name: string; uploaded: boolean; custom: boolean; count: number; size: number };
 }
 
@@ -140,9 +150,9 @@ export function fetchExportDictionary(name: string) {
   return ruleFileRequest(queryPath('/rules/dictionaries/export', { name }));
 }
 
-/** 指纹库列表。 */
-export function fetchFingerprints() {
-  return request<{ items: Api.Rules.Fingerprint[]; total: number }>({ url: '/rules/fingerprints' });
+/** 指纹库列表（内置语料 + 自建规则，服务端分页）。 */
+export function fetchFingerprints(params?: { q?: string; limit?: number; offset?: number }) {
+  return request<{ items: Api.Rules.Fingerprint[]; total: number }>({ url: '/rules/fingerprints', params });
 }
 
 export function fetchCreateFingerprint(data: Partial<Api.Rules.Fingerprint>) {

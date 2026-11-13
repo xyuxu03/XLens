@@ -11,11 +11,11 @@ import (
 
 	"github.com/xyuxu/xlens/internal/core/asset"
 	"github.com/xyuxu/xlens/internal/scanner/model"
-	"github.com/xyuxu/xlens/internal/service"
+	"github.com/xyuxu/xlens/internal/service/intel"
 	"github.com/xyuxu/xlens/internal/storage"
 )
 
-var _ service.DashboardStore = (*storage.Store)(nil)
+var _ intel.DashboardStore = (*storage.Store)(nil)
 
 func newDashboardStore(t *testing.T) (*storage.Store, *sql.DB, context.Context) {
 	t.Helper()

@@ -32,6 +32,7 @@ import (
 	"github.com/xyuxu/xlens/internal/scanner/scheduler"
 	"github.com/xyuxu/xlens/internal/scanner/worker"
 	"github.com/xyuxu/xlens/internal/service"
+	"github.com/xyuxu/xlens/internal/service/contract"
 	"github.com/xyuxu/xlens/internal/storage"
 )
 
@@ -73,7 +74,7 @@ func newRuntimeBuild(t *testing.T, token string, build func(*storage.Store) map[
 	reg := cancel.New()
 	sch := scheduler.New(store, q, scheduler.Config{PollInterval: 30 * time.Millisecond}, nil).
 		WithCancels(reg).WithFindings(findings)
-	emit := service.NewEmitFactory(store, store, findings, nil)
+	emit := contract.NewEmitFactory(store, store, findings, nil)
 	execs := build(store)
 	caps := make(map[string]struct{}, len(execs))
 	for c := range execs {

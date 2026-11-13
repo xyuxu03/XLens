@@ -1,0 +1,34 @@
+id: discuz-wechat-plugins-unauth
+info:
+    name: discuz-wechat-plugins-unauth
+    author: xlens
+    severity: medium
+    reference:
+        - https://gitee.com/ComsenzDiscuz/DiscuzX/issues/IPRUI
+    tags: xlens-seed,discuz-wechat-plugins-unauth
+http:
+    - id: r0
+      method: GET
+      path:
+        - '{{BaseURL}}/plugin.php?id=wechat:wechat&ac=wxregister'
+      matchers-condition: and
+      matchers:
+        - type: status
+          status:
+            - 302
+        - type: word
+          part: header
+          words:
+            - set-cookie
+        - type: regex
+          part: header
+          regex:
+            - (?im)^set-cookie:\s*.*auth
+        - type: word
+          part: header
+          words:
+            - location
+        - type: regex
+          part: header
+          regex:
+            - (?im)^location:\s*.*wsq\.discuz\.com

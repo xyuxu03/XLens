@@ -1,0 +1,26 @@
+id: exposed-phpinfo
+info:
+  name: phpinfo() 页面暴露
+  author: xlens
+  severity: medium
+  description: 检测对外可访问的 phpinfo() 页面，泄露 PHP 版本、扩展与路径等配置信息。
+  tags: xlens-seed,exposure,php
+http:
+  - method: GET
+    path:
+      - "{{BaseURL}}/phpinfo.php"
+      - "{{BaseURL}}/php_info.php"
+      - "{{BaseURL}}/info.php"
+      - "{{BaseURL}}/test.php"
+    stop-at-first-match: true
+    matchers-condition: and
+    matchers:
+      - type: status
+        status:
+          - 200
+      - type: word
+        part: body
+        words:
+          - "PHP Version"
+          - "phpinfo()"
+        condition: or

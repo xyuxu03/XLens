@@ -16,7 +16,7 @@ import (
 	"github.com/xyuxu/xlens/internal/api"
 	"github.com/xyuxu/xlens/internal/core/asset"
 	"github.com/xyuxu/xlens/internal/service"
-	"github.com/xyuxu/xlens/internal/storage/mem"
+	"github.com/xyuxu/xlens/internal/storage/storagetest"
 )
 
 type apiFakeModel struct{ content string }
@@ -78,15 +78,15 @@ func (apiReconRunner) Cancel(context.Context, string) error { return nil }
 func TestAIConfigAndServiceInsightAPI(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	ctx := context.Background()
-	assets := mem.New()
-	require.NoError(t, assets.CreateProject(ctx, &asset.Project{ID: "p1", Name: "api-ai", CreatedAt: time.Now()}))
+	// One database: ai_run.project_id is a foreign key to project.
+	store := storagetest.Open(t)
+	require.NoError(t, store.CreateProject(ctx, &asset.Project{ID: "p1", Name: "api-ai", CreatedAt: time.Now()}))
 	a := &asset.Asset{ID: "a1", ProjectID: "p1", Type: asset.TypeService, Value: "192.0.2.1/22/ssh", Attrs: map[string]any{"banner": "SSH-2.0-OpenSSH_9.6"}, FirstSeen: time.Now(), LastSeen: time.Now()}
-	require.NoError(t, assets.UpsertAsset(ctx, a))
+	require.NoError(t, store.UpsertAsset(ctx, a))
 	model := &apiFakeModel{content: `{"summary":"OpenSSH 管理服务","labels":["ssh"],"confidence":"high","service_name":"OpenSSH","technologies":["OpenSSH"],"purpose":"remote-admin","priority":"normal","rationale":"banner","evidence_refs":["asset:a1"]}`}
-	aiStore := mem.NewAIStore()
 	assistFactory := &apiAssistFactory{}
-	aiSvc := xlai.NewService(aiStore, assets, assets, func(xlai.Config) (xlai.Completer, error) { return model, nil }).
-		WithAssist(apiReconRunner{}, assistFactory.New, aiStore)
+	aiSvc := xlai.NewService(store, store, store, func(xlai.Config) (xlai.Completer, error) { return model, nil }).
+		WithAssist(apiReconRunner{}, assistFactory.New, store)
 	router := api.New(&service.Services{}, nil, "test-token").WithAI(aiSvc)
 	engine := gin.New()
 	router.Mount(engine)
@@ -147,7 +147,7 @@ func TestAIConfigAndServiceInsightAPI(t *testing.T) {
 	code, _ = do("POST", "/api/v1/ai/actions/"+actionID+"/approve", nil)
 	require.Equal(t, http.StatusConflict, code)
 	require.Eventually(t, func() bool {
-		run, err := aiStore.GetRun(context.Background(), assistRun["id"].(string))
+		run, err := store.GetRun(context.Background(), assistRun["id"].(string))
 		return err == nil && run.Status == xlai.RunCompleted
 	}, 3*time.Second, 10*time.Millisecond)
 	code, actionList := do("GET", "/api/v1/ai/actions?run_id="+assistRun["id"].(string), nil)

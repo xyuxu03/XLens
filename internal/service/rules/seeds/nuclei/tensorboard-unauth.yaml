@@ -1,0 +1,46 @@
+id: tensorboard-unauth
+info:
+    name: tensorboard-unauth
+    author: xlens
+    severity: medium
+    reference:
+        - https://www.tensorflow.org/guide/summaries_and_tensorboard?hl=zh-CN
+    tags: xlens-seed,tensorboard-unauth
+http:
+    - id: r0
+      method: GET
+      path:
+        - '{{BaseURL}}/'
+      redirects: true
+      matchers-condition: and
+      matchers:
+        - type: status
+          status:
+            - 200
+        - type: word
+          part: body
+          words:
+            - The TensorFlow Authors. All Rights Reserved.
+    - id: r1
+      method: GET
+      path:
+        - '{{BaseURL}}/data/plugins_listing'
+      redirects: true
+      matchers-condition: and
+      matchers:
+        - type: status
+          status:
+            - 200
+        - type: regex
+          part: header
+          regex:
+            - (?im)^content-type:\s*.*application/json
+        - type: word
+          part: body
+          words:
+            - profile
+        - type: word
+          part: body
+          words:
+            - distributions
+flow: http(0) && http(1)

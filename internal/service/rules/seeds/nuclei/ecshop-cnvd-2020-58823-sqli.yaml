@@ -1,0 +1,20 @@
+id: ecshop-cnvd-2020-58823-sqli
+info:
+    name: ecshop-cnvd-2020-58823-sqli
+    author: xlens
+    severity: high
+    reference:
+        - https://mp.weixin.qq.com/s/1t0uglZNoZERMQpXVVjIPw
+    tags: xlens-seed,ecshop-cnvd-2020-58823-sqli
+variables:
+    r1: '{{rand_int(40000,44800)}}'
+http:
+    - id: r0
+      method: GET
+      path:
+        - '{{BaseURL}}/'
+      matchers-condition: and
+      matchers:
+        - type: dsl
+          dsl:
+            - status_code == 200 && contains(body, to_string(substr(md5(to_string(r1)), 0, 31)))

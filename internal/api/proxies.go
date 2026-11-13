@@ -4,8 +4,7 @@ import (
 	"net/http"
 
 	"github.com/gin-gonic/gin"
-
-	"github.com/xyuxu/xlens/internal/service"
+	"github.com/xyuxu/xlens/internal/service/platform"
 )
 
 // listProxies returns the outbound-proxy pool (any authenticated principal:
@@ -35,7 +34,7 @@ func (r *Router) createProxy(c *gin.Context) {
 		response(c, gin.H{"error": "proxy pool unavailable"}, nil, http.StatusServiceUnavailable)
 		return
 	}
-	var req service.CreateProxyRequest
+	var req platform.CreateProxyRequest
 	if !bind(c, &req) {
 		return
 	}
@@ -49,7 +48,7 @@ func (r *Router) updateProxy(c *gin.Context) {
 		response(c, gin.H{"error": "proxy pool unavailable"}, nil, http.StatusServiceUnavailable)
 		return
 	}
-	var req service.CreateProxyRequest
+	var req platform.CreateProxyRequest
 	if !bind(c, &req) {
 		return
 	}

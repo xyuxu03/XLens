@@ -1,0 +1,21 @@
+id: samsung-wea453e-rce
+info:
+    name: samsung-wea453e-rce
+    author: xlens
+    severity: high
+    reference:
+        - https://iryl.info/2020/11/27/exploiting-samsung-router-wlan-ap-wea453e/
+    tags: xlens-seed,samsung-wea453e-rce
+variables:
+    r1: '{{rand_int(40000,44800)}}'
+    r2: '{{rand_int(1140000,1144800)}}'
+http:
+    - id: r0
+      method: GET
+      path:
+        - '{{BaseURL}}/'
+      matchers-condition: and
+      matchers:
+        - type: dsl
+          dsl:
+            - status_code == 200 && contains(body, to_string(to_string((to_number(r1) - to_number(r2)))))

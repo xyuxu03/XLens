@@ -9,14 +9,14 @@ import (
 
 	"github.com/xyuxu/xlens/internal/core/cdn"
 	"github.com/xyuxu/xlens/internal/scanner/model"
-	"github.com/xyuxu/xlens/internal/service"
-	"github.com/xyuxu/xlens/internal/storage/mem"
+	"github.com/xyuxu/xlens/internal/service/rules"
+	"github.com/xyuxu/xlens/internal/storage/storagetest"
 )
 
 func TestCDNServiceCRUDSnapshotAndMatch(t *testing.T) {
 	ctx := context.Background()
-	store := mem.New()
-	svc := service.NewCDNService(store)
+	store := storagetest.Open(t)
+	svc := rules.NewCDNService(store)
 
 	rule := &cdn.Rule{
 		Provider:      "  Example CDN ",
@@ -89,7 +89,7 @@ func TestCDNServiceCRUDSnapshotAndMatch(t *testing.T) {
 
 func TestCDNServiceRejectsInvalidRule(t *testing.T) {
 	ctx := context.Background()
-	svc := service.NewCDNService(mem.New())
+	svc := rules.NewCDNService(storagetest.Open(t))
 	require.Error(t, svc.Create(ctx, &cdn.Rule{Provider: "bad", CIDRs: []string{"203.0.113.1"}, Enabled: true}))
 	rules, err := svc.List(ctx)
 	require.NoError(t, err)

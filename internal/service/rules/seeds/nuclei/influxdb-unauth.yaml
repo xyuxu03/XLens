@@ -1,0 +1,46 @@
+id: influxdb-unauth
+info:
+    name: influxdb-unauth
+    author: xlens
+    severity: medium
+    reference:
+        - https://docs.influxdata.com/influxdb/v1.7/tools/api/
+    tags: xlens-seed,influxdb-unauth
+http:
+    - id: r0
+      method: GET
+      path:
+        - '{{BaseURL}}/ping'
+      redirects: true
+      matchers-condition: and
+      matchers:
+        - type: status
+          status:
+            - 204
+        - type: word
+          part: header
+          words:
+            - x-influxdb-version
+    - id: r1
+      method: GET
+      path:
+        - '{{BaseURL}}/query?q=show%20users'
+      redirects: true
+      matchers-condition: and
+      matchers:
+        - type: status
+          status:
+            - 200
+        - type: regex
+          part: header
+          regex:
+            - (?im)^content-type:\s*.*application/json
+        - type: word
+          part: body
+          words:
+            - columns
+        - type: word
+          part: body
+          words:
+            - user
+flow: http(0) && http(1)

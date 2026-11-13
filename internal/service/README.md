@@ -50,7 +50,6 @@
 | false_positive.go | 漏洞误报抑制规则 CRUD 与输入归一化（实际隐藏由存储查询的 `IncludeSuppressed` 生效）。 |
 | fingerprint.go | 自定义指纹规则库与内存快照，供 reduce 阶段 `Match` 使用。 |
 | cdn.go | 自定义 CDN 规则和不可变 `cdn.Matcher` 快照。 |
-| poc.go | Python PoC 插件仓库：元数据解析、源码读写、批量删除、zip 导出。 |
 
 **通知与报告**
 
@@ -80,7 +79,7 @@
 ### `Services` 与装配
 
 - `New(store, projects, queries, pl, sch, asn, log) *Services` 用一组底层 store 构造服务；`store` 需同时实现 `model.Store` 与 `asset.Store`。可选服务通过类型断言装配：`PipelineService`、`PolicyService`、`ScheduleService`、`BatchService`、`MonitorService`、`ProxyService`、`AuditService`、`DashboardService`、`CDNService`、`FalsePositiveService`、`RuntimeConfigService`。对应字段为 `nil` 表示该存储不支持该能力，调用方必须先判空。
-- `Services` 中的 `Notifications`、`Screenshots`、`System`、`PoCs`、`Fingerprints`、`VulnTemplateRoot` 以及能力标志（`SubfinderConfigured`、`VulnConfigured`、`VulnTemplateDirs`、`ProxyConfigured`）由 `cmd/xlens/main.go` 在 `New` 之后注入，`New` 不构造它们。
+- `Services` 中的 `Notifications`、`Screenshots`、`System`、`Fingerprints`、`VulnTemplateRoot` 以及能力标志（`SubfinderConfigured`、`VulnConfigured`、`VulnTemplateDirs`、`ProxyConfigured`）由 `cmd/xlens/main.go` 在 `New` 之后注入，`New` 不构造它们。
 - `NewEmitFactory(store, projects, findings, log) worker.EmitFactory` 为每个 job 构造绑定 project/scan/stage/scope/egress 的 `merger`，并在入库成功时累加 stage findings、追加 `asset_discovered` 事件。它是 worker 写入资产的接线点，不是第二条扫描链路。
 
 ### 扫描：估算与创建
@@ -130,7 +129,7 @@
 
 ## 状态与生命周期
 
-本包大多数服务无自有状态，状态集中在底层 store。真实运行期状态包括：`FingerprintService` 与 `CDNService` 的 RWMutex 保护的内存规则快照（构造时加载，CRUD 后重载）；`NotificationService.Run(ctx)` 的 15 秒 ticker 与持久化事件游标（由 `cmd/xlens` 以 goroutine 启动，ctx 取消退出）；调度 runner 本身在 `cmd/xlens`（30 秒 tick，启动时补跑过期任务）；`ScreenshotService` 的容量 2 信号量。文件类状态：`<data>/screenshots/<project>/<sha256(assetID)>.png`、`<data>/nuclei-templates` 与同级 `nuclei-templates-disabled`/`nuclei-dry-runs`、`<data>/dictionaries`、`<data>/poc-plugins`、`<data>/backups`、`<data>/restore-staging`。本包不拥有数据库连接或 goroutine 的关闭权，均随进程 ctx 退出。
+本包大多数服务无自有状态，状态集中在底层 store。真实运行期状态包括：`FingerprintService` 与 `CDNService` 的 RWMutex 保护的内存规则快照（构造时加载，CRUD 后重载）；`NotificationService.Run(ctx)` 的 15 秒 ticker 与持久化事件游标（由 `cmd/xlens` 以 goroutine 启动，ctx 取消退出）；调度 runner 本身在 `cmd/xlens`（30 秒 tick，启动时补跑过期任务）；`ScreenshotService` 的容量 2 信号量。文件类状态：`<data>/screenshots/<project>/<sha256(assetID)>.png`、`<data>/nuclei-templates` 与同级 `nuclei-templates-disabled`/`nuclei-dry-runs`、`<data>/dictionaries`、`<data>/backups`、`<data>/restore-staging`。本包不拥有数据库连接或 goroutine 的关闭权，均随进程 ctx 退出。
 
 ## 不变量
 
@@ -166,9 +165,14 @@
 
 ## 已知限制与技术债
 
-- `New` 不构造 `System`、`PoCs`、`Fingerprints`、`Screenshots`、`Notifications`，它们由 `cmd/xlens` 补齐；任何嵌入方必须自行赋值，否则对应接口不可用。
-- `ScanService.Create` 依次写 target set、scan、stages，没有事务；中途 stage 写入失败会留下不完整的扫描记录，需要人工清理或后续补偿。
-- `ScheduleService.Fire` 没有跨调用互斥，runner 与 `RunNow` 并发时可能各创建一次扫描；当前依赖 `NextRunAt` 推进降低概率，但没有强一致去重。
+> 架构治理（W1–W5）已修复的项以 **✅ 已修复** 标注，保留记录以便追溯。
+
+- **✅ 已修复（W1-A）**：`ScanService.Create` 现在通过 `store.CreateScanAggregate` 在**单个事务**里写 target set + scan + stages；中途失败不再留下不完整记录。
+- **✅ 已修复（W1-B）**：`ScheduleService.Fire` 由 `scan_schedule_active` 部分唯一索引保证"每个调度同时只有一个非终态扫描"；并发触发会返回 `model.ErrScheduleAlreadyRunning`，不再各建一个。
+- **✅ 已修复（W1-C）**：`ScreenshotService.path`、`NewEmitFactory` 已改为传调用方 ctx；`IntelMonitorService` 的通知 goroutine 改用 `context.WithoutCancel`。`AuditService.write` 的分离写入是**有意为之**（nolint 标注）。
+- **✅ 已修复（W3/W4）**：本包已按域拆分为 `contract` / `platform` / `rules` / `project` / `intel` / `scan` / `orchestration` / `notify` 子包，根包只保留 `Services` 聚合与 `New` 装配。
+- **✅ 已修复（W5）**：`internal/storage/mem` 手工内存替身已删除，测试改用 `internal/storage/storagetest`（真实 SQLite）。这一变更暴露并修复了 AI/graph/exec 测试从未创建被引用 project/scan 行的问题。
+- `New` 不构造 `System`、`Fingerprints`、`Screenshots`、`Notifications`，它们由 `cmd/xlens` 补齐；任何嵌入方必须自行赋值，否则对应接口不可用。
 - `kind=monitor` 的触发语义与 `cron` 相同（`nextFor` 只特判 `once`），差异计算完全在读取时由 `MonitorService` 完成。
 - `IntelService.HighValueTargets` 对最多 1000 个 webapp 逐个调用 `TargetCard`（N+1 查询）；`TargetCard` 的子查询错误被吞掉，可能返回不完整卡片。
 - `ScanService.Restart` 固定使用 `Preset: "normal"`，不保留原扫描的自定义 preset/override；注释称使用“当前策略”，实际是默认 preset。
@@ -176,7 +180,7 @@
 - `ValidationError` 注释写“HTTP 400/422”，但 `internal/api` 的 `mapError` 只映射 422。
 - `CreateScanRequest.Strategy` 注释列出的策略为 `subdomain|web|network|full|tls`，实际 `internal/discovery` 还注册了 `vuln`；`Params` 注释只提 `max_rounds/max_jobs_per_stage`，实际还接受 `tags`、`severities`、`no_brute`、`dast`。
 - `HighValueTargets` 注释提到“admin-ish paths”，但 `scoreTarget` 并未读取路径特征，实际分数只来自 findings、secrets、auth、端点与技术栈广度。
-- `Services` 包注释仍只描述 M4 的四个服务，已落后于当前聚合面；`VulnTemplateRoot` 的注释位置也与字段声明分离。
+- `Services` 根包注释仍只描述 M4 的四个服务，已落后于当前聚合面（子包 README 已各自更新）。
 
 ## 延伸阅读
 

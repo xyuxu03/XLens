@@ -46,6 +46,7 @@ watch(
     <SimpleScrollbar>
       <NMenu
         v-model:expanded-keys="expandedKeys"
+        class="xl-menu"
         mode="vertical"
         :value="selectedKey"
         :collapsed="appStore.siderCollapse"

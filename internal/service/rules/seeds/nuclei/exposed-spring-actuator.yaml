@@ -1,0 +1,24 @@
+id: exposed-spring-actuator
+info:
+  name: Spring Boot Actuator 未授权暴露
+  author: xlens
+  severity: medium
+  description: /actuator 端点未授权可访问，可进一步探测 /actuator/heapdump、/actuator/env 等敏感端点。
+  tags: xlens-seed,exposure,spring
+http:
+  - method: GET
+    path:
+      - "{{BaseURL}}/actuator"
+      - "{{BaseURL}}/actuator/"
+    stop-at-first-match: true
+    matchers-condition: and
+    matchers:
+      - type: status
+        status:
+          - 200
+      - type: word
+        part: body
+        words:
+          - '"_links"'
+          - '"health"'
+        condition: and

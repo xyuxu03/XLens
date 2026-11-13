@@ -11,18 +11,19 @@ import (
 	"github.com/xyuxu/xlens/internal/core/asset"
 	"github.com/xyuxu/xlens/internal/scanner/model"
 	"github.com/xyuxu/xlens/internal/scanner/policy"
-	"github.com/xyuxu/xlens/internal/service"
-	"github.com/xyuxu/xlens/internal/storage/mem"
+	"github.com/xyuxu/xlens/internal/service/contract"
+	"github.com/xyuxu/xlens/internal/service/rules"
+	"github.com/xyuxu/xlens/internal/storage/storagetest"
 )
 
 func TestPolicyServiceCRUDAndScanDefault(t *testing.T) {
 	ctx := context.Background()
-	st := mem.New()
+	st := storagetest.Open(t)
 	require.NoError(t, st.CreateProject(ctx, &asset.Project{ID: "proj_a", Name: "a"}))
 	require.NoError(t, st.CreateProject(ctx, &asset.Project{ID: "proj_b", Name: "b"}))
-	svc := service.NewPolicyService(st, st)
+	svc := rules.NewPolicyService(st, st)
 
-	created, err := svc.Create(ctx, "1", service.PolicyRequest{
+	created, err := svc.Create(ctx, "1", rules.PolicyRequest{
 		Name: "  careful  ", Preset: "normal",
 		Spec: json.RawMessage(`{"execution":{"resolve":{"concurrency":7,"qps":25}},"target":{"max_targets":42}}`),
 	})
@@ -49,9 +50,9 @@ func TestPolicyServiceCRUDAndScanDefault(t *testing.T) {
 	require.Equal(t, 25.0, overlay.Execution["resolve"].QPS)
 	require.Equal(t, 42, overlay.Target.MaxTargets)
 
-	_, err = svc.Create(ctx, "proj_a", service.PolicyRequest{Name: "careful", Spec: json.RawMessage(`{}`)})
+	_, err = svc.Create(ctx, "proj_a", rules.PolicyRequest{Name: "careful", Spec: json.RawMessage(`{}`)})
 	require.ErrorIs(t, err, model.ErrConflict)
-	otherProject, err := svc.Create(ctx, "proj_b", service.PolicyRequest{Name: "careful"})
+	otherProject, err := svc.Create(ctx, "proj_b", rules.PolicyRequest{Name: "careful"})
 	require.NoError(t, err, "the same name is valid in another project")
 	require.Equal(t, policy.PresetNormal, otherProject.Preset, "empty preset defaults to normal")
 	var emptySpec policy.ScanPolicy
@@ -59,7 +60,7 @@ func TestPolicyServiceCRUDAndScanDefault(t *testing.T) {
 	require.Empty(t, emptySpec.Name)
 	require.Empty(t, emptySpec.Execution)
 
-	alpha, err := svc.Create(ctx, "proj_a", service.PolicyRequest{Name: "alpha", Preset: "custom", Spec: json.RawMessage(`{}`)})
+	alpha, err := svc.Create(ctx, "proj_a", rules.PolicyRequest{Name: "alpha", Preset: "custom", Spec: json.RawMessage(`{}`)})
 	require.NoError(t, err)
 	list, err := svc.List(ctx, "proj_a")
 	require.NoError(t, err)
@@ -68,7 +69,7 @@ func TestPolicyServiceCRUDAndScanDefault(t *testing.T) {
 	require.Equal(t, "careful", list[1].Name)
 
 	createdAt := created.CreatedAt
-	updated, err := svc.Update(ctx, "proj_a", "careful", service.PolicyRequest{
+	updated, err := svc.Update(ctx, "proj_a", "careful", rules.PolicyRequest{
 		Name: "renamed", Preset: "stealth", Spec: json.RawMessage(`{"capability":{"dns":{"drop_wildcard":true}}}`),
 	})
 	require.NoError(t, err)
@@ -78,7 +79,7 @@ func TestPolicyServiceCRUDAndScanDefault(t *testing.T) {
 	_, err = svc.Get(ctx, "proj_a", "careful")
 	require.ErrorIs(t, err, model.ErrNotFound)
 
-	_, err = svc.Update(ctx, "proj_a", alpha.ID, service.PolicyRequest{Name: "renamed", Spec: json.RawMessage(`{}`)})
+	_, err = svc.Update(ctx, "proj_a", alpha.ID, rules.PolicyRequest{Name: "renamed", Spec: json.RawMessage(`{}`)})
 	require.ErrorIs(t, err, model.ErrConflict)
 
 	require.NoError(t, svc.Delete(ctx, "proj_a", "renamed"))
@@ -89,35 +90,35 @@ func TestPolicyServiceCRUDAndScanDefault(t *testing.T) {
 
 func TestPolicyServiceValidationErrors(t *testing.T) {
 	ctx := context.Background()
-	st := mem.New()
+	st := storagetest.Open(t)
 	require.NoError(t, st.CreateProject(ctx, &asset.Project{ID: "proj_a", Name: "a"}))
-	svc := service.NewPolicyService(st, st)
+	svc := rules.NewPolicyService(st, st)
 
 	for _, tc := range []struct {
 		name string
-		req  service.PolicyRequest
+		req  rules.PolicyRequest
 	}{
-		{name: "missing name", req: service.PolicyRequest{Spec: json.RawMessage(`{}`)}},
-		{name: "unknown preset", req: service.PolicyRequest{Name: "x", Preset: "turbo", Spec: json.RawMessage(`{}`)}},
-		{name: "null spec", req: service.PolicyRequest{Name: "x", Spec: json.RawMessage(`null`)}},
-		{name: "array spec", req: service.PolicyRequest{Name: "x", Spec: json.RawMessage(`[]`)}},
-		{name: "malformed spec", req: service.PolicyRequest{Name: "x", Spec: json.RawMessage(`{`)}},
-		{name: "trailing value", req: service.PolicyRequest{Name: "x", Spec: json.RawMessage(`{} {}`)}},
-		{name: "unknown field", req: service.PolicyRequest{Name: "x", Spec: json.RawMessage(`{"http":{}}`)}},
-		{name: "invalid scope", req: service.PolicyRequest{Name: "x", Spec: json.RawMessage(`{"target":{"scope_enforcement":"loose"}}`)}},
-		{name: "negative execution", req: service.PolicyRequest{Name: "x", Spec: json.RawMessage(`{"execution":{"resolve":{"concurrency":-1}}}`)}},
+		{name: "missing name", req: rules.PolicyRequest{Spec: json.RawMessage(`{}`)}},
+		{name: "unknown preset", req: rules.PolicyRequest{Name: "x", Preset: "turbo", Spec: json.RawMessage(`{}`)}},
+		{name: "null spec", req: rules.PolicyRequest{Name: "x", Spec: json.RawMessage(`null`)}},
+		{name: "array spec", req: rules.PolicyRequest{Name: "x", Spec: json.RawMessage(`[]`)}},
+		{name: "malformed spec", req: rules.PolicyRequest{Name: "x", Spec: json.RawMessage(`{`)}},
+		{name: "trailing value", req: rules.PolicyRequest{Name: "x", Spec: json.RawMessage(`{} {}`)}},
+		{name: "unknown field", req: rules.PolicyRequest{Name: "x", Spec: json.RawMessage(`{"http":{}}`)}},
+		{name: "invalid scope", req: rules.PolicyRequest{Name: "x", Spec: json.RawMessage(`{"target":{"scope_enforcement":"loose"}}`)}},
+		{name: "negative execution", req: rules.PolicyRequest{Name: "x", Spec: json.RawMessage(`{"execution":{"resolve":{"concurrency":-1}}}`)}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			_, err := svc.Create(ctx, "proj_a", tc.req)
 			require.Error(t, err)
-			require.True(t, service.IsValidation(err), "%T: %v", err, err)
+			require.True(t, contract.IsValidation(err), "%T: %v", err, err)
 		})
 	}
 
-	_, err := svc.Create(ctx, "", service.PolicyRequest{Name: "x"})
-	require.True(t, service.IsValidation(err))
+	_, err := svc.Create(ctx, "", rules.PolicyRequest{Name: "x"})
+	require.True(t, contract.IsValidation(err))
 	_, err = svc.Get(ctx, "proj_a", " ")
-	require.True(t, service.IsValidation(err))
+	require.True(t, contract.IsValidation(err))
 	_, err = svc.Get(ctx, "proj_missing", "x")
 	require.True(t, errors.Is(err, model.ErrNotFound))
 }

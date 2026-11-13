@@ -16,7 +16,18 @@ type ScanRepo struct {
 
 func NewScanRepo(db *sql.DB) *ScanRepo { return &ScanRepo{db: db} }
 
+// dbExec is satisfied by both *sql.DB and *sql.Conn, so the row-writing
+// helpers can run either standalone or inside an immediateTx.
+type dbExec interface {
+	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
+	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
+}
+
 func (r *ScanRepo) CreateScan(ctx context.Context, s *model.Scan) error {
+	return createScan(ctx, r.db, s)
+}
+
+func createScan(ctx context.Context, q dbExec, s *model.Scan) error {
 	if s.ExecutionMode == "" {
 		s.ExecutionMode = model.ExecutionDAG
 	}
@@ -24,7 +35,7 @@ func (r *ScanRepo) CreateScan(ctx context.Context, s *model.Scan) error {
 	stats := []byte("{}")
 	// seq is assigned atomically from the table max (INSERT…SELECT on the
 	// same table is single-statement-atomic under the SQLite single writer).
-	res, err := r.db.ExecContext(ctx, `
+	res, err := q.ExecContext(ctx, `
 INSERT INTO scan (id, seq, project_id, target_set_id, batch_id, schedule_id, pipeline, execution_mode, policy_snapshot, spec_snapshot, status, progress, stats, error, created_at, started_at, finished_at)
 SELECT ?, COALESCE(MAX(seq), 0) + 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? FROM scan`,
 		s.ID, s.ProjectID, s.TargetSetID, s.BatchID, s.ScheduleID, s.Pipeline, string(s.ExecutionMode), rawJSON(s.Policy), rawJSON(s.Spec), string(s.Status),
@@ -36,8 +47,41 @@ SELECT ?, COALESCE(MAX(seq), 0) + 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
 		return nil
 	}
 	// Read back the assigned seq for the caller/UI (single row).
-	_ = r.db.QueryRowContext(ctx, `SELECT seq FROM scan WHERE id = ?`, s.ID).Scan(&s.Seq)
+	_ = q.QueryRowContext(ctx, `SELECT seq FROM scan WHERE id = ?`, s.ID).Scan(&s.Seq)
 	return nil
+}
+
+// CreateScanAggregate creates the target set, the scan header and every stage
+// in one transaction. Without it a mid-plan failure (e.g. the fifth stage
+// insert) left an orphaned target set + scan + partial stages behind, and a
+// user retry created a second copy.
+func (r *ScanRepo) CreateScanAggregate(ctx context.Context, ts *model.TargetSet, targets []*model.Target, sc *model.Scan, stages []*model.Stage) error {
+	err := immediateTx(ctx, r.db, func(conn *sql.Conn) error {
+		if err := insertTargetSet(ctx, conn, ts, targets); err != nil {
+			return err
+		}
+		if err := createScan(ctx, conn, sc); err != nil {
+			return err
+		}
+		for _, st := range stages {
+			if err := createStage(ctx, conn, st); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if isScheduleActiveViolation(err) {
+		return model.ErrScheduleAlreadyRunning
+	}
+	return err
+}
+
+// isScheduleActiveViolation reports whether err is the partial-unique-index
+// violation on scan(schedule_id) — the "one active scan per schedule" guard.
+// The message check is driver-specific on purpose: the same error code also
+// covers primary-key collisions on other tables, which must not be remapped.
+func isScheduleActiveViolation(err error) bool {
+	return err != nil && strings.Contains(err.Error(), "UNIQUE constraint failed: scan.schedule_id")
 }
 
 const scanSelect = `SELECT id, seq, project_id, target_set_id, batch_id, schedule_id, pipeline, execution_mode, policy_snapshot, spec_snapshot, status, progress, error, created_at, started_at, finished_at FROM scan`
@@ -224,6 +268,10 @@ func (r *ScanRepo) UpdateScanProgress(ctx context.Context, id string, p model.Sc
 // ---------------------------------------------------------------------------
 
 func (r *ScanRepo) CreateStage(ctx context.Context, st *model.Stage) error {
+	return createStage(ctx, r.db, st)
+}
+
+func createStage(ctx context.Context, q dbExec, st *model.Stage) error {
 	deps := st.Deps
 	if deps == nil {
 		deps = []string{}
@@ -232,7 +280,7 @@ func (r *ScanRepo) CreateStage(ctx context.Context, st *model.Stage) error {
 	if inputs == nil {
 		inputs = []model.StageInput{}
 	}
-	_, err := r.db.ExecContext(ctx, `
+	_, err := q.ExecContext(ctx, `
 INSERT INTO scan_stage (id, scan_id, name, capability, ordinal, status, round, deps, inputs, feedback, optional, on_failure, batch, policy_snapshot,
     total_jobs, done_jobs, failed_jobs, findings, budget_used, error, created_at, started_at, finished_at)
 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,

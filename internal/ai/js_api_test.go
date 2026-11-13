@@ -8,7 +8,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/xyuxu/xlens/internal/ai"
 	"github.com/xyuxu/xlens/internal/core/asset"
-	"github.com/xyuxu/xlens/internal/storage/mem"
+	"github.com/xyuxu/xlens/internal/storage/storagetest"
 )
 
 type fakeJSSink struct {
@@ -16,7 +16,7 @@ type fakeJSSink struct {
 	got   []ai.JSEndpoint
 }
 
-func (f *fakeJSSink) WriteJSEndpoints(_ context.Context, _ string, eps []ai.JSEndpoint) (int, error) {
+func (f *fakeJSSink) WriteJSEndpoints(_ context.Context, _, _ string, eps []ai.JSEndpoint) (int, error) {
 	f.calls++
 	f.got = append(f.got, eps...)
 	return len(eps), nil
@@ -25,10 +25,11 @@ func (f *fakeJSSink) WriteJSEndpoints(_ context.Context, _ string, eps []ai.JSEn
 func newJSTestService(t *testing.T, model ai.Completer) (*ai.Service, *fakeJSSink) {
 	t.Helper()
 	ctx := context.Background()
-	assets := mem.New()
-	require.NoError(t, assets.CreateProject(ctx, &asset.Project{ID: "p1", Name: "js-test", CreatedAt: time.Now()}))
+	// One database for assets and AI runs (run.project_id is a foreign key).
+	store := storagetest.Open(t)
+	require.NoError(t, store.CreateProject(ctx, &asset.Project{ID: "p1", Name: "js-test", CreatedAt: time.Now()}))
 	sink := &fakeJSSink{}
-	svc := ai.NewService(mem.NewAIStore(), assets, assets, func(ai.Config) (ai.Completer, error) { return model, nil }).
+	svc := ai.NewService(store, store, store, func(ai.Config) (ai.Completer, error) { return model, nil }).
 		WithJSEndpointSink(sink)
 	_, err := svc.UpdateConfig(ctx, ai.Config{
 		Enabled: true, Provider: "openai", BaseURL: "http://127.0.0.1:11434/v1",
@@ -124,8 +125,8 @@ func TestJSAnalyzeEvidenceCacheSkipsModel(t *testing.T) {
 
 func TestJSAnalyzeDisabled(t *testing.T) {
 	model := &fakeCompleter{}
-	assets := mem.New()
-	svc := ai.NewService(mem.NewAIStore(), assets, assets, func(ai.Config) (ai.Completer, error) { return model, nil })
+	assets := storagetest.Open(t)
+	svc := ai.NewService(storagetest.Open(t), assets, assets, func(ai.Config) (ai.Completer, error) { return model, nil })
 	_, err := svc.AnalyzeJSEndpoints(context.Background(), ai.JSAPIAnalyzeRequest{
 		ProjectID: "p1", Sources: jsSources(),
 	})

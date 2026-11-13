@@ -3,6 +3,7 @@ package storage
 import (
 	"database/sql"
 
+	"github.com/xyuxu/xlens/internal/ai"
 	"github.com/xyuxu/xlens/internal/core/asset"
 	"github.com/xyuxu/xlens/internal/core/audit"
 	"github.com/xyuxu/xlens/internal/core/user"
@@ -38,6 +39,7 @@ type Store struct {
 	*FalsePositiveRepo
 	*ICPRepo
 	*IntelMonitorRepo
+	*AIRepo
 }
 
 // NewStore builds the composed store over a shared database handle.
@@ -69,6 +71,7 @@ func NewStore(db *sql.DB) *Store {
 		FalsePositiveRepo: NewFalsePositiveRepo(db),
 		ICPRepo:           NewICPRepo(db),
 		IntelMonitorRepo:  NewIntelMonitorRepo(db),
+		AIRepo:            NewAIRepo(db),
 	}
 }
 
@@ -89,4 +92,5 @@ var (
 	_ model.NotifyStore        = (*Store)(nil)
 	_ user.MCPTokenStore       = (*Store)(nil)
 	_ audit.Store              = (*Store)(nil)
+	_ ai.Store                 = (*Store)(nil)
 )

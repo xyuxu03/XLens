@@ -9,22 +9,23 @@ import (
 	"github.com/xyuxu/xlens/internal/ai"
 	"github.com/xyuxu/xlens/internal/scanner/model"
 	"github.com/xyuxu/xlens/internal/scanner/target"
+	"github.com/xyuxu/xlens/internal/service/scan"
 )
 
 // AIReconRunner adapts approved AI actions to the existing single-capability
-// ScanService path. It has no asset-store or reducer handle: only the scanner
+// scan.ScanService path. It has no asset-store or reducer handle: only the scanner
 // can turn execution results into verified graph facts.
 type AIReconRunner struct {
-	scans *ScanService
+	scans *scan.ScanService
 }
 
-func NewAIReconRunner(scans *ScanService) *AIReconRunner {
+func NewAIReconRunner(scans *scan.ScanService) *AIReconRunner {
 	return &AIReconRunner{scans: scans}
 }
 
-func (r *AIReconRunner) request(action *ai.Action) (CreateScanRequest, error) {
+func (r *AIReconRunner) request(action *ai.Action) (scan.CreateScanRequest, error) {
 	if r == nil || r.scans == nil || action == nil {
-		return CreateScanRequest{}, fmt.Errorf("scan service is not configured")
+		return scan.CreateScanRequest{}, fmt.Errorf("scan service is not configured")
 	}
 	pipeline := ""
 	switch action.Capability {
@@ -41,7 +42,7 @@ func (r *AIReconRunner) request(action *ai.Action) (CreateScanRequest, error) {
 	case "crawl":
 		pipeline = "crawl"
 	default:
-		return CreateScanRequest{}, fmt.Errorf("capability %q is not allowed", action.Capability)
+		return scan.CreateScanRequest{}, fmt.Errorf("capability %q is not allowed", action.Capability)
 	}
 	preset := ""
 	switch action.Rate {
@@ -50,21 +51,21 @@ func (r *AIReconRunner) request(action *ai.Action) (CreateScanRequest, error) {
 	case "slow":
 		preset = "stealth"
 	default:
-		return CreateScanRequest{}, fmt.Errorf("rate %q is not allowed", action.Rate)
+		return scan.CreateScanRequest{}, fmt.Errorf("rate %q is not allowed", action.Rate)
 	}
 	parsed, skipped := target.Parse(action.Targets)
 	if len(skipped) > 0 || len(parsed) == 0 || len(parsed) > ai.MaxAssistTargets {
-		return CreateScanRequest{}, fmt.Errorf("action contains invalid or too many targets")
+		return scan.CreateScanRequest{}, fmt.Errorf("action contains invalid or too many targets")
 	}
 	for _, item := range parsed {
 		if item.Type.Expansive() {
-			return CreateScanRequest{}, fmt.Errorf("expansive target %s is forbidden for AI assist", item.Value)
+			return scan.CreateScanRequest{}, fmt.Errorf("expansive target %s is forbidden for AI assist", item.Value)
 		}
 		if !aiTargetAllowed(action.Capability, item.Type) {
-			return CreateScanRequest{}, fmt.Errorf("target type %s is not valid for %s", item.Type, action.Capability)
+			return scan.CreateScanRequest{}, fmt.Errorf("target type %s is not valid for %s", item.Type, action.Capability)
 		}
 	}
-	return CreateScanRequest{
+	return scan.CreateScanRequest{
 		ProjectID: action.ProjectID, Name: "AI assist: " + action.Capability,
 		Targets: action.Targets, Pipeline: pipeline, Preset: preset,
 		// No model-controlled Override, Strategy, AppendStage or Confirm.

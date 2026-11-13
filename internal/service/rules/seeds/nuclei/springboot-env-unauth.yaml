@@ -1,0 +1,52 @@
+id: springboot-env-unauth
+info:
+    name: springboot-env-unauth
+    author: xlens
+    severity: medium
+    reference:
+        - https://github.com/LandGrey/SpringBootVulExploit
+    tags: xlens-seed,springboot-env-unauth
+http:
+    - id: spring10
+      method: GET
+      path:
+        - '{{BaseURL}}/env'
+      matchers-condition: and
+      matchers:
+        - type: status
+          status:
+            - 200
+        - type: regex
+          part: header
+          regex:
+            - (?im)^content-type:\s*.*json
+        - type: word
+          part: body
+          words:
+            - java.version
+        - type: word
+          part: body
+          words:
+            - os.arch
+    - id: spring20
+      method: GET
+      path:
+        - '{{BaseURL}}/actuator/env'
+      matchers-condition: and
+      matchers:
+        - type: status
+          status:
+            - 200
+        - type: regex
+          part: header
+          regex:
+            - (?im)^content-type:\s*.*json
+        - type: word
+          part: body
+          words:
+            - java.version
+        - type: word
+          part: body
+          words:
+            - os.arch
+flow: http(0) || http(1)

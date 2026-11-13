@@ -1,0 +1,22 @@
+id: exposed-directory-listing
+info:
+  name: 目录浏览（Directory Listing）开启
+  author: xlens
+  severity: low
+  description: Web 服务开放了目录索引，可直接浏览目录内文件名，辅助判断是否有备份、上传等敏感文件。
+  tags: xlens-seed,exposure,misconfig
+http:
+  - method: GET
+    path:
+      - "{{BaseURL}}/"
+    matchers-condition: and
+    matchers:
+      - type: status
+        status:
+          - 200
+      - type: word
+        part: body
+        words:
+          - "Index of /"
+          - "Parent Directory"
+        condition: and

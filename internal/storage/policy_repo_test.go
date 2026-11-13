@@ -9,7 +9,7 @@ import (
 
 	"github.com/xyuxu/xlens/internal/core/asset"
 	"github.com/xyuxu/xlens/internal/scanner/model"
-	"github.com/xyuxu/xlens/internal/storage/mem"
+	"github.com/xyuxu/xlens/internal/storage/storagetest"
 )
 
 // TestPolicyStoreConformance runs the same repository contract against SQLite
@@ -24,7 +24,7 @@ func TestPolicyStoreConformance(t *testing.T) {
 			return st, st
 		}},
 		{name: "mem", open: func(t *testing.T) (model.PolicyStore, asset.ProjectStore) {
-			st := mem.New()
+			st := storagetest.Open(t)
 			return st, st
 		}},
 	} {

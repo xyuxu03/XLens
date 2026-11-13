@@ -21,8 +21,9 @@ import (
 	"github.com/xyuxu/xlens/internal/scanner/scheduler"
 	"github.com/xyuxu/xlens/internal/scanner/target"
 	"github.com/xyuxu/xlens/internal/scanner/worker"
-	"github.com/xyuxu/xlens/internal/service"
-	"github.com/xyuxu/xlens/internal/storage/mem"
+	"github.com/xyuxu/xlens/internal/service/contract"
+	"github.com/xyuxu/xlens/internal/storage"
+	"github.com/xyuxu/xlens/internal/storage/storagetest"
 
 	"github.com/xyuxu/xlens/internal/adapter/mapcidr"
 )
@@ -35,7 +36,7 @@ func (errPortScanner) Scan(context.Context, capability.PortScanQuery, func(capab
 }
 
 // persistPlanTmpl persists an explicit pipeline template (custom-pipeline path).
-func persistPlanTmpl(t *testing.T, store *mem.Store, tmpl *pipeline.Template, targets []string) *planner.Plan {
+func persistPlanTmpl(t *testing.T, store *storage.Store, tmpl *pipeline.Template, targets []string) *planner.Plan {
 	t.Helper()
 	ctx := context.Background()
 	ts, skipped := target.Parse(targets)
@@ -54,14 +55,14 @@ func persistPlanTmpl(t *testing.T, store *mem.Store, tmpl *pipeline.Template, ta
 	return plan
 }
 
-func runScanToTerminal(t *testing.T, store *mem.Store, execs map[string]model.Executor) *model.Scan {
+func runScanToTerminal(t *testing.T, store *storage.Store, execs map[string]model.Executor) *model.Scan {
 	t.Helper()
 	q := queue.New(store, queue.WithLeaseTTL(2*time.Second))
 	findings := count.NewStageFindings()
 	reg := cancel.New()
 	sch := scheduler.New(store, q, scheduler.Config{PollInterval: 10 * time.Millisecond}, nil).
 		WithCancels(reg).WithFindings(findings)
-	emit := service.NewEmitFactory(store, store, findings, nil)
+	emit := contract.NewEmitFactory(store, store, findings, nil)
 	pool := worker.New(q, execs, emit, worker.Config{
 		Owner: "w", PollInterval: 10 * time.Millisecond, LeaseTTL: 2 * time.Second,
 	}, nil).WithCancels(reg)
@@ -87,7 +88,7 @@ func runScanToTerminal(t *testing.T, store *mem.Store, execs map[string]model.Ex
 // into the tls converter) must not burn a feedback round (ADR 0009 known
 // limitation, fixed in M9).
 func TestFeedbackEmptyBatchDoesNotBurnRound(t *testing.T) {
-	store := mem.New()
+	store := storagetest.Open(t)
 	require.NoError(t, store.CreateProject(context.Background(), &asset.Project{ID: "p1", Name: "m9"}))
 
 	tmpl := &pipeline.Template{Name: "emptyfb", Stages: []pipeline.StageTemplate{
@@ -124,7 +125,7 @@ func TestFeedbackEmptyBatchDoesNotBurnRound(t *testing.T) {
 
 // on_failure=continue: a failed dependency does not cancel dependents.
 func TestOnFailureContinueRunsDependents(t *testing.T) {
-	store := mem.New()
+	store := storagetest.Open(t)
 	require.NoError(t, store.CreateProject(context.Background(), &asset.Project{ID: "p1", Name: "m9"}))
 
 	tmpl := &pipeline.Template{Name: "onfail", Stages: []pipeline.StageTemplate{
@@ -154,7 +155,7 @@ func TestOnFailureContinueRunsDependents(t *testing.T) {
 
 // Default abort: a failed dependency cancels dependents.
 func TestOnFailureAbortCancelsDependents(t *testing.T) {
-	store := mem.New()
+	store := storagetest.Open(t)
 	require.NoError(t, store.CreateProject(context.Background(), &asset.Project{ID: "p1", Name: "m9"}))
 
 	tmpl := &pipeline.Template{Name: "onfail-abort", Stages: []pipeline.StageTemplate{

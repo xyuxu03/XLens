@@ -22,7 +22,9 @@ import (
 	"github.com/xyuxu/xlens/internal/scanner/queue"
 	"github.com/xyuxu/xlens/internal/scanner/scheduler"
 	"github.com/xyuxu/xlens/internal/service"
-	"github.com/xyuxu/xlens/internal/storage/mem"
+	"github.com/xyuxu/xlens/internal/service/rules"
+	"github.com/xyuxu/xlens/internal/service/scan"
+	"github.com/xyuxu/xlens/internal/storage/storagetest"
 )
 
 const apiManageableTemplate = `id: api-dry-run-test
@@ -103,14 +105,14 @@ func TestDryRunNucleiTemplateCreatesScanWithSafeOverride(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	store := mem.New()
+	store := storagetest.Open(t)
 	if err := store.CreateProject(t.Context(), &asset.Project{
 		ID: "proj_rules", Name: "rules", ScopeDomains: []string{"example.com"}, CreatedAt: time.Now(),
 	}); err != nil {
 		t.Fatal(err)
 	}
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
-	scans := service.NewScanService(store, store, store, planner.New(nil),
+	scans := scan.NewScanService(store, store, store, planner.New(nil),
 		scheduler.New(store, queue.New(store), scheduler.Config{}, logger), nil, logger)
 	router := &Router{svc: &service.Services{
 		Scans: scans, VulnTemplateRoot: root, VulnTemplateDirs: []string{root}, VulnConfigured: true,
@@ -141,10 +143,10 @@ func TestDryRunNucleiTemplateCreatesScanWithSafeOverride(t *testing.T) {
 		t.Fatal(err)
 	}
 	dirs := snapshot.Capability.Vuln.TemplateDirs
-	if len(dirs) != 1 || !service.PathWithin(filepath.Join(dataDir, "nuclei-dry-runs"), dirs[0]) {
+	if len(dirs) != 1 || !rules.PathWithin(filepath.Join(dataDir, "nuclei-dry-runs"), dirs[0]) {
 		t.Fatalf("unsafe dry-run override: %v", dirs)
 	}
-	if dirs[0] == path || service.PathWithin(root, dirs[0]) {
+	if dirs[0] == path || rules.PathWithin(root, dirs[0]) {
 		t.Fatalf("override points at request/source path: %v", dirs)
 	}
 	staged, err := os.ReadFile(filepath.Join(dirs[0], "template.yaml"))

@@ -1,19 +1,25 @@
 <script setup lang="ts">
 import { computed, h, onMounted, ref, watch } from 'vue';
-import { NTag } from 'naive-ui';
+import { NButton, NDataTable, NProgress, NRadioButton, NRadioGroup, NSelect, NSpin } from 'naive-ui';
 import { useRouter } from 'vue-router';
 import { fetchListProjects, fetchSystemHealth } from '@/service/api';
-import {
-  fetchDashboardLatestEvents,
-  fetchDashboardOverview,
-  fetchDashboardRecentEvents
-} from '@/service/api/dashboard';
+import { fetchDashboardOverview } from '@/service/api/dashboard';
 import { scanStatusMeta, formatDuration, formatFromNow } from '@/utils/format';
 import { useEcharts, type ECOption } from '@/hooks/common/echarts';
 import { SEVERITY_STYLE } from '@/components/custom/asset/catalog';
+import { SEVERITY_CHART_COLORS, SEVERITY_ORDER } from '@/constants/severity';
 import { usePolling } from '@/composables/usePolling';
+import { useThemeStore } from '@/store/modules/theme';
+import PageHero, { type HeroStat } from '@/components/custom/layout/page-hero.vue';
+import SectionCard from '@/components/custom/ui/section-card.vue';
+import EmptyState from '@/components/custom/ui/empty-state.vue';
+import StatusTag from '@/components/custom/ui/status-tag.vue';
 
 const router = useRouter();
+const themeStore = useThemeStore();
+// 图表画到 canvas 上不吃 CSS var，颜色必须从主题 store 取具体值
+const themeColors = computed(() => themeStore.themeColors);
+
 const loading = ref(false);
 const days = ref<Api.Dashboard.TrendDays>(7);
 const projectId = ref('');
@@ -45,16 +51,23 @@ const runningScans = computed(() => statusCounts.value.running ?? 0);
 const criticalVulns = computed(() => (severityCounts.value.critical ?? 0) + (severityCounts.value.high ?? 0));
 
 const projectOptions = computed(() => [
-  { label: '全部资产组', value: '' },
+  { label: '全部项目', value: '' },
   ...projects.value.map(project => ({ label: project.name, value: project.id }))
 ]);
 
-const cards = computed(() => [
-  { key: 'assets', label: '资产总量', value: totalAssets.value, icon: 'mdi:database-outline', color: '#0ea5e9' },
-  { key: 'scans', label: '扫描任务', value: scanTotal.value, icon: 'mdi:radar', color: '#6366f1' },
-  { key: 'vulnerabilities', label: '漏洞风险', value: totalVulns.value, icon: 'mdi:shield-alert-outline', color: '#dc2626' },
-  { key: 'running', label: '运行中任务', value: runningScans.value, icon: 'mdi:play-circle-outline', color: '#16a34a' }
+const heroStats = computed<HeroStat[]>(() => [
+  { icon: 'mdi:database-outline', label: '资产总量', value: totalAssets.value.toLocaleString(), tone: 'primary', clickable: true },
+  { icon: 'mdi:radar', label: '扫描任务', value: scanTotal.value.toLocaleString(), tone: 'info', clickable: true },
+  { icon: 'mdi:shield-alert-outline', label: '漏洞风险', value: totalVulns.value.toLocaleString(), tone: 'error', clickable: true },
+  { icon: 'mdi:play-circle-outline', label: '运行中任务', value: runningScans.value.toLocaleString(), tone: 'success', clickable: true }
 ]);
+
+const statKey: Record<string, string> = {
+  资产总量: 'assets',
+  扫描任务: 'scans',
+  漏洞风险: 'vulnerabilities',
+  运行中任务: 'running'
+};
 
 function openOverviewCard(key: string) {
   if (key === 'vulnerabilities') {
@@ -69,6 +82,11 @@ function openOverviewCard(key: string) {
     path: '/tasks',
     query: { status: key === 'running' ? 'running' : undefined, project_id: projectId.value || undefined }
   });
+}
+
+function onStatClick(stat: HeroStat) {
+  const key = statKey[stat.label];
+  if (key) openOverviewCard(key);
 }
 
 const statusOrder: Api.Scan.ScanStatus[] = [
@@ -105,7 +123,7 @@ const assetRiskOption = computed<ECOption>(() => ({
       smooth: true,
       showSymbol: false,
       data: assetTrend.value.map(point => point.count),
-      itemStyle: { color: '#0ea5e9' },
+      itemStyle: { color: themeColors.value.info },
       lineStyle: { width: 2 },
       areaStyle: { opacity: 0.08 }
     },
@@ -115,7 +133,7 @@ const assetRiskOption = computed<ECOption>(() => ({
       smooth: true,
       showSymbol: false,
       data: assetTrend.value.map(point => point.vulnerability_count),
-      itemStyle: { color: '#dc2626' },
+      itemStyle: { color: themeColors.value.error },
       lineStyle: { width: 2 }
     }
   ]
@@ -133,7 +151,7 @@ const scanTrendOption = computed<ECOption>(() => ({
       name: '创建',
       type: 'bar',
       data: scanTrend.value.map(point => point.created),
-      itemStyle: { color: '#6366f1', borderRadius: [3, 3, 0, 0] },
+      itemStyle: { color: themeColors.value.primary, borderRadius: [3, 3, 0, 0] },
       barMaxWidth: 16
     },
     {
@@ -142,7 +160,7 @@ const scanTrendOption = computed<ECOption>(() => ({
       smooth: true,
       showSymbol: false,
       data: scanTrend.value.map(point => point.completed),
-      itemStyle: { color: '#16a34a' }
+      itemStyle: { color: themeColors.value.success }
     },
     {
       name: '失败',
@@ -150,35 +168,27 @@ const scanTrendOption = computed<ECOption>(() => ({
       smooth: true,
       showSymbol: false,
       data: scanTrend.value.map(point => point.failed),
-      itemStyle: { color: '#dc2626' }
+      itemStyle: { color: themeColors.value.error }
     }
   ]
 }));
 const { domRef: scanTrendChart, updateOptions: updateScanTrendChart } = useEcharts(() => scanTrendOption.value);
 
-const severityOrder = ['critical', 'high', 'medium', 'low', 'info'];
-const severityColors: Record<string, string> = {
-  critical: '#b91c1c',
-  high: '#dc2626',
-  medium: '#d97706',
-  low: '#0ea5e9',
-  info: '#64748b'
-};
 const severityOption = computed<ECOption>(() => ({
   tooltip: { trigger: 'item' },
-  legend: { bottom: 0 },
+  legend: { bottom: 0, itemWidth: 8, itemHeight: 8, textStyle: { fontSize: 11 } },
   series: [
     {
       type: 'pie',
-      radius: ['45%', '68%'],
-      center: ['50%', '44%'],
+      radius: ['52%', '72%'],
+      center: ['50%', '46%'],
       itemStyle: { borderRadius: 6, borderWidth: 2 },
       label: { show: false },
-      data: severityOrder.map(severity => ({
+      data: SEVERITY_ORDER.map(severity => ({
         name: SEVERITY_STYLE[severity]!.label,
         value: severityCounts.value[severity] ?? 0,
         severity,
-        itemStyle: { color: severityColors[severity] }
+        itemStyle: { color: SEVERITY_CHART_COLORS[severity] }
       }))
     }
   ]
@@ -212,14 +222,14 @@ const { domRef: severityChart, updateOptions: updateSeverityChart } = useEcharts
 
 const techOption = computed<ECOption>(() => ({
   tooltip: { trigger: 'axis' },
-  grid: { left: 8, right: 16, top: 16, bottom: 8, containLabel: true },
+  grid: { left: 8, right: 16, top: 8, bottom: 8, containLabel: true },
   xAxis: { type: 'value', minInterval: 1 },
   yAxis: { type: 'category', data: topTech.value.map(item => item.name).reverse() },
   series: [
     {
       type: 'bar',
       data: topTech.value.map(item => item.value).reverse(),
-      itemStyle: { color: '#0ea5e9', borderRadius: 4 },
+      itemStyle: { color: themeColors.value.info, borderRadius: 4 },
       barMaxWidth: 18
     }
   ]
@@ -247,34 +257,38 @@ async function loadOverview() {
   ]);
 }
 
+// 图表首屏等待数据时给一个 spin，而不是空白
+const chartLoading = computed(() => loading.value && !overview.value);
+
 const columns = [
-  { title: 'ID', key: 'seq', width: 60, render: (row: Api.Scan.Scan) => h('span', { class: 'font-mono tabular-nums' }, `#${row.seq}`) },
+  { title: 'ID', key: 'seq', width: 64, render: (row: Api.Scan.Scan) => h('span', { class: 'xl-mono xl-num' }, `#${row.seq}`) },
   {
     title: 'Pipeline',
     key: 'pipeline',
-    minWidth: 110,
-    render: (row: Api.Scan.Scan) => h('span', { class: 'font-mono text-sm' }, row.pipeline)
+    minWidth: 140,
+    ellipsis: { tooltip: true },
+    render: (row: Api.Scan.Scan) => h('span', { class: 'xl-mono' }, row.pipeline)
   },
   {
     title: '状态',
     key: 'status',
-    width: 90,
+    width: 100,
     render: (row: Api.Scan.Scan) => {
       const meta = scanStatusMeta(row.status);
-      return h(NTag, { size: 'small', type: meta.color, bordered: false }, { default: () => meta.label });
+      return h(StatusTag, { label: meta.label, tone: meta.color });
     }
   },
-  { title: '发现', key: 'findings', width: 65, render: (row: Api.Scan.Scan) => row.progress.findings },
+  { title: '发现', key: 'findings', width: 70, render: (row: Api.Scan.Scan) => h('span', { class: 'xl-num' }, row.progress.findings) },
   {
     title: '耗时',
     key: 'duration',
-    width: 95,
+    width: 100,
     render: (row: Api.Scan.Scan) => formatDuration(row.started_at, row.finished_at)
   },
   {
     title: '创建',
     key: 'created_at',
-    width: 100,
+    width: 110,
     render: (row: Api.Scan.Scan) => formatFromNow(row.created_at)
   }
 ];
@@ -283,130 +297,33 @@ const assetTypeTop = computed(() =>
   Object.entries(counts.value)
     .map(([type, count]) => ({ type, count }))
     .sort((a, b) => b.count - a.count || a.type.localeCompare(b.type))
-    .slice(0, 8)
+    .slice(0, 10)
 );
 
-// ---------------------------------------------------------------------------
-// Global event feed: backwards paging + forwards incremental polling.
-// ---------------------------------------------------------------------------
-const events = ref<Api.Event.ScanEvent[]>([]);
-const eventsLoading = ref(false);
-const earlierLoading = ref(false);
-const hasEarlierEvents = ref(true);
-const eventType = ref('');
-let latestEventSeq = 0;
-let eventGeneration = 0;
-
-const eventTypeOptions = [
-  { label: '全部事件', value: '' },
-  { label: '资产发现', value: 'asset_discovered' },
-  { label: '扫描开始', value: 'scan_started' },
-  { label: '扫描完成', value: 'scan_completed' },
-  { label: '扫描失败', value: 'scan_failed' }
-];
-
-function mergeEvents(rows: Api.Event.ScanEvent[]) {
-  const bySeq = new Map(events.value.map(event => [event.seq, event]));
-  for (const event of rows) bySeq.set(event.seq, event);
-  events.value = [...bySeq.values()].sort((a, b) => b.seq - a.seq).slice(0, 100);
-  for (const event of rows) latestEventSeq = Math.max(latestEventSeq, event.seq);
-}
-
-function resetEvents() {
-  eventGeneration += 1;
-  events.value = [];
-  latestEventSeq = 0;
-  hasEarlierEvents.value = true;
-}
-
-async function loadEvents() {
-  if (eventsLoading.value) return;
-  eventsLoading.value = true;
-  const generation = eventGeneration;
-  const incremental = latestEventSeq > 0;
-  const response = incremental
-    ? await fetchDashboardLatestEvents({ since_seq: latestEventSeq, limit: 100, type: eventType.value || undefined })
-    : await fetchDashboardRecentEvents({ limit: 20, type: eventType.value || undefined });
-  if (generation === eventGeneration && !response.error && response.data) {
-    if (!incremental) hasEarlierEvents.value = response.data.length >= 20;
-    mergeEvents(response.data);
-  }
-  eventsLoading.value = false;
-}
-
-async function loadEarlierEvents() {
-  const oldest = events.value[events.value.length - 1];
-  if (!oldest || earlierLoading.value) return;
-  earlierLoading.value = true;
-  const generation = eventGeneration;
-  const { data, error } = await fetchDashboardRecentEvents({
-    before_seq: oldest.seq,
-    limit: 20,
-    type: eventType.value || undefined
-  });
-  if (generation === eventGeneration && !error && data) {
-    hasEarlierEvents.value = data.length >= 20;
-    mergeEvents(data);
-  }
-  earlierLoading.value = false;
-}
-
-const eventLabels: Record<string, string> = {
-  scan_started: '扫描开始',
-  scan_completed: '扫描完成',
-  scan_failed: '扫描失败',
-  scan_cancelled: '扫描取消',
-  scan_paused: '扫描暂停',
-  scan_resumed: '扫描恢复',
-  stage_started: '阶段开始',
-  stage_done: '阶段完成',
-  stage_failed: '阶段失败',
-  stage_cancelled: '阶段取消',
-  stage_appended: '追加阶段',
-  stage_feedback: '阶段反馈',
-  jobs_enqueued: '任务入队',
-  asset_discovered: '资产发现'
-};
-
-function eventLabel(type: string) {
-  return eventLabels[type] ?? type;
-}
-
-function eventTagType(type: string): 'default' | 'info' | 'success' | 'warning' | 'error' {
-  if (type.includes('failed') || type.includes('cancelled')) return 'error';
-  if (type.includes('completed') || type === 'stage_done') return 'success';
-  if (type === 'asset_discovered') return 'info';
-  if (type.includes('paused')) return 'warning';
-  return 'default';
-}
-
-function eventSummary(event: Api.Event.ScanEvent) {
-  const payload = event.payload ?? {};
-  const parts: string[] = [];
-  for (const [key, value] of Object.entries(payload)) {
-    if (value == null || typeof value === 'object') continue;
-    parts.push(`${key}=${String(value)}`);
-    if (parts.length === 3) break;
-  }
-  return parts.join(' · ') || event.scan_id;
-}
-
-function openEventScan(event: Api.Event.ScanEvent) {
-  if (event.scan_id) void router.push(`/scan-detail/${encodeURIComponent(event.scan_id)}`);
-}
+const healthItems = computed(() => [
+  {
+    label: '数据库',
+    value: health.value ? (health.value.db.ok ? `正常 · ${health.value.db.latency_ms.toFixed(1)} ms` : '不可用') : '—',
+    tone: health.value ? (health.value.db.ok ? 'success' : 'error') : 'default'
+  },
+  {
+    label: '任务队列',
+    value: health.value ? `排队 ${health.value.jobs.queued} · 执行 ${health.value.jobs.running} · 失败 ${health.value.jobs.failed}` : '—',
+    tone: health.value?.jobs.failed ? 'warning' : 'default'
+  },
+  { label: 'Go 堆已分配', value: formatBytes(health.value?.memory.alloc_bytes), tone: 'default' },
+  { label: '数据盘可用', value: formatBytes(health.value?.disk?.available_bytes), tone: 'default' },
+  { label: 'Goroutines', value: health.value?.goroutines ?? '—', tone: 'default' }
+] as const);
 
 const polling = usePolling(
   async () => {
-    await Promise.all([loadOverview(), loadEvents(), loadHealth()]);
+    await Promise.all([loadOverview(), loadHealth()]);
   },
   { interval: 12000 }
 );
 
 watch([days, projectId], () => polling.refresh());
-watch(eventType, () => {
-  resetEvents();
-  polling.refresh();
-});
 
 onMounted(async () => {
   const { data, error } = await fetchListProjects();
@@ -415,167 +332,230 @@ onMounted(async () => {
 </script>
 
 <template>
-  <div class="dashboard-page h-full overflow-y-auto">
-    <div class="flex-col gap-16px pb-12px">
-      <div class="dashboard-toolbar flex-y-center justify-between gap-12px flex-wrap">
-        <div class="text-16px font-600">业务总览</div>
-        <div class="flex-y-center gap-8px flex-wrap">
-          <NSelect v-model:value="projectId" :options="projectOptions" size="small" class="w-170px" />
+  <div class="dashboard h-full overflow-y-auto">
+    <div class="flex-col gap-12px pb-12px">
+      <PageHero
+        title="业务总览"
+        description="资产、任务与漏洞风险的实时态势，每 12 秒自动刷新"
+        icon="mdi:view-dashboard-outline"
+        :stats="heroStats"
+        @stat-click="onStatClick"
+      >
+        <template #actions>
+          <NSelect v-model:value="projectId" :options="projectOptions" size="small" class="w-160px" />
           <NRadioGroup v-model:value="days" size="small">
             <NRadioButton :value="7">近 7 天</NRadioButton>
             <NRadioButton :value="30">近 30 天</NRadioButton>
           </NRadioGroup>
-        </div>
+        </template>
+      </PageHero>
+
+      <div class="grid grid-cols-1 gap-12px xl:grid-cols-3">
+        <SectionCard class="xl:col-span-2" title="资产 / 风险趋势" icon="mdi:chart-timeline-variant" description="新增资产与新增漏洞的每日变化">
+          <NSpin :show="chartLoading" content-class="h-full">
+            <div ref="assetRiskChart" class="h-240px" />
+          </NSpin>
+        </SectionCard>
+
+        <SectionCard title="任务状态" icon="mdi:list-status" description="点击任意状态查看对应任务">
+          <div class="grid grid-cols-2 gap-4px">
+            <button
+              v-for="card in statusCards"
+              :key="card.status"
+              type="button"
+              class="status-row"
+              @click="router.push({ path: '/tasks', query: { status: card.status, project_id: projectId || undefined } })"
+            >
+              <StatusTag :label="card.meta.label" :tone="card.meta.color" />
+              <span class="xl-num status-row__value">{{ card.value }}</span>
+            </button>
+          </div>
+        </SectionCard>
       </div>
 
-      <div class="grid grid-cols-2 gap-12px xl:grid-cols-4">
-        <div
-          v-for="card in cards"
-          :key="card.label"
-          class="dashboard-metric-card flex-y-center gap-14px px-18px py-16px cursor-pointer"
-          :style="{ '--metric-color': card.color }"
-          @click="openOverviewCard(card.key)"
-        >
-          <div class="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl" :style="{ background: `${card.color}14`, color: card.color }">
-            <SvgIcon :icon="card.icon" class="text-24px" />
-          </div>
-          <div class="min-w-0 flex-col">
-            <div class="text-24px font-600 tabular-nums leading-tight">{{ card.value }}</div>
-            <div class="text-xs opacity-60">{{ card.label }}</div>
-          </div>
-        </div>
+      <div class="grid grid-cols-1 gap-12px xl:grid-cols-3">
+        <SectionCard class="xl:col-span-2" title="任务趋势" icon="mdi:chart-bar" description="创建 / 完成 / 失败的任务数量">
+          <NSpin :show="chartLoading" content-class="h-full">
+            <div ref="scanTrendChart" class="h-240px" />
+          </NSpin>
+        </SectionCard>
+
+        <SectionCard title="漏洞严重度分布" icon="mdi:shield-alert-outline">
+          <template #extra>
+            <span v-if="criticalVulns" class="sev-badge">严重+高危 {{ criticalVulns }}</span>
+          </template>
+          <NSpin :show="chartLoading" content-class="h-full">
+            <div ref="severityChart" class="h-240px" />
+          </NSpin>
+        </SectionCard>
       </div>
 
-      <NCard size="small" :bordered="false" class="card-wrapper dashboard-card" content-class="p-8px!">
-        <div class="grid grid-cols-4 xl:grid-cols-8">
-          <div
-            v-for="card in statusCards"
-            :key="card.status"
-            class="flex-y-center justify-center gap-8px px-8px py-6px cursor-pointer rounded-6px hover:bg-black/5 dark:hover:bg-white/5"
-            @click="router.push({ path: '/tasks', query: { status: card.status, project_id: projectId || undefined } })"
-          >
-            <span class="text-xs opacity-60">{{ card.meta.label }}</span>
-            <span class="text-16px font-600 tabular-nums">{{ card.value }}</span>
+      <SectionCard title="最近扫描" icon="mdi:radar" :flush="true">
+        <template #extra>
+          <NButton size="tiny" quaternary @click="router.push('/tasks')">全部任务</NButton>
+        </template>
+        <NDataTable :columns="columns" :data="scans" :loading="loading" :bordered="false" size="small" :row-key="(row: Api.Scan.Scan) => row.id">
+          <template #empty>
+            <EmptyState compact icon="mdi:radar" title="暂无扫描记录" description="发起第一次扫描，资产与漏洞会自动汇总到总览。">
+              <NButton size="small" type="primary" @click="router.push('/task-new')">发起第一次扫描</NButton>
+            </EmptyState>
+          </template>
+        </NDataTable>
+      </SectionCard>
+
+      <div class="grid grid-cols-1 gap-12px xl:grid-cols-2">
+        <SectionCard title="Web 指纹 TOP 5" icon="mdi:fingerprint">
+          <NSpin :show="chartLoading" content-class="h-full">
+            <div ref="techChart" class="h-220px" />
+          </NSpin>
+        </SectionCard>
+
+        <SectionCard title="资产类型分布" icon="mdi:shape-outline">
+          <div class="asset-type-list">
+            <button v-for="item in assetTypeTop" :key="item.type" type="button" class="asset-type-row" @click="drillAsset(item.type)">
+              <span class="asset-type-row__name xl-mono">{{ item.type }}</span>
+              <NProgress
+                type="line"
+                :percentage="totalAssets ? Math.round((item.count / totalAssets) * 100) : 0"
+                :show-indicator="false"
+                :height="6"
+                class="flex-1"
+              />
+              <span class="asset-type-row__value xl-num">{{ item.count }}</span>
+            </button>
+            <EmptyState v-if="!assetTypeTop.length" compact icon="mdi:shape-outline" title="暂无资产" description="完成一次扫描后即可看到资产类型分布。" />
+          </div>
+        </SectionCard>
+      </div>
+
+      <SectionCard title="系统状态" icon="mdi:server-network" description="数据库、任务队列与运行时资源">
+        <div class="health-grid">
+          <div v-for="item in healthItems" :key="item.label" class="health-item">
+            <span class="health-item__label">{{ item.label }}</span>
+            <span class="health-item__value" :class="`xl-status--${item.tone}`">{{ item.value }}</span>
           </div>
         </div>
-      </NCard>
-
-      <NCard title="系统状态" size="small" :bordered="false" class="card-wrapper dashboard-card" content-class="p-10px!">
-        <div class="grid grid-cols-2 gap-12px md:grid-cols-5">
-          <div class="flex-y-center gap-8px">
-            <NTag :type="health?.db.ok ? 'success' : 'error'" size="small" :bordered="false">数据库</NTag>
-            <span class="text-xs opacity-60">{{ health?.db.ok ? `${health.db.latency_ms.toFixed(1)} ms` : '不可用' }}</span>
-          </div>
-          <div class="flex-y-center justify-between gap-8px"><span class="text-xs opacity-60">队列</span><span class="font-mono text-xs">{{ health?.jobs.queued ?? 0 }} / {{ health?.jobs.running ?? 0 }} / {{ health?.jobs.failed ?? 0 }}</span></div>
-          <div class="flex-y-center justify-between gap-8px"><span class="text-xs opacity-60">内存</span><span class="font-mono text-xs">{{ formatBytes(health?.memory.alloc_bytes) }}</span></div>
-          <div class="flex-y-center justify-between gap-8px"><span class="text-xs opacity-60">可用磁盘</span><span class="font-mono text-xs">{{ formatBytes(health?.disk?.available_bytes) }}</span></div>
-          <div class="flex-y-center justify-between gap-8px"><span class="text-xs opacity-60">Goroutines</span><span class="font-mono text-xs">{{ health?.goroutines ?? '—' }}</span></div>
-        </div>
-      </NCard>
-
-      <NGrid cols="1 xl:2" :x-gap="12" :y-gap="12" responsive="screen">
-        <NGridItem>
-          <NCard title="资产 / 风险趋势" size="small" :bordered="false" class="card-wrapper dashboard-card">
-            <div ref="assetRiskChart" class="h-230px" />
-          </NCard>
-        </NGridItem>
-        <NGridItem>
-          <NCard title="任务趋势" size="small" :bordered="false" class="card-wrapper dashboard-card">
-            <div ref="scanTrendChart" class="h-230px" />
-          </NCard>
-        </NGridItem>
-      </NGrid>
-
-      <NGrid cols="1 xl:2" :x-gap="12" :y-gap="12" responsive="screen">
-        <NGridItem :span="2">
-          <NCard title="最近扫描" size="small" :bordered="false" class="card-wrapper dashboard-card">
-            <template #header-extra>
-              <NButton size="tiny" @click="router.push('/tasks')">全部任务 →</NButton>
-            </template>
-            <NDataTable :columns="columns" :data="scans" :loading="loading" :bordered="false" size="small" />
-          </NCard>
-        </NGridItem>
-        <NGridItem>
-          <NCard title="漏洞严重度分布" size="small" :bordered="false" class="card-wrapper dashboard-card">
-            <template #header-extra>
-              <NTag v-if="criticalVulns" size="small" type="error" :bordered="false">严重+高危 {{ criticalVulns }}</NTag>
-            </template>
-            <div ref="severityChart" class="h-260px" />
-          </NCard>
-        </NGridItem>
-      </NGrid>
-
-      <NGrid cols="1 xl:2" :x-gap="12" :y-gap="12" responsive="screen">
-        <NGridItem>
-          <NCard title="Web 指纹 TOP 5" size="small" :bordered="false" class="card-wrapper dashboard-card">
-            <div ref="techChart" class="h-240px" />
-          </NCard>
-        </NGridItem>
-        <NGridItem>
-          <NCard title="资产类型分布" size="small" :bordered="false" class="card-wrapper dashboard-card">
-            <div class="h-240px flex flex-col justify-center gap-10px overflow-y-auto pr-4px">
-              <div
-                v-for="item in assetTypeTop"
-                :key="item.type"
-                class="flex-y-center gap-10px cursor-pointer"
-                @click="drillAsset(item.type)"
-              >
-                <span class="w-90px shrink-0 font-mono text-xs">{{ item.type }}</span>
-                <NProgress
-                  type="line"
-                  :percentage="totalAssets ? Math.round((item.count / totalAssets) * 100) : 0"
-                  :show-indicator="false"
-                  :height="6"
-                  class="flex-1"
-                />
-                <span class="w-50px shrink-0 text-right tabular-nums text-xs">{{ item.count }}</span>
-              </div>
-              <NEmpty v-if="!assetTypeTop.length" description="暂无资产" />
-            </div>
-          </NCard>
-        </NGridItem>
-      </NGrid>
+      </SectionCard>
     </div>
   </div>
 </template>
 
 <style scoped>
-.dashboard-toolbar,
-.dashboard-card {
-  background: rgb(var(--container-bg-color)) !important;
-  border: 1px solid var(--xl-border) !important;
-  box-shadow: var(--xl-shadow) !important;
+/* 任务状态：一行两列，状态用圆点，数字右对齐 */
+.status-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 8px;
+  text-align: left;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: var(--xl-radius-sm);
+  cursor: pointer;
+  transition:
+    background-color 0.18s ease,
+    border-color 0.18s ease;
 }
 
-.dashboard-toolbar {
-  padding: 12px 16px;
-  border-radius: 8px;
+.status-row:hover {
+  background: var(--xl-hover);
+  border-color: var(--xl-border);
 }
 
-.dashboard-card {
-  border-radius: 8px;
+.status-row__value {
+  color: var(--xl-text);
+  font-size: 15px;
+  font-weight: 600;
 }
 
-.dashboard-metric-card {
-  background: color-mix(in srgb, var(--metric-color) 6%, rgb(var(--container-bg-color)));
-  border: 1px solid color-mix(in srgb, var(--metric-color) 20%, var(--xl-border));
-  border-radius: 8px;
-  box-shadow: var(--xl-shadow);
-  transition: border-color 0.2s ease, box-shadow 0.2s ease;
+.sev-badge {
+  padding: 1px 8px;
+  color: rgb(var(--error-color));
+  font-size: 11px;
+  font-weight: 500;
+  background: var(--xl-error-soft);
+  border-radius: 999px;
 }
 
-.dashboard-metric-card:hover {
-  border-color: color-mix(in srgb, var(--metric-color) 36%, var(--xl-border));
-  box-shadow: 0 6px 20px rgba(15, 23, 42, 0.08);
+/* 按内容高度自然撑开，8 类全部可见，不再内部滚动截断 */
+.asset-type-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
 }
 
-.dark .dashboard-metric-card {
-  background: color-mix(in srgb, var(--metric-color) 10%, rgb(var(--container-bg-color)));
+.asset-type-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 2px 4px;
+  background: transparent;
+  border: 0;
+  border-radius: var(--xl-radius-sm);
+  cursor: pointer;
+  transition: background-color 0.18s ease;
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .dashboard-metric-card {
-    transition: none;
+.asset-type-row:hover {
+  background: var(--xl-hover);
+}
+
+.asset-type-row__name {
+  width: 88px;
+  flex-shrink: 0;
+  overflow: hidden;
+  color: var(--xl-text-secondary);
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.asset-type-row__value {
+  width: 52px;
+  flex-shrink: 0;
+  color: var(--xl-text);
+  font-size: 12px;
+  font-weight: 500;
+  text-align: right;
+}
+
+.health-grid {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.health-item {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.health-item__label {
+  color: var(--xl-text-secondary);
+  font-size: 11px;
+}
+
+.health-item__value {
+  overflow: hidden;
+  font-family: ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace;
+  font-size: 12px;
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@media (max-width: 1280px) {
+  .health-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 768px) {
+  .health-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
 </style>

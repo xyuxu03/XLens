@@ -29,13 +29,21 @@ declare module "@elegant-router/types" {
     "iframe-page": "/iframe-page/:url";
     "intel": "/intel";
     "login": "/login/:module(pwd-login|code-login|register|reset-pwd|bind-wechat)?";
-    "mcp": "/mcp";
-    "policies": "/policies";
     "profile": "/profile";
     "rules": "/rules";
     "scan-detail": "/scan-detail/:id";
     "schedules": "/schedules";
     "system-settings": "/system-settings";
+    "system-settings_ai": "/system-settings/ai";
+    "system-settings_audit": "/system-settings/audit";
+    "system-settings_cdn": "/system-settings/cdn";
+    "system-settings_enrich": "/system-settings/enrich";
+    "system-settings_interface": "/system-settings/interface";
+    "system-settings_mcp": "/system-settings/mcp";
+    "system-settings_notifications": "/system-settings/notifications";
+    "system-settings_proxy": "/system-settings/proxy";
+    "system-settings_runtime": "/system-settings/runtime";
+    "system-settings_users": "/system-settings/users";
     "task-new": "/task-new";
     "tasks": "/tasks";
   };
@@ -81,8 +89,6 @@ declare module "@elegant-router/types" {
     | "iframe-page"
     | "intel"
     | "login"
-    | "mcp"
-    | "policies"
     | "profile"
     | "rules"
     | "scan-detail"
@@ -118,13 +124,20 @@ declare module "@elegant-router/types" {
     | "groups"
     | "icp"
     | "intel"
-    | "mcp"
-    | "policies"
     | "profile"
     | "rules"
     | "scan-detail"
     | "schedules"
-    | "system-settings"
+    | "system-settings_ai"
+    | "system-settings_audit"
+    | "system-settings_cdn"
+    | "system-settings_enrich"
+    | "system-settings_interface"
+    | "system-settings_mcp"
+    | "system-settings_notifications"
+    | "system-settings_proxy"
+    | "system-settings_runtime"
+    | "system-settings_users"
     | "task-new"
     | "tasks"
   >;

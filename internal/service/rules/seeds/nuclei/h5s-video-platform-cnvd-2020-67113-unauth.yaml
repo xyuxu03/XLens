@@ -1,0 +1,60 @@
+id: h5s-video-platform-cnvd-2020-67113-unauth
+info:
+    name: h5s-video-platform-cnvd-2020-67113-unauth
+    author: xlens
+    severity: medium
+    reference:
+        - https://www.cnvd.org.cn/flaw/show/CNVD-2020-67113
+    tags: xlens-seed,h5s-video-platform-cnvd-2020-67113-unauth
+http:
+    - id: h5s1
+      method: GET
+      path:
+        - '{{BaseURL}}/api/v1/GetSrc'
+      matchers-condition: and
+      matchers:
+        - type: status
+          status:
+            - 200
+        - type: regex
+          part: header
+          regex:
+            - (?im)^content-type:\s*.*json
+        - type: word
+          part: body
+          words:
+            - H5_AUTO
+        - type: word
+          part: body
+          words:
+            - strUser
+        - type: word
+          part: body
+          words:
+            - strPasswd
+    - id: h5s2
+      method: GET
+      path:
+        - '{{BaseURL}}/api/v1/GetDevice'
+      matchers-condition: and
+      matchers:
+        - type: status
+          status:
+            - 200
+        - type: regex
+          part: header
+          regex:
+            - (?im)^content-type:\s*.*json
+        - type: word
+          part: body
+          words:
+            - H5_DEV
+        - type: word
+          part: body
+          words:
+            - strUser
+        - type: word
+          part: body
+          words:
+            - strPasswd
+flow: http(0) || http(1)

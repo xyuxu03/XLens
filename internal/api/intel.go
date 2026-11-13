@@ -10,7 +10,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"github.com/xyuxu/xlens/internal/enrich/github"
-	"github.com/xyuxu/xlens/internal/service"
+	"github.com/xyuxu/xlens/internal/service/platform"
 )
 
 // githubSearch searches public GitHub code for leaked assets. A token is
@@ -84,7 +84,7 @@ func (r *Router) createIntelMonitor(c *gin.Context) {
 	if !r.intelMonitorsConfigured(c) {
 		return
 	}
-	var req service.IntelMonitorRequest
+	var req platform.IntelMonitorRequest
 	if !bind(c, &req) {
 		return
 	}
@@ -104,7 +104,7 @@ func (r *Router) updateIntelMonitor(c *gin.Context) {
 	if !r.intelMonitorsConfigured(c) {
 		return
 	}
-	var req service.IntelMonitorRequest
+	var req platform.IntelMonitorRequest
 	if !bind(c, &req) {
 		return
 	}

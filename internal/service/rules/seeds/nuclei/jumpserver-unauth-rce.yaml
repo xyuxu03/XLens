@@ -1,0 +1,82 @@
+id: jumpserver-unauth-rce
+info:
+    name: jumpserver-unauth-rce
+    author: xlens
+    severity: high
+    reference:
+        - https://s.tencent.com/research/bsafe/1228.html
+        - https://mp.weixin.qq.com/s/KGRU47o7JtbgOC9xwLJARw
+        - https://github.com/jumpserver/jumpserver/releases/download/v2.6.2/jms_bug_check.sh
+    tags: xlens-seed,jumpserver-unauth-rce
+variables:
+    r1: '{{rand_base(5)}}'
+http:
+    - id: authentication0
+      method: GET
+      path:
+        - '{{BaseURL}}/api/v1/authentication/connection-token/'
+      matchers-condition: and
+      matchers:
+        - type: status
+          status:
+            - 401
+        - type: regex
+          part: header
+          regex:
+            - (?im)^content-type:\s*.*application/json
+        - type: word
+          part: body
+          words:
+            - not_authenticated
+    - id: authentication1
+      method: GET
+      path:
+        - '{{BaseURL}}/api/v1/authentication/connection-token/?user-only={{r1}}'
+      matchers-condition: and
+      matchers:
+        - type: status
+          status:
+            - 404
+        - type: regex
+          part: header
+          regex:
+            - (?im)^content-type:\s*.*application/json
+        - type: word
+          part: body
+          words:
+            - '""'
+    - id: users0
+      method: GET
+      path:
+        - '{{BaseURL}}/api/v1/users/connection-token/'
+      matchers-condition: and
+      matchers:
+        - type: status
+          status:
+            - 401
+        - type: regex
+          part: header
+          regex:
+            - (?im)^content-type:\s*.*application/json
+        - type: word
+          part: body
+          words:
+            - not_authenticated
+    - id: users1
+      method: GET
+      path:
+        - '{{BaseURL}}/api/v1/users/connection-token/?user-only={{r1}}'
+      matchers-condition: and
+      matchers:
+        - type: status
+          status:
+            - 404
+        - type: regex
+          part: header
+          regex:
+            - (?im)^content-type:\s*.*application/json
+        - type: word
+          part: body
+          words:
+            - '""'
+flow: http(2) && http(3) || http(0) && http(1)

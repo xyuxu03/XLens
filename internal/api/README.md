@@ -7,7 +7,7 @@
 ## Summary
 
 本包把 service 层暴露为 gin 上的 `/api/v1` REST 接口，覆盖项目与范围、目标解析预览、策略/流水线/调度/通知、
-扫描与批次生命周期、资产与端点查询、画像、仪表盘、规则库（Nuclei 模板、PoC、指纹、CDN、字典、误报）、
+扫描与批次生命周期、资产与端点查询、画像、仪表盘、规则库（Nuclei 模板、指纹、CDN、字典、误报）、
 代理池、系统备份与恢复、AI 运行、MCP 令牌与策略以及审计日志。它同时提供三件横切设施：Bearer/JWT 鉴权与
 viewer 只读约束、登录限流、以及按角色脱敏。本包**不负责**扫描编排、持久化、适配器调用或任何业务状态机；
 这些都在 service/scanner/storage 中。最重要的对外类型是 `Router`，以及 `HTTPBasicAuth`、`SecurityHeaders`、
@@ -31,7 +31,6 @@ viewer 只读约束、登录限流、以及按角色脱敏。本包**不负责**
 | false_positive.go | Nuclei 误报黑名单 CRUD |
 | ai.go | 可选 AI 服务：配置读/写/测试、运行创建与查询、洞察查询；未注入服务时返回 501 |
 | nuclei_sync.go | 从 GitHub 下载官方社区模板 zip 到受管模板根目录 |
-| pocs.go | Python PoC 插件的源码/上传/导出/同步等文件管理 |
 | rules.go | Nuclei 模板索引/CRUD/启停/导出/DryRun、字典读写预览、指纹库导入导出、Zip 解压防穿越 |
 
 ## 对外契约（Use this package）
@@ -55,7 +54,7 @@ viewer 只读约束、登录限流、以及按角色脱敏。本包**不负责**
   `/assets`（含 `/assets/counts`、`/assets/tags`、`/assets/bulk-delete`、`/assets/:id/graph`）、`/urls`、
   `/endpoints`、`/apis`、`/webapp-apis`、`/profiles/domain`、`/profiles/ip`、`/profiles/cidr`、
   `/profiles/webapp`、`/profiles/service`、`/auth/getUserInfo`、`/ai/runs`、`/ai/config`、`/ai/insights`、
-  `/screenshots`、`/rules/nuclei`、`/rules/pocs`、`/rules/fingerprints`、`/rules/false-positives`、
+  `/screenshots`、`/rules/nuclei`、`/rules/fingerprints`、`/rules/false-positives`、
   `/rules/dictionaries`。
 - 管理组 `/api/v1`（仅 `system_admin`）：`/users`、`/mcp/{config,policy,tokens,token}`、
   `/mcp/tools/:name`、`/audit-logs`、代理池写操作、`/settings/proxy-default`、`/settings/scan`、`/rules/cdns`、
@@ -138,7 +137,7 @@ viewer 只读约束、登录限流、以及按角色脱敏。本包**不负责**
 - **P1 依赖违例**：`internal/api/rules.go` 直接 import `internal/adapter/httpfuzz` 读取内置字典，
   违反 `api-mcp-thin`。应把字典读取下沉到 service。
 - 现状并非严格“薄”：`rules.go` 承担文件系统读写、模板索引与 DryRun 编排，`nuclei_sync.go` 直接发起
-  GitHub 下载并解压，`pocs.go` 管理插件文件；这些都应在 service 中实现。
+  GitHub 下载并解压；这些都应在 service 中实现。
 - `templateCache` 是包级全局，多个 `Router`（测试或嵌入方）会共享缓存，模板根变化时需依赖 key 失效。
 - 列表响应形态不统一（裸数组、`{items,total}`、`{items,total,offset,limit}`），前端需逐接口适配。
 - 管理组的静态 master token 被排除在外，属于有意设计（防止 agent 铸造 agent），但与“master 全权”的直觉不符。

@@ -12,6 +12,10 @@ linters:
     - gosec
     - errorlint
     - copyloopvar
+    # contextcheck flags functions that take a ctx but run their work on a
+    # detached context.Background(). It caught five real断链 cases; the only
+    # intentional use (audit fire-and-forget) carries a nolint.
+    - contextcheck
   settings:
     depguard:
       rules:
@@ -42,6 +46,10 @@ linters:
           deny:
             - pkg: github.com/xyuxu/xlens/internal/adapter
               desc: service depends on capability interfaces, concrete adapters are wired in cmd
+        # NOTE: the "service subpackages must not import the aggregate root"
+        # rule cannot be expressed here — depguard matches package prefixes, so
+        # denying .../internal/service would also deny .../internal/service/contract.
+        # internal/arch/arch_test.go enforces the contract-leaf rule instead.
         adapter-no-upper:
           files:
             - "**/internal/adapter/**"
@@ -58,6 +66,19 @@ linters:
         linters:
           - gosec
           - errcheck
+          - depguard
+      # AI runs are background workers by design: the run outlives the request
+      # that started it, so its worker goroutines deliberately detach.
+      - path: ^internal/ai/
+        linters:
+          - contextcheck
+      # The execution engine and storage layer own process-scoped resources
+      # (nuclei engine, leases, rollback) that must survive the caller's
+      # cancellation. Request-path detachment is what contextcheck guards; these
+      # layers are intentionally outside that contract.
+      - path: ^internal/(adapter|scanner|storage)/
+        linters:
+          - contextcheck
       - path: ^tools/
         linters:
           - gosec

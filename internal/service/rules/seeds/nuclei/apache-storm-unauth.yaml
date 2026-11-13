@@ -1,0 +1,22 @@
+id: apache-storm-unauth
+info:
+  name: Apache Storm UI 未授权访问
+  author: xlens
+  severity: high
+  description: Storm UI 的 /api/v1/cluster/summary 未认证可访问，泄露集群拓扑与版本信息，可进一步操作 topology。
+  tags: xlens-seed,unauth,storm
+http:
+  - method: GET
+    path:
+      - "{{BaseURL}}/api/v1/cluster/summary"
+    matchers-condition: and
+    matchers:
+      - type: status
+        status:
+          - 200
+      - type: word
+        part: body
+        words:
+          - '"totalMem":'
+          - '"stormVersion":'
+        condition: and

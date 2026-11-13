@@ -4,6 +4,9 @@ import { useAuthStore } from '@/store/modules/auth';
 import { $t } from '@/locales';
 import { localStg } from '@/utils/storage';
 import { getAuthorization, handleExpiredRequest, showErrorMsg } from './shared';
+
+// SSE/原始流式请求需要自己拼 Authorization 头（axios 实例拿不到流）。
+export { getAuthorization } from './shared';
 import type { RequestInstanceState } from './type';
 
 /**

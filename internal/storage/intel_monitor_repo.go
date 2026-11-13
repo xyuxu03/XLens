@@ -129,7 +129,7 @@ func scanIntelRun(row *sql.Rows) (*monitor.Run, error) {
 	return &r, nil
 }
 
-func (r *IntelMonitorRepo) CreateRun(ctx context.Context, run *monitor.Run) error {
+func (r *IntelMonitorRepo) CreateMonitorRun(ctx context.Context, run *monitor.Run) error {
 	_, err := r.db.ExecContext(ctx, `
 INSERT INTO intel_run (id, monitor_id, status, total, new_count, error, started_at, finished_at)
 VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -137,14 +137,14 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
 	return err
 }
 
-func (r *IntelMonitorRepo) UpdateRun(ctx context.Context, run *monitor.Run) error {
+func (r *IntelMonitorRepo) UpdateMonitorRun(ctx context.Context, run *monitor.Run) error {
 	_, err := r.db.ExecContext(ctx, `
 UPDATE intel_run SET status = ?, total = ?, new_count = ?, error = ?, finished_at = ? WHERE id = ?`,
 		run.Status, run.Total, run.NewCount, run.Error, nullableTime(run.FinishedAt), run.ID)
 	return err
 }
 
-func (r *IntelMonitorRepo) ListRuns(ctx context.Context, monitorID string, limit int) ([]*monitor.Run, error) {
+func (r *IntelMonitorRepo) ListMonitorRuns(ctx context.Context, monitorID string, limit int) ([]*monitor.Run, error) {
 	if limit <= 0 || limit > 200 {
 		limit = 50
 	}

@@ -23,6 +23,8 @@ export interface AssetDimension {
   /** fixed source for specialized views such as WIH */
   source?: string;
   filters?: AssetFilterField[];
+  /** low-frequency dimension: folded into the "更多" dropdown instead of a tab */
+  minor?: boolean;
 }
 
 const SITE_FILTERS: AssetFilterField[] = [
@@ -65,7 +67,7 @@ export const ASSET_DIMENSIONS: AssetDimension[] = [
     searchPlaceholder: 'IP 地址',
     filters: [{ key: 'os', label: '操作系统', placeholder: 'OS' }]
   },
-  { key: 'cidr', label: 'C 段', icon: 'mdi:ip-network', types: ['cidr'], preset: 'generic' },
+  { key: 'cidr', label: 'C 段', icon: 'mdi:ip-network', types: ['cidr'], preset: 'generic', minor: true },
   {
     key: 'port',
     label: '端口',
@@ -100,6 +102,7 @@ export const ASSET_DIMENSIONS: AssetDimension[] = [
     icon: 'mdi:certificate-outline',
     types: ['certificate'],
     preset: 'generic',
+    minor: true,
     filters: [
       { key: 'issuer', label: 'Issuer', placeholder: '签发者' },
       { key: 'subject', label: 'Subject', placeholder: '主体' },
@@ -113,6 +116,7 @@ export const ASSET_DIMENSIONS: AssetDimension[] = [
     icon: 'mdi:chip',
     types: ['technology'],
     preset: 'generic',
+    minor: true,
     searchPlaceholder: '技术 / 指纹名称',
     filters: [{ key: 'name', label: '名称', placeholder: '指纹名称' }]
   },
@@ -123,6 +127,7 @@ export const ASSET_DIMENSIONS: AssetDimension[] = [
     types: ['subdomain', 'domain'],
     preset: 'subdomain',
     source: 'js_domain',
+    minor: true,
     searchPlaceholder: 'WIH 记录内容',
     filters: [
       { key: 'record_type', label: '记录类型', placeholder: 'domain' },
@@ -164,6 +169,7 @@ export const ASSET_DIMENSIONS: AssetDimension[] = [
     icon: 'mdi:key-outline',
     types: ['secret'],
     preset: 'generic',
+    minor: true,
     filters: [
       { key: 'kind', label: '类型', placeholder: 'Secret kind' },
       { key: 'from', label: '来源', placeholder: '来源 URL / 文件' }
@@ -175,6 +181,7 @@ export const ASSET_DIMENSIONS: AssetDimension[] = [
     icon: 'mdi:router-network',
     types: ['asn'],
     preset: 'generic',
+    minor: true,
     filters: [{ key: 'name', label: '名称', placeholder: 'ASN 名称' }]
   },
   {
@@ -183,6 +190,7 @@ export const ASSET_DIMENSIONS: AssetDimension[] = [
     icon: 'mdi:cloud-outline',
     types: ['cdn'],
     preset: 'generic',
+    minor: true,
     filters: [{ key: 'name', label: '名称', placeholder: 'CDN 名称' }]
   },
   {
@@ -191,6 +199,7 @@ export const ASSET_DIMENSIONS: AssetDimension[] = [
     icon: 'mdi:shield-outline',
     types: ['waf'],
     preset: 'generic',
+    minor: true,
     filters: [{ key: 'name', label: '名称', placeholder: 'WAF 名称' }]
   }
 ];

@@ -14,6 +14,8 @@ import (
 
 	"github.com/xyuxu/xlens/internal/ai"
 	"github.com/xyuxu/xlens/internal/core/asset"
+	"github.com/xyuxu/xlens/internal/service/intel"
+	"github.com/xyuxu/xlens/internal/service/scan"
 )
 
 // Post-scan AI JS enrichment. After a scan completes it collects the run's
@@ -31,14 +33,14 @@ const (
 )
 
 type AIScanJS struct {
-	queries *QueryService
-	scans   *ScanService
+	queries *intel.QueryService
+	scans   *scan.ScanService
 	ai      *ai.Service
 	log     *slog.Logger
 	client  *http.Client
 }
 
-func NewAIScanJS(q *QueryService, sc *ScanService, a *ai.Service, log *slog.Logger) *AIScanJS {
+func NewAIScanJS(q *intel.QueryService, sc *scan.ScanService, a *ai.Service, log *slog.Logger) *AIScanJS {
 	if log == nil {
 		log = slog.Default()
 	}

@@ -21,7 +21,8 @@ import (
 	"github.com/xyuxu/xlens/internal/scanner/scheduler"
 	"github.com/xyuxu/xlens/internal/scanner/target"
 	"github.com/xyuxu/xlens/internal/scanner/worker"
-	"github.com/xyuxu/xlens/internal/storage/mem"
+	"github.com/xyuxu/xlens/internal/storage"
+	"github.com/xyuxu/xlens/internal/storage/storagetest"
 )
 
 type blockingRecipePhase struct {
@@ -40,7 +41,7 @@ func (b *blockingRecipePhase) Execute(ctx context.Context, _ *model.Job, _ model
 	}
 }
 
-func persistRecipeTemplate(t *testing.T, store *mem.Store, tmpl *pipeline.Template, rawTargets []string) *planner.Plan {
+func persistRecipeTemplate(t *testing.T, store *storage.Store, tmpl *pipeline.Template, rawTargets []string) *planner.Plan {
 	t.Helper()
 	ctx := context.Background()
 	targets, skipped := target.Parse(rawTargets)
@@ -60,7 +61,7 @@ func persistRecipeTemplate(t *testing.T, store *mem.Store, tmpl *pipeline.Templa
 }
 
 func TestRecipeRequiredFailureCancelsDownstream(t *testing.T) {
-	store := mem.New()
+	store := storagetest.Open(t)
 	require.NoError(t, store.CreateProject(context.Background(), &asset.Project{ID: "p1", Name: "recipe-required"}))
 	tmpl := &pipeline.Template{Name: "required", Stages: []pipeline.StageTemplate{
 		{Name: "port", Capability: "port_scan", Inputs: []pipeline.InputEdge{{From: pipeline.TargetSetSource, Convert: "targets_to_port_targets"}}},
@@ -81,7 +82,7 @@ func TestRecipeRequiredFailureCancelsDownstream(t *testing.T) {
 }
 
 func TestRecipeOptionalFailureContinues(t *testing.T) {
-	store := mem.New()
+	store := storagetest.Open(t)
 	require.NoError(t, store.CreateProject(context.Background(), &asset.Project{ID: "p1", Name: "recipe-optional"}))
 	tmpl := &pipeline.Template{Name: "optional", Stages: []pipeline.StageTemplate{
 		{Name: "port", Capability: "port_scan", Optional: true, Inputs: []pipeline.InputEdge{{From: pipeline.TargetSetSource, Convert: "targets_to_port_targets"}}},
@@ -101,7 +102,8 @@ func TestRecipeOptionalFailureContinues(t *testing.T) {
 }
 
 func TestRecipeDoesNotStartLaterPhasesEarly(t *testing.T) {
-	store := mem.New()
+	store := storagetest.Open(t)
+	storagetest.SeedProject(t, store, "p1")
 	q := queue.New(store, queue.WithLeaseTTL(2*time.Second))
 	block := &blockingRecipePhase{started: make(chan struct{}), release: make(chan struct{})}
 	execs := map[string]model.Executor{

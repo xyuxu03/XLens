@@ -19,16 +19,18 @@ import (
 	"github.com/xyuxu/xlens/internal/core/audit"
 	"github.com/xyuxu/xlens/internal/core/user"
 	"github.com/xyuxu/xlens/internal/service"
-	"github.com/xyuxu/xlens/internal/storage/mem"
+	"github.com/xyuxu/xlens/internal/service/platform"
+	"github.com/xyuxu/xlens/internal/storage"
+	"github.com/xyuxu/xlens/internal/storage/storagetest"
 )
 
-func testServices(store *mem.Store) *service.Services {
+func testServices(store *storage.Store) *service.Services {
 	return service.New(store, store, store, nil, nil, nil, nil)
 }
 
-func testAudit(store *mem.Store) *service.AuditService {
+func testAudit(store *storage.Store) *platform.AuditService {
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
-	return service.NewAuditService(store, log)
+	return platform.NewAuditService(store, log)
 }
 
 func callRequest(name, arguments string) *sdkmcp.CallToolRequest {
@@ -37,7 +39,7 @@ func callRequest(name, arguments string) *sdkmcp.CallToolRequest {
 	}}
 }
 
-func callAudits(t *testing.T, store *mem.Store) []*audit.Entry {
+func callAudits(t *testing.T, store *storage.Store) []*audit.Entry {
 	t.Helper()
 	entries, err := store.ListAudit(context.Background(), audit.Query{Action: audit.ActionMCPToolCall})
 	require.NoError(t, err)
@@ -54,7 +56,7 @@ func decodeCallDetail(t *testing.T, entry *audit.Entry) audit.ToolCallDetail {
 func TestCatalogMatchesRegisteredTools(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	server := NewServer(testServices(mem.New()), "test")
+	server := NewServer(testServices(storagetest.Open(t)), "test")
 	clientTransport, serverTransport := sdkmcp.NewInMemoryTransports()
 	serverSession, err := server.Connect(ctx, serverTransport, nil)
 	require.NoError(t, err)
@@ -92,7 +94,7 @@ func TestCatalogMatchesRegisteredTools(t *testing.T) {
 
 func TestPolicyConfigPersistsAcrossInstances(t *testing.T) {
 	ctx := context.Background()
-	store := mem.New()
+	store := storagetest.Open(t)
 	policy := NewPolicy(testServices(store))
 	require.True(t, policy.Persistent())
 
@@ -120,7 +122,7 @@ func TestPolicyConfigPersistsAcrossInstances(t *testing.T) {
 
 func TestMiddlewareViewerPolicyAndSafeAudit(t *testing.T) {
 	ctx := context.Background()
-	store := mem.New()
+	store := storagetest.Open(t)
 	policy := NewPolicyWithStore(store, testAudit(store))
 	viewerCtx := auth.WithMCPPrincipal(audit.WithActor(WithTransport(ctx, TransportHTTP), "viewer", audit.KindUser), &auth.Principal{
 		Kind: user.RoleViewer, Username: "viewer",
@@ -165,7 +167,7 @@ func TestMiddlewareViewerPolicyAndSafeAudit(t *testing.T) {
 
 func TestMiddlewareEnablementAndOutcomes(t *testing.T) {
 	t.Run("global disabled", func(t *testing.T) {
-		store := mem.New()
+		store := storagetest.Open(t)
 		policy := NewPolicyWithStore(store, testAudit(store))
 		require.NoError(t, policy.SetEnabled(context.Background(), false))
 		called := false
@@ -191,7 +193,7 @@ func TestMiddlewareEnablementAndOutcomes(t *testing.T) {
 	})
 
 	t.Run("tool disabled", func(t *testing.T) {
-		store := mem.New()
+		store := storagetest.Open(t)
 		policy := NewPolicyWithStore(store, testAudit(store))
 		require.NoError(t, policy.SetToolEnabled(context.Background(), "list_projects", false))
 		called := false
@@ -226,7 +228,7 @@ func TestMiddlewareEnablementAndOutcomes(t *testing.T) {
 			}},
 		} {
 			t.Run(test.name, func(t *testing.T) {
-				store := mem.New()
+				store := storagetest.Open(t)
 				policy := NewPolicyWithStore(store, testAudit(store))
 				handler := policy.Middleware()(test.next)
 				_, _ = handler(context.Background(), "tools/call", callRequest("list_projects", `{}`))
@@ -254,7 +256,7 @@ func TestMiddlewareEnablementAndOutcomes(t *testing.T) {
 }
 
 func TestHTTPMiddlewareViewerAndTransport(t *testing.T) {
-	store := mem.New()
+	store := storagetest.Open(t)
 	services := testServices(store)
 	policy := NewPolicy(services)
 	mcpHandler := HTTPHandlerWithPolicy(services, "test", policy)

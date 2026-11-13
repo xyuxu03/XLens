@@ -1,0 +1,34 @@
+id: dlink-850l-info-leak
+info:
+    name: dlink-850l-info-leak
+    author: xlens
+    severity: medium
+    reference:
+        - https://xz.aliyun.com/t/2941
+    tags: xlens-seed,dlink-850l-info-leak
+http:
+    - id: r0
+      method: GET
+      path:
+        - '{{BaseURL}}/'
+      matchers-condition: and
+      matchers:
+        - type: status
+          status:
+            - 200
+        - type: regex
+          part: header
+          regex:
+            - (?im)^content-type:\s*.*xml
+        - type: word
+          part: body
+          words:
+            - </usrid>
+        - type: word
+          part: body
+          words:
+            - </password>
+        - type: word
+          part: body
+          words:
+            - <result>OK</result>

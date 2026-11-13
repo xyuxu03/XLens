@@ -3,6 +3,7 @@ package storage
 import (
 	"context"
 	"database/sql"
+	"strings"
 	"time"
 
 	"github.com/xyuxu/xlens/internal/core/audit"
@@ -64,6 +65,23 @@ func (r *AuditRepo) CountAudit(ctx context.Context, q audit.Query) (int, error) 
 	clause, args := auditWhere(q)
 	err := r.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM xlens_audit_log WHERE 1=1`+clause, args...).Scan(&n)
 	return n, err
+}
+
+func (r *AuditRepo) DeleteAudit(ctx context.Context, ids []string) (int64, error) {
+	if len(ids) == 0 {
+		return 0, nil
+	}
+	args := make([]any, len(ids))
+	for i, id := range ids {
+		args[i] = id
+	}
+	// Only the placeholder count varies; every ID remains a bound argument.
+	// #nosec G202 -- fixed SQL plus generated placeholders, never raw IDs.
+	res, err := r.db.ExecContext(ctx, `DELETE FROM xlens_audit_log WHERE id IN (`+strings.Repeat(`?,`, len(ids)-1)+`?)`, args...)
+	if err != nil {
+		return 0, err
+	}
+	return res.RowsAffected()
 }
 
 // PruneAudit deletes entries older than the cutoff (rides the scan-event

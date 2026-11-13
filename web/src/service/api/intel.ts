@@ -46,3 +46,12 @@ export function fetchRunIntelMonitor(id: string) {
 export function fetchIntelMonitorResults(id: string) {
   return request<Api.Intel.MonitorView>({ url: `/intel/monitors/${encodeURIComponent(id)}/results` });
 }
+
+/** console-managed GitHub/CVE credentials */
+export function fetchGetEnrichment() {
+  return request<Api.Enrich.EnrichmentStatus>({ url: '/settings/enrich' });
+}
+
+export function fetchUpdateEnrichment(data: Api.Enrich.EnrichmentConfig) {
+  return request<Api.Enrich.EnrichmentStatus>({ url: '/settings/enrich', method: 'put', data });
+}

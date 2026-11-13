@@ -1,0 +1,21 @@
+id: h3c-hci-management
+info:
+    name: H3C 超融合管理平台
+    author: xlens
+    severity: info
+    tags: xlens-seed,h3c-hci-management,h3c,hci-management,panel
+http:
+    - id: r0
+      method: GET
+      path:
+        - '{{BaseURL}}/uis/login'
+      redirects: true
+      matchers-condition: and
+      matchers:
+        - type: status
+          status:
+            - 200
+        - type: word
+          part: body
+          words:
+            - '''/uis/spring_check?'''

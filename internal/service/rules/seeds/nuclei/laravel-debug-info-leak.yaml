@@ -1,0 +1,18 @@
+id: laravel-debug-info-leak
+info:
+    name: laravel-debug-info-leak
+    author: xlens
+    severity: medium
+    reference:
+        - https://github.com/dem0ns/improper/tree/master/laravel/5_debug
+    tags: xlens-seed,laravel-debug-info-leak
+http:
+    - id: r0
+      method: GET
+      path:
+        - '{{BaseURL}}/'
+      matchers-condition: and
+      matchers:
+        - type: dsl
+          dsl:
+            - status_code == 405 && contains(body, "MethodNotAllowedHttpException") && contains(body, "Environment &amp; details") && (contains(body, "vendor\\laravel\\framework\\src\\Illuminate\\Routing\\RouteCollection.php") || contains(body, "vendor/laravel/framework/src/Illuminate/Routing/RouteCollection.php"))

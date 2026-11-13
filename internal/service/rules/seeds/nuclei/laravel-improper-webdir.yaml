@@ -1,0 +1,18 @@
+id: laravel-improper-webdir
+info:
+    name: laravel-improper-webdir
+    author: xlens
+    severity: medium
+    reference:
+        - https://github.com/dem0ns/improper
+    tags: xlens-seed,laravel-improper-webdir
+http:
+    - id: r0
+      method: GET
+      path:
+        - '{{BaseURL}}/storage/logs/laravel.log'
+      matchers-condition: and
+      matchers:
+        - type: dsl
+          dsl:
+            - status_code == 200 && (contains(content_type, "plain") || contains(content_type, "octet-stream")) && (contains(body, "vendor\\laravel\\framework") || contains(body, "vendor/laravel/framework")) && (contains(body, "stacktrace") || contains(body, "Stack trace"))

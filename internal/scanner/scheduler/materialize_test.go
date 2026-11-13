@@ -21,7 +21,7 @@ import (
 	"github.com/xyuxu/xlens/internal/scanner/scheduler"
 	"github.com/xyuxu/xlens/internal/scanner/target"
 	"github.com/xyuxu/xlens/internal/scanner/worker"
-	"github.com/xyuxu/xlens/internal/storage/mem"
+	"github.com/xyuxu/xlens/internal/storage/storagetest"
 )
 
 // Regression: PageSize limits one database read, not the whole stage input.
@@ -35,7 +35,8 @@ func TestSchedulerDrainsEveryUpstreamOutputPage(t *testing.T) {
 	}
 	lastName := candidates[len(candidates)-1]
 
-	store := mem.New()
+	store := storagetest.Open(t)
+	storagetest.SeedProject(t, store, "p1")
 	q := queue.New(store, queue.WithLeaseTTL(2*time.Second))
 	execs := map[string]model.Executor{
 		"subdomain": exec.Subdomain(&capability.FakeSubdomainEnumerator{}, exec.SubdomainQuery(policy.ExecutionPolicy{}, policy.SubdomainOptions{})).WithOutputs(store),

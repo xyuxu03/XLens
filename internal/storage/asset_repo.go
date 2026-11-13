@@ -192,7 +192,11 @@ func assetWhere(q asset.AssetQuery) ([]string, []any) {
 		add("EXISTS (SELECT 1 FROM observation o WHERE o.scan_id = ? AND o.subject_type = asset.type AND o.subject_value = asset.value)", q.ScanID)
 	}
 	if q.Search != "" {
-		add("value LIKE ?", "%"+q.Search+"%")
+		// Fuzzy search across the asset value, its JSON attributes (title,
+		// technologies, server, ...) and tags, so one box covers the common
+		// "where is this string" question.
+		like := "%" + q.Search + "%"
+		add("(value LIKE ? OR attrs LIKE ? OR tags LIKE ?)", like, like, like)
 	}
 	if q.Source != "" {
 		add("source = ?", q.Source)

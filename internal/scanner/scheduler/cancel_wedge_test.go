@@ -12,7 +12,7 @@ import (
 	"github.com/xyuxu/xlens/internal/scanner/model"
 	"github.com/xyuxu/xlens/internal/scanner/queue"
 	"github.com/xyuxu/xlens/internal/scanner/scheduler"
-	"github.com/xyuxu/xlens/internal/storage/mem"
+	"github.com/xyuxu/xlens/internal/storage/storagetest"
 )
 
 // TestCancelSweepsLateQueuedJobs is the deterministic regression guard for
@@ -23,7 +23,7 @@ import (
 // wedging the scan in `cancelling` (which 409-blocks project deletion).
 // The scheduler must re-sweep late-queued jobs and settle the scan.
 func TestCancelSweepsLateQueuedJobs(t *testing.T) {
-	store := mem.New()
+	store := storagetest.Open(t)
 	ctx := context.Background()
 	require.NoError(t, store.CreateProject(ctx, &asset.Project{ID: "p1", Name: "wedge"}))
 	q := queue.New(store, queue.WithLeaseTTL(5*time.Second))

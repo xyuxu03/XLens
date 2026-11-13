@@ -3,6 +3,7 @@ package storage
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"strings"
 
 	"github.com/xyuxu/xlens/internal/ai"
@@ -157,3 +158,60 @@ func (r *AIRepo) FindCachedInsightKind(ctx context.Context, projectID, assetID, 
 }
 
 var _ ai.AssistStore = (*AIRepo)(nil)
+
+// AppendChatMessage persists one chat turn.
+func (r *AIRepo) AppendChatMessage(ctx context.Context, m *ai.StoredChatMessage) error {
+	calls := m.ToolCalls
+	if calls == nil {
+		calls = []ai.ChatToolCall{}
+	}
+	raw, err := json.Marshal(calls)
+	if err != nil {
+		return err
+	}
+	_, err = r.db.ExecContext(ctx, `
+INSERT INTO ai_chat_message (id, conversation_id, role, content, tool_calls, is_error, created_at)
+VALUES (?, ?, ?, ?, ?, ?, ?)`,
+		m.ID, m.ConversationID, m.Role, m.Content, string(raw), m.Error, formatTime(m.CreatedAt))
+	return err
+}
+
+const chatMessageSelect = `SELECT id, conversation_id, role, content, tool_calls, is_error, created_at FROM ai_chat_message`
+
+// ListChatMessages returns one conversation's transcript, oldest first.
+func (r *AIRepo) ListChatMessages(ctx context.Context, conversationID string, limit int) ([]*ai.StoredChatMessage, error) {
+	if limit <= 0 || limit > 1000 {
+		limit = 200
+	}
+	rows, err := r.db.QueryContext(ctx,
+		chatMessageSelect+` WHERE conversation_id = ? ORDER BY created_at ASC, id ASC LIMIT ?`, conversationID, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	out := make([]*ai.StoredChatMessage, 0)
+	for rows.Next() {
+		var m ai.StoredChatMessage
+		var calls, created []byte
+		if err := rows.Scan(&m.ID, &m.ConversationID, &m.Role, &m.Content, &calls, &m.Error, &created); err != nil {
+			return nil, err
+		}
+		if len(calls) > 0 {
+			_ = json.Unmarshal(calls, &m.ToolCalls)
+		}
+		m.CreatedAt = parseTime(created)
+		out = append(out, &m)
+	}
+	return out, rows.Err()
+}
+
+// ClearChatMessages deletes a conversation's transcript and reports how many
+// rows were removed.
+func (r *AIRepo) ClearChatMessages(ctx context.Context, conversationID string) (int, error) {
+	res, err := r.db.ExecContext(ctx, `DELETE FROM ai_chat_message WHERE conversation_id = ?`, conversationID)
+	if err != nil {
+		return 0, err
+	}
+	n, _ := res.RowsAffected()
+	return int(n), nil
+}

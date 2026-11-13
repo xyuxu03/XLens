@@ -1,0 +1,28 @@
+id: kubernetes-unauth
+info:
+  name: 'kubernetes-unauth'
+  author: xlens
+  severity: medium
+  reference:
+  - http://luckyzmj.cn/posts/15dff4d3.html
+  tags: xlens-seed
+http:
+- method: GET
+  path:
+  - '{{BaseURL}}/api/v1/nodes'
+  matchers-condition: and
+  matchers:
+  - type: status
+    status:
+    - 200
+  - type: dsl
+    dsl:
+    - contains(content_type, 'application/json')
+  - type: word
+    part: body
+    words:
+    - '"kubeletVersion": "v'
+  - type: word
+    part: body
+    words:
+    - '"containerRuntimeVersion"'

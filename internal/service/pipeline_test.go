@@ -9,23 +9,26 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/xyuxu/xlens/internal/core/asset"
-	"github.com/xyuxu/xlens/internal/service"
-	"github.com/xyuxu/xlens/internal/storage/mem"
+	"github.com/xyuxu/xlens/internal/service/rules"
+	"github.com/xyuxu/xlens/internal/service/scan"
+	"github.com/xyuxu/xlens/internal/service/servicetest"
+	"github.com/xyuxu/xlens/internal/storage"
+	"github.com/xyuxu/xlens/internal/storage/storagetest"
 )
 
-func newPipelineSvc(st *mem.Store) *service.PipelineService {
-	return service.NewPipelineService(st, st, quietLog())
+func newPipelineSvc(st *storage.Store) *rules.PipelineService {
+	return rules.NewPipelineService(st, st, servicetest.QuietLog())
 }
 
 func TestPipelineCRUDValidateAndYAML(t *testing.T) {
 	ctx := context.Background()
-	st := mem.New()
+	st := storagetest.Open(t)
 	ps := newPipelineSvc(st)
 
 	spec := json.RawMessage(`{"schema_version":1,"name":"my-recon","stages":[
 	  {"name":"subs","capability":"subdomain","inputs":[{"from":"target_set"}]},
 	  {"name":"dns","capability":"resolve","inputs":[{"from":"subs"}]}]}`)
-	detail, err := ps.Create(ctx, service.PipelineRequest{Spec: spec})
+	detail, err := ps.Create(ctx, rules.PipelineRequest{Spec: spec})
 	require.NoError(t, err)
 	require.Equal(t, "my-recon", detail.Pipeline.Name)
 	require.True(t, detail.Compiled.OK(), "%+v", detail.Compiled.Diagnostics)
@@ -40,21 +43,21 @@ func TestPipelineCRUDValidateAndYAML(t *testing.T) {
 	require.Equal(t, detail.Pipeline.ID, byName.ID)
 
 	// Update bumps the version.
-	upd, err := ps.Update(ctx, "my-recon", service.PipelineRequest{Spec: json.RawMessage(
+	upd, err := ps.Update(ctx, "my-recon", rules.PipelineRequest{Spec: json.RawMessage(
 		`{"schema_version":1,"name":"my-recon","stages":[{"name":"http","capability":"http_probe","inputs":[{"from":"target_set"}]}]}`)})
 	require.NoError(t, err)
 	require.Equal(t, 2, upd.Pipeline.Version)
 
 	// Reserved names: built-in template and discovery strategy.
-	_, err = ps.Create(ctx, service.PipelineRequest{Spec: json.RawMessage(
+	_, err = ps.Create(ctx, rules.PipelineRequest{Spec: json.RawMessage(
 		`{"name":"dns","stages":[{"name":"r","capability":"resolve","inputs":[{"from":"target_set"}]}]}`)})
 	require.Error(t, err)
-	_, err = ps.Create(ctx, service.PipelineRequest{Spec: json.RawMessage(
+	_, err = ps.Create(ctx, rules.PipelineRequest{Spec: json.RawMessage(
 		`{"name":"web","stages":[{"name":"r","capability":"resolve","inputs":[{"from":"target_set"}]}]}`)})
 	require.Error(t, err)
 
 	// Non-compiling specs are rejected at write time.
-	_, err = ps.Create(ctx, service.PipelineRequest{Spec: json.RawMessage(
+	_, err = ps.Create(ctx, rules.PipelineRequest{Spec: json.RawMessage(
 		`{"name":"bad","stages":[{"name":"x","capability":"nope","inputs":[{"from":"target_set"}]}]}`)})
 	require.Error(t, err)
 
@@ -81,16 +84,16 @@ func TestPipelineCRUDValidateAndYAML(t *testing.T) {
 
 func TestCustomPipelineScanUsesSpecSnapshot(t *testing.T) {
 	ctx := context.Background()
-	st := mem.New()
+	st := storagetest.Open(t)
 	require.NoError(t, st.CreateProject(ctx, &asset.Project{ID: "proj_p", Name: "one"}))
 	ps := newPipelineSvc(st)
 
-	_, err := ps.Create(ctx, service.PipelineRequest{Spec: json.RawMessage(
+	_, err := ps.Create(ctx, rules.PipelineRequest{Spec: json.RawMessage(
 		`{"schema_version":1,"name":"mini","stages":[{"name":"dns","capability":"resolve","inputs":[{"from":"target_set"}]}]}`)})
 	require.NoError(t, err)
 
-	scanSvc := newScanSvc(st).WithPipelines(ps)
-	res, err := scanSvc.Create(ctx, service.CreateScanRequest{
+	scanSvc := servicetest.NewScanSvc(st).WithPipelines(ps)
+	res, err := scanSvc.Create(ctx, scan.CreateScanRequest{
 		ProjectID: "proj_p", Pipeline: "mini", Targets: []string{"example.com"},
 	})
 	require.NoError(t, err)

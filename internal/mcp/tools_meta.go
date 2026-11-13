@@ -6,6 +6,7 @@ import (
 	mcp "github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/xyuxu/xlens/internal/service"
+	"github.com/xyuxu/xlens/internal/service/rules"
 )
 
 // registerMetaTools registers the three meta-info tools: what strategies and
@@ -14,13 +15,13 @@ func registerMetaTools(s *mcp.Server, svc *service.Services) {
 	type noneIn struct{}
 	mcp.AddTool(s, catalogTool("list_strategies"),
 		func(ctx context.Context, req *mcp.CallToolRequest, _ noneIn) (*mcp.CallToolResult, any, error) {
-			return toolOut(listOut("strategies", service.ListStrategies()), nil)
+			return toolOut(listOut("strategies", rules.ListStrategies()), nil)
 		})
 
 	mcp.AddTool(s, catalogTool("list_capabilities"),
 		func(ctx context.Context, req *mcp.CallToolRequest, _ noneIn) (*mcp.CallToolResult, any, error) {
 			return toolOut(map[string]any{
-				"capabilities":                   service.ListCapabilities(),
+				"capabilities":                   rules.ListCapabilities(),
 				"proxy_configured":               svc.ProxyConfigured(),
 				"subfinder_providers_configured": svc.SubfinderConfigured,
 				"vuln_configured":                svc.VulnConfigured,
@@ -29,7 +30,7 @@ func registerMetaTools(s *mcp.Server, svc *service.Services) {
 
 	mcp.AddTool(s, catalogTool("list_pipelines"),
 		func(ctx context.Context, req *mcp.CallToolRequest, _ noneIn) (*mcp.CallToolResult, any, error) {
-			out := map[string]any{"pipelines": service.ListPipelines()}
+			out := map[string]any{"pipelines": rules.ListPipelines()}
 			// Merge custom pipelines so the agent can address them by name in
 			// create_scan (custom pipeline CRUD lives on REST/console).
 			if svc.Pipelines != nil {

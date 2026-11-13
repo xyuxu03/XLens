@@ -8,7 +8,8 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/xyuxu/xlens/internal/core/asset"
-	"github.com/xyuxu/xlens/internal/storage/mem"
+	"github.com/xyuxu/xlens/internal/service/servicetest"
+	"github.com/xyuxu/xlens/internal/storage/storagetest"
 )
 
 // The observation timeline proves scan membership, but equally named assets
@@ -16,9 +17,9 @@ import (
 // project boundary when joining those observations to shared assets.
 func TestScanResultsAndSummaryStayWithinProject(t *testing.T) {
 	ctx := context.Background()
-	st := mem.New()
-	scans := newScanSvc(st)
-	scanID := seedReportFixtures(t, st)
+	st := storagetest.Open(t)
+	scans := servicetest.NewScanSvc(st)
+	scanID := servicetest.SeedReportFixtures(t, st)
 
 	require.NoError(t, st.CreateProject(ctx, &asset.Project{ID: "proj_other", Name: "other"}))
 	now := time.Now()

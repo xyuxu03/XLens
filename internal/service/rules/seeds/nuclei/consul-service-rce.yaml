@@ -1,0 +1,18 @@
+id: consul-service-rce
+info:
+    name: consul-service-rce
+    author: xlens
+    severity: high
+    reference:
+        - https://www.exploit-db.com/exploits/46074
+    tags: xlens-seed,consul-service-rce
+http:
+    - id: r0
+      method: GET
+      path:
+        - '{{BaseURL}}/v1/agent/self'
+      matchers-condition: and
+      matchers:
+        - type: dsl
+          dsl:
+            - 'status_code == 200 && contains(content_type, "json") && contains(body, "\"EnableScriptChecks\": true") || contains(body, "\"EnableRemoteScriptChecks\": true")'

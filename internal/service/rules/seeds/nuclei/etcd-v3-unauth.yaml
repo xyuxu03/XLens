@@ -1,0 +1,26 @@
+id: etcd-v3-unauth
+info:
+    name: etcd-v3-unauth
+    author: xlens
+    severity: medium
+    reference:
+        - https://networksec.blog.csdn.net/article/details/144912358?spm=1001.2014.3001.5502
+    tags: xlens-seed,etcd-v3-unauth
+http:
+    - id: r0
+      method: GET
+      path:
+        - '{{BaseURL}}/'
+      matchers-condition: and
+      matchers:
+        - type: status
+          status:
+            - 200
+        - type: word
+          part: body
+          words:
+            - cluster
+        - type: word
+          part: body
+          words:
+            - head

@@ -11,15 +11,13 @@ import {
 } from '@/service/api';
 import { formatFromNow, profileKindForAssetType } from '@/utils/format';
 import AssetGraphDrawer from '@/components/custom/asset-graph-drawer/index.vue';
+import EmptyState from '@/components/custom/ui/empty-state.vue';
 import AssetDetailDrawer from './asset-detail-drawer.vue';
 import RiskCruiseModal from './risk-cruise-modal.vue';
 import {
   ASSET_DIMENSIONS,
-  AUTH_REQUIRED_OPTIONS,
   SEVERITY_OPTIONS,
   SEVERITY_STYLE,
-  SINCE_OPTIONS,
-  STATUS_CODE_OPTIONS,
   dimensionByKey,
   dimensionIsScannable,
   type AssetDimension
@@ -32,6 +30,8 @@ import {
   type AssetDimensionState
 } from './asset-query';
 import { usePagedQuery } from '@/composables/usePagedQuery';
+import { csvQuery, enumQuery, stringQuery, useRouteQueryState } from '@/composables/useRouteQueryState';
+import { DRAWER_WIDTH } from '@/constants/ui';
 
 const props = withDefaults(
   defineProps<{
@@ -39,16 +39,20 @@ const props = withDefaults(
     scope?: 'global' | 'project' | 'scan';
     projectId?: string;
     scanId?: string;
-    /** show the project (资产组) filter — global scope only */
+    /** show the project filter — global scope only */
     showProjectFilter?: boolean;
     /** restrict the visible dimensions */
     dimensions?: string[];
     /** sync the active tab + severity into the URL (deep links) */
     syncUrl?: boolean;
+    /** optional page title, used by project detail */
+    title?: string;
     /** compact mode hides the scope hint, not list actions */
     compact?: boolean;
+    /** 页面外层已经有 PageHero 标题时，隐藏组件自带的标题 */
+    hideTitle?: boolean;
   }>(),
-  { scope: 'global', compact: false }
+  { scope: 'global', compact: false, hideTitle: false }
 );
 
 const route = useRoute();
@@ -59,6 +63,10 @@ const dimensions = computed<AssetDimension[]>(() => {
   return ASSET_DIMENSIONS.filter(d => props.dimensions!.includes(d.key));
 });
 
+// 高频维度直出 Tab，低频维度收进"更多"下拉（16 个维度一行放不下）
+const primaryDims = computed(() => dimensions.value.filter(d => !d.minor));
+const minorDims = computed(() => dimensions.value.filter(d => d.minor));
+
 const sessionKey = `xlens:asset-explorer:${props.scope}:${props.scanId || props.projectId || 'all'}`;
 const restoredSession = parseAssetExplorerSession(
   typeof window === 'undefined' ? null : sessionStorage.getItem(sessionKey)
@@ -68,18 +76,51 @@ for (const dim of dimensions.value) {
   dimensionStates[dim.key] = restoredSession.dimensions[dim.key] ?? createAssetDimensionState();
 }
 
-const initialTab = (route.query.tab as string) || restoredSession.active || props.dimensions?.[0] || 'site';
-const active = ref(dimensions.value.some(d => d.key === initialTab) ? initialTab : dimensions.value[0]!.key);
+const requestedTab = (typeof route.query.tab === 'string' ? route.query.tab : '') || restoredSession.active;
+const fallbackTab = dimensions.value.some(dim => dim.key === requestedTab) ? requestedTab! : dimensions.value[0]!.key;
+const severityCodec = csvQuery(
+  [],
+  SEVERITY_OPTIONS.map(option => option.value)
+);
+const initialSeverity =
+  route.query.severity === undefined ? null : severityCodec.parse(route.query.severity);
+
+/**
+ * The active dimension, asset group and severity are shareable view state.
+ * Pagination and per-dimension filters remain in sessionStorage so Back can
+ * restore the exact working context without turning the URL into a dump.
+ */
+const routeState = useRouteQueryState(
+  {
+    tab: enumQuery(
+      dimensions.value.map(dim => dim.key),
+      fallbackTab
+    ),
+    project_id: stringQuery(props.scope === 'global' ? (restoredSession.projectId ?? '') : ''),
+    severity: severityCodec
+  },
+  { enabled: Boolean(props.syncUrl) }
+);
+
+const active = ref(routeState.tab);
 const checkedRowKeys = ref<string[]>([]);
 const dimension = computed(() => dimensionByKey(active.value));
 const filterState = computed(() => dimensionStates[active.value]!);
-if (typeof route.query.severity === 'string') {
-  filterState.value.severity = route.query.severity.split(',').filter(Boolean);
+if (initialSeverity?.length) {
+  filterState.value.severity = [...initialSeverity];
 }
 
-const projectFilter = ref(restoredSession.projectId ?? '');
+const projectFilter = computed<string>({
+  get: () => (props.scope === 'global' ? routeState.project_id : ''),
+  set: value => {
+    if (props.scope === 'global') routeState.project_id = value ?? '';
+  }
+});
 const projects = ref<Api.Project.Project[]>([]);
-const projectOptions = computed(() => projects.value.map(p => ({ label: p.name, value: p.id })));
+const projectOptions = computed(() => [
+  { label: '全部项目', value: '' },
+  ...projects.value.map(p => ({ label: p.name, value: p.id }))
+]);
 const effectiveProject = computed(() =>
   props.scope === 'global' ? projectFilter.value || undefined : props.projectId || undefined
 );
@@ -126,12 +167,21 @@ function dimensionCount(dim: AssetDimension) {
   return dim.types.reduce((sum, t) => sum + (counts.value[t] ?? 0), 0);
 }
 
+const activeMinorDim = computed(() => (dimension.value.minor ? dimension.value : null));
+const minorOptions = computed(() =>
+  minorDims.value.map(dim => ({
+    key: dim.key,
+    label: `${dim.label}（${dimensionCount(dim)}）`
+  }))
+);
+
 const queryFilters = computed(() => buildAssetListQuery(dimension.value, filterState.value, queryContext.value));
 const { items, total, page, pageSize, pageSizes, loading, load, reload } = usePagedQuery<
   Api.Asset.Asset,
   Api.Asset.AssetQuery
 >({
   filters: queryFilters,
+  filterDebounce: 350,
   fetcher: async q => {
     const { data, error } = await fetchListAssetsPaged(q);
     return { data, error };
@@ -173,17 +223,29 @@ async function switchDimension(value: string | number) {
 
 watch(active, () => {
   checkedRowKeys.value = [];
-  if (props.syncUrl) {
-    router.replace({
-      query: { ...route.query, tab: active.value, severity: filterState.value.severity.join(',') || undefined }
-    });
-  }
+  if (routeState.tab !== active.value) routeState.tab = active.value;
+  const severity = filterState.value.severity.join(',');
+  if (routeState.severity.join(',') !== severity) routeState.severity = severity ? severity.split(',') : [];
 });
 watch(projectFilter, () => void loadCounts());
 watch(
   () => filterState.value.severity.join(','),
   severity => {
-    if (props.syncUrl) router.replace({ query: { ...route.query, severity: severity || undefined } });
+    if (routeState.severity.join(',') !== severity) routeState.severity = severity ? severity.split(',') : [];
+  }
+);
+watch(
+  () => routeState.tab,
+  next => {
+    if (next !== active.value) void switchDimension(next);
+  }
+);
+watch(
+  () => routeState.severity.join(','),
+  severity => {
+    if (filterState.value.severity.join(',') !== severity) {
+      filterState.value.severity = severity ? severity.split(',') : [];
+    }
   }
 );
 
@@ -201,11 +263,76 @@ function refresh() {
   reload();
 }
 
+/** 当前维度是否有任何筛选条件（用于「重置」按钮的可用态） */
+const hasFilters = computed(() => {
+  const state = filterState.value;
+  return Boolean(
+    state.search.trim() ||
+      state.source.trim() ||
+      state.since ||
+      state.severity.length ||
+      state.statusCodes.length ||
+      state.authRequired ||
+      Object.values(state.attrs).some(value => value.trim())
+  );
+});
+
 function resetFilters() {
   const pageSizeValue = filterState.value.pageSize;
   Object.assign(filterState.value, createAssetDimensionState(), { pageSize: pageSizeValue });
-  checkedRowKeys.value = [];
-  reload();
+  void reload();
+}
+
+// ---------------------------------------------------------------------------
+// 高级筛选（按维度渲染 catalog.filters 里声明的字段）
+// ---------------------------------------------------------------------------
+const advancedVisible = ref(false);
+const advancedDraft = ref<AssetDimensionState>(createAssetDimensionState());
+
+const advancedCount = computed(() => {
+  const state = filterState.value;
+  return (
+    Object.values(state.attrs).filter(value => value.trim()).length +
+    (state.since ? 1 : 0) +
+    (state.authRequired ? 1 : 0) +
+    (state.statusCodes.length ? 1 : 0) +
+    (state.includeSuppressed ? 1 : 0)
+  );
+});
+
+function openAdvanced() {
+  advancedDraft.value = JSON.parse(JSON.stringify(filterState.value)) as AssetDimensionState;
+  advancedVisible.value = true;
+}
+
+function applyAdvanced() {
+  Object.assign(filterState.value, advancedDraft.value);
+  advancedVisible.value = false;
+  void reload();
+}
+
+function clearAdvanced() {
+  advancedDraft.value = createAssetDimensionState();
+}
+
+const sinceOptions = [
+  { label: '全部时间', value: '' },
+  { label: '近 24 小时', value: '24h' },
+  { label: '近 7 天', value: '7d' },
+  { label: '近 30 天', value: '30d' }
+];
+
+const severityOptions = SEVERITY_OPTIONS;
+
+/** 状态码筛选（如 200,302）→ 数字数组 */
+function statusCodeModel(): string {
+  return advancedDraft.value.statusCodes.join(', ');
+}
+function setStatusCodes(text: string) {
+  advancedDraft.value.statusCodes = text
+    .split(/[,，\s]+/)
+    .map(item => Number(item.trim()))
+    .filter(code => Number.isInteger(code) && code >= 100 && code <= 599);
 }
 
 // ---------------------------------------------------------------------------
@@ -276,13 +403,13 @@ function attrChips(row: Api.Asset.Asset, keys: string[]) {
     .map(k =>
       h(
         'span',
-        { class: 'rounded bg-gray-100 px-1.5 py-0.5 font-mono text-xs opacity-70' },
+        { class: 'rounded bg-[var(--xl-inset)] px-1.5 py-0.5 font-mono text-xs text-secondary' },
         `${k}: ${String(row.attrs![k])}`
       )
     );
 }
 
-function actionsColumn(width = 150) {
+function actionsColumn(width = 160) {
   return {
     title: '操作',
     key: 'actions',
@@ -290,9 +417,9 @@ function actionsColumn(width = 150) {
     fixed: 'right' as const,
     render: (row: Api.Asset.Asset) =>
       h('div', { class: 'xl-row-actions' }, [
-        h(NButton, { size: 'small', onClick: () => openDetail(row) }, { default: () => '详情' }),
-        h(NButton, { size: 'small', onClick: () => goProfile(row) }, { default: () => '画像' }),
-        h(NButton, { size: 'small', onClick: () => openGraph(row) }, { default: () => '图谱' })
+        h(NButton, { size: 'tiny', quaternary: true, onClick: () => openDetail(row) }, { default: () => '详情' }),
+        h(NButton, { size: 'tiny', quaternary: true, onClick: () => goProfile(row) }, { default: () => '画像' }),
+        h(NButton, { size: 'tiny', quaternary: true, onClick: () => openGraph(row) }, { default: () => '关联' })
       ])
   };
 }
@@ -320,7 +447,7 @@ const columns = computed(() => {
       {
         title: '漏洞名称',
         key: 'name',
-        minWidth: 240,
+        minWidth: 240, ellipsis: { tooltip: true },
         render: (row: Api.Asset.Asset) => {
           const name = String(row.attrs?.name ?? row.value);
           const tid = row.attrs?.template_id ? String(row.attrs.template_id) : '';
@@ -329,7 +456,7 @@ const columns = computed(() => {
             h('a', { class: 'font-600 text-sm text-primary', onClick: () => openDetail(row) }, name),
             h('div', { class: 'flex gap-6px' }, [
               tid ? h('span', { class: 'font-mono text-xs opacity-50' }, tid) : null,
-              cve ? h('span', { class: 'font-mono text-xs text-red-500' }, cve) : null
+              cve ? h('span', { class: 'font-mono text-xs text-error' }, cve) : null
             ])
           ]);
         }
@@ -351,7 +478,7 @@ const columns = computed(() => {
       {
         title: '目标',
         key: 'target',
-        minWidth: 200,
+        minWidth: 200, ellipsis: { tooltip: true },
         render: (row: Api.Asset.Asset) =>
           h(
             'span',
@@ -386,14 +513,14 @@ const columns = computed(() => {
       {
         title: '站点',
         key: 'value',
-        minWidth: 200,
+        minWidth: 200, ellipsis: { tooltip: true },
         render: (row: Api.Asset.Asset) =>
-          h('a', { class: 'font-mono text-sm text-primary', onClick: () => openDetail(row) }, row.value)
+          h('a', { class: 'block truncate font-mono text-sm text-primary', title: row.value, onClick: () => openDetail(row) }, row.value)
       },
       {
         title: '标题 / 状态',
         key: 'title',
-        minWidth: 180,
+        minWidth: 180, ellipsis: { tooltip: true },
         render: (row: Api.Asset.Asset) => {
           const title = row.attrs?.title ? String(row.attrs.title) : '';
           const status = row.attrs?.status_code ?? row.attrs?.status;
@@ -406,14 +533,14 @@ const columns = computed(() => {
       {
         title: '指纹',
         key: 'tech',
-        minWidth: 160,
+        minWidth: 160, ellipsis: { tooltip: true },
         render: (row: Api.Asset.Asset) => {
           const tech = row.attrs?.technologies ?? row.attrs?.tech ?? row.attrs?.webserver;
           const list = Array.isArray(tech) ? tech : tech ? [tech] : [];
           if (!list.length) return '—';
           return h(
             'div',
-            { class: 'flex flex-wrap gap-1' },
+            { class: 'flex flex-nowrap gap-1 overflow-hidden', title: list.join(', ') },
             list.slice(0, 4).map(t => h(NTag, { size: 'small', bordered: false }, { default: () => String(t) }))
           );
         }
@@ -432,17 +559,24 @@ const columns = computed(() => {
       {
         title: '域名',
         key: 'value',
-        minWidth: 220,
+        minWidth: 220, ellipsis: { tooltip: true },
         render: (row: Api.Asset.Asset) =>
-          h('a', { class: 'font-mono text-sm text-primary', onClick: () => openDetail(row) }, row.value)
+          h('a', { class: 'block truncate font-mono text-sm text-primary', title: row.value, onClick: () => openDetail(row) }, row.value)
       },
       { title: '类型', key: 'type', width: 100, render: (row: Api.Asset.Asset) => row.type },
       {
         title: '解析 / 属性',
         key: 'attrs',
-        minWidth: 200,
-        render: (row: Api.Asset.Asset) =>
-          h('div', { class: 'flex flex-wrap gap-1' }, attrChips(row, ['ips', 'ip', 'cname', 'record_type']).slice(0, 4))
+        minWidth: 200, ellipsis: { tooltip: true },
+        render: (row: Api.Asset.Asset) => {
+          const keys = ['ips', 'ip', 'cname', 'record_type'];
+          const titleText = keys
+            .filter(k => row.attrs?.[k] !== undefined && row.attrs?.[k] !== '')
+            .map(k => `${k}: ${String(row.attrs![k])}`)
+            .join(', ');
+          // chips 是 VNode 不能直接 join 成 title，会显示 [object Object]
+          return h('div', { class: 'flex flex-nowrap gap-1 overflow-hidden', title: titleText }, attrChips(row, keys).slice(0, 4));
+        }
       },
       {
         title: '最近发现',
@@ -458,14 +592,14 @@ const columns = computed(() => {
       {
         title: '端点',
         key: 'value',
-        minWidth: 240,
+        minWidth: 240, ellipsis: { tooltip: true },
         render: (row: Api.Asset.Asset) =>
-          h('a', { class: 'font-mono text-sm text-primary', onClick: () => openDetail(row) }, row.value)
+          h('a', { class: 'block truncate font-mono text-sm text-primary', title: row.value, onClick: () => openDetail(row) }, row.value)
       },
       {
         title: '属性',
         key: 'attrs',
-        minWidth: 200,
+        minWidth: 200, ellipsis: { tooltip: true },
         render: (row: Api.Asset.Asset) =>
           h(
             'div',
@@ -486,14 +620,14 @@ const columns = computed(() => {
     {
       title: '值',
       key: 'value',
-      minWidth: 220,
+      minWidth: 220, ellipsis: { tooltip: true },
       render: (row: Api.Asset.Asset) =>
-        h('a', { class: 'font-mono text-sm text-primary', onClick: () => openDetail(row) }, row.value)
+        h('a', { class: 'block truncate font-mono text-sm text-primary', title: row.value, onClick: () => openDetail(row) }, row.value)
     },
     {
       title: '属性',
       key: 'attrs',
-      minWidth: 240,
+      minWidth: 240, ellipsis: { tooltip: true },
       render: (row: Api.Asset.Asset) => {
         const keys = row.attrs ? Object.keys(row.attrs).slice(0, 4) : [];
         if (!keys.length) return '—';
@@ -510,133 +644,88 @@ const tableColumns = computed(() => {
   return [{ type: 'selection' as const, width: 36 }, ...columns.value];
 });
 
-const scopeHint = computed(() => {
-  if (props.scope === 'project') return '本资产组范围';
-  if (props.scope === 'scan') return '本次任务范围';
-  return '全库范围';
-});
+defineExpose({ counts, switchDimension, dimensions: primaryDims });
 </script>
 
 <template>
   <div class="h-full">
     <NCard size="small" :bordered="false" class="xl-workbench" content-class="h-full flex flex-col">
-    <div class="xl-toolbar">
-      <NTag v-if="!compact" size="small" :bordered="false" type="info">{{ scopeHint }}</NTag>
+    <div class="xl-filter-bar xl-filter-bar--card">
+      <span v-if="title && !hideTitle" class="xl-page-title min-w-0 truncate">
+        <SvgIcon icon="mdi:folder-outline" class="shrink-0 text-20px" />
+        {{ title }}
+      </span>
+      <span v-else-if="!compact && !hideTitle && scope === 'global'" class="xl-page-title">
+        <SvgIcon icon="mdi:magnify-scan" class="text-20px" />
+        资产搜索
+      </span>
       <NSelect
         v-if="!compact && showProjectFilter"
         v-model:value="projectFilter"
         :options="projectOptions"
         size="small"
-        placeholder="全部资产组"
+        placeholder="全部项目"
         clearable
         filterable
-        style="width: 180px"
+        class="xl-control-input"
       />
-      <div class="flex-1" />
-      <span class="text-xs opacity-60">共 {{ total }} 条</span>
-      <NButton v-if="canCruise" size="small" type="primary" @click="riskVisible = true">
-        <template #icon><SvgIcon icon="mdi:shield-alert-outline" /></template>
-        风险巡航
+      <NInput
+        v-model:value="filterState.search"
+        size="small"
+        clearable
+        placeholder="搜索 URL / 标题 / 指纹 / 来源"
+        class="xl-control-search"
+      >
+        <template #prefix><SvgIcon icon="mdi:magnify" class="text-16px opacity-60" /></template>
+      </NInput>
+      <NBadge :value="advancedCount" :show="advancedCount > 0" :offset="[-2, 2]">
+        <NButton size="small" @click="openAdvanced">
+          <template #icon><SvgIcon icon="mdi:filter-variant" /></template>
+          高级筛选
+        </NButton>
+      </NBadge>
+      <NButton size="small" type="primary" :loading="loading" @click="reload()">
+        <template #icon><SvgIcon icon="mdi:magnify" /></template>
+        搜索
       </NButton>
+      <NButton size="small" :disabled="!hasFilters" @click="resetFilters">
+        <template #icon><SvgIcon icon="mdi:filter-off-outline" /></template>
+        重置
+      </NButton>
+      <div class="flex-1" />
+      <slot name="actions" />
       <NButton size="small" :loading="exporting" @click="exportCsv">
         <template #icon><SvgIcon icon="mdi:download-outline" /></template>
-        导出 CSV
-      </NButton>
-      <NButton size="small" @click="refresh">
-        <template #icon><SvgIcon icon="mdi:refresh" /></template>
-        刷新
+        导出
       </NButton>
     </div>
 
-    <NTabs
-      :value="active"
-      type="card"
-      size="small"
-      class="xl-tabs asset-dimension-tabs"
-      :tabs-padding="0"
-      @update:value="switchDimension"
-    >
-      <NTab v-for="dim in dimensions" :key="dim.key" :name="dim.key">
-        <span class="xl-tab-label">
-          <SvgIcon :icon="dim.icon" class="text-14px" />
-          {{ dim.label }}
-          <span class="xl-tab-count">{{ dimensionCount(dim) }}</span>
-        </span>
-      </NTab>
-    </NTabs>
-
-    <div class="xl-filter-panel asset-filter-panel">
-      <NInput
-        v-model:value="filterState.search"
-        class="asset-filter-search"
-        :placeholder="dimension.searchPlaceholder ?? '搜索…'"
+    <div class="flex items-end gap-8px">
+      <NTabs
+        :value="activeMinorDim ? undefined : active"
+        type="card"
         size="small"
-        clearable
-        style="width: 200px"
-      />
-      <NInput
-        v-model:value="filterState.source"
-        placeholder="来源 source"
-        size="small"
-        clearable
-        style="width: 130px"
-      />
-      <template v-for="field in dimension.filters" :key="field.key">
-        <NSelect
-          v-if="field.kind === 'status'"
-          v-model:value="filterState.statusCodes"
-          :options="STATUS_CODE_OPTIONS"
-          size="small"
-          placeholder="状态码"
-          multiple
-          clearable
-          :max-tag-count="1"
-          style="width: 145px"
-        />
-        <NSelect
-          v-else-if="field.kind === 'auth'"
-          :value="filterState.authRequired || null"
-          :options="AUTH_REQUIRED_OPTIONS"
-          size="small"
-          placeholder="认证"
-          clearable
-          style="width: 125px"
-          @update:value="filterState.authRequired = $event ?? ''"
-        />
-        <NInput
-          v-else
-          :value="filterState.attrs[field.key] ?? ''"
-          :placeholder="field.placeholder ?? field.label"
-          size="small"
-          clearable
-          style="width: 140px"
-          @update:value="filterState.attrs[field.key] = $event"
-        />
-      </template>
-      <NSelect
-        v-if="dimension.severity"
-        v-model:value="filterState.severity"
-        :options="SEVERITY_OPTIONS"
-        size="small"
-        placeholder="全部严重度"
-        multiple
-        clearable
-        style="width: 175px"
-        :max-tag-count="2"
-      />
-      <NSelect
-        :value="filterState.since || null"
-        :options="SINCE_OPTIONS"
-        size="small"
-        placeholder="新增时间"
-        clearable
-        style="width: 150px"
-        @update:value="filterState.since = $event ?? ''"
-      />
-      <NCheckbox v-if="dimension.key === 'vulnerability'" v-model:checked="filterState.includeSuppressed" size="small">
-        显示误报
-      </NCheckbox>
-      <NButton size="small" @click="resetFilters">重置</NButton>
+        class="xl-tabs asset-dimension-tabs min-w-0 flex-1"
+        :tabs-padding="0"
+        @update:value="switchDimension"
+      >
+        <NTab v-for="dim in primaryDims" :key="dim.key" :name="dim.key">
+          <span class="xl-tab-label">
+            <SvgIcon :icon="dim.icon" class="text-14px" />
+            {{ dim.label }}
+            <span class="xl-tab-count">{{ dimensionCount(dim) }}</span>
+          </span>
+        </NTab>
+      </NTabs>
+      <NDropdown v-if="minorDims.length" trigger="click" :options="minorOptions" @select="switchDimension">
+        <NButton size="small" :secondary="Boolean(activeMinorDim)" :type="activeMinorDim ? 'primary' : 'default'">
+          <span class="flex-y-center gap-4px">
+            <SvgIcon :icon="activeMinorDim?.icon ?? 'mdi:dots-horizontal'" />
+            {{ activeMinorDim?.label ?? '更多' }}
+            <SvgIcon icon="mdi:chevron-down" />
+          </span>
+        </NButton>
+      </NDropdown>
     </div>
 
     <div
@@ -669,7 +758,12 @@ const scopeHint = computed(() => {
         :row-key="(row: Api.Asset.Asset) => row.id"
       >
         <template #empty>
-          <NEmpty description="暂无资产" size="large" class="py-12" />
+          <EmptyState
+            compact
+            icon="mdi:database-off-outline"
+            :title="`暂无${dimension.label}`"
+            description="当前筛选条件下没有匹配资产，可清空搜索或切换维度查看。"
+          />
         </template>
       </NDataTable>
     </div>
@@ -699,16 +793,65 @@ const scopeHint = computed(() => {
       :filtered-count="total"
       :asset-query="riskAssetQuery"
     />
+
+    <NDrawer v-model:show="advancedVisible" :width="DRAWER_WIDTH.detail" placement="right">
+      <NDrawerContent :title="`高级筛选 · ${dimension.label}`" closable>
+        <NForm label-placement="top" class="flex flex-col gap-16px">
+          <NFormItem v-for="field in dimension.filters ?? []" :key="field.key" :label="field.label" :show-feedback="false">
+            <NSelect
+              v-if="field.kind === 'auth'"
+              v-model:value="advancedDraft.authRequired"
+              :options="[
+                { label: '全部', value: '' },
+                { label: '需要认证', value: 'true' },
+                { label: '无需认证', value: 'false' }
+              ]"
+              clearable
+            />
+            <NInput
+              v-else-if="field.kind === 'status'"
+              :value="statusCodeModel()"
+              clearable
+              placeholder="200, 302, 403"
+              @update:value="setStatusCodes"
+            />
+            <NInput v-else v-model:value="advancedDraft.attrs[field.key]" clearable :placeholder="field.placeholder || field.label" />
+          </NFormItem>
+
+          <NFormItem v-if="dimension.severity" label="风险等级" :show-feedback="false">
+            <NSelect v-model:value="advancedDraft.severity" :options="severityOptions" multiple clearable placeholder="全部等级" />
+          </NFormItem>
+
+          <NFormItem label="发现时间" :show-feedback="false">
+            <NSelect v-model:value="advancedDraft.since" :options="sinceOptions" />
+          </NFormItem>
+
+          <NFormItem v-if="dimension.key === 'vulnerability'" label="包含已抑制" :show-feedback="false">
+            <NSwitch v-model:value="advancedDraft.includeSuppressed" size="small" />
+          </NFormItem>
+        </NForm>
+
+        <template #footer>
+          <div class="flex items-center justify-between">
+            <NButton quaternary @click="clearAdvanced">清空条件</NButton>
+            <div class="flex gap-8px">
+              <NButton @click="advancedVisible = false">取消</NButton>
+              <NButton type="primary" @click="applyAdvanced">应用筛选</NButton>
+            </div>
+          </div>
+        </template>
+      </NDrawerContent>
+    </NDrawer>
   </div>
 </template>
 
 <style scoped>
 .asset-dimension-tabs :deep(.n-tabs-nav) {
-  padding: 0 4px;
+  padding: 0 2px;
   overflow: visible;
 }
 
-/* 12 个维度在窄屏/任务详情 compact 布局下会超出宽度；让页签横向滚动，
+/* 主显维度在窄屏/任务详情 compact 布局下仍可能超宽；让页签横向滚动，
    而不是被裁掉。 */
 .asset-dimension-tabs :deep(.n-tabs-nav-scroll-wrapper) {
   overflow-x: auto;

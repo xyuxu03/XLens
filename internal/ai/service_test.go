@@ -10,7 +10,8 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/xyuxu/xlens/internal/ai"
 	"github.com/xyuxu/xlens/internal/core/asset"
-	"github.com/xyuxu/xlens/internal/storage/mem"
+	"github.com/xyuxu/xlens/internal/storage"
+	"github.com/xyuxu/xlens/internal/storage/storagetest"
 )
 
 type fakeCompleter struct {
@@ -28,25 +29,26 @@ func validModelResponse(assetID string) string {
 	return `{"summary":"该服务表现为 SSH 远程管理服务。","labels":["ssh","remote-admin"],"confidence":"high","service_name":"OpenSSH","technologies":["OpenSSH"],"purpose":"remote-admin","priority":"normal","rationale":"Banner 明确包含 SSH 协议与 OpenSSH 标识。","evidence_refs":["asset:` + assetID + `"]}`
 }
 
-func newTestService(t *testing.T, model ai.Completer) (*ai.Service, *mem.Store, *mem.AIStore, *asset.Asset) {
+func newTestService(t *testing.T, model ai.Completer) (*ai.Service, *storage.Store, *storage.Store, *asset.Asset) {
 	t.Helper()
 	ctx := context.Background()
-	assets := mem.New()
-	require.NoError(t, assets.CreateProject(ctx, &asset.Project{ID: "p1", Name: "ai-test", CreatedAt: time.Now()}))
+	// One store for both assets and AI runs: the run row carries a foreign key
+	// to project, so a second, project-less database would (correctly) reject it.
+	store := storagetest.Open(t)
+	require.NoError(t, store.CreateProject(ctx, &asset.Project{ID: "p1", Name: "ai-test", CreatedAt: time.Now()}))
 	a := &asset.Asset{
 		ID: "a1", ProjectID: "p1", Type: asset.TypeService, Value: "192.0.2.1/22/ssh",
 		Attrs:  map[string]any{"banner": "SSH-2.0-OpenSSH_9.6", "version": "OpenSSH_9.6"},
 		Source: "fingerprintx", SourceScanID: "scan-1", FirstSeen: time.Now(), LastSeen: time.Now(),
 	}
-	require.NoError(t, assets.UpsertAsset(ctx, a))
-	store := mem.NewAIStore()
-	svc := ai.NewService(store, assets, assets, func(ai.Config) (ai.Completer, error) { return model, nil })
+	require.NoError(t, store.UpsertAsset(ctx, a))
+	svc := ai.NewService(store, store, store, func(ai.Config) (ai.Completer, error) { return model, nil })
 	_, err := svc.UpdateConfig(ctx, ai.Config{
 		Enabled: true, Provider: "openai", BaseURL: "http://127.0.0.1:11434/v1",
 		Model: "test-model", APIKey: "secret", TimeoutSeconds: 30, MaxOutputTokens: 1024,
 	})
 	require.NoError(t, err)
-	return svc, assets, store, a
+	return svc, store, store, a
 }
 
 func TestServiceInsightAndEvidenceCache(t *testing.T) {

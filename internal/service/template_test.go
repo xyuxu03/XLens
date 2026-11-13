@@ -8,7 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/xyuxu/xlens/internal/service"
+	"github.com/xyuxu/xlens/internal/service/contract"
+	"github.com/xyuxu/xlens/internal/service/rules"
 )
 
 const manageableTemplate = `id: xlens-test
@@ -27,12 +28,12 @@ http:
 
 func TestTemplateStoreLifecycleAndFullSource(t *testing.T) {
 	dataDir := t.TempDir()
-	store := service.NewTemplateStore(filepath.Join(dataDir, "nuclei-templates"))
+	store := rules.NewTemplateStore(filepath.Join(dataDir, "nuclei-templates"))
 	path, meta, err := store.Create("custom/probe.yaml", []byte(manageableTemplate))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if meta.ID != "xlens-test" || !service.PathWithin(store.Root(), path) {
+	if meta.ID != "xlens-test" || !rules.PathWithin(store.Root(), path) {
 		t.Fatalf("unexpected create result: %+v, %s", meta, path)
 	}
 
@@ -54,7 +55,7 @@ func TestTemplateStoreLifecycleAndFullSource(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !service.PathWithin(store.DisabledRoot(), disabledPath) {
+	if !rules.PathWithin(store.DisabledRoot(), disabledPath) {
 		t.Fatalf("disabled path escaped its root: %s", disabledPath)
 	}
 	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
@@ -86,11 +87,11 @@ func TestTemplateStoreRejectsTraversalReadOnlyAndSymlink(t *testing.T) {
 	if err := os.WriteFile(externalPath, []byte(manageableTemplate), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	store := service.NewTemplateStore(managedRoot)
-	if _, err := store.Update(externalPath, []byte(manageableTemplate)); !errors.Is(err, service.ErrRuleReadOnly) {
+	store := rules.NewTemplateStore(managedRoot)
+	if _, err := store.Update(externalPath, []byte(manageableTemplate)); !errors.Is(err, rules.ErrRuleReadOnly) {
 		t.Fatalf("external update error = %v, want ErrRuleReadOnly", err)
 	}
-	if _, _, err := store.Create("../escape.yaml", []byte(manageableTemplate)); !errors.Is(err, service.ErrRulePath) {
+	if _, _, err := store.Create("../escape.yaml", []byte(manageableTemplate)); !errors.Is(err, rules.ErrRulePath) {
 		t.Fatalf("traversal error = %v, want ErrRulePath", err)
 	}
 
@@ -101,22 +102,22 @@ func TestTemplateStoreRejectsTraversalReadOnlyAndSymlink(t *testing.T) {
 	if err := os.Symlink(externalPath, link); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.ReadManaged(link); !errors.Is(err, service.ErrRulePath) {
+	if _, err := store.ReadManaged(link); !errors.Is(err, rules.ErrRulePath) {
 		t.Fatalf("symlink read error = %v, want ErrRulePath", err)
 	}
-	if _, _, err := service.ReadTemplateFile([]string{externalRoot}, externalPath); err != nil {
+	if _, _, err := rules.ReadTemplateFile([]string{externalRoot}, externalPath); err != nil {
 		t.Fatalf("regular external source should remain readable: %v", err)
 	}
 }
 
 func TestTemplateDryRunUsesManagedStagingDirectory(t *testing.T) {
 	dataDir := t.TempDir()
-	store := service.NewTemplateStore(filepath.Join(dataDir, "nuclei-templates"))
+	store := rules.NewTemplateStore(filepath.Join(dataDir, "nuclei-templates"))
 	dir, err := store.StageDryRun([]byte(manageableTemplate))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !service.PathWithin(store.DryRunRoot(), dir) || service.PathWithin(store.Root(), dir) {
+	if !rules.PathWithin(store.DryRunRoot(), dir) || rules.PathWithin(store.Root(), dir) {
 		t.Fatalf("unsafe staging directory: %s", dir)
 	}
 	staged, err := os.ReadFile(filepath.Join(dir, "template.yaml"))
@@ -130,10 +131,10 @@ func TestTemplateDryRunUsesManagedStagingDirectory(t *testing.T) {
 
 func TestValidateNucleiTemplate(t *testing.T) {
 	invalid := strings.Replace(manageableTemplate, "http:", "unknown_protocol:", 1)
-	if _, err := service.ValidateNucleiTemplate([]byte(invalid)); !service.IsValidation(err) {
+	if _, err := rules.ValidateNucleiTemplate([]byte(invalid)); !contract.IsValidation(err) {
 		t.Fatalf("missing protocol error = %v", err)
 	}
-	if _, err := service.ValidateNucleiTemplate([]byte("id: broken\ninfo:\n  name: Broken\n  severity: info\nhttp: [\n")); !service.IsValidation(err) {
+	if _, err := rules.ValidateNucleiTemplate([]byte("id: broken\ninfo:\n  name: Broken\n  severity: info\nhttp: [\n")); !contract.IsValidation(err) {
 		t.Fatalf("invalid YAML error = %v", err)
 	}
 }

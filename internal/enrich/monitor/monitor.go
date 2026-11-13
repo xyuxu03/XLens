@@ -78,9 +78,9 @@ type Store interface {
 	UpdateMonitor(ctx context.Context, m *Monitor) error
 	DeleteMonitor(ctx context.Context, id string) error
 
-	CreateRun(ctx context.Context, r *Run) error
-	UpdateRun(ctx context.Context, r *Run) error
-	ListRuns(ctx context.Context, monitorID string, limit int) ([]*Run, error)
+	CreateMonitorRun(ctx context.Context, r *Run) error
+	UpdateMonitorRun(ctx context.Context, r *Run) error
+	ListMonitorRuns(ctx context.Context, monitorID string, limit int) ([]*Run, error)
 
 	// UpsertResults inserts new fingerprints and bumps last_seen on existing
 	// ones, returning how many rows were newly inserted.

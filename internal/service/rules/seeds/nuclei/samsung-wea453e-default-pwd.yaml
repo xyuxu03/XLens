@@ -1,0 +1,26 @@
+id: samsung-wea453e-default-pwd
+info:
+    name: samsung-wea453e-default-pwd
+    author: xlens
+    severity: medium
+    reference:
+        - https://iryl.info/2020/11/27/exploiting-samsung-router-wlan-ap-wea453e/
+    tags: xlens-seed,samsung-wea453e-default-pwd
+http:
+    - id: r0
+      method: GET
+      path:
+        - '{{BaseURL}}/'
+      matchers-condition: and
+      matchers:
+        - type: status
+          status:
+            - 200
+        - type: word
+          part: body
+          words:
+            - document.formParent2.changepasswd1.value
+        - type: word
+          part: body
+          words:
+            - passwd_change.ehp

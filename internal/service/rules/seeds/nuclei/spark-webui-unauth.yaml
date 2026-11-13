@@ -1,0 +1,28 @@
+id: spark-webui-unauth
+info:
+    name: Spark WebUI Unauthenticated
+    author: xlens
+    severity: medium
+    description: Apache Spark WebUI Unauthenticated
+    reference:
+        - https://github.com/vulhub/vulhub/tree/master/spark/unacc
+        - https://www.secpod.com/blog/unauthenticated-access-to-apache-spark-web-ui/
+    tags: xlens-seed,spark-webui-unauth,spark,webui,unauth
+http:
+    - id: r0
+      method: GET
+      path:
+        - '{{BaseURL}}/'
+      matchers-condition: and
+      matchers:
+        - type: status
+          status:
+            - 200
+        - type: word
+          part: body
+          words:
+            - <title>Spark Master at spark://
+        - type: word
+          part: body
+          words:
+            - <strong>URL:</strong>

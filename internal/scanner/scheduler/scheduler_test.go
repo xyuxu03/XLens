@@ -21,10 +21,11 @@ import (
 	"github.com/xyuxu/xlens/internal/scanner/scheduler"
 	"github.com/xyuxu/xlens/internal/scanner/target"
 	"github.com/xyuxu/xlens/internal/scanner/worker"
-	"github.com/xyuxu/xlens/internal/storage/mem"
+	"github.com/xyuxu/xlens/internal/storage"
+	"github.com/xyuxu/xlens/internal/storage/storagetest"
 )
 
-func persistPlan(t *testing.T, store *mem.Store, pipeline string, targets []string) *planner.Plan {
+func persistPlan(t *testing.T, store *storage.Store, pipeline string, targets []string) *planner.Plan {
 	t.Helper()
 	ctx := context.Background()
 	ts, skipped := target.Parse(targets)
@@ -45,8 +46,8 @@ func persistPlan(t *testing.T, store *mem.Store, pipeline string, targets []stri
 	return plan
 }
 
-func mergerEmit(store *mem.Store) worker.EmitFactory {
-	return func(job *model.Job) (model.EmitFunc, error) {
+func mergerEmit(store *storage.Store) worker.EmitFactory {
+	return func(_ context.Context, job *model.Job) (model.EmitFunc, error) {
 		m := merger.New(store, merger.Config{
 			ProjectID: "p1", ScanID: job.ScanID, StageID: job.StageID, Capability: job.Capability,
 		}, nil)
@@ -58,7 +59,8 @@ func mergerEmit(store *mem.Store) worker.EmitFactory {
 }
 
 func TestSchedulerServiceScanEndToEnd(t *testing.T) {
-	store := mem.New()
+	store := storagetest.Open(t)
+	storagetest.SeedProject(t, store, "p1")
 	q := queue.New(store, queue.WithLeaseTTL(2*time.Second))
 
 	execs := map[string]model.Executor{
@@ -133,9 +135,10 @@ func TestSchedulerPauseResumeAndCancel(t *testing.T) {
 	defer close(block)
 	slow := &slowExec{capability: "port_scan", block: block}
 
-	store := mem.New()
+	store := storagetest.Open(t)
+	storagetest.SeedProject(t, store, "p1")
 	q := queue.New(store, queue.WithLeaseTTL(2*time.Second))
-	emit := func(job *model.Job) (model.EmitFunc, error) {
+	emit := func(_ context.Context, job *model.Job) (model.EmitFunc, error) {
 		return func(ctx context.Context, f asset.Finding) error { return nil }, nil
 	}
 	reg := cancel.New()

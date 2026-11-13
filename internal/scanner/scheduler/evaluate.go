@@ -272,7 +272,7 @@ func (s *Scheduler) fireComplete(scanID string, status model.ScanStatus) {
 		}()
 		// Deliberately not tied to the scan context: enrichment continues
 		// after the scan is already terminal.
-		s.onScanComplete(context.Background(), scanID)
+		s.onScanComplete(context.Background(), scanID) //nolint:contextcheck
 	}()
 }
 

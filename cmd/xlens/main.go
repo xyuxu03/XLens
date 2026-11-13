@@ -63,6 +63,12 @@ import (
 	"github.com/xyuxu/xlens/internal/scanner/scheduler"
 	"github.com/xyuxu/xlens/internal/scanner/worker"
 	"github.com/xyuxu/xlens/internal/service"
+	"github.com/xyuxu/xlens/internal/service/contract"
+	"github.com/xyuxu/xlens/internal/service/notify"
+	"github.com/xyuxu/xlens/internal/service/orchestration"
+	"github.com/xyuxu/xlens/internal/service/platform"
+	"github.com/xyuxu/xlens/internal/service/rules"
+	"github.com/xyuxu/xlens/internal/service/scan"
 	"github.com/xyuxu/xlens/internal/storage"
 	"github.com/xyuxu/xlens/internal/version"
 	"github.com/xyuxu/xlens/internal/webui"
@@ -374,13 +380,6 @@ type runtime struct {
 // then starts the background loops.
 func buildRuntime(ctx context.Context, c *config.Config, layout *dirs.Layout, log *slog.Logger) (*runtime, error) {
 	databasePath := dbPath(c, layout)
-	applied, err := service.ApplyPendingRestore(layout.Data, databasePath)
-	if err != nil {
-		return nil, fmt.Errorf("apply pending database restore: %w", err)
-	}
-	if applied {
-		log.Warn("staged database restore applied; previous database saved in backups")
-	}
 	db, err := storage.Connect(ctx, databasePath)
 	if err != nil {
 		return nil, fmt.Errorf("connect database: %w", err)
@@ -426,7 +425,7 @@ func buildRuntime(ctx context.Context, c *config.Config, layout *dirs.Layout, lo
 	if asnAd != nil {
 		asnResolver = asnAd
 	}
-	emit := service.NewEmitFactory(store, store, findings, log)
+	emit := contract.NewEmitFactory(store, store, findings, log)
 
 	// Account system (console login): static token stays the master/agent
 	// credential; JWT sessions serve the web UI. Failure degrades gracefully
@@ -454,7 +453,7 @@ func buildRuntime(ctx context.Context, c *config.Config, layout *dirs.Layout, lo
 	aiSvc := xlai.NewService(aiStore, store, svc.Queries, einoadk.NewOpenAI).
 		WithAssist(service.NewAIReconRunner(svc.Scans), einoadk.NewAssistAgent, aiStore).
 		WithJSEndpointSink(storage.NewEndpointRepo(db)).
-		WithChatExecutor(service.NewAIChatExecutor(svc.Queries, svc.Scans))
+		WithChatExecutor(service.NewAIChatExecutor(svc.Queries, svc.Scans, svc.Projects, svc.ICPLookup, svc.Schedules))
 	if err := aiSvc.RecoverAssist(ctx); err != nil {
 		log.Warn("recover AI assist actions", "err", err)
 	}
@@ -466,15 +465,20 @@ func buildRuntime(ctx context.Context, c *config.Config, layout *dirs.Layout, lo
 	svc.VulnConfigured = vulnConfigured
 	svc.VulnTemplateDirs = vulnTemplateDirs
 	svc.VulnTemplateRoot = filepath.Join(layout.Data, "nuclei-templates")
-	svc.System = service.NewSystemService(db, databasePath, layout.Data, version.Version).WithVulnConfigured(vulnConfigured)
-	svc.PoCs = service.NewPoCStore(layout.Data)
-	svc.Fingerprints = service.NewFingerprintService(store)
+	svc.System = platform.NewSystemService(db, databasePath, layout.Data, version.Version).WithVulnConfigured(vulnConfigured)
+	svc.Fingerprints = rules.NewFingerprintService(store)
 	reduce.SetTechnologyMatcher(svc.Fingerprints.Match)
+	// Prime fresh deployments with starter wordlists, Nuclei templates and
+	// fingerprints; custom namespaces are preserved.
+	if counts, seedErr := rules.SeedBuiltinRuleAssets(context.Background(), layout.Data, svc.VulnTemplateRoot, svc.CDNs, svc.Fingerprints); seedErr != nil {
+		log.Warn("seed builtin rule assets", "counts", counts, "err", seedErr)
+	} else if total := counts["dictionaries"] + counts["nuclei"] + counts["fingerprints"] + counts["cdn"]; total > 0 {
+		log.Info("synced builtin rule assets", "counts", counts)
+	}
 	if svc.CDNs != nil {
 		reduce.SetCDNMatcher(svc.CDNs.Match)
 	}
-	svc.Screenshots = service.NewScreenshotService(store, store, svc.Scans, httpx.New(httpx.Config{}, log), layout.Data)
-	aiJS := service.NewAIScanJS(svc.Queries, svc.Scans, aiSvc, log)
+	svc.Screenshots = scan.NewScreenshotService(store, store, store, svc.Scans, httpx.New(httpx.Config{}, log), layout.Data)
 	sch.WithOnScanComplete(func(ctx context.Context, scanID string) {
 		shotCtx, cancel := context.WithTimeout(ctx, 10*time.Minute)
 		defer cancel()
@@ -484,11 +488,9 @@ func buildRuntime(ctx context.Context, c *config.Config, layout *dirs.Layout, lo
 		} else if n > 0 {
 			log.Info("scan screenshots captured", "scan", scanID, "count", n)
 		}
-		// Optional AI JS enrichment: only runs when a model is configured and
-		// enabled; a failure here never affects the scan itself.
-		aiCtx, cancelAI := context.WithTimeout(ctx, 5*time.Minute)
-		defer cancelAI()
-		aiJS.Run(aiCtx, scanID)
+		// AI JS analysis is manual-only (POST /api/v1/ai/js/analyze): a
+		// completed scan must never create an unbounded token bill. Operators
+		// trigger it explicitly; results land in ai_endpoint_candidate.
 	})
 	if c.Enrich.ICP.Enabled {
 		if client, err := icp.New(icp.Config{
@@ -505,7 +507,7 @@ func buildRuntime(ctx context.Context, c *config.Config, layout *dirs.Layout, lo
 		} else {
 			svc.ICPLookup = client
 			if ts, ok := any(store).(icp.TaskStore); ok {
-				svc.ICP = service.NewICPTaskService(client, ts, log)
+				svc.ICP = platform.NewICPTaskService(client, ts, log)
 			}
 		}
 	}
@@ -527,12 +529,33 @@ func buildRuntime(ctx context.Context, c *config.Config, layout *dirs.Layout, lo
 		BaseURL: c.Enrich.CVE.BaseURL,
 		Timeout: c.Enrich.CVE.Timeout,
 	})
+	if ss, ok := any(store).(contract.SettingsStore); ok {
+		svc.Enrichment = platform.NewEnrichmentService(ss, svc.GitHub, svc.CVE)
+		if ec, err := svc.Enrichment.Config(ctx); err == nil {
+			changed := false
+			if ec.GitHubToken == "" && ghToken != "" {
+				ec.GitHubToken, changed = ghToken, true
+			}
+			if ec.CVEAPIKey == "" && cveKey != "" {
+				ec.CVEAPIKey, changed = cveKey, true
+			}
+			if changed {
+				_, _ = svc.Enrichment.Update(ctx, ec)
+			}
+			if ec.GitHubToken != "" {
+				svc.GitHub.SetToken(ec.GitHubToken)
+			}
+			if ec.CVEAPIKey != "" {
+				svc.CVE.SetAPIKey(ec.CVEAPIKey)
+			}
+		}
+	}
 	if ms, ok := any(store).(monitor.Store); ok {
-		svc.IntelMonitors = service.NewIntelMonitorService(ms, svc.GitHub, svc.CVE, log)
+		svc.IntelMonitors = platform.NewIntelMonitorService(ms, svc.GitHub, svc.CVE, log)
 		go svc.IntelMonitors.Run(ctx)
 	}
 	if ns, ok := any(store).(model.NotifyStore); ok {
-		svc.Notifications = service.NewNotificationService(ns, store, svc.Scans, c.Notify.ConsoleURL, log).WithAudit(svc.Audit)
+		svc.Notifications = notify.NewNotificationService(ns, store, svc.Scans, c.Notify.ConsoleURL, log).WithAudit(svc.Audit)
 		go svc.Notifications.Run(ctx)
 		if svc.IntelMonitors != nil {
 			svc.IntelMonitors.WithNotify(svc.Notifications.NotifyIntel)
@@ -1058,7 +1081,7 @@ func sweepRateBuckets(ctx context.Context, ctl *rate.Controller, log *slog.Logge
 // runSchedules fires due schedules (M11). It ticks twice a minute; Fire
 // advances next_run_at so a schedule never double-fires within its minute.
 // Schedules due while the server was down are caught up on boot.
-func runSchedules(ctx context.Context, sched *service.ScheduleService, log *slog.Logger) {
+func runSchedules(ctx context.Context, sched *orchestration.ScheduleService, log *slog.Logger) {
 	defer func() {
 		if r := recover(); r != nil {
 			log.Error("schedule runner panic", "panic", r, "stack", string(debug.Stack()))

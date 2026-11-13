@@ -1,0 +1,31 @@
+id: maccmsv10-backdoor
+info:
+    name: maccmsv10-backdoor
+    author: xlens
+    severity: high
+    reference:
+        - https://www.cnblogs.com/jinqi520/p/11596500.html
+        - https://www.t00ls.net/thread-53291-1-1.html
+    tags: xlens-seed,maccmsv10-backdoor
+http:
+    - id: r0
+      method: GET
+      path:
+        - '{{BaseURL}}/'
+      matchers-condition: and
+      matchers:
+        - type: status
+          status:
+            - 200
+        - type: word
+          part: body
+          words:
+            - 扫描后门
+        - type: word
+          part: body
+          words:
+            - 反弹端口
+        - type: word
+          part: body
+          words:
+            - 文件管理

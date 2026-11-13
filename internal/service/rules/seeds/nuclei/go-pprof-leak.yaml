@@ -1,0 +1,28 @@
+id: go-pprof-leak
+info:
+    name: go-pprof-leak
+    author: xlens
+    severity: medium
+    reference:
+        - https://cloud.tencent.com/developer/news/312276
+    tags: xlens-seed,go-pprof-leak
+http:
+    - id: r0
+      method: GET
+      path:
+        - '{{BaseURL}}/debug/pprof/'
+      matchers-condition: and
+      matchers:
+        - type: dsl
+          dsl:
+            - status_code == 200 && contains(body, to_string(to_string("Types of profiles available"))) && contains(body, to_string(to_string("Profile Descriptions")))
+    - id: r1
+      method: GET
+      path:
+        - '{{BaseURL}}/debug/pprof/goroutine?debug=1'
+      matchers-condition: and
+      matchers:
+        - type: dsl
+          dsl:
+            - 'status_code == 200 && contains(body, to_string(to_string("goroutine profile: total")))'
+flow: http(0) && http(1)

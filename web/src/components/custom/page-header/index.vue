@@ -1,36 +1,46 @@
 <script setup lang="ts">
-withDefaults(
+import { computed } from 'vue';
+import { useRoute } from 'vue-router';
+
+/**
+ * 全站唯一页头（docs/ui-guidelines.md 4.2）。
+ * 不传 icon 时回退到 route.meta.icon，保证与侧边栏菜单图标一致。
+ */
+const props = withDefaults(
   defineProps<{
     title: string;
-    description?: string;
     eyebrow?: string;
     icon?: string;
   }>(),
   {
-    description: '',
     eyebrow: '',
     icon: ''
   }
 );
+
+const route = useRoute();
+const resolvedIcon = computed(() => props.icon || (route.meta?.icon as string | undefined) || '');
 </script>
 
 <template>
   <header class="page-header">
     <div class="page-header__copy">
-      <div v-if="icon" class="page-header__icon">
-        <SvgIcon :icon="icon" />
+      <div v-if="resolvedIcon" class="page-header__icon">
+        <SvgIcon :icon="resolvedIcon" />
       </div>
       <div class="min-w-0">
         <div v-if="eyebrow" class="page-header__eyebrow">{{ eyebrow }}</div>
-        <div class="flex-y-center flex-wrap gap-10px">
+        <div class="flex-y-center flex-wrap gap-8px">
           <slot name="title">
             <h1 class="page-header__title">{{ title }}</h1>
           </slot>
           <slot name="badge" />
         </div>
-        <p v-if="description" class="page-header__description">{{ description }}</p>
         <slot />
       </div>
+    </div>
+    <div v-if="$slots.filters" class="page-header__filters">
+      <slot name="filters" />
     </div>
     <div v-if="$slots.actions" class="page-header__actions">
       <slot name="actions" />
@@ -41,16 +51,15 @@ withDefaults(
 <style scoped>
 .page-header {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   justify-content: space-between;
-  gap: 20px;
-  min-height: 58px;
+  gap: 16px;
 }
 
 .page-header__copy {
   display: flex;
-  align-items: flex-start;
-  gap: 14px;
+  align-items: center;
+  gap: 8px;
   min-width: 0;
 }
 
@@ -58,18 +67,15 @@ withDefaults(
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 44px;
-  height: 44px;
+  width: 20px;
+  height: 20px;
   flex: 0 0 auto;
-  border: 1px solid rgb(var(--primary-color) / 0.12);
-  border-radius: 12px;
-  background: rgb(var(--primary-color) / 0.08);
   color: rgb(var(--primary-color));
-  font-size: 23px;
+  font-size: 20px;
 }
 
 .page-header__eyebrow {
-  margin-bottom: 3px;
+  margin-bottom: 2px;
   color: rgb(var(--primary-color));
   font-size: 11px;
   font-weight: 650;
@@ -81,18 +87,18 @@ withDefaults(
 .page-header__title {
   margin: 0;
   color: rgb(var(--base-text-color));
-  font-size: 22px;
-  font-weight: 650;
-  letter-spacing: -0.025em;
-  line-height: 1.35;
+  font-size: 16px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  line-height: 1.4;
 }
 
-.page-header__description {
-  max-width: 760px;
-  margin: 5px 0 0;
-  color: rgb(var(--base-text-color) / 0.56);
-  font-size: 13px;
-  line-height: 1.6;
+.page-header__filters {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  align-items: center;
+  gap: 10px;
 }
 
 .page-header__actions {
@@ -104,12 +110,12 @@ withDefaults(
 
 @media (max-width: 720px) {
   .page-header {
+    align-items: flex-start;
     flex-direction: column;
     gap: 12px;
   }
 
   .page-header__actions {
-    width: 100%;
     flex-wrap: wrap;
   }
 }

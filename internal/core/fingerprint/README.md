@@ -19,6 +19,31 @@
 |---|---|
 | `fingerprint.go` | 字段常量 `Field*`、`Rule`、`Validate`、`Match`、内部 `attrText`。 |
 | `fingerprint_test.go` | 子串/正则匹配、字段选择与空输入行为。 |
+| `builtin.go` | ARL `webapp.json` 内置规则：Aho-Corasick body/title/header + favicon，含 GBK 回退。 |
+| `builtin_test.go` | 致远 OA 等 ARL 规则回归。 |
+| `fscan.go` | fscan `web_fingerprint_v4.json` 内置数据集：word（AND/OR）、regex、favicon，规则级 OR + 置信度门控。 |
+| `fscan_test.go` | fscan 规则回归（regex/word AND/header/favicon/弱词门控）与整包匹配基准。 |
+| `data/webapp.json` | ARL-Next 的 8,894 条应用指纹（原始语料）。 |
+| `data/fscan.json` | 由 `cmd/xlens-fpimport` 归一化的 3,079 条 fscan 指纹（仅保留匹配所需字段）。 |
+| `matcher.go` | 数据库规则快照匹配器：按字段的 Aho-Corasick + 正则字面量预筛 + favicon + 置信度门控。 |
+| `catalog.go` | 把内置语料拍平为 `[]Rule`，供首次启动灌入 `fingerprint_rule`。 |
+
+### 内置语料如何进入指纹库
+
+- 首次启动时 `service/rules.Seeder` 把 ARL + fscan 语料（去重后约 1.85 万条）与人工
+  种子一起**批量写入** `fingerprint_rule` 表，随后 `FingerprintService` 用
+  `NewMatcher` 构建内存快照。
+- 之后指纹库完全由控制台管理：编辑、删除、新增都会重建快照并立即生效。
+- 通过 `fp_builtin_` 前缀识别内置规则：只要库里还存在内置规则，重启就**不会**重新
+  灌入，因此删除/编辑过的内置指纹不会被复活。
+- 匹配在同一次 `http_probe` 响应上完成（按字段一次 AC 扫描 + 少量正则），不产生额
+  外请求；2MB 响应约 8ms。
+- **为什么 fscan 指纹不转成 Nuclei 模板**：指纹是“识别技术栈”，不是漏洞验证。
+  3,000+ 条指纹若各用一个模板，会对每个 URL 发起 3,000+ 次请求；统一匹配器在同一
+  次响应上完成全部判断。
+- **xray / fscan PoC**：属于漏洞验证，由 `cmd/xlens-pocimport` 转为
+  `internal/service/rules/seeds/nuclei/` 下的可执行子集；OOB、变量捕获/算术、哈希
+  计算等依赖 xray 运行时的 PoC 会被跳过并写入转换报告。
 
 ## 对外契约（Use this package）
 

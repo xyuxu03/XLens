@@ -17,19 +17,26 @@ func NewTargetRepo(db *sql.DB) *TargetRepo { return &TargetRepo{db: db} }
 
 func (r *TargetRepo) CreateTargetSet(ctx context.Context, ts *model.TargetSet, targets []*model.Target) error {
 	return immediateTx(ctx, r.db, func(conn *sql.Conn) error {
-		if _, err := conn.ExecContext(ctx, `
-INSERT INTO target_set (id, project_id, name, origin, count, by_type, created_at)
-VALUES (?, ?, ?, ?, ?, ?, ?)`,
-			ts.ID, ts.ProjectID, ts.Name, ts.Origin, ts.Count, mustJSON(ts.ByType), formatTime(ts.CreatedAt)); err != nil {
-			return err
-		}
-		return insertTargets(ctx, conn, targets)
+		return insertTargetSet(ctx, conn, ts, targets)
 	})
 }
 
-func insertTargets(ctx context.Context, conn *sql.Conn, targets []*model.Target) error {
+// insertTargetSet writes the target set header and its target rows. It takes a
+// dbExec so the scan-creation aggregate can call it from inside its own
+// transaction.
+func insertTargetSet(ctx context.Context, q dbExec, ts *model.TargetSet, targets []*model.Target) error {
+	if _, err := q.ExecContext(ctx, `
+INSERT INTO target_set (id, project_id, name, origin, count, by_type, created_at)
+VALUES (?, ?, ?, ?, ?, ?, ?)`,
+		ts.ID, ts.ProjectID, ts.Name, ts.Origin, ts.Count, mustJSON(ts.ByType), formatTime(ts.CreatedAt)); err != nil {
+		return err
+	}
+	return insertTargets(ctx, q, targets)
+}
+
+func insertTargets(ctx context.Context, q dbExec, targets []*model.Target) error {
 	for _, t := range targets {
-		if _, err := conn.ExecContext(ctx, `
+		if _, err := q.ExecContext(ctx, `
 INSERT INTO target (id, target_set_id, seq, type, value, state, expanded_from)
 VALUES (?, ?, ?, ?, ?, ?, ?)`,
 			t.ID, t.TargetSetID, t.Seq, string(t.Type), t.Value, t.State, t.ExpandedFrom); err != nil {

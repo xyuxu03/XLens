@@ -1,0 +1,34 @@
+id: docker-api-unauthorized-rce
+info:
+    name: docker-api-unauthorized-rce
+    author: xlens
+    severity: high
+    reference:
+        - https://github.com/vulhub/vulhub/tree/master/docker/unauthorized-rce
+    tags: xlens-seed,docker-api-unauthorized-rce
+http:
+    - id: r0
+      method: GET
+      path:
+        - '{{BaseURL}}/info'
+      matchers-condition: and
+      matchers:
+        - type: status
+          status:
+            - 200
+        - type: regex
+          part: header
+          regex:
+            - (?im)^content-type:\s*.*json
+        - type: word
+          part: body
+          words:
+            - KernelVersion
+        - type: word
+          part: body
+          words:
+            - RegistryConfig
+        - type: word
+          part: body
+          words:
+            - DockerRootDir

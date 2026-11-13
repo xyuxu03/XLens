@@ -297,8 +297,8 @@ func (r *JobRepo) RequeueExpired(ctx context.Context) (int, error) {
 	now := formatTime(nowUTC())
 	// Claim the write lock first so the SELECT-then-UPDATE is atomic.
 	claimed := 0
-	err := immediateTx(context.Background(), r.db, func(conn *sql.Conn) error {
-		rows, err := conn.QueryContext(context.Background(), `
+	err := immediateTx(ctx, r.db, func(conn *sql.Conn) error {
+		rows, err := conn.QueryContext(ctx, `
 SELECT id, attempt, max_attempts FROM job
 WHERE status IN ('leased', 'running') AND lease_expires_at IS NOT NULL AND lease_expires_at < ?`, now)
 		if err != nil {

@@ -79,10 +79,11 @@ type JSAPIAnalyzeResult struct {
 	Written   int          `json:"written"`
 }
 
-// JSEndpointSink persists validated candidates. It is implemented by the
+// JSEndpointSink persists AI-inferred candidates. It is implemented by the
 // storage layer so the ai package stays free of scanner/storage imports.
+// Candidates never enter the canonical endpoint table on their own.
 type JSEndpointSink interface {
-	WriteJSEndpoints(ctx context.Context, projectID string, endpoints []JSEndpoint) (int, error)
+	WriteJSEndpoints(ctx context.Context, projectID, runID string, endpoints []JSEndpoint) (int, error)
 }
 
 const jsAPIPrompt = `你是 XLens 的 JavaScript/API 攻击面分析助手，只做信息收集与接口提取，不做漏洞利用。
@@ -125,12 +126,23 @@ func (s *Service) WithJSEndpointSink(sink JSEndpointSink) *Service {
 	return s
 }
 
+// jsAnalyzeConcurrency bounds concurrent manual AI analyses. A scan never
+// triggers this automatically; operators start it explicitly and the queue is
+// intentionally small so one project cannot exhaust the model budget.
+var jsAnalyzeConcurrency = make(chan struct{}, 2)
+
 // AnalyzeJSEndpoints runs one JS -> API extraction pass, persists the model's
-// insight, and (when a sink is configured) writes validated candidates as
-// endpoint assets with source "ai".
+// insight, and (when a sink is configured) records inferred candidates in
+// ai_endpoint_candidate. It never writes canonical endpoint facts.
 func (s *Service) AnalyzeJSEndpoints(ctx context.Context, req JSAPIAnalyzeRequest) (*JSAPIAnalyzeResult, error) {
 	if s.store == nil || s.factory == nil {
 		return nil, fmt.Errorf("%w: ai service is not fully configured", ErrDisabled)
+	}
+	select {
+	case jsAnalyzeConcurrency <- struct{}{}:
+		defer func() { <-jsAnalyzeConcurrency }()
+	case <-ctx.Done():
+		return nil, ctx.Err()
 	}
 	cfg, err := s.loadConfig(ctx)
 	if err != nil {
@@ -172,7 +184,7 @@ func (s *Service) AnalyzeJSEndpoints(ctx context.Context, req JSAPIAnalyzeReques
 			return nil, err
 		}
 		eps := decodeJSEndpoints(cached.Payload)
-		return &JSAPIAnalyzeResult{Run: run, Insight: cached, Endpoints: eps, Written: s.writeJSEndpoints(ctx, req.ProjectID, eps)}, nil
+		return &JSAPIAnalyzeResult{Run: run, Insight: cached, Endpoints: eps, Written: s.writeJSEndpoints(ctx, req.ProjectID, run.ID, eps)}, nil
 	}
 	if err := s.store.CreateRun(ctx, run); err != nil {
 		return nil, err
@@ -198,7 +210,7 @@ func (s *Service) AnalyzeJSEndpoints(ctx context.Context, req JSAPIAnalyzeReques
 					if uerr := s.store.UpdateRun(ctx, run); uerr != nil {
 						return nil, uerr
 					}
-					return &JSAPIAnalyzeResult{Run: run, Insight: insight, Endpoints: eps, Written: s.writeJSEndpoints(ctx, req.ProjectID, eps)}, nil
+					return &JSAPIAnalyzeResult{Run: run, Insight: insight, Endpoints: eps, Written: s.writeJSEndpoints(ctx, req.ProjectID, run.ID, eps)}, nil
 				}
 				err = ierr
 			} else {
@@ -209,13 +221,13 @@ func (s *Service) AnalyzeJSEndpoints(ctx context.Context, req JSAPIAnalyzeReques
 	return nil, s.failRun(run, err)
 }
 
-func (s *Service) writeJSEndpoints(ctx context.Context, projectID string, eps []JSEndpoint) int {
+func (s *Service) writeJSEndpoints(ctx context.Context, projectID, runID string, eps []JSEndpoint) int {
 	if s.jsSink == nil || len(eps) == 0 {
 		return 0
 	}
 	// Persistence is best-effort: a write failure must not fail the run, the
 	// Insight still records what the model found.
-	if n, err := s.jsSink.WriteJSEndpoints(ctx, projectID, eps); err == nil {
+	if n, err := s.jsSink.WriteJSEndpoints(ctx, projectID, runID, eps); err == nil {
 		return n
 	}
 	return 0

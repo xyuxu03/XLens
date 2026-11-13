@@ -1,0 +1,21 @@
+id: seacms-rce
+info:
+    name: seacms-rce
+    author: xlens
+    severity: high
+    reference:
+        - https://www.jianshu.com/p/8d878330a42f
+    tags: xlens-seed,seacms-rce
+variables:
+    r: '{{rand_int(800000000,1000000000)}}'
+    r1: '{{rand_int(800000000,1000000000)}}'
+http:
+    - id: r0
+      method: GET
+      path:
+        - '{{BaseURL}}/'
+      matchers-condition: and
+      matchers:
+        - type: dsl
+          dsl:
+            - status_code == 200 && contains(body, to_string(to_string((to_number(r) + to_number(r1)))))

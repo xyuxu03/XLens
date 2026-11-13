@@ -146,28 +146,6 @@ export const generatedRoutes: GeneratedRoute[] = [
     }
   },
   {
-    name: 'mcp',
-    path: '/mcp',
-    component: 'layout.base$view.mcp',
-    meta: {
-      title: 'mcp',
-      i18nKey: 'route.mcp',
-      icon: 'mdi:console-network-outline',
-      order: 11
-    }
-  },
-  {
-    name: 'policies',
-    path: '/policies',
-    component: 'layout.base$view.policies',
-    meta: {
-      title: 'policies',
-      i18nKey: 'route.policies',
-      icon: 'mdi:tune-vertical',
-      order: 9
-    }
-  },
-  {
     name: 'profile',
     path: '/profile',
     component: 'layout.base$view.profile',
@@ -186,7 +164,7 @@ export const generatedRoutes: GeneratedRoute[] = [
       title: 'rules',
       i18nKey: 'route.rules',
       icon: 'mdi:library-outline',
-      order: 10
+      order: 9
     }
   },
   {
@@ -216,13 +194,125 @@ export const generatedRoutes: GeneratedRoute[] = [
   {
     name: 'system-settings',
     path: '/system-settings',
-    component: 'layout.base$view.system-settings',
+    component: 'layout.base',
     meta: {
       title: 'system-settings',
       i18nKey: 'route.system-settings',
       icon: 'mdi:cog-outline',
-      order: 12
-    }
+      order: 10
+    },
+    children: [
+      {
+        name: 'system-settings_ai',
+        path: '/system-settings/ai',
+        component: 'view.system-settings_ai',
+        meta: {
+          title: 'system-settings_ai',
+          i18nKey: 'route.system-settings_ai',
+          icon: 'mdi:brain',
+          order: 3
+        }
+      },
+      {
+        name: 'system-settings_audit',
+        path: '/system-settings/audit',
+        component: 'view.system-settings_audit',
+        meta: {
+          title: 'system-settings_audit',
+          i18nKey: 'route.system-settings_audit',
+          icon: 'mdi:shield-account-outline',
+          order: 11
+        }
+      },
+      {
+        name: 'system-settings_cdn',
+        path: '/system-settings/cdn',
+        component: 'view.system-settings_cdn',
+        meta: {
+          title: 'system-settings_cdn',
+          i18nKey: 'route.system-settings_cdn',
+          icon: 'mdi:cloud-outline',
+          order: 5
+        }
+      },
+      {
+        name: 'system-settings_enrich',
+        path: '/system-settings/enrich',
+        component: 'view.system-settings_enrich',
+        meta: {
+          title: 'system-settings_enrich',
+          i18nKey: 'route.system-settings_enrich',
+          icon: 'mdi:database-search-outline',
+          order: 4
+        }
+      },
+      {
+        name: 'system-settings_interface',
+        path: '/system-settings/interface',
+        component: 'view.system-settings_interface',
+        meta: {
+          title: 'system-settings_interface',
+          i18nKey: 'route.system-settings_interface',
+          icon: 'mdi:view-dashboard-outline',
+          order: 8
+        }
+      },
+      {
+        name: 'system-settings_mcp',
+        path: '/system-settings/mcp',
+        component: 'view.system-settings_mcp',
+        meta: {
+          title: 'system-settings_mcp',
+          i18nKey: 'route.system-settings_mcp',
+          icon: 'mdi:console-network-outline',
+          order: 6
+        }
+      },
+      {
+        name: 'system-settings_notifications',
+        path: '/system-settings/notifications',
+        component: 'view.system-settings_notifications',
+        meta: {
+          title: 'system-settings_notifications',
+          i18nKey: 'route.system-settings_notifications',
+          icon: 'mdi:bell-outline',
+          order: 7
+        }
+      },
+      {
+        name: 'system-settings_proxy',
+        path: '/system-settings/proxy',
+        component: 'view.system-settings_proxy',
+        meta: {
+          title: 'system-settings_proxy',
+          i18nKey: 'route.system-settings_proxy',
+          icon: 'mdi:swap-horizontal',
+          order: 1
+        }
+      },
+      {
+        name: 'system-settings_runtime',
+        path: '/system-settings/runtime',
+        component: 'view.system-settings_runtime',
+        meta: {
+          title: 'system-settings_runtime',
+          i18nKey: 'route.system-settings_runtime',
+          icon: 'mdi:speedometer',
+          order: 2
+        }
+      },
+      {
+        name: 'system-settings_users',
+        path: '/system-settings/users',
+        component: 'view.system-settings_users',
+        meta: {
+          title: 'system-settings_users',
+          i18nKey: 'route.system-settings_users',
+          icon: 'mdi:account-multiple-outline',
+          order: 10
+        }
+      }
+    ]
   },
   {
     name: 'task-new',

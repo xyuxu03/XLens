@@ -34,3 +34,8 @@ internal/webui/dist/*
 # local run scratch (config/data/logs for local MCP testing)
 .local-run/
 .idea/
+
+# local build artifacts / windows metadata
+xlens-pocimport
+xlens-fpimport
+*:Zone.Identifier

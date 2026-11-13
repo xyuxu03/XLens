@@ -9,11 +9,11 @@ import (
 
 	"github.com/xyuxu/xlens/internal/core/asset"
 	"github.com/xyuxu/xlens/internal/scanner/model"
-	"github.com/xyuxu/xlens/internal/storage/mem"
+	"github.com/xyuxu/xlens/internal/storage/storagetest"
 )
 
 func baseCfg(scope *Scope, enforce string) Config {
-	return Config{ProjectID: "p1", ScanID: "s1", StageID: "st1", Capability: "resolve", Scope: scope, Enforcement: enforce}
+	return Config{ProjectID: "p1", ScanID: "s1", StageID: "st-s1", Capability: "resolve", Scope: scope, Enforcement: enforce}
 }
 
 func TestScopeHostMatch(t *testing.T) {
@@ -39,7 +39,9 @@ func TestScopeCIDRMatch(t *testing.T) {
 }
 
 func TestMergerStrictDropsOutOfScope(t *testing.T) {
-	store := mem.New()
+	store := storagetest.Open(t)
+	storagetest.SeedProject(t, store, "p1")
+	storagetest.SeedScan(t, store, "p1", "s1")
 	sc, _ := NewScope([]string{"example.com"}, nil)
 	m := New(store, baseCfg(sc, Strict), nil)
 
@@ -57,7 +59,9 @@ func TestMergerStrictDropsOutOfScope(t *testing.T) {
 }
 
 func TestMergerDetectTagsOutOfScope(t *testing.T) {
-	store := mem.New()
+	store := storagetest.Open(t)
+	storagetest.SeedProject(t, store, "p1")
+	storagetest.SeedScan(t, store, "p1", "s1")
 	sc, _ := NewScope([]string{"example.com"}, nil)
 	m := New(store, baseCfg(sc, Detect), nil)
 
@@ -75,7 +79,9 @@ func TestMergerEgressDropsPrivate(t *testing.T) {
 	// Default egress is permissive for private space (internal scanning is the
 	// primary use case) but always denies cloud metadata.
 	{
-		store := mem.New()
+		store := storagetest.Open(t)
+		storagetest.SeedProject(t, store, "p1")
+		storagetest.SeedScan(t, store, "p1", "s1")
 		m := New(store, baseCfg(nil, Strict), nil)
 
 		ok, err := m.Process(context.Background(), asset.Finding{Type: asset.TypeIP, Value: "10.0.0.1"})
@@ -89,7 +95,9 @@ func TestMergerEgressDropsPrivate(t *testing.T) {
 
 	// Explicit deny_private drops an out-of-scope private IP.
 	{
-		store := mem.New()
+		store := storagetest.Open(t)
+		storagetest.SeedProject(t, store, "p1")
+		storagetest.SeedScan(t, store, "p1", "s1")
 		cfg := baseCfg(nil, Strict)
 		cfg.Egress = &EgressPolicy{DenyPrivate: true}
 		m := New(store, cfg, nil)
@@ -104,7 +112,9 @@ func TestMergerEgressDropsPrivate(t *testing.T) {
 	// Explicit scope wins over deny_private: an operator-scoped internal host
 	// is intentional (the primary XLens use case).
 	{
-		store := mem.New()
+		store := storagetest.Open(t)
+		storagetest.SeedProject(t, store, "p1")
+		storagetest.SeedScan(t, store, "p1", "s1")
 		sc, _ := NewScope(nil, []string{"10.0.0.0/8"})
 		cfg := baseCfg(sc, Strict)
 		cfg.Egress = &EgressPolicy{DenyPrivate: true}
@@ -116,7 +126,9 @@ func TestMergerEgressDropsPrivate(t *testing.T) {
 }
 
 func TestMergerRecordsObservationAndEdges(t *testing.T) {
-	store := mem.New()
+	store := storagetest.Open(t)
+	storagetest.SeedProject(t, store, "p1")
+	storagetest.SeedScan(t, store, "p1", "s1")
 	m := New(store, baseCfg(nil, Strict), nil)
 	m.WithClock(func() time.Time { return time.Date(2026, 9, 20, 0, 0, 0, 0, time.UTC) })
 
@@ -154,7 +166,9 @@ func TestMergerRecordsObservationAndEdges(t *testing.T) {
 // derived into Endpoint.AuthRequired so search_endpoints can triage the
 // auth-gated surface without re-probing.
 func TestMergerEndpointAuthRequired(t *testing.T) {
-	store := mem.New()
+	store := storagetest.Open(t)
+	storagetest.SeedProject(t, store, "p1")
+	storagetest.SeedScan(t, store, "p1", "s1")
 	m := New(store, baseCfg(nil, Strict), nil)
 
 	proc := func(url string, status int) {

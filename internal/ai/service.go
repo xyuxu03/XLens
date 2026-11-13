@@ -203,13 +203,17 @@ func (s *Service) ListInsights(ctx context.Context, q InsightQuery) ([]*Insight,
 	return insights, err
 }
 
+// TestModel probes the configured model endpoint. It deliberately ignores the
+// "enabled" toggle: that switch gates the chat/analysis features, not whether
+// the endpoint is reachable. Treating a reachable-but-disabled endpoint as 503
+// "ai is disabled" made the console's 测试连接 button look broken.
 func (s *Service) TestModel(ctx context.Context) (CompletionResult, error) {
 	cfg, err := s.loadConfig(ctx)
 	if err != nil {
 		return CompletionResult{}, err
 	}
-	if !cfg.Enabled || s.factory == nil {
-		return CompletionResult{}, ErrDisabled
+	if s.factory == nil {
+		return CompletionResult{}, fmt.Errorf("%w: no model factory is wired", ErrDisabled)
 	}
 	model, err := s.factory(cfg)
 	if err != nil {

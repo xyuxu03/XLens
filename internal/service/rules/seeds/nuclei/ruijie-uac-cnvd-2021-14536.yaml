@@ -1,0 +1,29 @@
+id: ruijie-uac-cnvd-2021-14536
+info:
+  name: 'ruijie-uac-cnvd-2021-14536'
+  author: xlens
+  severity: medium
+  reference:
+  - https://mp.weixin.qq.com/s?__biz=Mzg3NDU2MTg0Ng==&mid=2247483972&idx=1&sn=b51678c6206a533330b0279454335065
+  tags: xlens-seed
+http:
+- method: GET
+  path:
+  - '{{BaseURL}}/login.php'
+  matchers-condition: and
+  matchers:
+  - type: status
+    status:
+    - 200
+  - type: word
+    part: body
+    words:
+    - <title>RG-UAC登录页面</title>
+  - type: word
+    part: body
+    words:
+    - get_dkey_passwd
+  - type: regex
+    part: body
+    regex:
+    - '"password":"[a-f0-9]{32}"'

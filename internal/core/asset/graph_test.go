@@ -8,11 +8,15 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/xyuxu/xlens/internal/core/asset"
-	"github.com/xyuxu/xlens/internal/storage/mem"
+	"github.com/xyuxu/xlens/internal/storage"
+	"github.com/xyuxu/xlens/internal/storage/storagetest"
 )
 
-func newGraph(t *testing.T) (*asset.Graph, *mem.Store) {
-	store := mem.New()
+func newGraph(t *testing.T) (*asset.Graph, *storage.Store) {
+	store := storagetest.Open(t)
+	storagetest.SeedProject(t, store, "p1")
+	storagetest.SeedScan(t, store, "p1", "t1")
+	storagetest.SeedScan(t, store, "p1", "t2")
 	g := asset.NewGraph(store, slog.New(slog.DiscardHandler))
 	return g, store
 }
@@ -84,7 +88,7 @@ func TestGraphIngestMergesOnReingest(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, urls, 1)
 	require.Equal(t, "t2", urls[0].SourceScanID)
-	require.Equal(t, 200, urls[0].Attrs["status_code"])
+	require.EqualValues(t, 200, urls[0].Attrs["status_code"]) // JSON round-trips numbers as float64
 	require.Equal(t, "old", urls[0].Attrs["title"])
 	require.ElementsMatch(t, []string{"a", "b"}, urls[0].Tags)
 }

@@ -1,0 +1,22 @@
+id: ezoffice-dpwnloadhttp.jsp-filedownload
+info:
+    name: ezoffice-dpwnloadhttp.jsp-filedownload
+    author: xlens
+    severity: medium
+    reference:
+        - https://github.com/PeiQi0/PeiQi-WIKI-Book/blob/main/docs/wiki/oa/%E4%B8%87%E6%88%B7OA/%E4%B8%87%E6%88%B7OA%20downloadhttp.jsp%20%E4%BB%BB%E6%84%8F%E6%96%87%E4%BB%B6%E4%B8%8B%E8%BD%BD%E6%BC%8F%E6%B4%9E.md
+    tags: xlens-seed,ezoffice-dpwnloadhttp.jsp-filedownload
+http:
+    - id: r0
+      method: GET
+      path:
+        - '{{BaseURL}}/'
+      matchers-condition: and
+      matchers:
+        - type: status
+          status:
+            - 200
+        - type: regex
+          part: header
+          regex:
+            - (?im)^filename:\s*.*\.\./public/edit/jsp/config\.jsp

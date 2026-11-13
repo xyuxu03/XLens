@@ -10,16 +10,17 @@ import (
 	"github.com/xyuxu/xlens/internal/core/asset"
 	"github.com/xyuxu/xlens/internal/scanner/model"
 	"github.com/xyuxu/xlens/internal/service"
-	"github.com/xyuxu/xlens/internal/storage/mem"
+	"github.com/xyuxu/xlens/internal/service/servicetest"
+	"github.com/xyuxu/xlens/internal/storage/storagetest"
 )
 
 func TestAIReconRunnerEnforcesScopeAtValidateAndStart(t *testing.T) {
 	ctx := context.Background()
-	store := mem.New()
+	store := storagetest.Open(t)
 	require.NoError(t, store.CreateProject(ctx, &asset.Project{
 		ID: "p-ai-recon", Name: "ai-recon", ScopeDomains: []string{"example.test"}, CreatedAt: time.Now(),
 	}))
-	runner := service.NewAIReconRunner(newScanSvc(store))
+	runner := service.NewAIReconRunner(servicetest.NewScanSvc(store))
 	action := &ai.Action{
 		ID: "aia-scope", ProjectID: "p-ai-recon", Capability: "crawl",
 		Targets: []string{"https://evil.test"}, Rate: "normal",
@@ -43,7 +44,7 @@ func TestAIReconRunnerEnforcesScopeAtValidateAndStart(t *testing.T) {
 }
 
 func TestAIReconRunnerRejectsExpansiveAndDangerousRequests(t *testing.T) {
-	runner := service.NewAIReconRunner(newScanSvc(mem.New()))
+	runner := service.NewAIReconRunner(servicetest.NewScanSvc(storagetest.Open(t)))
 	for _, action := range []*ai.Action{
 		{ProjectID: "p", Capability: "port", Targets: []string{"10.0.0.0/8"}, Rate: "normal"},
 		{ProjectID: "p", Capability: "nuclei", Targets: []string{"https://example.test"}, Rate: "normal"},

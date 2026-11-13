@@ -12,6 +12,7 @@ import {
 } from '@/service/api';
 import { formatFromNow } from '@/utils/format';
 import { copyToClipboard } from '@/utils/clipboard';
+import { MODAL_WIDTH } from '@/constants/ui';
 import { useTablePage } from '@/composables/useTablePage';
 
 const loading = ref(false);
@@ -184,11 +185,11 @@ const columns: DataTableColumns<Api.Notify.Channel> = [
   {
     title: '回调地址',
     key: 'callback',
-    minWidth: 300,
+    minWidth: 300, ellipsis: { tooltip: true },
     render: row =>
       row.kind === 'wps'
         ? h('div', { class: 'flex items-center gap-4px' }, [
-            h('span', { class: 'font-mono text-xs break-all' }, callbackURL(row)),
+            h('span', { class: 'block truncate font-mono text-xs', title: callbackURL(row) }, callbackURL(row)),
             h(NButton, { size: 'tiny', onClick: () => copyCallback(row) }, { default: () => '复制' })
           ])
         : '—'
@@ -253,16 +254,18 @@ const columns: DataTableColumns<Api.Notify.Channel> = [
       </NPagination>
     </div>
 
-    <NModal v-model:show="modal" preset="card" :title="editing ? '编辑渠道' : '新建渠道'" style="width: 560px">
-      <NForm label-placement="top" size="small" :show-feedback="false">
-        <NFormItem label="名称">
-          <NInput v-model:value="form.name" placeholder="如：SRC 告警群" size="small" />
-        </NFormItem>
-        <NFormItem label="类型">
-          <NSelect v-model:value="form.kind" :options="kindsCatalog.map(k => ({ label: kindMeta[k]?.label || k, value: k }))" />
-        </NFormItem>
+    <NModal v-model:show="modal" preset="card" :title="editing ? '编辑渠道' : '新建渠道'" :style="{ width: `${MODAL_WIDTH.rich}px`, maxWidth: 'calc(100vw - 40px)' }">
+      <NForm label-placement="top" :show-feedback="false">
+        <div class="grid grid-cols-2 gap-12px">
+          <NFormItem label="名称">
+            <NInput v-model:value="form.name" placeholder="如：SRC 告警群" />
+          </NFormItem>
+          <NFormItem label="类型">
+            <NSelect v-model:value="form.kind" :options="kindsCatalog.map(k => ({ label: kindMeta[k]?.label || k, value: k }))" />
+          </NFormItem>
+        </div>
         <NFormItem v-for="[key, label, secret, required] in configFields" :key="key" :label="label" :required="required">
-          <NInput v-model:value="form.config[key]" :type="secret ? 'password' : 'text'" :show-password-on="secret ? 'click' : undefined" size="small" />
+          <NInput v-model:value="form.config[key]" :type="secret ? 'password' : 'text'" :show-password-on="secret ? 'click' : undefined" />
         </NFormItem>
         <NAlert v-if="form.kind === 'wps'" type="info" :bordered="false" class="mb-12px">
           填写机器人 Key 后，可在列表复制回调地址，WPS 群 @机器人 即可让 AI 执行扫描。
@@ -274,15 +277,18 @@ const columns: DataTableColumns<Api.Notify.Channel> = [
             </NSpace>
           </NCheckboxGroup>
         </NFormItem>
-        <NFormItem label="启用">
-          <NSwitch v-model:value="form.enabled" />
-        </NFormItem>
       </NForm>
       <template #footer>
-        <NSpace justify="end">
-          <NButton @click="modal = false">取消</NButton>
-          <NButton type="primary" @click="save">保存</NButton>
-        </NSpace>
+        <div class="flex items-center justify-between">
+          <div class="flex items-center gap-8px">
+            <NSwitch v-model:value="form.enabled" />
+            <span class="text-xs text-secondary">启用</span>
+          </div>
+          <div class="flex gap-8px">
+            <NButton @click="modal = false">取消</NButton>
+            <NButton type="primary" @click="save">保存</NButton>
+          </div>
+        </div>
       </template>
     </NModal>
   </div>

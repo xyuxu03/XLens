@@ -23,6 +23,10 @@ var (
 	// ErrInvalidState marks scan lifecycle requests that do not fit the
 	// current scan state (e.g. pausing a completed scan); mapped to HTTP 409.
 	ErrInvalidState = errors.New("invalid scan state")
+	// ErrScheduleAlreadyRunning marks a scheduled run that was rejected because
+	// the schedule still has a non-terminal scan. The cron runner and RunNow
+	// used to race here and create two scans for the same schedule.
+	ErrScheduleAlreadyRunning = errors.New("schedule already has an active scan")
 )
 
 // IsNotFound reports whether err wraps ErrNotFound.
@@ -100,7 +104,7 @@ func (c *JobCounts) Active() int { return c.Queued + c.Leased + c.Running }
 // ---------------------------------------------------------------------------
 
 // Store is the complete persistence surface required by the scanner core.
-// Implementations: storage (PostgreSQL) and storage/mem (tests).
+// Implementation: storage.Store (SQLite). Tests use storage/storagetest.
 // Project persistence is provided separately by asset.ProjectStore.
 type Store interface {
 	ScanStore
@@ -117,6 +121,10 @@ type Store interface {
 // ScanStore persists Scan headers and their aggregate progress.
 type ScanStore interface {
 	CreateScan(ctx context.Context, s *Scan) error
+	// CreateScanAggregate creates the target set, the scan header and all of
+	// its stages atomically. A failure anywhere leaves no partial rows behind,
+	// so a retried create cannot produce a duplicate or orphaned scan.
+	CreateScanAggregate(ctx context.Context, ts *TargetSet, targets []*Target, s *Scan, stages []*Stage) error
 	GetScan(ctx context.Context, id string) (*Scan, error)
 	// GetScanBySeq resolves the public integer ID (dual addressing).
 	GetScanBySeq(ctx context.Context, seq int) (*Scan, error)
@@ -212,6 +220,11 @@ type EndpointStore interface {
 	ListEndpoints(ctx context.Context, q EndpointQuery) ([]*Endpoint, error)
 	// CountEndpoints returns the total for the same query (M5.1).
 	CountEndpoints(ctx context.Context, q EndpointQuery) (int, error)
+	// AI-inferred candidates live in a separate table; only deterministic
+	// parsers write Endpoint facts.
+	UpsertEndpointCandidates(ctx context.Context, c *EndpointCandidate) error
+	ListEndpointCandidates(ctx context.Context, q EndpointCandidateQuery) ([]*EndpointCandidate, error)
+	CountEndpointCandidates(ctx context.Context, q EndpointCandidateQuery) (int, error)
 }
 
 // EventStore persists scan events for replay/audit.

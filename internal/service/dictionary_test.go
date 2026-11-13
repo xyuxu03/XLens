@@ -7,11 +7,12 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/xyuxu/xlens/internal/service"
+	"github.com/xyuxu/xlens/internal/service/contract"
+	"github.com/xyuxu/xlens/internal/service/rules"
 )
 
 func TestDictionaryStoreCustomOverride(t *testing.T) {
-	store := service.NewDictionaryStore(filepath.Join(t.TempDir(), "dictionaries"))
+	store := rules.NewDictionaryStore(filepath.Join(t.TempDir(), "dictionaries"))
 	if _, custom, err := store.Read("file-fuzz"); err != nil || custom {
 		t.Fatalf("empty override = custom %v, err %v", custom, err)
 	}
@@ -26,7 +27,7 @@ func TestDictionaryStoreCustomOverride(t *testing.T) {
 	if string(got) != string(content) {
 		t.Fatal("dictionary content changed during save")
 	}
-	lines := service.DictionaryLines(got)
+	lines := rules.DictionaryLines(got)
 	if len(lines) != 3 || lines[0] != "admin" || lines[2] != "internal" {
 		t.Fatalf("unexpected dictionary lines: %#v", lines)
 	}
@@ -36,11 +37,11 @@ func TestDictionaryValidationLimits(t *testing.T) {
 	cases := [][]byte{
 		{0xff, 0xfe},
 		[]byte("good\x00bad"),
-		[]byte(strings.Repeat("a\n", service.MaxDictionaryLines+1)),
-		[]byte(strings.Repeat("x", service.MaxDictionaryLineBytes+1)),
+		[]byte(strings.Repeat("a\n", rules.MaxDictionaryLines+1)),
+		[]byte(strings.Repeat("x", rules.MaxDictionaryLineBytes+1)),
 	}
 	for _, data := range cases {
-		if err := service.ValidateDictionary(data); !service.IsValidation(err) {
+		if err := rules.ValidateDictionary(data); !contract.IsValidation(err) {
 			t.Fatalf("ValidateDictionary error = %v, want validation error", err)
 		}
 	}
@@ -48,8 +49,8 @@ func TestDictionaryValidationLimits(t *testing.T) {
 
 func TestDictionaryRejectsUnsafeNameAndSymlink(t *testing.T) {
 	root := filepath.Join(t.TempDir(), "dictionaries")
-	store := service.NewDictionaryStore(root)
-	if err := store.Save("../outside", []byte("bad")); !errors.Is(err, service.ErrRulePath) {
+	store := rules.NewDictionaryStore(root)
+	if err := store.Save("../outside", []byte("bad")); !errors.Is(err, rules.ErrRulePath) {
 		t.Fatalf("unsafe name error = %v", err)
 	}
 	if err := os.MkdirAll(root, 0o755); err != nil {
@@ -62,7 +63,7 @@ func TestDictionaryRejectsUnsafeNameAndSymlink(t *testing.T) {
 	if err := os.Symlink(outside, filepath.Join(root, "file-fuzz.txt")); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := store.Read("file-fuzz"); !errors.Is(err, service.ErrRulePath) {
+	if _, _, err := store.Read("file-fuzz"); !errors.Is(err, rules.ErrRulePath) {
 		t.Fatalf("symlink override error = %v", err)
 	}
 }

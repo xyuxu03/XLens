@@ -18,6 +18,7 @@ const (
 	FieldHeaders = "headers"
 	FieldURL     = "url"
 	FieldCert    = "cert"
+	FieldFavicon = "favicon"
 )
 
 // Rule is one fingerprint entry. Pattern is a case-insensitive substring by
@@ -43,7 +44,7 @@ func (r *Rule) Validate() error {
 		return fmt.Errorf("pattern is required")
 	}
 	switch r.Field {
-	case FieldBody, FieldTitle, FieldServer, FieldHeaders, FieldURL, FieldCert:
+	case FieldBody, FieldTitle, FieldServer, FieldHeaders, FieldURL, FieldCert, FieldFavicon:
 	default:
 		r.Field = FieldBody
 	}
@@ -81,6 +82,9 @@ func Match(rules []Rule, attrs map[string]any) []string {
 }
 
 func attrText(attrs map[string]any, field string) string {
+	if field == FieldFavicon {
+		field = "favicon_hash"
+	}
 	v, ok := attrs[field]
 	if !ok || v == nil {
 		return ""

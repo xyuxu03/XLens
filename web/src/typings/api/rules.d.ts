@@ -12,6 +12,8 @@ declare namespace Api {
       /** 仅 managed=true 允许编辑、删除和启停。 */
       managed: boolean;
       enabled: boolean;
+      /** community = 官方 nuclei-templates；custom = 移植或自建，位于 xlens-seeds/ 与 custom/ 目录。 */
+      origin: 'community' | 'custom';
     }
 
     interface TemplateQuery {
@@ -66,12 +68,27 @@ declare namespace Api {
       by_severity: Record<string, number>;
       managed: number;
       disabled: number;
+      /** 移植/自建模板数。 */
+      custom: number;
+      /** 官方 nuclei 模板数。 */
+      community: number;
+    }
+
+    interface SyncStatus {
+      status: 'idle' | 'running' | 'completed' | 'failed';
+      running: boolean;
+      extracted: number;
+      total: number;
+      source?: string;
+      error?: string;
+      started_at?: string;
+      finished_at?: string;
     }
 
     interface Fingerprint {
       id: string;
       name: string;
-      field: 'body' | 'title' | 'server' | 'headers' | 'url' | 'cert';
+      field: 'body' | 'title' | 'server' | 'headers' | 'url' | 'cert' | 'favicon';
       pattern: string;
       regex: boolean;
       created_at: string;
@@ -92,17 +109,6 @@ declare namespace Api {
       custom: boolean;
       size: number;
       count: number;
-    }
-
-    interface PoCPlugin {
-      plugin_name: string;
-      vul_name: string;
-      app_name: string;
-      severity: string;
-      scheme: string;
-      plugin_type: string;
-      size: number;
-      updated_at: string;
     }
 
     interface CDNRule {

@@ -1,0 +1,29 @@
+id: kubernetes-version
+info:
+    name: Kubernetes Version Exposure
+    author: xlens
+    severity: info
+    description: Searches for exposed Kubernetes API servers which return version information unauthenticated
+    tags: xlens-seed,kubernetes-version,kubernetes,version,detect
+http:
+    - id: r0
+      method: GET
+      path:
+        - '{{BaseURL}}/version'
+      matchers-condition: and
+      matchers:
+        - type: status
+          status:
+            - 200
+        - type: word
+          part: body
+          words:
+            - gitVersion
+        - type: word
+          part: body
+          words:
+            - goVersion
+        - type: word
+          part: body
+          words:
+            - platform

@@ -1,0 +1,26 @@
+id: eea-info-leak-cnvd-2021-10543
+info:
+  name: 'eea-info-leak-cnvd-2021-10543'
+  author: xlens
+  severity: medium
+  description: MessageSolution Enterprise Email Archiving (EEA) Info Leak.
+  reference:
+  - https://exp1orer.github.io
+  tags: xlens-seed
+http:
+- method: GET
+  path:
+  - '{{BaseURL}}/authenticationserverservlet'
+  matchers-condition: and
+  matchers:
+  - type: status
+    status:
+    - 200
+  - type: regex
+    part: body
+    regex:
+    - <username>(.*?)</username>
+  - type: regex
+    part: body
+    regex:
+    - <password>(.*?)</password>

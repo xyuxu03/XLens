@@ -1,0 +1,19 @@
+id: alibaba-nacos
+info:
+    name: alibaba-nacos
+    author: xlens
+    severity: medium
+    reference:
+        - https://blog.csdn.net/caiqiiqi/article/details/112005424
+    tags: xlens-seed,alibaba-nacos
+http:
+    - id: r0
+      method: GET
+      path:
+        - '{{BaseURL}}/'
+      matchers-condition: and
+      matchers:
+        - type: word
+          part: body
+          words:
+            - <title>Nacos</title>

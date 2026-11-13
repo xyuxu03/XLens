@@ -1,4 +1,5 @@
 import { ref, watch, type Ref } from 'vue';
+import { useDebounceFn } from '@vueuse/core';
 
 export interface PagedEnvelope<T> {
   items: T[];
@@ -18,6 +19,8 @@ interface Options<T, F extends object> {
   pageSize?: number;
   pageSizes?: number[];
   immediate?: boolean;
+  /** debounce (ms) on filter changes, for text-input driven queries */
+  filterDebounce?: number;
 }
 
 /**
@@ -67,13 +70,8 @@ export function usePagedQuery<T, F extends object>(options: Options<T, F>) {
     void load();
   }
 
-  watch(
-    options.filters,
-    () => {
-      reload();
-    },
-    { deep: true }
-  );
+  const onFiltersChange = options.filterDebounce ? useDebounceFn(reload, options.filterDebounce) : reload;
+  watch(options.filters, onFiltersChange, { deep: true });
   watch(page, () => {
     void load();
   });

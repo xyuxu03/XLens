@@ -8,11 +8,29 @@ declare namespace Api {
       blocked_domains: string[];
       blocked_cidrs: string[];
     }
+
+    /** 单个能力在内置档位中的执行参数。 */
+    interface PresetExecInfo {
+      concurrency: number;
+      qps: number;
+      pps: number;
+    }
+
+    /** 内置速度档位及其各能力的真实参数。 */
+    interface PresetDetail {
+      name: 'stealth' | 'normal' | 'aggressive';
+      execution: Record<string, PresetExecInfo>;
+    }
+
+    interface PresetList {
+      presets: PresetDetail[];
+    }
     interface Health {
       version: string;
       uptime_seconds: number;
       db: { ok: boolean; latency_ms: number };
       scans: { active: number };
+      /** queued=待执行；running=leased+running；failed=历史 failed+dead，并非当前队列积压。 */
       jobs: { queued: number; running: number; failed: number };
       goroutines: number;
       memory: { alloc_bytes: number };
@@ -28,34 +46,6 @@ declare namespace Api {
       build_time?: string;
       build_dirty: boolean;
       schema_version: number;
-    }
-    interface ReleaseAsset {
-      name: string;
-      size: number;
-      content_type?: string;
-      browser_download_url: string;
-    }
-    interface UpdateInfo {
-      current_version: string;
-      latest_version: string;
-      update_available: boolean;
-      html_url: string;
-      notes: string;
-      published_at: string;
-      assets: ReleaseAsset[];
-    }
-    interface Backup {
-      name: string;
-      size: number;
-      sha256: string;
-      created_at: string;
-    }
-    interface RestoreResult {
-      id: string;
-      size: number;
-      sha256: string;
-      schema_version: number;
-      restart_required: boolean;
     }
   }
 }

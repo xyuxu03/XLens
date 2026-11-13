@@ -1,0 +1,24 @@
+id: frp-dashboard-unauth
+info:
+  name: frp Dashboard API 未授权访问
+  author: xlens
+  severity: high
+  description: frp 管理端 /api/proxy/tcp 未认证可访问，暴露内网代理通道配置。
+  tags: xlens-seed,unauth,frp
+http:
+  - method: GET
+    path:
+      - "{{BaseURL}}/api/proxy/tcp"
+    matchers-condition: and
+    matchers:
+      - type: status
+        status:
+          - 200
+      - type: word
+        part: body
+        words:
+          - "proxies"
+      - type: word
+        part: header
+        words:
+          - "text/plain"

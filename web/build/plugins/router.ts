@@ -35,21 +35,21 @@ export function setupElegantRouter() {
         'scan-detail': 'tasks',
         'task-new': 'tasks',
         profile: 'asset-search',
-        'iframe-page': 'dashboard',
-        'pipeline-editor': 'pipelines'
+        'iframe-page': 'dashboard'
       };
 
+      // NOTE: for routes that already exist in src/router/elegant/routes.ts the
+      // generated file's meta wins — keep these maps in sync with it.
       const iconMap: Partial<Record<RouteKey, string>> = {
         dashboard: 'mdi:view-dashboard-outline',
         groups: 'mdi:folder-outline',
         tasks: 'mdi:radar',
         'asset-search': 'mdi:magnify-scan',
         schedules: 'mdi:calendar-clock-outline',
-        policies: 'mdi:tune-vertical',
-        rules: 'mdi:library-outline',
-        pipelines: 'mdi:sitemap-outline',
+        icp: 'mdi:file-certificate-outline',
+        intel: 'mdi:shield-search',
         ai: 'mdi:brain',
-        mcp: 'mdi:console-network-outline',
+        rules: 'mdi:library-outline',
         'system-settings': 'mdi:cog-outline'
       };
 
@@ -59,12 +59,11 @@ export function setupElegantRouter() {
         tasks: 3,
         'asset-search': 4,
         schedules: 5,
-        policies: 6,
-        rules: 7,
-        pipelines: 8,
-        ai: 9,
-        mcp: 10,
-        'system-settings': 11
+        icp: 6,
+        intel: 7,
+        ai: 8,
+        rules: 9,
+        'system-settings': 10
       };
 
       /** primary list views stay alive across tab switches (ARL tab memory) */

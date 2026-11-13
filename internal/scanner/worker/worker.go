@@ -22,7 +22,10 @@ import (
 
 // EmitFactory builds a job-scoped emit func (a Finding Merger bound to the
 // job's project/scan/stage). Returning an error fails the job without retry.
-type EmitFactory func(job *model.Job) (model.EmitFunc, error)
+// ctx is the worker's lease-scoped context: the factory must use it for its
+// reads so a cancelled scan stops leasing work instead of finishing the
+// lookup on a detached context.
+type EmitFactory func(ctx context.Context, job *model.Job) (model.EmitFunc, error)
 
 // Config configures a Pool.
 type Config struct {
@@ -134,7 +137,7 @@ func (p *Pool) runJob(ctx context.Context, capName string, job *model.Job) {
 		p.log.Warn("mark running skipped (lease lost)", "job", job.ID, "capability", capName, "err", err)
 		return
 	}
-	emit, err := p.emit(job)
+	emit, err := p.emit(ctx, job)
 	if err != nil {
 		_ = p.q.Fail(ctx, job.ID, p.cfg.Owner, "emit factory: "+err.Error(), false)
 		return

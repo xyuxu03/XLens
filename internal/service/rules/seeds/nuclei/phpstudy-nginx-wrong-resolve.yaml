@@ -1,0 +1,104 @@
+id: phpstudy-nginx-wrong-resolve
+info:
+    name: phpstudy-nginx-wrong-resolve
+    author: xlens
+    severity: medium
+    reference:
+        - https://www.seebug.org/vuldb/ssvid-98364
+    tags: xlens-seed,phpstudy-nginx-wrong-resolve
+variables:
+    name: '{{rand_int(10000000,99999999)}}'
+http:
+    - id: html0
+      method: GET
+      path:
+        - '{{BaseURL}}/{{name}}.php'
+      matchers-condition: and
+      matchers:
+        - type: status
+          status:
+            - 200
+          negative: true
+    - id: html1
+      method: GET
+      path:
+        - '{{BaseURL}}/index.html'
+      matchers-condition: and
+      matchers:
+        - type: status
+          status:
+            - 200
+        - type: regex
+          part: header
+          regex:
+            - (?im)^Server:\s*.*nginx
+    - id: html2
+      method: GET
+      path:
+        - '{{BaseURL}}/index.html/.php'
+      matchers-condition: and
+      matchers:
+        - type: status
+          status:
+            - 200
+        - type: regex
+          part: header
+          regex:
+            - (?im)^Server:\s*.*nginx
+    - id: html3
+      method: GET
+      path:
+        - '{{BaseURL}}/index.html/.xxx'
+      matchers-condition: and
+      matchers:
+        - type: status
+          status:
+            - 200
+          negative: true
+    - id: php0
+      method: GET
+      path:
+        - '{{BaseURL}}/{{name}}.php'
+      matchers-condition: and
+      matchers:
+        - type: status
+          status:
+            - 200
+          negative: true
+    - id: php1
+      method: GET
+      path:
+        - '{{BaseURL}}/index.php'
+      matchers-condition: and
+      matchers:
+        - type: status
+          status:
+            - 200
+        - type: regex
+          part: header
+          regex:
+            - (?im)^Server:\s*.*nginx
+    - id: php2
+      method: GET
+      path:
+        - '{{BaseURL}}/index.php/.php'
+      matchers-condition: and
+      matchers:
+        - type: status
+          status:
+            - 200
+        - type: regex
+          part: header
+          regex:
+            - (?im)^Server:\s*.*nginx
+    - id: php3
+      method: GET
+      path:
+        - '{{BaseURL}}/index.php/.xxx'
+      matchers-condition: and
+      matchers:
+        - type: status
+          status:
+            - 200
+          negative: true
+flow: http(0) && http(1) && http(2) && http(3) || http(4) && http(5) && http(6) && http(7)

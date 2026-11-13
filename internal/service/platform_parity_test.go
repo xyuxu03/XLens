@@ -11,13 +11,17 @@ import (
 	"github.com/xyuxu/xlens/internal/core/asset"
 	"github.com/xyuxu/xlens/internal/scanner/model"
 	"github.com/xyuxu/xlens/internal/scanner/policy"
-	"github.com/xyuxu/xlens/internal/service"
-	"github.com/xyuxu/xlens/internal/storage/mem"
+	"github.com/xyuxu/xlens/internal/service/orchestration"
+	"github.com/xyuxu/xlens/internal/service/platform"
+	"github.com/xyuxu/xlens/internal/service/rules"
+	"github.com/xyuxu/xlens/internal/service/scan"
+	"github.com/xyuxu/xlens/internal/service/servicetest"
+	"github.com/xyuxu/xlens/internal/storage/storagetest"
 )
 
 func TestFalsePositiveSuppressesAndRestoresFinding(t *testing.T) {
 	ctx := context.Background()
-	st := mem.New()
+	st := storagetest.Open(t)
 	require.NoError(t, st.CreateProject(ctx, &asset.Project{ID: "proj_p", Name: "one"}))
 	now := time.Now()
 	require.NoError(t, st.UpsertAsset(ctx, &asset.Asset{
@@ -25,7 +29,7 @@ func TestFalsePositiveSuppressesAndRestoresFinding(t *testing.T) {
 		Attrs:     map[string]any{"template_id": "demo", "matched_url": "https://app.example.com", "severity": "high"},
 		FirstSeen: now, LastSeen: now,
 	}))
-	svc := service.NewFalsePositiveService(st, st)
+	svc := rules.NewFalsePositiveService(st, st)
 	rule := &model.FalsePositive{ProjectID: "proj_p", TemplateID: "demo", Target: "app.example.com", Reason: "test fixture"}
 	require.NoError(t, svc.Create(ctx, rule))
 	hidden, err := st.ListAssets(ctx, asset.AssetQuery{ProjectID: "proj_p", Types: []asset.Type{asset.TypeVulnerability}})
@@ -43,12 +47,12 @@ func TestFalsePositiveSuppressesAndRestoresFinding(t *testing.T) {
 
 func TestCreateScanFromAssetResultSet(t *testing.T) {
 	ctx := context.Background()
-	st := mem.New()
+	st := storagetest.Open(t)
 	require.NoError(t, st.CreateProject(ctx, &asset.Project{ID: "proj_p", Name: "one"}))
 	now := time.Now()
 	require.NoError(t, st.UpsertAsset(ctx, &asset.Asset{ID: "a1", ProjectID: "proj_p", Type: asset.TypeWebApp, Value: "https://app.example.com", FirstSeen: now, LastSeen: now}))
-	svc := newScanSvc(st)
-	res, err := svc.Create(ctx, service.CreateScanRequest{
+	svc := servicetest.NewScanSvc(st)
+	res, err := svc.Create(ctx, scan.CreateScanRequest{
 		ProjectID: "proj_p", Name: "risk", Pipeline: "vulnerability_scan", AssetIDs: []string{"a1"}, Confirm: true,
 	})
 	require.NoError(t, err)
@@ -68,17 +72,17 @@ func TestCreateScanFromAssetResultSet(t *testing.T) {
 
 func TestRuntimeConfigBlocksTargetsAndSetsExecution(t *testing.T) {
 	ctx := context.Background()
-	st := mem.New()
+	st := storagetest.Open(t)
 	require.NoError(t, st.CreateProject(ctx, &asset.Project{ID: "proj_p", Name: "one"}))
-	runtime := service.NewRuntimeConfigService(st)
-	require.NoError(t, runtime.Update(ctx, service.RuntimeConfig{
+	runtime := platform.NewRuntimeConfigService(st)
+	require.NoError(t, runtime.Update(ctx, platform.RuntimeConfig{
 		DefaultPreset: "aggressive", Concurrency: 7,
 		BlockedDomains: []string{"internal.example.com"}, BlockedCIDRs: []string{"10.0.0.0/8"},
 	}))
-	svc := newScanSvc(st).WithRuntimeConfig(runtime)
-	_, err := svc.Create(ctx, service.CreateScanRequest{ProjectID: "proj_p", Pipeline: "vulnerability_scan", Targets: []string{"https://internal.example.com"}, Confirm: true})
+	svc := servicetest.NewScanSvc(st).WithRuntimeConfig(runtime)
+	_, err := svc.Create(ctx, scan.CreateScanRequest{ProjectID: "proj_p", Pipeline: "vulnerability_scan", Targets: []string{"https://internal.example.com"}, Confirm: true})
 	require.Error(t, err)
-	res, err := svc.Create(ctx, service.CreateScanRequest{ProjectID: "proj_p", Pipeline: "vulnerability_scan", Targets: []string{"https://app.example.com"}, Confirm: true})
+	res, err := svc.Create(ctx, scan.CreateScanRequest{ProjectID: "proj_p", Pipeline: "vulnerability_scan", Targets: []string{"https://app.example.com"}, Confirm: true})
 	require.NoError(t, err)
 	var snapshot policy.ScanPolicy
 	require.NoError(t, json.Unmarshal(res.Scan.Policy, &snapshot))
@@ -88,12 +92,12 @@ func TestRuntimeConfigBlocksTargetsAndSetsExecution(t *testing.T) {
 
 func TestOneShotScheduleDisablesAfterFire(t *testing.T) {
 	ctx := context.Background()
-	st := mem.New()
+	st := storagetest.Open(t)
 	require.NoError(t, st.CreateProject(ctx, &asset.Project{ID: "proj_p", Name: "one"}))
 	now := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
-	ss := newSchedSvc(st, newScanSvc(st), now)
+	ss := servicetest.NewSchedSvc(st, servicetest.NewScanSvc(st), now)
 	runAt := now.Add(time.Hour)
-	sc, err := ss.Create(ctx, service.CreateScheduleRequest{
+	sc, err := ss.Create(ctx, orchestration.CreateScheduleRequest{
 		ProjectID: "proj_p", Strategy: "subdomain", Targets: []string{"example.com"}, Kind: "once", RunAt: &runAt,
 	})
 	require.NoError(t, err)

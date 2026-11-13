@@ -18,6 +18,8 @@ import (
 	"github.com/xyuxu/xlens/internal/core/audit"
 	"github.com/xyuxu/xlens/internal/core/user"
 	"github.com/xyuxu/xlens/internal/service"
+	"github.com/xyuxu/xlens/internal/service/contract"
+	"github.com/xyuxu/xlens/internal/service/platform"
 )
 
 const toolEnabledSettingPrefix = "mcp.tool."
@@ -45,11 +47,11 @@ type PolicyConfig struct {
 }
 
 // Policy owns the global switch, per-tool switches and call-level audit. It
-// reuses service.SettingsStore and service.AuditService; without persistence
+// reuses contract.SettingsStore and platform.AuditService; without persistence
 // it retains process-local state so minimal embedders keep working.
 type Policy struct {
-	store service.SettingsStore
-	audit *service.AuditService
+	store contract.SettingsStore
+	audit *platform.AuditService
 
 	mu      sync.RWMutex
 	enabled bool
@@ -68,7 +70,7 @@ func NewPolicy(svc *service.Services) *Policy {
 
 // NewPolicyWithStore is the explicit injection form for embedders and tests.
 // store may be nil; auditService may be nil (auditing then becomes a no-op).
-func NewPolicyWithStore(store service.SettingsStore, auditService *service.AuditService) *Policy {
+func NewPolicyWithStore(store contract.SettingsStore, auditService *platform.AuditService) *Policy {
 	p := &Policy{store: store, audit: auditService, enabled: true, tools: make(map[string]bool, len(toolCatalog))}
 	for _, tool := range toolCatalog {
 		p.tools[tool.Name] = tool.DefaultEnabled

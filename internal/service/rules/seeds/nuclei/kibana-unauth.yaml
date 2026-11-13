@@ -1,0 +1,21 @@
+id: kibana-unauth
+info:
+  name: 'kibana-unauth'
+  author: xlens
+  severity: medium
+  reference:
+  - https://zhuanlan.zhihu.com/p/61215662
+  tags: xlens-seed
+http:
+- method: GET
+  path:
+  - '{{BaseURL}}/app/kibana'
+  matchers-condition: and
+  matchers:
+  - type: status
+    status:
+    - 200
+  - type: word
+    part: body
+    words:
+    - .kibanaWelcomeView

@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -46,8 +47,10 @@ type Result struct {
 }
 
 type Client struct {
-	cfg  Config
-	http *http.Client
+	cfg    Config
+	http   *http.Client
+	mu     sync.RWMutex
+	apiKey string
 }
 
 func New(cfg Config) *Client {
@@ -57,7 +60,14 @@ func New(cfg Config) *Client {
 	if cfg.Timeout <= 0 {
 		cfg.Timeout = defaultTimeout
 	}
-	return &Client{cfg: cfg, http: &http.Client{Timeout: cfg.Timeout}}
+	return &Client{cfg: cfg, http: &http.Client{Timeout: cfg.Timeout}, apiKey: strings.TrimSpace(cfg.APIKey)}
+}
+
+// SetAPIKey updates the NVD key at runtime (console-managed setting).
+func (c *Client) SetAPIKey(key string) {
+	c.mu.Lock()
+	c.apiKey = strings.TrimSpace(key)
+	c.mu.Unlock()
 }
 
 func (c *Client) Search(ctx context.Context, query string, limit int) (*Result, error) {
@@ -83,8 +93,11 @@ func (c *Client) Search(ctx context.Context, query string, limit int) (*Result, 
 	}
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("User-Agent", userAgent)
-	if strings.TrimSpace(c.cfg.APIKey) != "" {
-		req.Header.Set("apiKey", strings.TrimSpace(c.cfg.APIKey))
+	c.mu.RLock()
+	apiKey := c.apiKey
+	c.mu.RUnlock()
+	if apiKey != "" {
+		req.Header.Set("apiKey", apiKey)
 	}
 	resp, err := c.http.Do(req)
 	if err != nil {

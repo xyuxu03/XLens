@@ -1,0 +1,20 @@
+id: apache-nifi-unauth
+info:
+  name: Apache NiFi API 未授权访问
+  author: xlens
+  severity: high
+  description: NiFi /nifi-api/flow/current-user 以 anonymous 身份通过认证，数据流编排接口对外可调用。
+  tags: xlens-seed,unauth,nifi
+http:
+  - method: GET
+    path:
+      - "{{BaseURL}}/nifi-api/flow/current-user"
+    matchers-condition: and
+    matchers:
+      - type: status
+        status:
+          - 200
+      - type: word
+        part: body
+        words:
+          - '"anonymous":true'

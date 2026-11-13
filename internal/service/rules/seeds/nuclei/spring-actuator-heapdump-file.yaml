@@ -1,0 +1,22 @@
+id: spring-actuator-heapdump-file
+info:
+    name: spring-actuator-heapdump-file
+    author: xlens
+    severity: medium
+    reference:
+        - https://www.cnblogs.com/wyb628/p/8567610.html
+    tags: xlens-seed,spring-actuator-heapdump-file
+http:
+    - id: r0
+      method: GET
+      path:
+        - '{{BaseURL}}/'
+      matchers-condition: and
+      matchers:
+        - type: status
+          status:
+            - 200
+        - type: regex
+          part: header
+          regex:
+            - (?im)^content-type:\s*.*application/octet-stream

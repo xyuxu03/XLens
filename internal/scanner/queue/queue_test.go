@@ -8,25 +8,29 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/xyuxu/xlens/internal/scanner/model"
-	"github.com/xyuxu/xlens/internal/storage/mem"
+	"github.com/xyuxu/xlens/internal/storage"
+	"github.com/xyuxu/xlens/internal/storage/storagetest"
 )
 
 // seedScan creates a running scan so jobs referencing it are leasable
 // (leases only serve scans in pending/running, mirroring the PG join).
-func seedScan(t *testing.T, store *mem.Store) {
-	t.Helper()
-	err := store.CreateScan(context.Background(), &model.Scan{
-		ID: "s1", ProjectID: "p1", TargetSetID: "ts1", Pipeline: "test",
-		Status: model.ScanRunning, CreatedAt: time.Now(),
-	})
-	require.NoError(t, err)
-}
 
 func TestEnqueueIsIdempotentAndOrderIndependent(t *testing.T) {
-	q := New(mem.New())
+	q := New(func() *storage.Store {
+		s := storagetest.Open(t)
+		storagetest.SeedProject(t, s, "p1")
+		storagetest.SeedScan(t, s, "p1", "s1")
+		if err := s.CreateStage(context.Background(), &model.Stage{
+			ID: "stage2", ScanID: "s1", Name: "stage2", Capability: "resolve",
+			Status: model.StageRunning, CreatedAt: time.Now(),
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}())
 	ctx := context.Background()
 	spec := JobSpec{
-		ScanID: "scan1", StageID: "stage1", Capability: "resolve", InputKind: "resolve_names",
+		ScanID: "s1", StageID: "st-s1", Capability: "resolve", InputKind: "resolve_names",
 		Records: []any{model.ResolveName{Name: "a.example.com"}, model.ResolveName{Name: "b.example.com"}},
 	}
 	created, err := q.Enqueue(ctx, spec)
@@ -47,7 +51,12 @@ func TestEnqueueIsIdempotentAndOrderIndependent(t *testing.T) {
 }
 
 func TestEnqueueValidates(t *testing.T) {
-	q := New(mem.New())
+	q := New(func() *storage.Store {
+		s := storagetest.Open(t)
+		storagetest.SeedProject(t, s, "p1")
+		storagetest.SeedScan(t, s, "p1", "s1")
+		return s
+	}())
 	_, err := q.Enqueue(context.Background(), JobSpec{Capability: "resolve", Records: []any{model.ResolveName{Name: "a"}}})
 	require.Error(t, err)
 	_, err = q.Enqueue(context.Background(), JobSpec{StageID: "s", Capability: "resolve"})
@@ -55,11 +64,12 @@ func TestEnqueueValidates(t *testing.T) {
 }
 
 func TestLeaseHeartbeatComplete(t *testing.T) {
-	store := mem.New()
-	seedScan(t, store)
+	store := storagetest.Open(t)
+	storagetest.SeedProject(t, store, "p1")
+	storagetest.SeedScan(t, store, "p1", "s1")
 	q := New(store)
 	ctx := context.Background()
-	_, err := q.Enqueue(ctx, JobSpec{ScanID: "s1", StageID: "st1", Capability: "port_scan", InputKind: "port_targets",
+	_, err := q.Enqueue(ctx, JobSpec{ScanID: "s1", StageID: "st-s1", Capability: "port_scan", InputKind: "port_targets",
 		Records: []any{model.PortTarget{Host: "10.0.0.0/24"}}})
 	require.NoError(t, err)
 
@@ -83,11 +93,12 @@ func TestLeaseHeartbeatComplete(t *testing.T) {
 }
 
 func TestFailRetriesThenDead(t *testing.T) {
-	store := mem.New()
-	seedScan(t, store)
+	store := storagetest.Open(t)
+	storagetest.SeedProject(t, store, "p1")
+	storagetest.SeedScan(t, store, "p1", "s1")
 	q := New(store)
 	ctx := context.Background()
-	_, err := q.Enqueue(ctx, JobSpec{ScanID: "s1", StageID: "st1", Capability: "resolve", InputKind: "resolve_names",
+	_, err := q.Enqueue(ctx, JobSpec{ScanID: "s1", StageID: "st-s1", Capability: "resolve", InputKind: "resolve_names",
 		Records: []any{model.ResolveName{Name: "a.example.com"}}, MaxAttempts: 2})
 	require.NoError(t, err)
 
@@ -105,11 +116,12 @@ func TestFailRetriesThenDead(t *testing.T) {
 }
 
 func TestReapRequeuesExpiredLease(t *testing.T) {
-	store := mem.New()
-	seedScan(t, store)
+	store := storagetest.Open(t)
+	storagetest.SeedProject(t, store, "p1")
+	storagetest.SeedScan(t, store, "p1", "s1")
 	q := New(store, WithLeaseTTL(20*time.Millisecond))
 	ctx := context.Background()
-	_, err := q.Enqueue(ctx, JobSpec{ScanID: "s1", StageID: "st1", Capability: "resolve", InputKind: "resolve_names",
+	_, err := q.Enqueue(ctx, JobSpec{ScanID: "s1", StageID: "st-s1", Capability: "resolve", InputKind: "resolve_names",
 		Records: []any{model.ResolveName{Name: "a.example.com"}}})
 	require.NoError(t, err)
 

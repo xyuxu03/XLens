@@ -23,7 +23,7 @@
 
 ## 硬边界
 
-1. 项目和 AIRun 由服务端绑定，模型不能改写；跨项目资产和 EvidenceRef 会被拒绝。
+1. Assist 的项目和 AIRun 由服务端绑定，模型不能改写，跨项目资产和 EvidenceRef 会被拒绝；Chat 是全局会话，工具默认跨项目查询，`recon_start` 由服务端按目标派生或复用项目，模型同样不能指定任意项目。
 2. Action 能力仅 `subdomain/resolve/port/web/tls/crawl`，速率仅 `slow/normal`，最多 8 个显式目标；执行适配器另外拒绝 CIDR、IP range、ASN、Nuclei、自由 Pipeline 和 Override。
 3. Scope 在提议时通过扫描器 `Estimate` 校验，启动前再次校验；最终仍由现有 executor guard 和 Reducer 保证执行与写图边界。
 4. 单 AIRun 最多 20 次模型调用、100,000 Token；单 Agent 每轮最多 6 次迭代，扫描 Action 墙钟上限 15 分钟。

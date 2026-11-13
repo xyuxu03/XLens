@@ -1,13 +1,12 @@
 <script setup lang="ts">
 import { computed, h, onMounted, reactive, ref, watch } from 'vue';
-import { NButton, NPopconfirm, NSpace, NSwitch, NTag } from 'naive-ui';
+import { NButton, NDropdown, NPopconfirm, NSwitch, NTag } from 'naive-ui';
 import type { DataTableColumns } from 'naive-ui';
-import { useRoute, useRouter } from 'vue-router';
+import { useRouter } from 'vue-router';
 import {
   fetchCreateSchedule,
   fetchDeleteSchedule,
   fetchListAssetsPaged,
-  fetchListCustomPipelines,
   fetchListPolicies,
   fetchListProjects,
   fetchListSchedules,
@@ -17,43 +16,54 @@ import {
   fetchSetScheduleEnabled,
   fetchUpdateSchedule
 } from '@/service/api';
-import { formatFromNow } from '@/utils/format';
+import { formatFromNow, formatDateTime } from '@/utils/format';
+import { DRAWER_WIDTH, MODAL_WIDTH } from '@/constants/ui';
 import { useTablePage } from '@/composables/useTablePage';
+import { enumQuery, stringQuery, useRouteQueryState } from '@/composables/useRouteQueryState';
+import PageHero, { type HeroStat } from '@/components/custom/layout/page-hero.vue';
+import EmptyState from '@/components/custom/ui/empty-state.vue';
 
 const router = useRouter();
-const route = useRoute();
-const activeTab = ref(route.query.tab === 'monitor' ? 'monitor' : 'planning');
+
+/** Tab and asset-group scope are shareable; free-text filters stay local. */
+const query = useRouteQueryState({
+  tab: enumQuery(['planning', 'monitor'] as const, 'planning'),
+  project_id: stringQuery()
+});
+const activeTab = computed<string>({
+  get: () => query.tab,
+  set: value => {
+    query.tab = value === 'monitor' ? 'monitor' : 'planning';
+  }
+});
 const loading = ref(false);
 const rows = ref<Api.Schedule.Schedule[]>([]);
 const projects = ref<Api.Project.Project[]>([]);
 const presets = ref<string[]>([]);
 const strategies = ref<Api.Meta.StrategyInfo[]>([]);
-const customPipelines = ref<Api.Pipeline.Detail[]>([]);
 
 async function load() {
   loading.value = true;
-  const [sRes, pRes, polRes, stRes, cpRes] = await Promise.all([
+  const [sRes, pRes, polRes, stRes] = await Promise.all([
     fetchListSchedules(),
     fetchListProjects(),
     fetchListPolicies(),
-    fetchListStrategies(),
-    fetchListCustomPipelines()
+    fetchListStrategies()
   ]);
   if (!sRes.error && sRes.data) rows.value = sRes.data;
   if (!pRes.error && pRes.data) projects.value = pRes.data;
   if (!polRes.error && polRes.data) presets.value = polRes.data.presets;
   if (!stRes.error && stRes.data) strategies.value = stRes.data.strategies;
-  if (!cpRes.error && cpRes.data) customPipelines.value = cpRes.data;
   loading.value = false;
 }
 onMounted(load);
 
-const filters = reactive({ project: (route.query.project_id as string) || '', keyword: '', target: '', status: '', kind: '' });
-const projectOptions = computed(() => [{ label: '全部资产组', value: '' }, ...projects.value.map(p => ({ label: p.name, value: p.id }))]);
+const filters = reactive({ keyword: '', target: '', status: '', kind: '' });
+const projectOptions = computed(() => [{ label: '全部项目', value: '' }, ...projects.value.map(p => ({ label: p.name, value: p.id }))]);
 const projectName = computed(() => new Map(projects.value.map(p => [p.id, p.name])));
 const filteredRows = computed(() => rows.value.filter(row => {
   if (activeTab.value === 'monitor' ? row.kind !== 'monitor' : row.kind === 'monitor') return false;
-  if (filters.project && row.project_id !== filters.project) return false;
+  if (query.project_id && row.project_id !== query.project_id) return false;
   if (filters.keyword && !`${row.name} ${row.strategy || ''} ${row.pipeline || ''}`.toLowerCase().includes(filters.keyword.toLowerCase())) return false;
   if (filters.target && !row.targets.some(t => t.includes(filters.target))) return false;
   if (filters.status && String(row.enabled) !== filters.status) return false;
@@ -61,9 +71,21 @@ const filteredRows = computed(() => rows.value.filter(row => {
   return true;
 }));
 const { page, pageSize, paged, total, pageSizes } = useTablePage(() => filteredRows.value);
+const checkedRowKeys = ref<string[]>([]);
 watch(activeTab, () => {
   checkedRowKeys.value = [];
   filters.kind = '';
+});
+
+const heroStats = computed<HeroStat[]>(() => {
+  const planning = rows.value.filter(row => row.kind !== 'monitor');
+  const monitor = rows.value.filter(row => row.kind === 'monitor');
+  return [
+    { icon: 'mdi:calendar-clock-outline', label: '计划任务', value: planning.length, tone: 'primary' },
+    { icon: 'mdi:radar', label: '资产监控', value: monitor.length, tone: 'info' },
+    { icon: 'mdi:play-circle-outline', label: '已启用', value: rows.value.filter(row => row.enabled).length, tone: 'success' },
+    { icon: 'mdi:history', label: '累计执行', value: rows.value.reduce((sum, row) => sum + (row.run_count ?? 0), 0), tone: 'warning' }
+  ];
 });
 
 // ----- edit modal ---------------------------------------------------------
@@ -73,9 +95,7 @@ const editing = ref<Api.Schedule.Schedule | null>(null);
 const form = reactive({
   name: '',
   project_id: '',
-  source: 'strategy' as 'strategy' | 'pipeline',
   strategy: 'subdomain',
-  pipeline: '',
   preset: 'normal',
   targets: '',
   kind: 'cron' as Api.Schedule.Schedule['kind'],
@@ -88,8 +108,8 @@ const presetOptions = computed(() => presets.value.map(value => ({ label: value,
 function openCreate() {
   editing.value = null;
   Object.assign(form, {
-    name: '', project_id: projects.value[0]?.id || '', source: 'strategy',
-    strategy: strategies.value[0]?.name || 'subdomain', pipeline: '', preset: 'normal', targets: '',
+    name: '', project_id: projects.value[0]?.id || '',
+    strategy: strategies.value[0]?.name || 'subdomain', preset: 'normal', targets: '',
     kind: activeTab.value === 'monitor' ? 'monitor' : 'cron', cron: '0 3 * * *', run_at: null, enabled: true
   });
   modal.value = true;
@@ -100,9 +120,7 @@ function openEdit(row: Api.Schedule.Schedule) {
   Object.assign(form, {
     name: row.name,
     project_id: row.project_id,
-    source: row.strategy ? 'strategy' : 'pipeline',
     strategy: row.strategy || 'subdomain',
-    pipeline: row.pipeline || '',
     preset: row.preset,
     targets: row.targets.join('\n'),
     kind: row.kind,
@@ -112,11 +130,6 @@ function openEdit(row: Api.Schedule.Schedule) {
   });
   modal.value = true;
 }
-
-const pipelineOptions = computed(() => customPipelines.value.map(p => ({
-  label: p.pipeline.title || p.pipeline.name,
-  value: p.pipeline.name
-})));
 
 function dateDisabled(timestamp: number) {
   return timestamp < Date.now() - 86400000;
@@ -139,8 +152,7 @@ async function save() {
     run_at: form.kind === 'once' && form.run_at ? new Date(form.run_at).toISOString() : undefined,
     enabled: form.enabled
   };
-  if (form.source === 'strategy') payload.strategy = form.strategy;
-  else payload.pipeline = form.pipeline;
+  payload.strategy = form.strategy;
   const { error } = editing.value
     ? await fetchUpdateSchedule(editing.value.id, payload)
     : await fetchCreateSchedule(payload);
@@ -163,7 +175,6 @@ async function runNow(row: Api.Schedule.Schedule) {
   await load();
 }
 
-const checkedRowKeys = ref<string[]>([]);
 const batchRunning = ref(false);
 async function batch(action: 'disable' | 'delete') {
   batchRunning.value = true;
@@ -185,32 +196,32 @@ const columns = computed<DataTableColumns<Api.Schedule.Schedule>>(() => [
   {
     title: '任务名称',
     key: 'name',
-    minWidth: 180,
-    render: row => h('div', {}, [
-      h('div', { class: 'font-medium' }, row.name || '—'),
-      h('div', { class: 'font-mono text-xs opacity-50' }, `#${row.seq} · ${projectName.value.get(row.project_id) || row.project_id}`)
+    minWidth: 150, ellipsis: { tooltip: true },
+    render: row => h('div', { class: 'min-w-0' }, [
+      h('div', { class: 'font-medium truncate', title: row.name || '—' }, row.name || '—'),
+      h('div', { class: 'font-mono text-xs opacity-50 truncate', title: `#${row.seq} · ${projectName.value.get(row.project_id) || row.project_id}` }, `#${row.seq} · ${projectName.value.get(row.project_id) || row.project_id}`)
     ])
   },
   {
     title: '目标',
     key: 'targets',
-    minWidth: 180,
+    minWidth: 150,
     ellipsis: { tooltip: true },
-    render: row => h('span', { class: 'font-mono text-xs' }, row.targets.join(', '))
+    render: row => h('span', { class: 'block truncate font-mono text-xs', title: row.targets.join(', ') }, row.targets.join(', '))
   },
   {
     title: '扫描配置',
     key: 'source',
-    width: 170,
+    width: 130,
     render: row => h('div', {}, [
-      h(NTag, { size: 'tiny', bordered: false, type: row.strategy ? 'info' : 'warning' }, { default: () => row.strategy || row.pipeline }),
+      h(NTag, { size: 'tiny', bordered: false, type: 'info' }, { default: () => row.strategy || row.pipeline || row.preset }),
       h('span', { class: 'ml-2 text-xs opacity-60' }, row.preset)
     ])
   },
   {
     title: '计划类型',
     key: 'kind',
-    width: 120,
+    width: 100,
     render: row => h(NTag, { size: 'small', bordered: false }, {
       default: () => ({ cron: '周期任务', once: '单次任务', monitor: '资产监控' })[row.kind]
     })
@@ -218,15 +229,16 @@ const columns = computed<DataTableColumns<Api.Schedule.Schedule>>(() => [
   {
     title: activeTab.value === 'monitor' ? '运行间隔' : '执行规则',
     key: 'cron',
-    width: 150,
-    render: row => h('span', { class: 'font-mono text-xs' }, row.kind === 'once' ? row.run_at : row.cron)
+    width: 110,
+    ellipsis: { tooltip: true },
+    render: row => h('span', { class: 'block truncate font-mono text-xs' }, row.kind === 'once' ? (row.run_at ? formatDateTime(row.run_at) : '—') : row.cron)
   },
-  { title: '上次运行', key: 'last_run_at', width: 120, render: row => (row.last_run_at ? formatFromNow(row.last_run_at) : '—') },
-  { title: '下次运行', key: 'next_run_at', width: 120, render: row => (row.enabled && row.next_run_at ? formatFromNow(row.next_run_at) : '—') },
+  { title: '上次运行', key: 'last_run_at', width: 100, render: row => (row.last_run_at ? formatFromNow(row.last_run_at) : '—') },
+  { title: '下次运行', key: 'next_run_at', width: 100, render: row => (row.enabled && row.next_run_at ? formatFromNow(row.next_run_at) : '—') },
   {
-    title: '运行次数',
+    title: '次数',
     key: 'run_count',
-    width: 90,
+    width: 70,
     render: row => h('div', {}, [
       h('span', { class: 'text-xs tabular-nums' }, row.run_count),
       row.last_error ? h('div', { class: 'max-w-160px truncate text-xs text-red-500', title: row.last_error }, row.last_error) : null
@@ -235,25 +247,48 @@ const columns = computed<DataTableColumns<Api.Schedule.Schedule>>(() => [
   {
     title: '状态',
     key: 'enabled',
-    width: 70,
+    width: 60,
     render: row => h(NSwitch, { size: 'small', value: row.enabled, 'onUpdate:value': (v: boolean) => toggle(row, v) })
   },
   {
     title: '操作',
     key: 'actions',
-    width: 230,
+    width: 160,
     fixed: 'right',
-    render: row => h(NSpace, { size: 4 }, {
-      default: () => [
-        h(NButton, { size: 'small', onClick: () => runNow(row) }, { default: () => '执行' }),
-        h(NButton, { size: 'small', onClick: () => openChanges(row) }, { default: () => '变更' }),
-        h(NButton, { size: 'small', disabled: row.kind === 'once' && row.run_count > 0, onClick: () => openEdit(row) }, { default: () => '编辑' }),
-        h(NPopconfirm, { onPositiveClick: async () => { await fetchDeleteSchedule(row.id); await load(); } }, {
-          trigger: () => h(NButton, { size: 'small' }, { default: () => '删除' }),
-          default: () => '确认删除该调度？'
-        })
-      ]
-    })
+    render: row => {
+      const rowBtn = (label: string, onClick: () => void, disabled = false) =>
+        h(NButton, { size: 'tiny', quaternary: true, disabled, onClick }, { default: () => label });
+      return h('div', { class: 'xl-row-actions' }, [
+        rowBtn('执行', () => runNow(row)),
+        rowBtn('编辑', () => openEdit(row), row.kind === 'once' && row.run_count > 0),
+        h(
+          NDropdown,
+          {
+            trigger: 'click',
+            options: [
+              { label: '变更', key: 'changes' },
+              { label: () => h('span', { class: 'text-error' }, '删除'), key: 'delete' }
+            ],
+            onSelect: key => {
+              if (key === 'changes') openChanges(row);
+              if (key === 'delete') {
+                window.$dialog?.warning({
+                  title: '删除调度',
+                  content: '确认删除该调度？此操作不可恢复。',
+                  positiveText: '删除',
+                  negativeText: '取消',
+                  onPositiveClick: async () => {
+                    await fetchDeleteSchedule(row.id);
+                    await load();
+                  }
+                });
+              }
+            }
+          },
+          { default: () => rowBtn('更多', () => {}) }
+        )
+      ]);
+    }
   }
 ]);
 
@@ -279,7 +314,7 @@ function openMonitorAssets() {
 watch(monitorSince, () => void loadMonitorAssets());
 const monitorColumns: DataTableColumns<Api.Asset.Asset> = [
   { title: '类型', key: 'type', width: 100 },
-  { title: '资产', key: 'value', minWidth: 240, render: row => h('span', { class: 'font-mono text-xs' }, row.value) },
+  { title: '资产', key: 'value', minWidth: 240, ellipsis: { tooltip: true }, render: row => h('span', { class: 'font-mono text-xs' }, row.value) },
   { title: '来源', key: 'source', width: 120 },
   { title: '发现时间', key: 'last_seen', width: 130, render: row => formatFromNow(row.last_seen) }
 ];
@@ -305,7 +340,7 @@ async function openChanges(row: Api.Schedule.Schedule) {
 }
 const changeColumns: DataTableColumns<Api.Schedule.AssetChange> = [
   { title: '类型', key: 'asset_type', width: 110 },
-  { title: '资产', key: 'asset_key', minWidth: 240, render: row => h('span', { class: 'font-mono text-xs' }, row.asset_key) },
+  { title: '资产', key: 'asset_key', minWidth: 240, ellipsis: { tooltip: true }, render: row => h('span', { class: 'font-mono text-xs' }, row.asset_key) },
   {
     title: '变更',
     key: 'change_type',
@@ -322,55 +357,73 @@ const changeColumns: DataTableColumns<Api.Schedule.AssetChange> = [
 <template>
   <div class="h-full">
     <NCard size="small" :bordered="false" class="xl-workbench" content-class="h-full flex flex-col">
-    <div class="xl-toolbar">
-      <span class="xl-page-title">
-        <SvgIcon icon="mdi:calendar-clock-outline" />
-        计划与调度
-      </span>
-      <div class="flex-1" />
-      <NButton v-if="activeTab === 'monitor'" size="small" @click="openMonitorAssets">新增资产</NButton>
-      <NButton type="primary" size="small" @click="openCreate">
-        <template #icon><SvgIcon icon="mdi:plus" /></template>
-        {{ activeTab === 'monitor' ? '新建监控' : '新建计划' }}
-      </NButton>
-    </div>
+    <PageHero
+      title="计划与调度"
+      description="按 Cron 周期自动执行扫描，持续监控资产变化"
+      icon="mdi:calendar-clock-outline"
+      :stats="heroStats"
+    >
+      <template #actions>
+        <NButton v-if="activeTab === 'monitor'" size="small" @click="openMonitorAssets">
+          <template #icon><SvgIcon icon="mdi:database-plus-outline" /></template>
+          新增资产
+        </NButton>
+        <NButton type="primary" size="small" @click="openCreate">
+          <template #icon><SvgIcon icon="mdi:plus" /></template>
+          {{ activeTab === 'monitor' ? '新建监控' : '新建计划' }}
+        </NButton>
+      </template>
+    </PageHero>
 
     <NTabs v-model:value="activeTab" type="card" size="small" class="xl-tabs">
       <NTab name="planning">计划任务</NTab>
       <NTab name="monitor">资产持续监控</NTab>
     </NTabs>
 
-    <div class="xl-filter-bar">
-      <NSelect v-model:value="filters.project" :options="projectOptions" size="small" style="width: 160px" />
-      <NInput v-model:value="filters.keyword" size="small" clearable placeholder="任务名 / 策略" style="width: 170px" />
-      <NInput v-model:value="filters.target" size="small" clearable placeholder="目标" style="width: 170px" />
+    <div class="xl-filter-bar xl-filter-bar--card">
+      <NSelect v-model:value="query.project_id" :options="projectOptions" size="small" class="xl-control-input" />
+      <NInput
+        v-model:value="filters.keyword"
+        size="small"
+        clearable
+        placeholder="任务名 / 策略"
+        class="xl-control-input"
+      />
+      <NInput
+        v-model:value="filters.target"
+        size="small"
+        clearable
+        placeholder="目标"
+        class="xl-control-input"
+      />
       <NSelect
         v-if="activeTab === 'planning'"
         v-model:value="filters.kind"
         size="small"
         clearable
         placeholder="计划类型"
-        :options="[{ label: '周期任务', value: 'cron' }, { label: '单次任务', value: 'once' }]"
-        style="width: 120px"
+        :options="[{ label: '全部类型', value: '' }, { label: '周期任务', value: 'cron' }, { label: '单次任务', value: 'once' }]"
+        class="xl-control-select"
       />
       <NSelect
         v-model:value="filters.status"
         size="small"
         clearable
         placeholder="状态"
-        :options="[{ label: '运行中', value: 'true' }, { label: '已停止', value: 'false' }]"
-        style="width: 110px"
+        :options="[{ label: '全部状态', value: '' }, { label: '启用', value: 'true' }, { label: '停用', value: 'false' }]"
+        class="xl-control-select"
       />
       <NButton size="small" @click="load">刷新</NButton>
-      <template v-if="checkedRowKeys.length">
-        <NDivider vertical />
-        <span class="text-xs opacity-60">已选 {{ checkedRowKeys.length }} 项</span>
-        <NButton size="small" :loading="batchRunning" @click="batch('disable')">批量停止</NButton>
-        <NPopconfirm @positive-click="batch('delete')">
-          <template #trigger><NButton size="small" :loading="batchRunning">批量删除</NButton></template>
-          删除选中的 {{ checkedRowKeys.length }} 项调度？
-        </NPopconfirm>
-      </template>
+    </div>
+
+    <div v-if="checkedRowKeys.length" class="xl-selection-bar">
+      <span class="text-xs text-secondary">已选 {{ checkedRowKeys.length }} 项</span>
+      <NButton size="small" :loading="batchRunning" @click="batch('disable')">批量停止</NButton>
+      <NPopconfirm @positive-click="batch('delete')">
+        <template #trigger><NButton size="small" type="error" :loading="batchRunning">批量删除</NButton></template>
+        删除选中的 {{ checkedRowKeys.length }} 项调度？
+      </NPopconfirm>
+      <NButton size="small" @click="checkedRowKeys = []">取消选择</NButton>
     </div>
 
     <div class="xl-data-region">
@@ -383,11 +436,22 @@ const changeColumns: DataTableColumns<Api.Schedule.AssetChange> = [
         size="small"
         :single-line="false"
         :row-key="row => row.id"
-        :scroll-x="1450"
+        :scroll-x="1166"
         flex-height
         class="h-full"
       >
-        <template #empty><NEmpty :description="activeTab === 'monitor' ? '暂无资产监控' : '暂无计划任务'" /></template>
+        <template #empty>
+          <EmptyState
+            compact
+            :icon="activeTab === 'monitor' ? 'mdi:radar' : 'mdi:calendar-blank-outline'"
+            :title="activeTab === 'monitor' ? '暂无资产监控' : '暂无计划任务'"
+            :description="activeTab === 'monitor' ? '新建资产监控后，系统会按周期对比资产变化。' : '新建计划任务后，系统会按 Cron 周期自动执行扫描。'"
+          >
+            <NButton size="small" type="primary" @click="openCreate">
+              {{ activeTab === 'monitor' ? '新建监控' : '新建计划' }}
+            </NButton>
+          </EmptyState>
+        </template>
       </NDataTable>
     </div>
 
@@ -398,24 +462,24 @@ const changeColumns: DataTableColumns<Api.Schedule.AssetChange> = [
       </NPagination>
     </div>
 
-    <NModal v-model:show="modal" preset="card" :title="editing ? '编辑调度' : form.kind === 'monitor' ? '新建资产监控' : '新建计划任务'" style="width: 620px">
-      <NForm label-placement="top" size="small" :show-feedback="false">
-        <NGrid :x-gap="12" cols="2">
-          <NGi><NFormItem label="资产组"><NSelect v-model:value="form.project_id" :options="projects.map(p => ({ label: p.name, value: p.id }))" /></NFormItem></NGi>
+    <NModal v-model:show="modal" preset="card" :title="editing ? '编辑调度' : form.kind === 'monitor' ? '新建资产监控' : '新建计划任务'" :style="{ width: `${MODAL_WIDTH.wide}px`, maxWidth: 'calc(100vw - 40px)' }">
+      <NForm label-placement="top" :show-feedback="false">
+        <NGrid :x-gap="16" :y-gap="16" cols="2">
+          <NGi><NFormItem label="项目"><NSelect v-model:value="form.project_id" :options="projects.map(p => ({ label: p.name, value: p.id }))" /></NFormItem></NGi>
           <NGi><NFormItem label="任务名称"><NInput v-model:value="form.name" placeholder="任务名称" /></NFormItem></NGi>
+          <NGi><NFormItem label="发现策略"><NSelect v-model:value="form.strategy" :options="strategies.map(s => ({ label: s.title, value: s.name }))" /></NFormItem></NGi>
+          <NGi><NFormItem label="速度档位"><NSelect v-model:value="form.preset" :options="presetOptions" filterable /></NFormItem></NGi>
         </NGrid>
-        <NFormItem label="扫描源">
-          <NRadioGroup v-model:value="form.source" size="small">
-            <NRadioButton value="strategy">发现策略</NRadioButton>
-            <NRadioButton value="pipeline" :disabled="!customPipelines.length">自定义 Pipeline</NRadioButton>
-          </NRadioGroup>
+        <NFormItem label="目标">
+          <NInput
+            v-model:value="form.targets"
+            type="textarea"
+            :autosize="{ minRows: 3, maxRows: 6 }"
+            class="font-mono"
+            placeholder="每行一个目标：域名、IP 或 CIDR，例如 example.com"
+          />
         </NFormItem>
-        <NFormItem v-if="form.source === 'strategy'" label="策略">
-          <NSelect v-model:value="form.strategy" :options="strategies.map(s => ({ label: s.title, value: s.name }))" />
-        </NFormItem>
-        <NFormItem v-else label="Pipeline"><NSelect v-model:value="form.pipeline" :options="pipelineOptions" /></NFormItem>
-        <NFormItem label="目标"><NInput v-model:value="form.targets" type="textarea" :rows="4" class="font-mono" placeholder="example.com" /></NFormItem>
-        <NGrid :x-gap="12" cols="2">
+        <NGrid :x-gap="16" :y-gap="16" cols="2">
           <NGi>
             <NFormItem label="计划类型">
               <NSelect
@@ -425,18 +489,36 @@ const changeColumns: DataTableColumns<Api.Schedule.AssetChange> = [
               />
             </NFormItem>
           </NGi>
-          <NGi><NFormItem label="速度档位"><NSelect v-model:value="form.preset" :options="presetOptions" filterable /></NFormItem></NGi>
+          <NGi v-if="form.kind === 'once'">
+            <NFormItem label="执行时间">
+              <NDatePicker v-model:value="form.run_at" type="datetime" class="w-full" :is-date-disabled="dateDisabled" />
+            </NFormItem>
+          </NGi>
+          <NGi v-else>
+            <NFormItem label="Cron 表达式">
+              <div class="w-full">
+                <NInput v-model:value="form.cron" class="font-mono" placeholder="0 3 * * *" />
+                <div class="mt-6px text-xs text-tertiary">分 时 日 月 周；示例：0 3 * * * 表示每天 03:00</div>
+              </div>
+            </NFormItem>
+          </NGi>
         </NGrid>
-        <NFormItem v-if="form.kind === 'once'" label="执行时间">
-          <NDatePicker v-model:value="form.run_at" type="datetime" class="w-full" :is-date-disabled="dateDisabled" />
-        </NFormItem>
-        <NFormItem v-else label="Cron 表达式"><NInput v-model:value="form.cron" class="font-mono" placeholder="0 3 * * *" /></NFormItem>
-        <NFormItem label="启用"><NSwitch v-model:value="form.enabled" /></NFormItem>
       </NForm>
-      <template #footer><NSpace justify="end"><NButton @click="modal = false">取消</NButton><NButton type="primary" :loading="saving" @click="save">保存</NButton></NSpace></template>
+      <template #footer>
+        <div class="flex items-center justify-between">
+          <div class="flex items-center gap-8px">
+            <NSwitch v-model:value="form.enabled" />
+            <span class="text-xs text-secondary">启用</span>
+          </div>
+          <div class="flex gap-8px">
+            <NButton @click="modal = false">取消</NButton>
+            <NButton type="primary" :loading="saving" @click="save">保存</NButton>
+          </div>
+        </div>
+      </template>
     </NModal>
 
-    <NDrawer v-model:show="assetDrawer" width="720" placement="right">
+    <NDrawer v-model:show="assetDrawer" :width="DRAWER_WIDTH.wide" placement="right">
       <NDrawerContent title="新增资产" closable>
         <div class="mb-12px flex-y-center gap-8px">
           <NSelect v-model:value="monitorSince" :options="[{ label: '近 24 小时', value: '24h' }, { label: '近 7 天', value: '7d' }, { label: '近 30 天', value: '30d' }]" size="small" style="width: 140px" />
@@ -448,7 +530,7 @@ const changeColumns: DataTableColumns<Api.Schedule.AssetChange> = [
       </NDrawerContent>
     </NDrawer>
 
-    <NDrawer v-model:show="changesDrawer" width="720" placement="right">
+    <NDrawer v-model:show="changesDrawer" :width="DRAWER_WIDTH.wide" placement="right">
       <NDrawerContent :title="`资产变更 · ${changesTitle}`" closable>
         <NDataTable :columns="changeColumns" :data="changesRows" :loading="changesLoading" :bordered="false" size="small" :max-height="640" />
       </NDrawerContent>

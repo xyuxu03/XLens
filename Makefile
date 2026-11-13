@@ -13,7 +13,7 @@ LDFLAGS := -s -w -X github.com/xyuxu/xlens/internal/version.Version=$(VERSION)
 
 export PATH := $(HOME)/tools/go/bin:$(HOME)/go/bin:$(PATH)
 
-.PHONY: all build release release-web lint vet test run clean tidy build-syn ci bench
+.PHONY: all build release release-web lint vet test run clean tidy build-syn ci bench fingerprints pocs
 
 all: lint test build
 
@@ -64,6 +64,22 @@ run:
 ## Requires XLENS_TOKEN when auth is enabled; targets live in bench/targets.txt.
 bench:
 	$(GO) run ./cmd/xlens-bench --targets bench/targets.txt --out bench/report.md
+
+## fingerprints: regenerate the embedded fscan web-fingerprint dataset (dev-only).
+## Override FP_SOURCE to point at a different web_fingerprint_v4.json checkout.
+FP_SOURCE ?= ../参考项目/扫描工具/fscan-main/webscan/fingerprint/web_fingerprint_v4.json
+fingerprints:
+	$(GO) run ./cmd/xlens-fpimport -fscan "$(FP_SOURCE)" \
+		-out internal/core/fingerprint/data/fscan.json \
+		-report bench/results/fingerprint-import.md
+
+## pocs: translate the passive subset of xray/fscan YAML PoCs into Nuclei seeds (dev-only).
+## POC_SOURCE is the xray (or fscan webscan/pocs) checkout; see cmd/xlens-pocimport.
+POC_SOURCE ?= /tmp/xray-repo/pocs
+pocs:
+	$(GO) run ./cmd/xlens-pocimport -xray "$(POC_SOURCE)" \
+		-out internal/service/rules/seeds/nuclei \
+		-report bench/results/xray-poc-import.md
 
 migrate:
 	$(GO) run ./cmd/xlens migrate

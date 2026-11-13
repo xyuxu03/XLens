@@ -1,7 +1,7 @@
 // Package audit records security-relevant operations (批次 5): who did what
 // to which object, when, from where. The write path is fire-and-forget — a
-// failed audit record never fails the audited operation — and the read path
-// is system_admin-only (REST GET /audit-logs + console page).
+// failed audit record never fails the audited operation. Reading and selected
+// deletion are system_admin-only (REST /audit-logs + console page).
 //
 // Actor attribution: the REST auth middleware and the /mcp gate stash the
 // principal into the request context (WithActor); service-level records read
@@ -54,6 +54,7 @@ const (
 	ActionProxyDeleted        = "proxy_deleted"
 	ActionProxyDefaultUpdated = "proxy_default_updated"
 	ActionCaptureUpdated      = "capture_updated" // #nosec G101 -- action name, not a credential
+	ActionAuditLogsDeleted    = "audit_logs_deleted"
 )
 
 // Entry is one audit record.
@@ -89,6 +90,8 @@ type Store interface {
 	RecordAudit(ctx context.Context, e *Entry) error
 	ListAudit(ctx context.Context, q Query) ([]*Entry, error)
 	CountAudit(ctx context.Context, q Query) (int, error)
+	// DeleteAudit removes only the explicitly selected entries.
+	DeleteAudit(ctx context.Context, ids []string) (int64, error)
 	// PruneAudit deletes entries older than the cutoff (rides the
 	// events.retention_days janitor) and returns the removed count.
 	PruneAudit(ctx context.Context, before time.Time) (int64, error)

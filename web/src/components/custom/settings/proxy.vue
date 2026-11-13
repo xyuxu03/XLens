@@ -181,7 +181,7 @@ const columns = [
   {
     title: '名称',
     key: 'name',
-    minWidth: 140,
+    minWidth: 140, ellipsis: { tooltip: true },
     render: (row: Api.Proxy.ProxyItem) =>
       h('span', { class: 'font-medium' }, [
         row.name,
@@ -193,7 +193,7 @@ const columns = [
   {
     title: '地址',
     key: 'url',
-    minWidth: 220,
+    minWidth: 220, ellipsis: { tooltip: true },
     render: (row: Api.Proxy.ProxyItem) => h('span', { class: 'font-mono text-xs' }, row.url)
   },
   {
@@ -216,7 +216,7 @@ const columns = [
         }
       })
   },
-  { title: '备注', key: 'note', minWidth: 140, render: (row: Api.Proxy.ProxyItem) => row.note || '—' },
+  { title: '备注', key: 'note', minWidth: 140, ellipsis: { tooltip: true }, render: (row: Api.Proxy.ProxyItem) => row.note || '—' },
   {
     title: '创建',
     key: 'created_at',
@@ -311,16 +311,16 @@ const columns = [
  create / edit modal (must stay inside the single root: a multi-root
          component breaks <Transition mode="out-in"> and blanks the router-view) 
 -->
-    <NModal v-model:show="showForm" preset="card" :title="editingId ? '编辑代理' : '新增代理'" style="width: 480px" :bordered="false">
+    <NModal v-model:show="showForm" preset="card" :title="editingId ? '编辑代理' : '新增代理'" style="width: 600px; max-width: calc(100vw - 40px)" :bordered="false">
       <NForm label-placement="top" :show-feedback="false">
         <NFormItem label="名称">
-          <NInput v-model:value="form.name" placeholder="如 clash / corp-egress" size="small" />
+          <NInput v-model:value="form.name" placeholder="如 clash / corp-egress" />
         </NFormItem>
         <NFormItem label="地址">
-          <NInput v-model:value="form.url" placeholder="http://127.0.0.1:7890 或 socks5://127.0.0.1:1080" size="small" />
+          <NInput v-model:value="form.url" placeholder="http://127.0.0.1:7890 或 socks5://127.0.0.1:1080" />
         </NFormItem>
         <NFormItem label="备注">
-          <NInput v-model:value="form.note" placeholder="用途说明" size="small" />
+          <NInput v-model:value="form.note" placeholder="用途说明" />
         </NFormItem>
         <NFormItem label="启用">
           <NSwitch v-model:value="form.enabled" />

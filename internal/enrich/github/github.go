@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -52,8 +53,10 @@ type Result struct {
 }
 
 type Client struct {
-	cfg  Config
-	http *http.Client
+	cfg   Config
+	http  *http.Client
+	mu    sync.RWMutex
+	token string
 }
 
 func New(cfg Config) *Client {
@@ -63,10 +66,21 @@ func New(cfg Config) *Client {
 	if cfg.Timeout <= 0 {
 		cfg.Timeout = defaultTimeout
 	}
-	return &Client{cfg: cfg, http: &http.Client{Timeout: cfg.Timeout}}
+	return &Client{cfg: cfg, http: &http.Client{Timeout: cfg.Timeout}, token: strings.TrimSpace(cfg.Token)}
 }
 
-func (c *Client) Configured() bool { return strings.TrimSpace(c.cfg.Token) != "" }
+// SetToken updates the GitHub token at runtime (console-managed setting).
+func (c *Client) SetToken(token string) {
+	c.mu.Lock()
+	c.token = strings.TrimSpace(token)
+	c.mu.Unlock()
+}
+
+func (c *Client) Configured() bool {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return c.token != ""
+}
 
 func (c *Client) Search(ctx context.Context, query string, limit int) (*Result, error) {
 	if !c.Configured() {
@@ -93,7 +107,10 @@ func (c *Client) Search(ctx context.Context, query string, limit int) (*Result, 
 		return nil, err
 	}
 	req.Header.Set("Accept", "application/vnd.github+json")
-	req.Header.Set("Authorization", "Bearer "+strings.TrimSpace(c.cfg.Token))
+	c.mu.RLock()
+	token := c.token
+	c.mu.RUnlock()
+	req.Header.Set("Authorization", "Bearer "+token)
 	req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
 	req.Header.Set("User-Agent", userAgent)
 

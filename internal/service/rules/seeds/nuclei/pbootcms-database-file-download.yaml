@@ -1,0 +1,25 @@
+id: pbootcms-database-file-download
+info:
+  name: 'pbootcms-database-file-download'
+  author: xlens
+  severity: medium
+  reference:
+  - https://www.cnblogs.com/0daybug/p/12786036.html
+  tags: xlens-seed
+http:
+- method: GET
+  path:
+  - '{{BaseURL}}/data/pbootcms.db'
+  matchers-condition: and
+  matchers:
+  - type: status
+    status:
+    - 200
+  - type: regex
+    part: body
+    regex:
+    - ^SQLite format 3\\x00\\x10
+  - type: word
+    part: body
+    words:
+    - PbootCMS

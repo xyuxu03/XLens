@@ -1,0 +1,29 @@
+id: bt742-pma-unauthorized-access
+info:
+  name: 'bt742-pma-unauthorized-access'
+  author: xlens
+  severity: medium
+  reference:
+  - https://mp.weixin.qq.com/s/KgAaFRKarMdycYzETyKS8A
+  tags: xlens-seed
+http:
+- method: GET
+  path:
+  - '{{BaseURL}}/pma/'
+  matchers-condition: and
+  matchers:
+  - type: status
+    status:
+    - 200
+  - type: word
+    part: body
+    words:
+    - information_schema
+  - type: word
+    part: body
+    words:
+    - phpMyAdmin
+  - type: word
+    part: body
+    words:
+    - server_sql.php

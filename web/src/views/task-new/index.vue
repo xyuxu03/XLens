@@ -4,13 +4,14 @@ import { useRoute, useRouter } from 'vue-router';
 import {
   fetchCreateBatch,
   fetchCreateDiscovery,
-  fetchCreateScan,
-  fetchListCustomPipelines,
   fetchListPolicies,
   fetchListProjects,
   fetchListStrategies
 } from '@/service/api';
 import { formatCount, formatNsDuration } from '@/utils/format';
+import { strategyMetaOf } from '@/constants/scan';
+import PageHero from '@/components/custom/layout/page-hero.vue';
+import SectionCard from '@/components/custom/ui/section-card.vue';
 
 const route = useRoute();
 const router = useRouter();
@@ -18,16 +19,12 @@ const router = useRouter();
 const projects = ref<Api.Project.Project[]>([]);
 const strategies = ref<Api.Meta.StrategyInfo[]>([]);
 const presets = ref<string[]>([]);
-const customPipelines = ref<Api.Pipeline.Detail[]>([]);
 
 const form = reactive({
   project_id: '',
   name: '',
   targetsText: '',
-  /** source: 发现策略（默认）或自定义 Pipeline（ADR 0010） */
-  source: 'strategy' as 'strategy' | 'pipeline',
   strategy: 'web',
-  pipeline: '',
   preset: 'normal' as string
 });
 
@@ -52,23 +49,6 @@ const currentStrategy = computed(() => strategies.value.find(s => s.name === for
 const supportsBrute = computed(() => ['subdomain', 'web', 'full', 'vuln'].includes(form.strategy));
 const hasAdvanced = computed(() => form.strategy === 'vuln' || supportsBrute.value);
 
-const strategyMeta: Record<string, { icon: string; color: string }> = {
-  subdomain: { icon: 'mdi:domain', color: '#3b82f6' },
-  web: { icon: 'mdi:web', color: '#6366f1' },
-  network: { icon: 'mdi:ip-network', color: '#16a34a' },
-  full: { icon: 'mdi:radar', color: '#d97706' },
-  tls: { icon: 'mdi:shield-key', color: '#0ea5e9' },
-  vuln: { icon: 'mdi:shield-alert', color: '#dc2626' }
-};
-
-function smeta(name: string) {
-  return strategyMeta[name] || { icon: 'mdi:radar', color: '#64748b' };
-}
-
-const customPipelineOptions = computed(() =>
-  customPipelines.value.map(p => ({ label: p.pipeline.title || p.pipeline.name, value: p.pipeline.name }))
-);
-
 const targets = computed(() =>
   form.targetsText
     .split(/[\n,]+/)
@@ -76,10 +56,51 @@ const targets = computed(() =>
     .filter(Boolean)
 );
 const canStart = computed(() => {
-  if (!targets.value.length || !form.project_id) return false;
-  if (form.source === 'pipeline' && !form.pipeline) return false;
-  return true;
+  return Boolean(targets.value.length && form.project_id);
 });
+
+/**
+ * 项目范围是可选白名单：新建任务时自动带入，用户仍可修改。
+ * 只在本字段为空或仍是上次自动带入值时覆盖，避免冲掉手输目标。
+ */
+const targetsFromProject = ref(false);
+let autoTargetsText = '';
+const selectedProjectScope = computed(() => {
+  const project = projects.value.find(p => p.id === form.project_id);
+  return project ? [...(project.scope_domains ?? []), ...(project.scope_cidrs ?? [])] : [];
+});
+
+function applyProjectScope() {
+  const scope = selectedProjectScope.value;
+  if (scope.length && (form.targetsText.trim() === '' || targetsFromProject.value)) {
+    autoTargetsText = scope.join('\n');
+    form.targetsText = autoTargetsText;
+    targetsFromProject.value = true;
+    return;
+  }
+  if (!scope.length && targetsFromProject.value) {
+    form.targetsText = '';
+    autoTargetsText = '';
+    targetsFromProject.value = false;
+  }
+}
+
+function clearPrefilledTargets() {
+  form.targetsText = '';
+  autoTargetsText = '';
+  targetsFromProject.value = false;
+}
+
+watch(
+  () => form.targetsText,
+  value => {
+    if (targetsFromProject.value && value !== autoTargetsText) targetsFromProject.value = false;
+  }
+);
+watch(
+  () => form.project_id,
+  () => applyProjectScope()
+);
 
 /** apply project_id from query (project detail → new discovery) */
 function applyQueryProject() {
@@ -94,16 +115,16 @@ function applyQueryPreset() {
 }
 
 onMounted(async () => {
-  const [projRes, stratRes, polRes, pipeRes] = await Promise.all([
+  const [projRes, stratRes, polRes] = await Promise.all([
     fetchListProjects(),
     fetchListStrategies(),
-    fetchListPolicies(),
-    fetchListCustomPipelines()
+    fetchListPolicies()
   ]);
   if (!projRes.error && projRes.data) {
     projects.value = projRes.data;
     applyQueryProject();
     if (!form.project_id && projRes.data.length) form.project_id = projRes.data[0].id;
+    applyProjectScope();
   }
   if (!stratRes.error && stratRes.data) {
     strategies.value = stratRes.data.strategies;
@@ -112,10 +133,6 @@ onMounted(async () => {
     }
   }
   if (!polRes.error && polRes.data) presets.value = polRes.data.presets;
-  if (!pipeRes.error && pipeRes.data) {
-    customPipelines.value = pipeRes.data;
-    if (pipeRes.data.length) form.pipeline = pipeRes.data[0].pipeline.name;
-  }
   applyQueryPreset();
 });
 
@@ -155,7 +172,7 @@ function buildParams(): Api.Meta.DiscoveryParams {
 async function createDiscovery(confirm: boolean) {
   creating.value = true;
   // 多目标按目标拆成独立任务，与 ARL 的任务模型一致：单个目标失败/停止不影响其他目标。
-  if (form.source === 'strategy' && targets.value.length > 1) {
+  if (targets.value.length > 1) {
     const { data, error } = await fetchCreateBatch({
       project_id: form.project_id,
       name: form.name,
@@ -187,11 +204,11 @@ async function createDiscovery(confirm: boolean) {
     preset: form.preset as Api.Policy.PolicyPreset,
     confirm
   };
-  // 自定义 Pipeline（ADR 0010）走 create_scan；发现策略走 discoveries。
-  const { data, error } =
-    form.source === 'pipeline'
-      ? await fetchCreateScan({ ...base, pipeline: form.pipeline })
-      : await fetchCreateDiscovery({ ...base, strategy: form.strategy, params: buildParams() });
+  const { data, error } = await fetchCreateDiscovery({
+    ...base,
+    strategy: form.strategy,
+    params: buildParams()
+  });
   creating.value = false;
   if (error) return;
   if (data?.requires_confirmation && !confirm) {
@@ -212,145 +229,135 @@ function confirmAndCreate() {
 </script>
 
 <template>
-  <div class="h-full p-4">
-    <NGrid :x-gap="16" :y-gap="16" responsive="screen" item-responsive cols="1">
-      <NGi>
-        <NCard title="新建发现" :bordered="false" class="card-wrapper">
-          <NSpace vertical :size="16">
-            <NFormItem label="项目">
-              <NSelect
-                v-model:value="form.project_id"
-                :options="projectOptions"
-                placeholder="选择项目"
-              />
-            </NFormItem>
-            <NFormItem label="名称">
-              <NInput v-model:value="form.name" placeholder="发现任务名称" />
-            </NFormItem>
-            <NFormItem label="目标">
+  <div class="h-full overflow-y-auto">
+    <div class="mx-auto w-full max-w-1200px flex-col gap-12px px-2px pb-16px">
+      <PageHero
+        title="新建任务"
+        description="选择项目与扫描策略，批量下发资产发现任务"
+        icon="mdi:radar"
+      />
+
+      <div class="task-form w-full">
+        <SectionCard title="基本信息" icon="mdi:information-outline" description="任务归属与目标范围">
+          <div class="flex-col gap-16px">
+            <NGrid :x-gap="16" :y-gap="16" cols="1 768:2">
+              <NGi>
+                <NFormItem label="项目" :show-feedback="false">
+                  <NSelect v-model:value="form.project_id" :options="projectOptions" placeholder="选择项目" />
+                </NFormItem>
+              </NGi>
+              <NGi>
+                <NFormItem label="任务名称" :show-feedback="false">
+                  <NInput v-model:value="form.name" placeholder="发现任务名称" />
+                </NFormItem>
+              </NGi>
+            </NGrid>
+            <NFormItem label="目标" :show-feedback="false">
               <NInput
                 v-model:value="form.targetsText"
                 type="textarea"
-                :rows="8"
+                :autosize="{ minRows: 6, maxRows: 12 }"
                 class="font-mono"
                 placeholder="example.com&#10;api.example.com&#10;1.2.3.0/24"
               />
             </NFormItem>
+            <div class="flex flex-wrap items-center gap-8px text-xs" style="color: var(--xl-text-tertiary)">
+              <span>
+                {{ targets.length ? `将创建 ${targets.length} 个目标${targets.length > 1 ? '（拆分为独立任务）' : ''}` : '每行一个目标，支持域名 / IP / CIDR' }}
+              </span>
+              <template v-if="targetsFromProject">
+                <NTag size="tiny" :bordered="false" type="info">已带入项目范围</NTag>
+                <NButton text size="tiny" @click="clearPrefilledTargets">清除</NButton>
+              </template>
+              <span v-else-if="selectedProjectScope.length">目标需在项目扫描范围约束内</span>
+            </div>
+          </div>
+        </SectionCard>
 
-            <!-- discovery strategy picker (ADR 0009) or custom pipeline (ADR 0010) -->
-            <NFormItem label="来源">
-              <NRadioGroup v-model:value="form.source" size="small">
-                <NRadioButton value="strategy">发现策略</NRadioButton>
-                <NRadioButton value="pipeline" :disabled="!customPipelines.length">自定义 Pipeline</NRadioButton>
-              </NRadioGroup>
+        <SectionCard title="扫描策略" icon="mdi:transit-connection-variant" description="不同策略覆盖不同的资产面">
+          <div class="flex-col gap-16px">
+            <div class="strategy-grid">
+              <button
+                v-for="s in strategies"
+                :key="s.name"
+                type="button"
+                class="strategy-card"
+                :class="{ 'is-active': form.strategy === s.name }"
+                @click="form.strategy = s.name"
+              >
+                <span class="strategy-card__head">
+                  <SvgIcon :icon="strategyMetaOf(s.name).icon" class="strategy-card__icon" :style="{ color: strategyMetaOf(s.name).color }" />
+                  <span class="strategy-card__title">{{ s.title }}</span>
+                </span>
+                <span class="strategy-card__name xl-mono">{{ s.name }}</span>
+              </button>
+            </div>
+            <NFormItem label="规则预设" :show-feedback="false">
+              <NSelect v-model:value="form.preset" :options="presetOptions" filterable placeholder="选择规则预设" />
             </NFormItem>
+          </div>
+        </SectionCard>
 
-            <NFormItem v-if="form.source === 'pipeline'" label="Pipeline">
-              <NSelect
-                v-model:value="form.pipeline"
-                :options="customPipelineOptions"
-                placeholder="选择自定义 Pipeline"
-              />
-            </NFormItem>
-
-            <NFormItem v-else label="发现策略">
-              <div class="grid w-full grid-cols-2 gap-2 md:grid-cols-3">
-                <div
-                  v-for="s in strategies"
-                  :key="s.name"
-                  class="cursor-pointer rounded-lg border p-3 transition-colors"
-                  :class="
-                    form.strategy === s.name
-                      ? 'border-primary bg-primary/5'
-                      : 'border-[rgba(128,128,128,0.2)] hover:border-[rgba(128,128,128,0.25)]'
-                  "
-                  @click="form.strategy = s.name"
-                >
-                  <div class="flex items-center gap-2">
-                    <SvgIcon :icon="smeta(s.name).icon" class="text-lg" :style="{ color: smeta(s.name).color }" />
-                    <span class="text-sm font-medium">{{ s.title }}</span>
-                  </div>
-                  <div class="mt-1 font-mono text-[10px] opacity-60">{{ s.name }}</div>
-                </div>
-              </div>
-            </NFormItem>
-            <NFormItem label="扫描策略">
-              <div class="flex w-full items-center gap-2">
-                <NSelect
-                  v-model:value="form.preset"
-                  :options="presetOptions"
-                  filterable
-                  placeholder="扫描策略"
-                  class="flex-1"
+        <SectionCard v-if="hasAdvanced" title="高级设置" icon="mdi:tune-variant" description="留空即使用策略默认值">
+          <NGrid v-if="form.strategy === 'vuln'" :x-gap="16" :y-gap="16" cols="1 768:2">
+            <NGi>
+              <NFormItem label="扩展深度" :show-feedback="false">
+                <NInputNumber
+                  v-model:value="advanced.max_rounds"
+                  :min="1"
+                  :max="10"
+                  :placeholder="`默认 ${currentStrategy?.defaults.max_rounds ?? '—'}`"
+                  class="w-full"
+                  clearable
                 />
-              </div>
+              </NFormItem>
+            </NGi>
+            <NGi>
+              <NFormItem label="作业预算" :show-feedback="false">
+                <NInputNumber
+                  v-model:value="advanced.max_jobs_per_stage"
+                  :min="1"
+                  :max="10000"
+                  :placeholder="`默认 ${currentStrategy?.defaults.max_jobs_per_stage ?? '—'}`"
+                  class="w-full"
+                  clearable
+                />
+              </NFormItem>
+            </NGi>
+          </NGrid>
+          <div class="flex-col gap-16px">
+            <NFormItem v-if="form.strategy === 'vuln'" label="模板 Tags" :show-feedback="false">
+              <NInput v-model:value="advanced.tags" placeholder="默认精选：unauth, exposure, misconfig, default-login" />
             </NFormItem>
+            <NFormItem v-if="form.strategy === 'vuln'" label="严重度过滤" :show-feedback="false">
+              <NInput v-model:value="advanced.severities" placeholder="例：critical, high；留空不过滤" />
+            </NFormItem>
+            <div class="flex flex-wrap items-center gap-24px">
+              <NFormItem v-if="form.strategy === 'vuln'" label="DAST 深度检测" :show-feedback="false" class="!mb-0">
+                <NSwitch v-model:value="advanced.dast" size="small" />
+              </NFormItem>
+              <NFormItem v-if="supportsBrute" label="子域爆破" :show-feedback="false" class="!mb-0">
+                <div class="flex items-center gap-8px">
+                  <NSwitch v-model:value="advanced.brute" size="small" />
+                  <span class="text-xs text-secondary">{{ advanced.brute ? '开' : '关' }}</span>
+                </div>
+              </NFormItem>
+            </div>
+          </div>
+        </SectionCard>
+      </div>
 
-            <!-- advanced (collapsed by default): depth / budget / vuln tags -->
-            <NCollapse v-if="form.source === 'strategy' && hasAdvanced">
-              <NCollapseItem title="高级设置" name="advanced">
-                <NGrid v-if="form.strategy === 'vuln'" :x-gap="12" cols="2">
-                  <NGi>
-                    <NFormItem label="扩展深度">
-                      <NInputNumber
-                        v-model:value="advanced.max_rounds"
-                        :min="1"
-                        :max="10"
-                        :placeholder="`默认 ${currentStrategy?.defaults.max_rounds ?? '—'}`"
-                        class="w-full"
-                        clearable
-                      />
-                    </NFormItem>
-                  </NGi>
-                  <NGi>
-                    <NFormItem label="作业预算">
-                      <NInputNumber
-                        v-model:value="advanced.max_jobs_per_stage"
-                        :min="1"
-                        :max="10000"
-                        :placeholder="`默认 ${currentStrategy?.defaults.max_jobs_per_stage ?? '—'}`"
-                        class="w-full"
-                        clearable
-                      />
-                    </NFormItem>
-                  </NGi>
-                </NGrid>
-                <NFormItem v-if="form.strategy === 'vuln'" label="模板 Tags">
-                  <NInput
-                    v-model:value="advanced.tags"
-                    placeholder="默认精选：unauth, exposure, misconfig, default-login"
-                  />
-                </NFormItem>
-                <NFormItem v-if="form.strategy === 'vuln'" label="严重度过滤">
-                  <NInput
-                    v-model:value="advanced.severities"
-                    placeholder="例：critical, high；留空不过滤"
-                  />
-                </NFormItem>
-                <NFormItem v-if="form.strategy === 'vuln'" label="DAST 深度检测">
-                  <div class="flex items-center gap-3">
-                    <NSwitch v-model:value="advanced.dast" size="small" />
-                  </div>
-                </NFormItem>
-                <NFormItem v-if="supportsBrute" label="子域爆破">
-                  <div class="flex items-center gap-3">
-                    <NSwitch v-model:value="advanced.brute" size="small" />
-                    <span class="text-xs opacity-60">{{ advanced.brute ? '开' : '关' }}</span>
-                  </div>
-                </NFormItem>
-              </NCollapseItem>
-            </NCollapse>
-
-            <NButton type="primary" :loading="creating" :disabled="!canStart" @click="createDiscovery(false)">
-              开始
-            </NButton>
-          </NSpace>
-        </NCard>
-      </NGi>
-    </NGrid>
+      <div class="task-form__footer w-full">
+        <NButton @click="router.push('/tasks')">取消</NButton>
+        <NButton type="primary" :loading="creating" :disabled="!canStart" @click="createDiscovery(false)">
+          <template #icon><SvgIcon icon="mdi:play" /></template>
+          开始扫描
+        </NButton>
+      </div>
+    </div>
 
     <NModal v-model:show="confirmVisible" preset="dialog" type="warning" title="超出展开预算，确认继续？">
-      <div v-if="estimate" class="text-sm opacity-70">
+      <div v-if="estimate" class="text-sm text-secondary">
         <p>
           该发现任务将展开为
           <b class="tabular-nums">{{ formatCount(estimate.addresses) }}</b>
@@ -360,8 +367,8 @@ function confirmAndCreate() {
           <b>{{ formatNsDuration(estimate.est_duration) }}</b>
           。
         </p>
-        <p v-if="estimate.reasons?.length" class="mt-2 text-xs opacity-70">{{ estimate.reasons.join('；') }}</p>
-        <p class="mt-2 text-xs opacity-70">这是一个安全/法律约束的二次确认。</p>
+        <p v-if="estimate.reasons?.length" class="mt-2 text-xs">{{ estimate.reasons.join('；') }}</p>
+        <p class="mt-2 text-xs">这是一个安全/法律约束的二次确认。</p>
       </div>
       <template #action>
         <NButton @click="confirmVisible = false">取消</NButton>
@@ -371,4 +378,72 @@ function confirmAndCreate() {
   </div>
 </template>
 
-<style scoped></style>
+<style scoped>
+.task-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.strategy-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+  gap: 10px;
+}
+
+.strategy-card {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 12px 14px;
+  text-align: left;
+  background: var(--xl-surface);
+  border: 1px solid var(--xl-border);
+  border-radius: var(--xl-radius-md);
+  cursor: pointer;
+  transition:
+    border-color 0.18s ease,
+    background-color 0.18s ease,
+    box-shadow 0.18s ease;
+}
+
+.strategy-card:hover {
+  border-color: var(--xl-border-strong);
+  box-shadow: var(--xl-shadow);
+}
+
+.strategy-card.is-active {
+  background: var(--xl-primary-soft);
+  border-color: rgb(var(--primary-color) / 0.45);
+  box-shadow: 0 0 0 1px rgb(var(--primary-color) / 0.25);
+}
+
+.strategy-card__head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.strategy-card__icon {
+  font-size: 18px;
+}
+
+.strategy-card__title {
+  color: var(--xl-text);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.strategy-card__name {
+  color: var(--xl-text-tertiary);
+  font-size: 11px;
+}
+
+.task-form__footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 4px 2px;
+}
+</style>
+

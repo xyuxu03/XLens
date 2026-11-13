@@ -17,7 +17,8 @@ import (
 	"github.com/xyuxu/xlens/internal/scanner/model"
 	"github.com/xyuxu/xlens/internal/scanner/policy"
 	"github.com/xyuxu/xlens/internal/scanner/rate"
-	"github.com/xyuxu/xlens/internal/storage/mem"
+	"github.com/xyuxu/xlens/internal/storage"
+	"github.com/xyuxu/xlens/internal/storage/storagetest"
 )
 
 // fakeCrawler captures the roots it was asked to crawl.
@@ -37,17 +38,19 @@ func (f *fakeCrawler) Crawl(ctx context.Context, q capability.CrawlQuery, emit f
 }
 
 func TestCrawlExecutor(t *testing.T) {
-	store := mem.New()
+	store := storagetest.Open(t)
+	storagetest.SeedProject(t, store, "p1")
+	storagetest.SeedScan(t, store, "p1", "s1")
 	c := &fakeCrawler{results: []capability.CrawlResult{
 		{URL: "https://example.com/a", Method: "GET", Tag: "a", Source: "dom", StatusCode: 200, Technologies: []string{"nginx"}},
 	}}
 	e := exec.Crawl(c, exec.CrawlQuery(policy.ExecutionPolicy{}, policy.CrawlOptions{})).WithOutputs(store)
-	job := &model.Job{ScanID: "s1", StageID: "st1", Capability: "crawl", Inputs: json.RawMessage(`[{"url":"https://example.com"}]`)}
+	job := &model.Job{ScanID: "s1", StageID: "st-s1", Capability: "crawl", Inputs: json.RawMessage(`[{"url":"https://example.com"}]`)}
 
 	require.NoError(t, e.Execute(context.Background(), job, mergerEmit(t, store, "crawl")))
 	require.Equal(t, []string{"https://example.com"}, c.roots)
 
-	outs, err := store.ListStageOutputs(context.Background(), "st1", 0, 10)
+	outs, err := store.ListStageOutputs(context.Background(), "st-s1", 0, 10)
 	require.NoError(t, err)
 	require.Len(t, outs, 1)
 	var rec model.CrawlRecord
@@ -70,7 +73,9 @@ func TestCrawlDoesNotDropCatchAllChallengeOrigin(t *testing.T) {
 	}))
 	defer server.Close()
 
-	store := mem.New()
+	store := storagetest.Open(t)
+	storagetest.SeedProject(t, store, "p1")
+	storagetest.SeedScan(t, store, "p1", "s1")
 	c := &fakeCrawler{}
 	jobPolicy, err := json.Marshal(map[string]any{
 		"enforcement": policy.Enforcement{
@@ -80,7 +85,7 @@ func TestCrawlDoesNotDropCatchAllChallengeOrigin(t *testing.T) {
 	})
 	require.NoError(t, err)
 	job := &model.Job{
-		ScanID: "s1", StageID: "st1", Capability: "crawl",
+		ScanID: "s1", StageID: "st-s1", Capability: "crawl",
 		Inputs: json.RawMessage(fmt.Sprintf(`[{"url":%q}]`, server.URL)), Policy: jobPolicy,
 	}
 	require.NoError(t, exec.Crawl(c, capability.CrawlQuery{}).Execute(context.Background(), job, mergerEmit(t, store, "crawl")))
@@ -99,10 +104,12 @@ func (f *fakeVulnScanner) Scan(ctx context.Context, q capability.VulnScanQuery, 
 }
 
 func TestVulnScanExecutor(t *testing.T) {
-	store := mem.New()
+	store := storagetest.Open(t)
+	storagetest.SeedProject(t, store, "p1")
+	storagetest.SeedScan(t, store, "p1", "s1")
 	f := &fakeVulnScanner{}
 	e := exec.VulnScan(f, exec.VulnScanQuery(policy.ExecutionPolicy{}, policy.VulnOptions{})).WithOutputs(store)
-	job := &model.Job{ScanID: "s1", StageID: "st1", Capability: "vuln_scan", Inputs: json.RawMessage(`[{"target":"example.com"}]`)}
+	job := &model.Job{ScanID: "s1", StageID: "st-s1", Capability: "vuln_scan", Inputs: json.RawMessage(`[{"target":"example.com"}]`)}
 
 	require.NoError(t, e.Execute(context.Background(), job, mergerEmit(t, store, "vuln_scan")))
 	require.Equal(t, []string{"example.com"}, f.targets)
@@ -131,9 +138,11 @@ func (fakeASNResolver) ResolveASN(ctx context.Context, asn uint32) (*capability.
 }
 
 func TestASNExecutor(t *testing.T) {
-	store := mem.New()
+	store := storagetest.Open(t)
+	storagetest.SeedProject(t, store, "p1")
+	storagetest.SeedScan(t, store, "p1", "s1")
 	e := exec.ASN(fakeASNResolver{}).WithOutputs(store)
-	job := &model.Job{ScanID: "s1", StageID: "st1", Capability: "asn_resolve", Inputs: json.RawMessage(`[{"ip":"203.0.113.1"}]`)}
+	job := &model.Job{ScanID: "s1", StageID: "st-s1", Capability: "asn_resolve", Inputs: json.RawMessage(`[{"ip":"203.0.113.1"}]`)}
 
 	require.NoError(t, e.Execute(context.Background(), job, mergerEmit(t, store, "asn_resolve")))
 
@@ -146,7 +155,7 @@ func TestASNExecutor(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, cidrs, 1)
 
-	outs, err := store.ListStageOutputs(context.Background(), "st1", 0, 10)
+	outs, err := store.ListStageOutputs(context.Background(), "st-s1", 0, 10)
 	require.NoError(t, err)
 	require.Len(t, outs, 1)
 	var rec model.CIDRTarget
@@ -155,10 +164,12 @@ func TestASNExecutor(t *testing.T) {
 }
 
 func TestGenerateExecutor(t *testing.T) {
-	store := mem.New()
+	store := storagetest.Open(t)
+	storagetest.SeedProject(t, store, "p1")
+	storagetest.SeedScan(t, store, "p1", "s1")
 	gen := &capability.FakeGenerator{Candidates: []string{"a.example.com", "b.example.com"}}
 	e := exec.Generate(gen, exec.GeneratorQuery(policy.ExecutionPolicy{}, policy.BruteforceOptions{})).WithOutputs(store)
-	job := &model.Job{ScanID: "s1", StageID: "st1", Capability: "generate", Inputs: json.RawMessage(`[{"name":"example.com"}]`)}
+	job := &model.Job{ScanID: "s1", StageID: "st-s1", Capability: "generate", Inputs: json.RawMessage(`[{"name":"example.com"}]`)}
 
 	require.NoError(t, e.Execute(context.Background(), job, mergerEmit(t, store, "generate")))
 
@@ -167,7 +178,7 @@ func TestGenerateExecutor(t *testing.T) {
 	require.NoError(t, err)
 	require.Empty(t, subs)
 
-	outs, err := store.ListStageOutputs(context.Background(), "st1", 0, 10)
+	outs, err := store.ListStageOutputs(context.Background(), "st-s1", 0, 10)
 	require.NoError(t, err)
 	require.Len(t, outs, 2)
 	var rec model.SubdomainRecord
@@ -196,7 +207,7 @@ func TestExecutorRateThrottle(t *testing.T) {
 		WithRate(ctl, rate.ClassQPS)
 
 	start := time.Now()
-	job := &model.Job{ScanID: "s1", StageID: "st1", Capability: "resolve", Inputs: mustJSON(t, names)}
+	job := &model.Job{ScanID: "s1", StageID: "st-s1", Capability: "resolve", Inputs: mustJSON(t, names)}
 	require.NoError(t, e.Execute(context.Background(), job, mergerEmit(t, store0(t), "resolve")))
 	elapsed := time.Since(start)
 	// Burst of 4, then 2 paced at 250ms each.
@@ -210,7 +221,7 @@ func mustJSON(t *testing.T, v any) json.RawMessage {
 	return b
 }
 
-func store0(t *testing.T) *mem.Store {
+func store0(t *testing.T) *storage.Store {
 	t.Helper()
-	return mem.New()
+	return storagetest.Open(t)
 }

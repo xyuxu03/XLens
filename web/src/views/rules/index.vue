@@ -1,44 +1,36 @@
 <script setup lang="ts">
-import { computed, h, onMounted, reactive, ref, watch } from 'vue';
-import { NButton, NTag } from 'naive-ui';
+import { computed, h, onMounted, onUnmounted, reactive, ref, watch } from 'vue';
+import { NButton, NDropdown, NTag } from 'naive-ui';
 import type { UploadCustomRequestOptions } from 'naive-ui';
 import {
-  fetchCreateFalsePositive,
   fetchCreateFingerprint,
   fetchCreateNucleiTemplate,
-  fetchDeleteFalsePositive,
   fetchDeleteFingerprints,
   fetchDeleteNucleiTemplate,
   fetchDictionaries,
   fetchDictionaryPreview,
-  fetchDictionarySource,
   fetchDownloadNucleiTemplate,
   fetchDryRunNucleiTemplate,
-  fetchExportDictionary,
-  fetchExportFingerprints,
   fetchExportNucleiTemplates,
-  fetchFalsePositiveBlacklist,
   fetchFingerprints,
-  fetchImportFingerprints,
   fetchListProjects,
-  fetchNucleiStats,
+  fetchNucleiSyncStatus,
   fetchNucleiTemplateSource,
   fetchNucleiTemplates,
-  fetchSaveDictionary,
   fetchSetNucleiTemplateEnabled,
   fetchSyncNucleiTemplates,
-  fetchUpdateFalsePositive,
   fetchUpdateFingerprint,
   fetchUpdateNucleiTemplate,
   uploadDictionary,
   uploadNucleiTemplates
 } from '@/service/api';
 import { usePagedQuery } from '@/composables/usePagedQuery';
-import { SEVERITY_OPTIONS, SEVERITY_STYLE } from '@/components/custom/asset/catalog';
-import PoCPlugins from '@/components/custom/rules/poc-plugins.vue';
+import { DRAWER_WIDTH } from '@/constants/ui';
+import { SEVERITY_STYLE } from '@/components/custom/asset/catalog';
+import PageHero, { type HeroStat } from '@/components/custom/layout/page-hero.vue';
+import EmptyState from '@/components/custom/ui/empty-state.vue';
 
-const activeTab = ref('community');
-const stats = ref<Api.Rules.Stats | null>(null);
+const activeTab = ref('templates');
 
 function saveBlob(blob: Blob, filename: string) {
   const url = URL.createObjectURL(blob);
@@ -54,18 +46,12 @@ function errorMessage(error: unknown) {
 }
 
 // ---------------------------------------------------------------------------
-// Nuclei 社区 / 自建模板
+// 漏洞模板库（内置 + 自建）
 // ---------------------------------------------------------------------------
-const filters = reactive({ search: '', severity: '', tag: '' });
-const searchInput = ref('');
-const tagInput = ref('');
 const templateChecked = ref<string[]>([]);
 const templateQuery = computed<Api.Rules.TemplateQuery>(() => ({
-  search: filters.search || undefined,
-  severity: filters.severity || undefined,
-  tag: filters.tag || undefined,
-  scope: activeTab.value === 'custom' ? 'custom' : 'community',
-  include_disabled: activeTab.value === 'custom' ? '1' : undefined
+  // 内置语料 + 自建模板，禁用项也要可见/可恢复。
+  include_disabled: '1'
 }));
 const { items, total, page, pageSize, pageSizes, loading, reload } = usePagedQuery<
   Api.Rules.Template,
@@ -78,27 +64,12 @@ const { items, total, page, pageSize, pageSizes, loading, reload } = usePagedQue
   }
 });
 
-let templateDebounce: ReturnType<typeof setTimeout> | undefined;
-watch(searchInput, value => {
-  if (templateDebounce) clearTimeout(templateDebounce);
-  templateDebounce = setTimeout(() => (filters.search = value.trim()), 300);
-});
-watch(tagInput, value => {
-  if (templateDebounce) clearTimeout(templateDebounce);
-  templateDebounce = setTimeout(() => (filters.tag = value.trim()), 300);
-});
 watch(activeTab, () => {
   templateChecked.value = [];
 });
 
-async function loadStats() {
-  const { data, error } = await fetchNucleiStats();
-  if (!error && data) stats.value = data;
-}
-
 async function refreshTemplates() {
   templateChecked.value = [];
-  await loadStats();
   reload();
 }
 
@@ -110,13 +81,69 @@ async function rebuildIndex() {
 }
 
 const syncing = ref(false);
+const syncState = ref<Api.Rules.SyncStatus | null>(null);
+let syncPollTimer: ReturnType<typeof setTimeout> | undefined;
+let syncPollInFlight = false;
+let syncPageActive = false;
+
+function scheduleSyncPoll() {
+  if (syncPollTimer) clearTimeout(syncPollTimer);
+  if (syncPageActive) syncPollTimer = setTimeout(() => void pollNucleiSync(), 2000);
+}
+
+async function pollNucleiSync(notify = true) {
+  if (syncPollInFlight) return;
+  syncPollInFlight = true;
+  const { data, error } = await fetchNucleiSyncStatus();
+  syncPollInFlight = false;
+  if (!syncPageActive) return;
+  if (error || !data) {
+    syncing.value = false;
+    return;
+  }
+  syncState.value = data;
+  syncing.value = data.running;
+  if (data.running) {
+    scheduleSyncPoll();
+    return;
+  }
+  if (!notify) return;
+  if (data.status === 'completed') {
+    window.$message?.success(`已从 ${data.source ?? '官方源'} 同步 ${data.extracted} 个模板`);
+    await refreshTemplates();
+  } else if (data.status === 'failed') {
+    window.$message?.error(data.error || '模板同步失败，请更换源后重试');
+  }
+}
+
+/** 同步源：空 = 后端按内置列表自动回退，国内镜像优先，适配无法访问 GitHub 的服务器 */
+const SYNC_SOURCE_OPTIONS = [
+  { label: '自动选择源（推荐）', value: '' },
+  { label: 'ghfast.top 镜像', value: 'https://ghfast.top/https://github.com/projectdiscovery/nuclei-templates/archive/refs/heads/main.zip' },
+  { label: 'gh-proxy.com 镜像', value: 'https://gh-proxy.com/https://github.com/projectdiscovery/nuclei-templates/archive/refs/heads/main.zip' },
+  { label: 'Gitee HAYPO 镜像', value: 'https://gitee.com/HAYPO/nuclei-templates/repository/archive/master.zip' },
+  { label: 'GitHub 官方', value: 'https://github.com/projectdiscovery/nuclei-templates/archive/refs/heads/main.zip' },
+  { label: '自定义源…', value: '__custom__' }
+];
+const syncSource = ref('');
+const customSyncSource = ref('');
+
 async function syncCommunity() {
+  const isCustom = syncSource.value === '__custom__';
+  const source = isCustom ? customSyncSource.value.trim() : syncSource.value;
+  if (isCustom && !source) {
+    window.$message?.warning('请输入自定义模板包地址');
+    return;
+  }
   syncing.value = true;
-  const { data, error } = await fetchSyncNucleiTemplates();
-  syncing.value = false;
-  if (error) return;
-  window.$message?.success(`已同步 ${data?.extracted ?? 0} 个模板`);
-  await refreshTemplates();
+  const { data, error } = await fetchSyncNucleiTemplates(source || undefined);
+  if (error || !data) {
+    syncing.value = false;
+    return;
+  }
+  syncState.value = data;
+  window.$message?.info('后台同步已启动，可以切换界面；下载不会随页面请求中断');
+  await pollNucleiSync();
 }
 
 const uploading = ref(false);
@@ -149,7 +176,8 @@ const sourcePath = ref('');
 const sourceText = ref('');
 const sourceTitle = computed(() => {
   if (sourceIsNew.value) return '新建 Nuclei 模板';
-  return `${sourceManaged.value ? '编辑' : '查看'} ${sourcePath.value.split('/').pop() || '模板'}`;
+  const base = (sourcePath.value.split(/[\\/]/).pop() || '模板').replace(/^xray-/, '');
+  return `${sourceManaged.value ? '编辑' : '查看'} ${base}`;
 });
 
 const newTemplateYAML = `id: xlens-custom-template
@@ -218,19 +246,27 @@ async function toggleTemplate(row: Api.Rules.Template) {
   await refreshTemplates();
 }
 
-async function deleteTemplate(row: Api.Rules.Template) {
-  if (!window.confirm(`确认删除模板 ${row.id}？`)) return;
-  const { error } = await fetchDeleteNucleiTemplate(row.path);
-  if (error) return;
-  window.$message?.success('模板已删除');
-  if (sourceVisible.value && sourcePath.value === row.path) sourceVisible.value = false;
-  await refreshTemplates();
+function deleteTemplate(row: Api.Rules.Template) {
+  window.$dialog?.warning({
+    title: '删除模板',
+    content: `确认删除模板「${row.name || row.id}」？`,
+    positiveText: '删除',
+    negativeText: '取消',
+    onPositiveClick: async () => {
+      const { error } = await fetchDeleteNucleiTemplate(row.path);
+      if (error) return;
+      window.$message?.success('模板已删除');
+      if (sourceVisible.value && sourcePath.value === row.path) sourceVisible.value = false;
+      await refreshTemplates();
+    }
+  });
 }
 
 async function downloadTemplate(row: Api.Rules.Template) {
   try {
     const blob = await fetchDownloadNucleiTemplate(row.path);
-    saveBlob(blob, row.path.split(/[\\/]/).pop() || `${row.id}.yaml`);
+    const base = row.path.split(/[\\/]/).pop() || `${row.id}.yaml`;
+    saveBlob(blob, base.replace(/^xray-/, ''));
   } catch (error) {
     window.$message?.error(errorMessage(error));
   }
@@ -252,14 +288,14 @@ const templateColumns = computed(() => [
   {
     title: '模板 ID',
     key: 'id',
-    minWidth: 190,
+    minWidth: 190, ellipsis: { tooltip: true },
     render: (row: Api.Rules.Template) =>
       h('a', { class: 'font-mono text-sm text-primary', onClick: () => openSource(row) }, row.id)
   },
   {
     title: '漏洞名称',
     key: 'name',
-    minWidth: 230,
+    minWidth: 230, ellipsis: { tooltip: true },
     render: (row: Api.Rules.Template) => h('span', { class: 'text-sm' }, row.name)
   },
   {
@@ -283,35 +319,40 @@ const templateColumns = computed(() => [
       )
   },
   {
-    title: '标签',
-    key: 'tags',
-    minWidth: 160,
-    render: (row: Api.Rules.Template) =>
-      h(
-        'div',
-        { class: 'flex flex-wrap gap-1' },
-        (row.tags ?? []).slice(0, 3).map(tag => h(NTag, { size: 'small', bordered: false }, { default: () => tag }))
-      )
-  },
-  {
     title: '操作',
     key: 'actions',
-    width: 320,
+    width: 190,
     fixed: 'right' as const,
     render: (row: Api.Rules.Template) => {
       const actions = [
-        h(NButton, { size: 'small', onClick: () => openSource(row) }, { default: () => (row.managed ? '编辑' : '源码') }),
-        h(NButton, { size: 'small', onClick: () => downloadTemplate(row) }, { default: () => '下载' })
+        h(NButton, { size: 'tiny', quaternary: true, onClick: () => openSource(row) }, { default: () => (row.managed ? '编辑' : '源码') })
       ];
       if (row.enabled) {
-        actions.push(h(NButton, { size: 'small', onClick: () => openDryRun(row) }, { default: () => 'DryRun' }));
+        actions.push(h(NButton, { size: 'tiny', quaternary: true, onClick: () => openDryRun(row) }, { default: () => 'DryRun' }));
       }
-      if (row.managed) {
-        actions.push(
-          h(NButton, { size: 'small', onClick: () => toggleTemplate(row) }, { default: () => (row.enabled ? '禁用' : '启用') }),
-          h(NButton, { size: 'small', onClick: () => deleteTemplate(row) }, { default: () => '删除' })
-        );
-      }
+      actions.push(
+        h(
+          NDropdown,
+          {
+            trigger: 'click',
+            options: [
+              { label: '下载', key: 'download' },
+              ...(row.managed
+                ? [
+                    { label: row.enabled ? '禁用' : '启用', key: 'toggle' },
+                    { label: () => h('span', { class: 'text-error' }, '删除'), key: 'delete' }
+                  ]
+                : [])
+            ],
+            onSelect: (key: string) => {
+              if (key === 'download') void downloadTemplate(row);
+              else if (key === 'toggle') void toggleTemplate(row);
+              else if (key === 'delete') deleteTemplate(row);
+            }
+          },
+          { default: () => h(NButton, { size: 'tiny', quaternary: true }, { default: () => '更多' }) }
+        )
+      );
       return h('div', { class: 'xl-row-actions' }, actions);
     }
   }
@@ -355,12 +396,10 @@ async function submitDryRun() {
 }
 
 // ---------------------------------------------------------------------------
-// 内嵌 / 自定义文本字典
+// 文本字典
 // ---------------------------------------------------------------------------
 const dicts = ref<Api.Rules.Dictionary[]>([]);
 const dictName = ref<Api.Rules.Dictionary['name']>('subdomain-brute');
-const dictSearch = ref('');
-const dictFilters = reactive({ search: '' });
 const {
   items: words,
   total: wordTotal,
@@ -369,18 +408,13 @@ const {
   pageSizes: wordPageSizes,
   loading: wordLoading,
   reload: reloadWords
-} = usePagedQuery<string, { name: string; search?: string }>({
-  filters: computed(() => ({ name: dictName.value, search: dictFilters.search || undefined })),
+} = usePagedQuery<string, { name: string }>({
+  filters: computed(() => ({ name: dictName.value })),
   pageSize: 100,
   fetcher: async query => {
     const { data, error } = await fetchDictionaryPreview(query);
     return { data, error };
   }
-});
-let dictionaryDebounce: ReturnType<typeof setTimeout> | undefined;
-watch(dictSearch, value => {
-  if (dictionaryDebounce) clearTimeout(dictionaryDebounce);
-  dictionaryDebounce = setTimeout(() => (dictFilters.search = value.trim()), 300);
 });
 
 const wordRows = computed(() => words.value.map(word => ({ word })));
@@ -397,43 +431,6 @@ const wordColumns = [
 async function loadDictionaries() {
   const { data, error } = await fetchDictionaries();
   if (!error && data) dicts.value = data.items;
-}
-
-const dictionaryVisible = ref(false);
-const dictionaryLoading = ref(false);
-const dictionarySaving = ref(false);
-const dictionaryContent = ref('');
-const dictionaryCustom = ref(false);
-
-async function openDictionaryEditor() {
-  dictionaryVisible.value = true;
-  dictionaryLoading.value = true;
-  dictionaryContent.value = '';
-  const { data, error } = await fetchDictionarySource(dictName.value);
-  dictionaryLoading.value = false;
-  if (error || !data) return;
-  dictionaryContent.value = data.content;
-  dictionaryCustom.value = data.custom;
-}
-
-async function saveDictionaryContent() {
-  dictionarySaving.value = true;
-  const { error } = await fetchSaveDictionary(dictName.value, dictionaryContent.value);
-  dictionarySaving.value = false;
-  if (error) return;
-  dictionaryCustom.value = true;
-  window.$message?.success('自定义字典已保存');
-  dictionaryVisible.value = false;
-  await loadDictionaries();
-  reloadWords();
-}
-
-async function exportCurrentDictionary() {
-  try {
-    saveBlob(await fetchExportDictionary(dictName.value), `${dictName.value}.txt`);
-  } catch (error) {
-    window.$message?.error(errorMessage(error));
-  }
 }
 
 const dictionaryUploading = ref(false);
@@ -458,24 +455,38 @@ async function onDictionaryUpload({ file, onFinish, onError }: UploadCustomReque
 }
 
 // ---------------------------------------------------------------------------
-// 指纹库
+// 指纹库（内置语料 + 操作员自建；内置项只读）
 // ---------------------------------------------------------------------------
 const fpRules = ref<Api.Rules.Fingerprint[]>([]);
 const fpLoading = ref(false);
 const fpChecked = ref<string[]>([]);
 const fpSearch = ref('');
-const fpFiltered = computed(() => {
-  const keyword = fpSearch.value.trim().toLowerCase();
-  if (!keyword) return fpRules.value;
-  return fpRules.value.filter(rule => `${rule.name} ${rule.pattern}`.toLowerCase().includes(keyword));
-});
+const fpPage = ref(1);
+const fpPageSize = ref(50);
+const fpPageSizes = [50, 100, 200, 500];
+const fpTotal = ref(0);
+let fpSearchTimer: ReturnType<typeof setTimeout> | undefined;
 
 async function loadFingerprints() {
   fpLoading.value = true;
-  const { data, error } = await fetchFingerprints();
-  if (!error && data) fpRules.value = data.items ?? [];
+  const { data, error } = await fetchFingerprints({
+    q: fpSearch.value.trim() || undefined,
+    limit: fpPageSize.value,
+    offset: (fpPage.value - 1) * fpPageSize.value
+  });
+  if (!error && data) {
+    fpRules.value = data.items ?? [];
+    fpTotal.value = data.total ?? 0;
+  }
   fpLoading.value = false;
 }
+
+watch(fpSearch, () => {
+  fpPage.value = 1;
+  clearTimeout(fpSearchTimer);
+  fpSearchTimer = setTimeout(loadFingerprints, 250);
+});
+watch([fpPage, fpPageSize], loadFingerprints);
 
 const fpModal = ref(false);
 const fpEditing = ref<Api.Rules.Fingerprint | null>(null);
@@ -512,38 +523,14 @@ async function saveFp() {
 }
 
 async function deleteFp(ids: string[]) {
-  const { error } = await fetchDeleteFingerprints(ids);
+  // Built-in rows have no database id and cannot be deleted.
+  const customIds = ids.filter(Boolean);
+  if (!customIds.length) return;
+  const { error } = await fetchDeleteFingerprints(customIds);
   if (error) return;
-  window.$message?.success(`已删除 ${ids.length} 条`);
+  window.$message?.success(`已删除 ${customIds.length} 条`);
   fpChecked.value = [];
   await loadFingerprints();
-}
-
-const fpImportVisible = ref(false);
-const fpImportText = ref('');
-async function submitFpImport() {
-  try {
-    const parsed = JSON.parse(fpImportText.value);
-    const rules = Array.isArray(parsed) ? parsed : (parsed.rules ?? []);
-    if (!rules.length) {
-      window.$message?.warning('未解析到指纹规则');
-      return;
-    }
-    const { data, error } = await fetchImportFingerprints(rules);
-    if (error) return;
-    window.$message?.success(`导入 ${data?.imported ?? 0} 条`);
-    fpImportVisible.value = false;
-    fpImportText.value = '';
-    await loadFingerprints();
-  } catch {
-    window.$message?.error('JSON 解析失败');
-  }
-}
-
-async function exportFp() {
-  const { data, error } = await fetchExportFingerprints();
-  if (error || !data) return;
-  saveBlob(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }), 'xlens-fingerprints.json');
 }
 
 const fpColumns = [
@@ -552,13 +539,16 @@ const fpColumns = [
     title: '指纹名称',
     key: 'name',
     minWidth: 160,
-    render: (row: Api.Rules.Fingerprint) => h('a', { class: 'text-primary', onClick: () => openFpEdit(row) }, row.name)
+    ellipsis: { tooltip: true },
+    render: (row: Api.Rules.Fingerprint) =>
+      h('a', { class: 'text-primary', onClick: () => openFpEdit(row) }, row.name)
   },
   { title: '匹配字段', key: 'field', width: 110 },
   {
     title: '规则',
     key: 'pattern',
     minWidth: 240,
+    ellipsis: { tooltip: true },
     render: (row: Api.Rules.Fingerprint) => h('span', { class: 'font-mono text-xs' }, row.pattern)
   },
   {
@@ -573,187 +563,167 @@ const fpColumns = [
     width: 120,
     render: (row: Api.Rules.Fingerprint) =>
       h('div', { class: 'xl-row-actions' }, [
-        h(NButton, { size: 'small', onClick: () => openFpEdit(row) }, { default: () => '编辑' }),
-        h(NButton, { size: 'small', onClick: () => deleteFp([row.id]) }, { default: () => '删除' })
+        h(NButton, { size: 'tiny', quaternary: true, onClick: () => openFpEdit(row) }, { default: () => '编辑' }),
+        h(NButton, { size: 'tiny', quaternary: true, type: 'error', onClick: () => deleteFp([row.id]) }, { default: () => '删除' })
       ])
   }
 ];
 
-// ---------------------------------------------------------------------------
-// 误报黑名单
-// ---------------------------------------------------------------------------
-const suppressionSearch = ref('');
-const suppressionChecked = ref<string[]>([]);
-const {
-  items: suppressionItems,
-  total: suppressionTotal,
-  page: suppressionPage,
-  pageSize: suppressionPageSize,
-  pageSizes: suppressionPageSizes,
-  loading: suppressionLoading,
-  reload: reloadSuppressions
-} = usePagedQuery<Api.Rules.FalsePositive, { search?: string; offset?: number; limit?: number }>({
-  filters: computed(() => ({ search: suppressionSearch.value || undefined })),
-  fetcher: async query => {
-    const { data, error } = await fetchFalsePositiveBlacklist(query);
-    return { data, error };
-  }
-});
-const suppressionModal = ref(false);
-const suppressionSaving = ref(false);
-const suppressionForm = reactive({ project_id: '', template_id: '', target: '', matcher: '', reason: '' });
-async function openSuppressionCreate() {
-  Object.assign(suppressionForm, { project_id: '', template_id: '', target: '', matcher: '', reason: '' });
-  suppressionModal.value = true;
-  if (!projects.value.length) {
-    const { data, error } = await fetchListProjects();
-    if (!error && data) projects.value = data;
-  }
-}
-async function saveSuppression() {
-  if (!suppressionForm.template_id.trim()) return;
-  suppressionSaving.value = true;
-  const { error } = await fetchCreateFalsePositive({
-    project_id: suppressionForm.project_id || undefined,
-    template_id: suppressionForm.template_id.trim(),
-    target: suppressionForm.target.trim(),
-    matcher: suppressionForm.matcher.trim(),
-    reason: suppressionForm.reason.trim()
-  });
-  suppressionSaving.value = false;
-  if (error) return;
-  suppressionModal.value = false;
-  window.$message?.success('已加入误报黑名单');
-  reloadSuppressions();
-}
-async function deleteSuppressions(ids: string[]) {
-  let failed = 0;
-  for (const id of ids) {
-    const { error } = await fetchDeleteFalsePositive(id);
-    if (error) failed += 1;
-  }
-  if (failed) window.$message?.warning(`${failed} 条删除失败`);
-  suppressionChecked.value = [];
-  reloadSuppressions();
-}
-async function toggleSuppression(row: Api.Rules.FalsePositive) {
-  const { error } = await fetchUpdateFalsePositive(row.id, {
-    project_id: row.project_id,
-    template_id: row.template_id,
-    target: row.target,
-    matcher: row.matcher,
-    reason: row.reason,
-    enabled: !row.enabled
-  });
-  if (!error) reloadSuppressions();
-}
-const suppressionColumns = [
-  { type: 'selection' as const, width: 36 },
-  { title: '模板 ID', key: 'template_id', minWidth: 180, render: (row: Api.Rules.FalsePositive) => h('span', { class: 'font-mono text-xs' }, row.template_id) },
-  { title: '目标匹配', key: 'target', minWidth: 200, render: (row: Api.Rules.FalsePositive) => h('span', { class: 'font-mono text-xs' }, row.target || '全部目标') },
-  { title: 'Matcher', key: 'matcher', width: 130 },
-  { title: '原因', key: 'reason', minWidth: 160, ellipsis: { tooltip: true } },
-  { title: '范围', key: 'project_id', width: 110, render: (row: Api.Rules.FalsePositive) => (row.project_id ? projectName(row.project_id) : '全部资产组') },
-  {
-    title: '状态',
-    key: 'enabled',
-    width: 80,
-    render: (row: Api.Rules.FalsePositive) => h(NButton, { size: 'small', onClick: () => toggleSuppression(row) }, { default: () => (row.enabled ? '已启用' : '已停用') })
-  },
-  {
-    title: '操作',
-    key: 'actions',
-    width: 90,
-    render: (row: Api.Rules.FalsePositive) => h(NButton, { size: 'small', onClick: () => deleteSuppressions([row.id]) }, { default: () => '解除' })
-  }
-];
-function projectName(id: string) {
-  return projects.value.find(project => project.id === id)?.name ?? id;
-}
-
 onMounted(async () => {
-  await Promise.all([loadStats(), loadFingerprints(), loadDictionaries()]);
+  syncPageActive = true;
+  await Promise.all([loadFingerprints(), loadDictionaries()]);
+  await pollNucleiSync(false);
+});
+
+const heroStats = computed<HeroStat[]>(() => [
+  { icon: 'mdi:file-code-outline', label: '漏洞模板', value: total.value.toLocaleString(), tone: 'primary' },
+  { icon: 'mdi:fingerprint', label: '指纹规则', value: fpTotal.value.toLocaleString(), tone: 'info' },
+  { icon: 'mdi:book-open-variant', label: '字典条目', value: wordTotal.value.toLocaleString(), tone: 'success' },
+  {
+    icon: 'mdi:cloud-sync-outline',
+    label: '模板同步',
+    value: syncing.value ? '同步中' : syncState.value?.status === 'failed' ? '异常' : '就绪',
+    tone: syncing.value ? 'warning' : syncState.value?.status === 'failed' ? 'error' : 'default'
+  }
+]);
+
+onUnmounted(() => {
+  syncPageActive = false;
+  if (syncPollTimer) clearTimeout(syncPollTimer);
+  // Only stop polling in this view. The backend job has its own context and
+  // continues across route changes, refreshes and proxy disconnects.
 });
 </script>
 
 <template>
   <div class="h-full">
-    <NCard size="small" :bordered="false" class="xl-workbench" content-class="h-full flex flex-col">
-    <div class="xl-toolbar">
-      <span class="xl-page-title">
-        <SvgIcon icon="mdi:library-outline" class="text-20px" />
-        规则中心
-      </span>
-      <NTag size="small" :bordered="false" type="info">启用 {{ stats?.total ?? '…' }}</NTag>
-      <NTag size="small" :bordered="false">自建 {{ stats?.managed ?? 0 }}</NTag>
-      <NTag size="small" :bordered="false">禁用 {{ stats?.disabled ?? 0 }}</NTag>
-      <NTag
-        v-for="(count, severity) in stats?.by_severity"
-        :key="severity"
-        size="small"
-        :bordered="false"
-        :type="SEVERITY_STYLE[severity]?.type ?? 'default'"
-      >
-        {{ SEVERITY_STYLE[severity]?.label ?? severity }} {{ count }}
-      </NTag>
-      <div class="xl-page-actions">
-        <NButton v-if="activeTab === 'community'" size="small" type="primary" :loading="syncing" @click="syncCommunity">
-          <template #icon><SvgIcon icon="mdi:cloud-sync-outline" /></template>
-          同步社区模板
-        </NButton>
-        <NUpload
-          v-if="activeTab === 'community' || activeTab === 'custom'"
-          :show-file-list="false"
-          accept=".zip,.yaml,.yml"
-          :custom-request="onUpload"
+    <NCard size="small" :bordered="false" class="xl-workbench" content-class="xl-workbench__content">
+    <PageHero
+      title="规则与模板库"
+      description="Nuclei 漏洞模板、Web 指纹与爆破字典的统一管理"
+      icon="mdi:file-code-outline"
+      :stats="heroStats"
+    />
+
+    <NTabs v-model:value="activeTab" type="card" size="small" class="xl-tabs">
+      <NTab name="templates">
+        <span class="xl-tab-label">漏洞模板<span class="xl-tab-count">{{ total }}</span></span>
+      </NTab>
+      <NTab name="fingerprints">
+        <span class="xl-tab-label">指纹库<span class="xl-tab-count">{{ fpTotal }}</span></span>
+      </NTab>
+      <NTab name="dicts">
+        <span class="xl-tab-label">字典<span class="xl-tab-count">{{ dicts.length }}</span></span>
+      </NTab>
+    </NTabs>
+
+    <div class="xl-filter-bar xl-filter-bar--card">
+      <template v-if="activeTab === 'dicts'">
+        <NSelect
+          v-model:value="dictName"
+          :options="dicts.map(item => ({ label: `${item.title}${item.custom ? ' · 自定义' : ''}`, value: item.name }))"
+          size="small"
+          class="xl-control-input"
+        />
+      </template>
+      <template v-else-if="activeTab === 'fingerprints'">
+        <NInput
+          v-model:value="fpSearch"
+          placeholder="搜索指纹名称 / 匹配规则"
+          size="small"
+          clearable
+          class="xl-control-search"
         >
+          <template #prefix><SvgIcon icon="mdi:magnify" class="text-16px opacity-60" /></template>
+        </NInput>
+      </template>
+      <span v-else class="text-xs" style="color: var(--xl-text-secondary)">
+        内置模板 + 自建模板，禁用项同样可见并可恢复
+      </span>
+      <div class="flex-1" />
+      <template v-if="activeTab === 'templates'">
+        <NPopover trigger="click" placement="bottom-end" :show-arrow="false">
+          <template #trigger>
+            <NButton size="small" :loading="syncing">
+              <template #icon><SvgIcon icon="mdi:cloud-sync-outline" /></template>
+              {{ syncing ? '后台同步中' : '同步模板' }}
+            </NButton>
+          </template>
+          <div class="w-360px flex-col gap-12px">
+            <div>
+              <div class="text-sm font-600">同步 Nuclei 模板</div>
+              <div class="mt-4px text-xs text-secondary">同步在后台运行，切换页面不会中断任务。</div>
+            </div>
+            <NSelect v-model:value="syncSource" size="small" :options="SYNC_SOURCE_OPTIONS" />
+            <NInput
+              v-if="syncSource === '__custom__'"
+              v-model:value="customSyncSource"
+              size="small"
+              placeholder="https://…/nuclei-templates.zip"
+            />
+            <NButton
+              size="small"
+              type="primary"
+              :loading="syncing"
+              :disabled="syncSource === '__custom__' && !customSyncSource.trim()"
+              @click="syncCommunity"
+            >
+              <template #icon><SvgIcon icon="mdi:cloud-sync-outline" /></template>
+              开始同步
+            </NButton>
+          </div>
+        </NPopover>
+        <NUpload :show-file-list="false" accept=".zip,.yaml,.yml" :custom-request="onUpload">
           <NButton size="small" :loading="uploading">
             <template #icon><SvgIcon icon="mdi:upload-outline" /></template>
             上传模板
           </NButton>
         </NUpload>
-        <NButton v-if="activeTab === 'community' || activeTab === 'custom'" size="small" @click="rebuildIndex">
+        <NButton circle size="small" :loading="loading" title="刷新模板索引" aria-label="刷新模板索引" @click="rebuildIndex">
           <template #icon><SvgIcon icon="mdi:refresh" /></template>
-          刷新索引
         </NButton>
-      </div>
-    </div>
-
-    <NTabs v-model:value="activeTab" type="card" size="small" class="xl-tabs">
-      <NTab name="community">社区模板</NTab>
-      <NTab name="custom">自建模板</NTab>
-      <NTab name="pocs">Python PoC</NTab>
-      <NTab name="blacklist">误报黑名单</NTab>
-      <NTab name="dicts">内嵌 / 自定义字典</NTab>
-      <NTab name="fingerprints">指纹库</NTab>
-    </NTabs>
-
-    <template v-if="activeTab === 'community' || activeTab === 'custom'">
-      <div class="xl-filter-bar">
-        <NInput
-          v-model:value="searchInput"
-          placeholder="模板 ID / 名称 / CVE / 描述"
-          size="small"
-          clearable
-          style="width: 280px"
-        />
-        <NSelect
-          v-model:value="filters.severity"
-          :options="SEVERITY_OPTIONS"
-          size="small"
-          placeholder="全部严重度"
-          clearable
-          style="width: 130px"
-        />
-        <NInput v-model:value="tagInput" placeholder="标签" size="small" clearable style="width: 150px" />
-        <div class="flex-1" />
-        <NButton v-if="templateChecked.length" size="small" @click="exportSelectedTemplates">
-          导出选中 {{ templateChecked.length }}
-        </NButton>
-        <NButton v-if="activeTab === 'custom'" size="small" type="primary" @click="openTemplateCreate">
+        <NButton size="small" type="primary" @click="openTemplateCreate">
           <template #icon><SvgIcon icon="mdi:plus" /></template>
           新建模板
         </NButton>
+      </template>
+      <template v-else-if="activeTab === 'dicts'">
+        <NUpload :show-file-list="false" accept=".txt,text/plain" :custom-request="onDictionaryUpload">
+          <NButton size="small" :loading="dictionaryUploading">
+            <template #icon><SvgIcon icon="mdi:upload-outline" /></template>
+            上传 TXT
+          </NButton>
+        </NUpload>
+        <NButton circle size="small" :loading="wordLoading" title="刷新字典" aria-label="刷新字典" @click="reloadWords">
+          <template #icon><SvgIcon icon="mdi:refresh" /></template>
+        </NButton>
+      </template>
+      <template v-else>
+        <NButton circle size="small" :loading="fpLoading" title="刷新指纹" aria-label="刷新指纹" @click="loadFingerprints">
+          <template #icon><SvgIcon icon="mdi:refresh" /></template>
+        </NButton>
+        <NButton size="small" type="primary" @click="openFpCreate">
+          <template #icon><SvgIcon icon="mdi:plus" /></template>
+          新建指纹
+        </NButton>
+      </template>
+    </div>
+
+    <NAlert v-if="activeTab === 'templates' && syncState?.running" type="info" :bordered="false" class="shrink-0">
+      模板正在后台同步，可以切换界面或刷新页面；重新进入后会继续显示状态。
+    </NAlert>
+    <NAlert v-else-if="activeTab === 'templates' && syncState?.status === 'failed'" type="error" :bordered="false" class="shrink-0">
+      {{ syncState.error }}。可在“同步模板”中更换同步源后重试。
+    </NAlert>
+
+    <template v-if="activeTab === 'templates'">
+      <div v-if="templateChecked.length" class="xl-selection-bar">
+        <span class="text-xs text-secondary">已选 {{ templateChecked.length }} 个模板</span>
+        <NButton size="small" @click="exportSelectedTemplates">
+          <template #icon><SvgIcon icon="mdi:download-outline" /></template>
+          导出选中
+        </NButton>
+        <NButton size="small" quaternary @click="templateChecked = []">取消选择</NButton>
       </div>
       <div class="xl-data-region">
         <NDataTable
@@ -769,7 +739,7 @@ onMounted(async () => {
           :row-key="(row: Api.Rules.Template) => row.path"
         >
           <template #empty>
-            <NEmpty :description="activeTab === 'custom' ? '暂无自建模板' : '没有匹配的模板'" />
+            <EmptyState compact icon="mdi:file-search-outline" title="没有匹配的模板" description="调整搜索条件，或同步/上传新的 Nuclei 模板。" />
           </template>
         </NDataTable>
       </div>
@@ -787,65 +757,7 @@ onMounted(async () => {
       </div>
     </template>
 
-    <PoCPlugins v-else-if="activeTab === 'pocs'" class="min-h-0 flex-1" />
-
-    <template v-else-if="activeTab === 'blacklist'">
-      <div class="xl-filter-bar">
-        <NInput v-model:value="suppressionSearch" placeholder="模板 / 目标 / 原因" size="small" clearable style="width: 240px" />
-        <NButton size="small" type="primary" @click="openSuppressionCreate">
-          <template #icon><SvgIcon icon="mdi:plus" /></template>
-          手动加入
-        </NButton>
-        <NButton v-if="suppressionChecked.length" size="small" @click="deleteSuppressions(suppressionChecked)">
-          解除选中 {{ suppressionChecked.length }}
-        </NButton>
-      </div>
-      <div class="xl-data-region">
-        <NDataTable
-          v-model:checked-row-keys="suppressionChecked"
-          :columns="suppressionColumns"
-          :data="suppressionItems"
-          :loading="suppressionLoading"
-          :bordered="false"
-          size="small"
-          flex-height
-          class="h-full"
-          :scroll-x="1100"
-          :row-key="(row: Api.Rules.FalsePositive) => row.id"
-        >
-          <template #empty><NEmpty description="暂无误报规则" /></template>
-        </NDataTable>
-      </div>
-      <div class="xl-pagination">
-        <div class="flex-1" />
-        <NPagination
-          v-model:page="suppressionPage"
-          v-model:page-size="suppressionPageSize"
-          :item-count="suppressionTotal"
-          :page-sizes="suppressionPageSizes"
-          show-size-picker
-        >
-          <template #prefix>共 {{ suppressionTotal }} 条</template>
-        </NPagination>
-      </div>
-    </template>
-
     <template v-else-if="activeTab === 'dicts'">
-      <div class="xl-filter-bar">
-        <NSelect
-          v-model:value="dictName"
-          :options="dicts.map(item => ({ label: `${item.title}（${item.count}）${item.custom ? ' · 自定义' : ''}`, value: item.name }))"
-          size="small"
-          style="width: 330px"
-        />
-        <NInput v-model:value="dictSearch" placeholder="搜索条目" size="small" clearable style="width: 220px" />
-        <div class="flex-1" />
-        <NButton size="small" type="primary" @click="openDictionaryEditor">编辑内容</NButton>
-        <NUpload :show-file-list="false" accept=".txt,text/plain" :custom-request="onDictionaryUpload">
-          <NButton size="small" :loading="dictionaryUploading">上传 TXT</NButton>
-        </NUpload>
-        <NButton size="small" @click="exportCurrentDictionary">导出</NButton>
-      </div>
       <div class="xl-data-region">
         <NDataTable
           :columns="wordColumns"
@@ -855,7 +767,9 @@ onMounted(async () => {
           size="small"
           flex-height
           class="h-full"
-        />
+        >
+          <template #empty><EmptyState compact icon="mdi:book-open-page-variant-outline" title="暂无字典条目" description="上传 TXT 字典或切换其他字典查看。" /></template>
+        </NDataTable>
       </div>
       <div class="xl-pagination">
         <NTag v-if="dicts.find(item => item.name === dictName)?.custom" size="small" type="warning" :bordered="false">
@@ -875,23 +789,19 @@ onMounted(async () => {
     </template>
 
     <template v-else-if="activeTab === 'fingerprints'">
-      <div class="xl-filter-bar">
-        <NInput v-model:value="fpSearch" placeholder="搜索名称 / 规则" size="small" clearable style="width: 220px" />
-        <NButton size="small" type="primary" @click="openFpCreate">
-          <template #icon><SvgIcon icon="mdi:plus" /></template>
-          新建指纹
+      <div v-if="fpChecked.length" class="xl-selection-bar">
+        <span class="text-xs text-secondary">已选 {{ fpChecked.length }} 条自定义指纹</span>
+        <NButton size="small" type="error" @click="deleteFp(fpChecked)">
+          <template #icon><SvgIcon icon="mdi:delete-outline" /></template>
+          删除选中
         </NButton>
-        <NButton size="small" @click="fpImportVisible = true">导入 JSON</NButton>
-        <NButton size="small" @click="exportFp">导出</NButton>
-        <NButton v-if="fpChecked.length" size="small" @click="deleteFp(fpChecked)">
-          删除选中 {{ fpChecked.length }}
-        </NButton>
+        <NButton size="small" quaternary @click="fpChecked = []">取消选择</NButton>
       </div>
       <div class="xl-data-region">
         <NDataTable
           v-model:checked-row-keys="fpChecked"
           :columns="fpColumns"
-          :data="fpFiltered"
+          :data="fpRules"
           :loading="fpLoading"
           :bordered="false"
           size="small"
@@ -899,12 +809,24 @@ onMounted(async () => {
           class="h-full"
           :row-key="(row: Api.Rules.Fingerprint) => row.id"
         >
-          <template #empty><NEmpty description="暂无指纹" /></template>
+          <template #empty><EmptyState compact icon="mdi:fingerprint-off" title="没有匹配的指纹" description="尝试更换关键词，或新建一条自定义指纹。" /></template>
         </NDataTable>
+      </div>
+      <div class="xl-pagination">
+        <div class="flex-1" />
+        <NPagination
+          v-model:page="fpPage"
+          v-model:page-size="fpPageSize"
+          :item-count="fpTotal"
+          :page-sizes="fpPageSizes"
+          show-size-picker
+        >
+          <template #prefix>共 {{ fpTotal }} 条</template>
+        </NPagination>
       </div>
     </template>
 
-    <NDrawer v-model:show="sourceVisible" :width="820" placement="right">
+    <NDrawer v-model:show="sourceVisible" :width="DRAWER_WIDTH.wide" placement="right">
       <NDrawerContent :title="sourceTitle" closable>
         <NSpin :show="sourceLoading">
           <div class="h-full flex-col gap-12px">
@@ -938,8 +860,8 @@ onMounted(async () => {
       </NDrawerContent>
     </NDrawer>
 
-    <NModal v-model:show="dryRunVisible" preset="card" title="单模板 DryRun" style="width: 520px" :bordered="false">
-      <NForm label-placement="top" size="small">
+    <NModal v-model:show="dryRunVisible" preset="card" title="单模板 DryRun" style="width: 640px; max-width: calc(100vw - 40px)" :bordered="false">
+      <NForm label-placement="top">
         <NFormItem label="模板">
           <NInput :value="dryRunTemplate?.id" readonly />
         </NFormItem>
@@ -968,37 +890,14 @@ onMounted(async () => {
       </NForm>
     </NModal>
 
-    <NDrawer v-model:show="dictionaryVisible" :width="760" placement="right">
-      <NDrawerContent :title="`编辑字典 ${dictName}`" closable>
-        <NSpin :show="dictionaryLoading">
-          <div class="h-full flex-col gap-12px">
-            <NTag v-if="dictionaryCustom" size="small" type="warning" :bordered="false" class="self-start">
-              当前为自定义覆盖
-            </NTag>
-            <NInput
-              v-model:value="dictionaryContent"
-              type="textarea"
-              class="font-mono text-xs"
-              :autosize="{ minRows: 26, maxRows: 40 }"
-              placeholder="每行一个条目"
-            />
-            <div class="flex justify-end gap-8px">
-              <NButton @click="dictionaryVisible = false">取消</NButton>
-              <NButton type="primary" :loading="dictionarySaving" @click="saveDictionaryContent">保存</NButton>
-            </div>
-          </div>
-        </NSpin>
-      </NDrawerContent>
-    </NDrawer>
-
     <NModal
       v-model:show="fpModal"
       preset="card"
       :title="fpEditing ? '编辑指纹' : '新建指纹'"
-      style="width: 480px"
+      style="width: 600px; max-width: calc(100vw - 40px)"
       :bordered="false"
     >
-      <NForm label-placement="top" size="small" class="flex flex-col gap-12px">
+      <NForm label-placement="top" class="flex flex-col gap-12px">
         <NFormItem label="指纹名称">
           <NInput v-model:value="fpForm.name" placeholder="例如：泛微 OA" />
         </NFormItem>
@@ -1014,42 +913,6 @@ onMounted(async () => {
           <NButton type="primary" :disabled="!fpForm.name.trim() || !fpForm.pattern.trim()" @click="saveFp">保存</NButton>
         </div>
       </NForm>
-    </NModal>
-
-    <NModal v-model:show="suppressionModal" preset="card" title="手动加入误报黑名单" style="width: 520px" :bordered="false">
-      <NForm label-placement="top" size="small" :show-feedback="false">
-        <NFormItem label="资产组">
-          <NSelect
-            v-model:value="suppressionForm.project_id"
-            :options="[{ label: '全部资产组', value: '' }, ...projectOptions]"
-            clearable
-          />
-        </NFormItem>
-        <NFormItem label="Nuclei 模板 ID"><NInput v-model:value="suppressionForm.template_id" class="font-mono" /></NFormItem>
-        <NFormItem label="目标匹配"><NInput v-model:value="suppressionForm.target" class="font-mono" /></NFormItem>
-        <NFormItem label="Matcher"><NInput v-model:value="suppressionForm.matcher" class="font-mono" /></NFormItem>
-        <NFormItem label="误报原因"><NInput v-model:value="suppressionForm.reason" type="textarea" :rows="3" /></NFormItem>
-      </NForm>
-      <template #footer>
-        <div class="flex justify-end gap-8px">
-          <NButton @click="suppressionModal = false">取消</NButton>
-          <NButton type="primary" :disabled="!suppressionForm.template_id.trim()" :loading="suppressionSaving" @click="saveSuppression">保存</NButton>
-        </div>
-      </template>
-    </NModal>
-
-    <NModal v-model:show="fpImportVisible" preset="card" title="导入指纹 JSON" style="width: 560px" :bordered="false">
-      <NInput
-        v-model:value="fpImportText"
-        type="textarea"
-        :rows="10"
-        placeholder='[{"name":"宝塔面板","field":"title","pattern":"宝塔","regex":false}]'
-        class="font-mono"
-      />
-      <div class="mt-12px flex justify-end gap-8px">
-        <NButton @click="fpImportVisible = false">取消</NButton>
-        <NButton type="primary" @click="submitFpImport">导入</NButton>
-      </div>
     </NModal>
     </NCard>
   </div>

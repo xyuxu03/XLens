@@ -317,7 +317,6 @@ AI 用 4 次以内调用完成一次公网侦察。
 - 不引入 fscan（内网工具，不属于公网暴露面主链）。
 - 不做企业 ICP/OSINT（后续可选，不影响主线）。
 - 不引入 Celery/RabbitMQ/Mongo/微服务。
-- 不把 AI 爬取当主引擎。
 - 不买 FOFA/Quake/Hunter/Wappalyzer API。
 - 不复制 ARL-Next 的 Python/PoC/双表模型。
 - 不先做 UI 再做覆盖。

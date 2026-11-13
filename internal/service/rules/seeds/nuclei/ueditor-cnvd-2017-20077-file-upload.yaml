@@ -1,0 +1,21 @@
+id: ueditor-cnvd-2017-20077-file-upload
+info:
+    name: ueditor-cnvd-2017-20077-file-upload
+    author: xlens
+    severity: high
+    reference:
+        - https://zhuanlan.zhihu.com/p/85265552
+        - https://www.freebuf.com/vuls/181814.html
+    tags: xlens-seed,ueditor-cnvd-2017-20077-file-upload
+http:
+    - id: r0
+      method: GET
+      path:
+        - '{{BaseURL}}/ueditor/net/controller.ashx?action=catchimage&encode=utf-8'
+      headers:
+        Accept-Encoding: deflate
+      matchers-condition: and
+      matchers:
+        - type: dsl
+          dsl:
+            - status_code == 200 && contains(body, to_string(to_string("没有指定抓取源")))

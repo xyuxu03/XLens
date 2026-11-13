@@ -35,17 +35,17 @@ export const themeSettings: App.Theme.ThemeSetting = {
     }
   },
   tab: {
-    visible: false,
+    visible: true,
     cache: true,
-    height: 40,
+    height: 44,
     mode: 'chrome',
     closeTabByMiddleClick: false
   },
   fixedHeaderAndTab: true,
   sider: {
     inverted: false,
-    width: 224,
-    collapsedWidth: 60,
+    width: 208,
+    collapsedWidth: 64,
     mixWidth: 90,
     mixCollapsedWidth: 64,
     mixChildMenuWidth: 200,
@@ -93,4 +93,23 @@ export const themeSettings: App.Theme.ThemeSetting = {
  *
  * If publish new version, use `overrideThemeSettings` to override certain theme settings
  */
-export const overrideThemeSettings: Partial<App.Theme.ThemeSetting> = {};
+export const overrideThemeSettings: Partial<App.Theme.ThemeSetting> = {
+  // 桌面工作区与 XShell 保持一致：完整导航、持久多页签和足够的内容密度。
+  // 同步覆盖生产环境旧缓存，避免升级后仍停留在无页签的窄侧栏布局。
+  tab: {
+    visible: true,
+    cache: true,
+    height: 44,
+    mode: 'chrome',
+    closeTabByMiddleClick: false
+  },
+  sider: {
+    inverted: false,
+    width: 208,
+    collapsedWidth: 64,
+    mixWidth: 90,
+    mixCollapsedWidth: 64,
+    mixChildMenuWidth: 200,
+    autoSelectFirstMenu: false
+  }
+};

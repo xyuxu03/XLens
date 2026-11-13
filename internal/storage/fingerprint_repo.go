@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/xyuxu/xlens/internal/core/fingerprint"
@@ -83,6 +84,68 @@ func (r *FingerprintRepo) DeleteFingerprintRules(ctx context.Context, ids []stri
 	}
 	n, _ := res.RowsAffected()
 	return int(n), nil
+}
+
+// BulkCreateFingerprintRules seeds the library in a single transaction. The
+// embedded catalog is ~18k rules; per-row autocommit would take minutes on
+// SQLite. Rows that duplicate an existing name+pattern (or each other) are
+// skipped so upgrades stay idempotent.
+func (r *FingerprintRepo) BulkCreateFingerprintRules(ctx context.Context, rules []fingerprint.Rule) (int, error) {
+	tx, err := r.db.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	rows, err := tx.QueryContext(ctx, `SELECT name, pattern FROM fingerprint_rule`)
+	if err != nil {
+		return 0, err
+	}
+	seen := map[string]struct{}{}
+	for rows.Next() {
+		var name, pattern string
+		if err := rows.Scan(&name, &pattern); err != nil {
+			_ = rows.Close()
+			return 0, err
+		}
+		seen[name+"|"+pattern] = struct{}{}
+	}
+	if err := rows.Err(); err != nil {
+		_ = rows.Close()
+		return 0, err
+	}
+	_ = rows.Close()
+
+	stmt, err := tx.PrepareContext(ctx, `INSERT INTO fingerprint_rule (id, name, field, pattern, regex, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)`)
+	if err != nil {
+		return 0, err
+	}
+	defer func() { _ = stmt.Close() }()
+
+	now := formatTime(time.Now().UTC())
+	n := 0
+	for i := range rules {
+		rule := rules[i]
+		if err := rule.Validate(); err != nil {
+			continue
+		}
+		key := rule.Name + "|" + rule.Pattern
+		if _, dup := seen[key]; dup {
+			continue
+		}
+		seen[key] = struct{}{}
+		if rule.ID == "" {
+			rule.ID = "fp_" + uuid.NewString()
+		}
+		if _, err := stmt.ExecContext(ctx, rule.ID, rule.Name, rule.Field, rule.Pattern, boolInt(rule.Regex), now, now); err != nil {
+			continue
+		}
+		n++
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, err
+	}
+	return n, nil
 }
 
 func boolInt(v bool) int {

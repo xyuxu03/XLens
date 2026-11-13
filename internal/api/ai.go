@@ -1,12 +1,17 @@
 package api
 
 import (
+	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 
 	"github.com/gin-gonic/gin"
 	xlai "github.com/xyuxu/xlens/internal/ai"
+	"github.com/xyuxu/xlens/internal/scanner/model"
+	"github.com/xyuxu/xlens/internal/service/project"
 )
 
 func (r *Router) aiAvailable(c *gin.Context) bool {
@@ -38,6 +43,22 @@ func (r *Router) updateAIConfig(c *gin.Context) {
 		r.recordAudit(c, "ai_config_updated", "settings", "ai.runtime", "")
 	}
 	respondAI(c, out, err, http.StatusOK)
+}
+
+// discoverAIModels interrogates the endpoint the form currently shows (a
+// not-yet-saved base URL / key included) and returns its model catalog for
+// the "一键获取模型" picker. Nothing is persisted here.
+func (r *Router) discoverAIModels(c *gin.Context) {
+	if !r.aiAvailable(c) {
+		return
+	}
+	var draft xlai.Config
+	if err := c.ShouldBindJSON(&draft); err != nil && err.Error() != "EOF" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid JSON body"})
+		return
+	}
+	models, err := r.ai.DiscoverModels(c.Request.Context(), draft)
+	respondAI(c, gin.H{"models": models}, err, http.StatusOK)
 }
 
 func (r *Router) testAIConfig(c *gin.Context) {
@@ -94,8 +115,8 @@ func (r *Router) createAIAssistRun(c *gin.Context) {
 }
 
 // createAIJSAnalyze runs AI JS -> API extraction over caller-supplied JS
-// sources and (when the sink is wired) writes the validated endpoint
-// candidates as assets with source "ai".
+// sources and (when the sink is wired) records the inferred endpoints as
+// ai_endpoint_candidate rows — never as canonical endpoint facts.
 func (r *Router) createAIJSAnalyze(c *gin.Context) {
 	if !r.aiAvailable(c) {
 		return
@@ -113,6 +134,34 @@ func (r *Router) createAIJSAnalyze(c *gin.Context) {
 		r.recordAudit(c, "ai_js_analyze_created", "ai_run", result.Run.ID, "project="+req.ProjectID)
 	}
 	respondAI(c, result, err, http.StatusOK)
+}
+
+// listAIEndpointCandidates returns AI-inferred endpoint candidates. They are
+// clearly marked as inferred and are separate from the canonical endpoint
+// table; a candidate is promoted only when a rule parser reproduces it.
+func (r *Router) listAIEndpointCandidates(c *gin.Context) {
+	if r.svc.Queries == nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "query service is not configured"})
+		return
+	}
+	projectID := strings.TrimSpace(c.Query("project_id"))
+	if projectID != "" {
+		if resolved, err := r.svc.Projects.ResolveID(c.Request.Context(), projectID); err == nil && resolved != "" {
+			projectID = resolved
+		}
+	}
+	q := model.EndpointCandidateQuery{
+		ProjectID: projectID,
+		RunID:     strings.TrimSpace(c.Query("run_id")),
+		Limit:     intQuery(c, "limit", 50),
+		Offset:    intQuery(c, "offset", 0),
+	}
+	if raw := strings.TrimSpace(c.Query("promoted")); raw != "" {
+		value := raw == "1" || strings.EqualFold(raw, "true")
+		q.Promoted = &value
+	}
+	page, err := r.svc.Queries.ListEndpointCandidates(c.Request.Context(), q)
+	response(c, page, err, http.StatusOK)
 }
 
 func (r *Router) cancelAIRun(c *gin.Context) {
@@ -215,6 +264,9 @@ func (r *Router) listAIInsights(c *gin.Context) {
 // createAIChat runs the conversational intent router: the model turns a
 // natural-language goal into a small number of platform tool calls
 // (recon_start / search_assets / get_asset_overview / recon_status).
+//
+// Clients that send Accept: text/event-stream get the turn as it is produced
+// (answer tokens + finished tool calls); everyone else gets one JSON body.
 func (r *Router) createAIChat(c *gin.Context) {
 	if !r.aiAvailable(c) {
 		return
@@ -223,15 +275,105 @@ func (r *Router) createAIChat(c *gin.Context) {
 	if !bind(c, &req) {
 		return
 	}
+	// Chat is global: an empty project_id lets every tool see all projects.
+	// ai_run.project_id is a NOT NULL foreign key, so the run metadata still
+	// needs a real project; reuse the first one, creating a home if needed.
 	if strings.TrimSpace(req.ProjectID) == "" {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "project_id is required"})
+		projectID, err := r.aiChatRunProject(c.Request.Context())
+		if err != nil {
+			respondAI(c, nil, err, http.StatusOK)
+			return
+		}
+		req.RunProjectID = projectID
+	}
+	if strings.Contains(c.GetHeader("Accept"), "text/event-stream") {
+		r.streamAIChat(c, req)
 		return
 	}
 	result, err := r.ai.Chat(c.Request.Context(), req)
 	if err == nil {
-		r.recordAudit(c, "ai_chat_run", "ai_run", result.Run.ID, "project="+req.ProjectID)
+		r.recordAudit(c, "ai_chat_run", "ai_run", result.Run.ID, "project="+req.RunProjectID)
 	}
 	respondAI(c, result, err, http.StatusOK)
+}
+
+// streamAIChat writes one chat turn as server-sent events. The connection is
+// flushed per event so the console can render tokens while the model is still
+// generating; a client disconnect cancels the run through the request context.
+func (r *Router) streamAIChat(c *gin.Context, req xlai.ChatRequest) {
+	w := c.Writer
+	w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-cache")
+	w.Header().Set("Connection", "keep-alive")
+	// Disable proxy buffering (nginx et al.) so events are not batched.
+	w.Header().Set("X-Accel-Buffering", "no")
+	w.WriteHeader(http.StatusOK)
+
+	flusher, _ := w.(http.Flusher)
+	send := func(evt xlai.ChatEvent) {
+		payload, err := json.Marshal(evt)
+		if err != nil {
+			return
+		}
+		// The event name duplicates evt.Type so plain EventSource clients and
+		// fetch-based readers can both dispatch on it.
+		if _, err := fmt.Fprintf(w, "event: %s\ndata: %s\n\n", evt.Type, payload); err != nil {
+			return
+		}
+		if flusher != nil {
+			flusher.Flush()
+		}
+	}
+
+	result, err := r.ai.ChatStream(c.Request.Context(), req, send)
+	if err != nil {
+		send(xlai.ChatEvent{Type: xlai.ChatEventError, Error: err.Error()})
+		return
+	}
+	r.recordAudit(c, "ai_chat_run", "ai_run", result.Run.ID, "project="+req.RunProjectID)
+	send(xlai.ChatEvent{Type: xlai.ChatEventDone, Response: result})
+}
+
+// listAIChatMessages returns the persisted chat transcript so a page refresh
+// restores the conversation.
+func (r *Router) listAIChatMessages(c *gin.Context) {
+	if !r.aiAvailable(c) {
+		return
+	}
+	msgs, err := r.ai.ChatHistory(c.Request.Context(), c.Query("conversation_id"), intQuery(c, "limit", 200))
+	respondAI(c, gin.H{"items": msgs}, err, http.StatusOK)
+}
+
+// clearAIChatMessages deletes the transcript. This is the only path that
+// discards conversation history.
+func (r *Router) clearAIChatMessages(c *gin.Context) {
+	if !r.aiAvailable(c) {
+		return
+	}
+	n, err := r.ai.ClearChat(c.Request.Context(), c.Query("conversation_id"))
+	respondAI(c, gin.H{"deleted": n}, err, http.StatusOK)
+}
+
+// aiChatRunProject returns a project id for the ai_run audit row. The chat
+// itself stays global; this only satisfies the foreign key.
+func (r *Router) aiChatRunProject(ctx context.Context) (string, error) {
+	projects, err := r.svc.Projects.List(ctx)
+	if err != nil {
+		return "", err
+	}
+	for _, p := range projects {
+		if p.Name == "AI 对话" {
+			return p.ID, nil
+		}
+	}
+	if len(projects) > 0 {
+		return projects[0].ID, nil
+	}
+	p, err := r.svc.Projects.Create(ctx, project.CreateProjectRequest{Name: "AI 对话"})
+	if err != nil {
+		return "", err
+	}
+	return p.ID, nil
 }
 
 func respondAI(c *gin.Context, body any, err error, okStatus int) {

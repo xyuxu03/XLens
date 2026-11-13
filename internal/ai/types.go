@@ -103,6 +103,12 @@ type Store interface {
 	ListInsights(context.Context, InsightQuery) ([]*Insight, error)
 	FindCachedInsight(ctx context.Context, projectID, assetID, evidenceHash, provider, model, promptVersion string) (*Insight, error)
 	FindCachedInsightKind(ctx context.Context, projectID, assetID, kind, evidenceHash, provider, model, promptVersion string) (*Insight, error)
+
+	// Chat transcript: the console reloads it on mount so a refresh no longer
+	// loses the conversation. Only an explicit clear removes it.
+	AppendChatMessage(ctx context.Context, m *StoredChatMessage) error
+	ListChatMessages(ctx context.Context, conversationID string, limit int) ([]*StoredChatMessage, error)
+	ClearChatMessages(ctx context.Context, conversationID string) (int, error)
 }
 
 type SettingsStore interface {
@@ -128,6 +134,44 @@ type CompletionResult struct {
 
 type Completer interface {
 	Complete(ctx context.Context, req CompletionRequest) (CompletionResult, error)
+}
+
+// CompletionStream is an incremental model response. Recv returns io.EOF when
+// the stream is exhausted; Close is always safe to call.
+type CompletionStream interface {
+	Recv() (CompletionResult, error)
+	Close()
+}
+
+// Streamer is implemented by completers that can deliver tokens as they are
+// generated. Chat falls back to Complete when a completer does not implement
+// it, so streaming stays an optimisation rather than a requirement.
+type Streamer interface {
+	Stream(ctx context.Context, req CompletionRequest) (CompletionStream, error)
+}
+
+// ChatEventType tags one server-sent event of a streaming chat turn.
+type ChatEventType string
+
+const (
+	// ChatEventDelta carries newly generated answer text.
+	ChatEventDelta ChatEventType = "delta"
+	// ChatEventTool reports one tool call that has finished executing.
+	ChatEventTool ChatEventType = "tool"
+	// ChatEventDone is terminal: it carries the complete response.
+	ChatEventDone ChatEventType = "done"
+	// ChatEventError is terminal: the turn failed.
+	ChatEventError ChatEventType = "error"
+)
+
+// ChatEvent is one event pushed to the console while a chat turn runs. The
+// transport (SSE) is the API layer's concern; this type is transport-neutral.
+type ChatEvent struct {
+	Type     ChatEventType `json:"type"`
+	Text     string        `json:"text,omitempty"`
+	ToolCall *ChatToolCall `json:"tool_call,omitempty"`
+	Response *ChatResponse `json:"response,omitempty"`
+	Error    string        `json:"error,omitempty"`
 }
 
 type ModelFactory func(Config) (Completer, error)

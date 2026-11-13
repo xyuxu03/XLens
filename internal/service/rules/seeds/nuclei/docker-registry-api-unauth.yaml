@@ -1,0 +1,44 @@
+id: docker-registry-api-unauth
+info:
+    name: docker-registry-api-unauth
+    author: xlens
+    severity: medium
+    reference:
+        - http://www.polaris-lab.com/index.php/archives/253/
+    tags: xlens-seed,docker-registry-api-unauth
+http:
+    - id: r0
+      method: GET
+      path:
+        - '{{BaseURL}}/v2/'
+      matchers-condition: and
+      matchers:
+        - type: status
+          status:
+            - 200
+        - type: word
+          part: header
+          words:
+            - docker-distribution-api-version
+        - type: regex
+          part: header
+          regex:
+            - (?im)^docker-distribution-api-version:\s*.*registry/2\.0
+    - id: r1
+      method: GET
+      path:
+        - '{{BaseURL}}/v2/_catalog'
+      matchers-condition: and
+      matchers:
+        - type: status
+          status:
+            - 200
+        - type: regex
+          part: header
+          regex:
+            - (?im)^content-type:\s*.*application/json
+        - type: word
+          part: body
+          words:
+            - repositories
+flow: http(0) && http(1)

@@ -12,7 +12,7 @@ import (
 	"github.com/xyuxu/xlens/internal/scanner/exec"
 	"github.com/xyuxu/xlens/internal/scanner/model"
 	"github.com/xyuxu/xlens/internal/scanner/policy"
-	"github.com/xyuxu/xlens/internal/storage/mem"
+	"github.com/xyuxu/xlens/internal/storage/storagetest"
 )
 
 // captureFingerprinter records the query it was called with.
@@ -37,7 +37,9 @@ func (c *captureFingerprinter) Fingerprint(_ context.Context, q capability.Finge
 // host:port targets, results reduce to a non-HTTP service asset and record an
 // observation.
 func TestFingerprintExecutorEndToEnd(t *testing.T) {
-	store := mem.New()
+	store := storagetest.Open(t)
+	storagetest.SeedProject(t, store, "p1")
+	storagetest.SeedScan(t, store, "p1", "s1")
 	fp := &captureFingerprinter{}
 	e := exec.Fingerprint(fp, exec.FingerprintQuery(policy.ExecutionPolicy{}))
 
@@ -78,6 +80,6 @@ func TestFingerprintExecutorGuard(t *testing.T) {
 		// deny_private with no allows: loopback is out.
 		Policy: json.RawMessage(`{"enforcement":{"egress":{"deny_private":true,"allow_cidrs":[],"deny_cidrs":[]}}}`),
 	}
-	require.NoError(t, e.Execute(context.Background(), job, mergerEmit(t, mem.New(), "service_fingerprint")))
+	require.NoError(t, e.Execute(context.Background(), job, mergerEmit(t, storagetest.Open(t), "service_fingerprint")))
 	require.Empty(t, fp.q.Targets, "loopback target denied by egress guard")
 }

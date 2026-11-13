@@ -1,0 +1,21 @@
+id: seacmsv645-command-exec
+info:
+    name: seacmsv645-command-exec
+    author: xlens
+    severity: high
+    reference:
+        - https://www.cnblogs.com/ffx1/p/12653597.html
+    tags: xlens-seed,seacmsv645-command-exec
+variables:
+    rand1: '{{rand_int(200000000,210000000)}}'
+    rand2: '{{rand_int(200000000,210000000)}}'
+http:
+    - id: r0
+      method: GET
+      path:
+        - '{{BaseURL}}/'
+      matchers-condition: and
+      matchers:
+        - type: dsl
+          dsl:
+            - contains(body, to_string(to_string((to_number(rand1) + to_number(rand2)))))

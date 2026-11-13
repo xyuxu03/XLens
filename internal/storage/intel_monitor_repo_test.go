@@ -25,13 +25,13 @@ func TestIntelMonitorRepoLifecycle(t *testing.T) {
 	require.Len(t, due, 1)
 
 	run := &monitor.Run{ID: "ir-test", MonitorID: m.ID, Status: "running", StartedAt: now}
-	require.NoError(t, store.CreateRun(ctx, run))
+	require.NoError(t, store.CreateMonitorRun(ctx, run))
 	finished := now.Add(time.Second)
 	run.Status = "completed"
 	run.Total = 2
 	run.NewCount = 1
 	run.FinishedAt = &finished
-	require.NoError(t, store.UpdateRun(ctx, run))
+	require.NoError(t, store.UpdateMonitorRun(ctx, run))
 
 	items := []monitor.Item{
 		{Fingerprint: "f1", Title: "repo/a.js", URL: "https://github.com/repo/a.js", Severity: "LEAK"},
@@ -48,7 +48,7 @@ func TestIntelMonitorRepoLifecycle(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, results, 2)
 
-	runs, err := store.ListRuns(ctx, m.ID, 10)
+	runs, err := store.ListMonitorRuns(ctx, m.ID, 10)
 	require.NoError(t, err)
 	require.Len(t, runs, 1)
 	require.Equal(t, "completed", runs[0].Status)
@@ -57,7 +57,7 @@ func TestIntelMonitorRepoLifecycle(t *testing.T) {
 	results, err = store.ListResults(ctx, m.ID, 10)
 	require.NoError(t, err)
 	require.Empty(t, results)
-	runs, err = store.ListRuns(ctx, m.ID, 10)
+	runs, err = store.ListMonitorRuns(ctx, m.ID, 10)
 	require.NoError(t, err)
 	require.Empty(t, runs)
 }

@@ -13,6 +13,9 @@ import (
 
 	"github.com/xyuxu/xlens/internal/scanner/model"
 	"github.com/xyuxu/xlens/internal/service"
+	"github.com/xyuxu/xlens/internal/service/project"
+	"github.com/xyuxu/xlens/internal/service/rules"
+	"github.com/xyuxu/xlens/internal/service/scan"
 )
 
 // registerProjectTools registers the project lifecycle tools. Projects are
@@ -27,7 +30,7 @@ func registerProjectTools(s *mcp.Server, svc *service.Services) {
 	}
 	mcp.AddTool(s, catalogTool("create_project"),
 		func(ctx context.Context, req *mcp.CallToolRequest, in createProjectIn) (*mcp.CallToolResult, any, error) {
-			p, err := svc.Projects.Create(ctx, service.CreateProjectRequest{
+			p, err := svc.Projects.Create(ctx, project.CreateProjectRequest{
 				Name: in.Name, ScopeDomains: in.ScopeDomains, ScopeCIDRs: in.ScopeCIDRs, EgressPolicy: in.EgressPolicy, Auth: in.Auth,
 			})
 			return toolOut(p, err)
@@ -60,17 +63,17 @@ func registerScanTools(s *mcp.Server, svc *service.Services) {
 	scans := svc.Scans
 
 	type discoverAssetsIn struct {
-		ProjectID string                   `json:"project_id" jsonschema:"full id (proj_<uuid>) or its public seq number (e.g. \"1\")"`
-		Targets   []string                 `json:"targets" jsonschema:"raw targets (domains, subdomains, IPs, CIDRs, ranges, URLs)"`
-		Strategy  string                   `json:"strategy" jsonschema:"subdomain|web|network|full|tls|vuln"`
-		Name      string                   `json:"name,omitempty"`
-		Confirm   bool                     `json:"confirm,omitempty" jsonschema:"set true to confirm an over-budget expansion estimate"`
-		Preset    string                   `json:"preset,omitempty" jsonschema:"stealth|normal|aggressive|custom"`
-		Params    *service.DiscoveryParams `json:"params,omitempty" jsonschema:"advanced: max_rounds, max_jobs_per_stage, tags (vuln: nuclei tags, default curated unauth/exposure), severities, no_brute, dast"`
+		ProjectID string                 `json:"project_id" jsonschema:"full id (proj_<uuid>) or its public seq number (e.g. \"1\")"`
+		Targets   []string               `json:"targets" jsonschema:"raw targets (domains, subdomains, IPs, CIDRs, ranges, URLs)"`
+		Strategy  string                 `json:"strategy" jsonschema:"subdomain|web|network|full|tls|vuln"`
+		Name      string                 `json:"name,omitempty"`
+		Confirm   bool                   `json:"confirm,omitempty" jsonschema:"set true to confirm an over-budget expansion estimate"`
+		Preset    string                 `json:"preset,omitempty" jsonschema:"stealth|normal|aggressive|custom"`
+		Params    *rules.DiscoveryParams `json:"params,omitempty" jsonschema:"advanced: max_rounds, max_jobs_per_stage, tags (vuln: nuclei tags, default curated unauth/exposure), severities, no_brute, dast"`
 	}
 	mcp.AddTool(s, catalogTool("discover_assets"),
 		func(ctx context.Context, req *mcp.CallToolRequest, in discoverAssetsIn) (*mcp.CallToolResult, any, error) {
-			r := service.CreateScanRequest{
+			r := scan.CreateScanRequest{
 				ProjectID: in.ProjectID, Name: in.Name, Targets: in.Targets,
 				Strategy: in.Strategy, Preset: in.Preset, Confirm: in.Confirm,
 			}
@@ -95,7 +98,7 @@ func registerScanTools(s *mcp.Server, svc *service.Services) {
 	}
 	mcp.AddTool(s, catalogTool("create_scan"),
 		func(ctx context.Context, req *mcp.CallToolRequest, in createScanIn) (*mcp.CallToolResult, any, error) {
-			return toolOut(scans.Create(ctx, service.CreateScanRequest{
+			return toolOut(scans.Create(ctx, scan.CreateScanRequest{
 				ProjectID: in.ProjectID, Name: in.Name, Targets: in.Targets,
 				Pipeline: in.Pipeline, Preset: in.Preset, Override: in.Override, Confirm: in.Confirm,
 			}))
@@ -136,7 +139,7 @@ func registerScanTools(s *mcp.Server, svc *service.Services) {
 					return toolOut(nil, err)
 				}
 			}
-			res, err := scans.Create(ctx, service.CreateScanRequest{
+			res, err := scans.Create(ctx, scan.CreateScanRequest{
 				ProjectID: projectID, Name: in.Name, Targets: in.Targets,
 				Pipeline: pipelineName, Preset: preset, Override: in.Override, Confirm: in.Confirm,
 			})
@@ -190,7 +193,7 @@ func registerScanTools(s *mcp.Server, svc *service.Services) {
 				switch sc := out["scan"].(type) {
 				case *model.Scan:
 					terminal = sc.Status.Terminal()
-				case *service.ScanDetail:
+				case *scan.ScanDetail:
 					terminal = sc.Status.Terminal()
 				}
 				if terminal {
@@ -257,7 +260,7 @@ func capabilityPipeline(name string) (string, error) {
 	}
 }
 
-func scanStatusOutput(ctx context.Context, scans *service.ScanService, id string) (map[string]any, error) {
+func scanStatusOutput(ctx context.Context, scans *scan.ScanService, id string) (map[string]any, error) {
 	sc, err := scans.Get(ctx, id)
 	if err != nil {
 		return nil, err
@@ -276,7 +279,7 @@ func statusOK(status string) map[string]string { return map[string]string{"statu
 // content. ErrConfirmationRequired is NOT an error — it carries the estimate
 // the agent needs to decide.
 func toolOut(v any, err error) (*mcp.CallToolResult, any, error) {
-	if err != nil && !errors.Is(err, service.ErrConfirmationRequired) {
+	if err != nil && !errors.Is(err, scan.ErrConfirmationRequired) {
 		return nil, nil, err
 	}
 	return nil, v, nil

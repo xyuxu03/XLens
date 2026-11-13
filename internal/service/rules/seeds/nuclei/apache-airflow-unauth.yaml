@@ -1,0 +1,22 @@
+id: apache-airflow-unauth
+info:
+  name: Apache Airflow 未授权访问
+  author: xlens
+  severity: high
+  description: Airflow Web 控制台未启用认证，可直接看到并操作所有 DAG 任务。
+  tags: xlens-seed,unauth,airflow
+http:
+  - method: GET
+    path:
+      - "{{BaseURL}}/admin/"
+    matchers-condition: and
+    matchers:
+      - type: status
+        status:
+          - 200
+      - type: word
+        part: body
+        words:
+          - "<title>Airflow - DAGs</title>"
+          - "<h2>DAGs</h2>"
+        condition: and

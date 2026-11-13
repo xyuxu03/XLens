@@ -12,7 +12,7 @@ import (
 	"github.com/xyuxu/xlens/internal/scanner/exec"
 	"github.com/xyuxu/xlens/internal/scanner/model"
 	"github.com/xyuxu/xlens/internal/scanner/policy"
-	"github.com/xyuxu/xlens/internal/storage/mem"
+	"github.com/xyuxu/xlens/internal/storage/storagetest"
 )
 
 // slowExtractor blocks until its ctx fires, simulating a spec fetch that
@@ -30,10 +30,12 @@ func (slowExtractor) Extract(ctx context.Context, _ capability.ExtractQuery,
 // job kill. A budget-expired run (parent ctx still alive) is partial success
 // — return nil, don't retry — since findings already emitted stay.
 func TestAPIExtractBoundedByStageTimeout(t *testing.T) {
-	store := mem.New()
+	store := storagetest.Open(t)
+	storagetest.SeedProject(t, store, "p1")
+	storagetest.SeedScan(t, store, "p1", "s1")
 	ex := slowExtractor{}
 	job := &model.Job{
-		ScanID: "s1", StageID: "st1", Capability: "api_extract",
+		ScanID: "s1", StageID: "st-s1", Capability: "api_extract",
 		Inputs: json.RawMessage(`[{"url":"http://example.com/docs","method":"GET","status_code":200}]`),
 		// stage budget 120ms; the worker's JobTimeout would be 4× that.
 		Policy: json.RawMessage(`{"timeout":120000000,"capability":{},"enforcement":{"egress":{"deny_private":false,"deny_metadata":true}}}`),
