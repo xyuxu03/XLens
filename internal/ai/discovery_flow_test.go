@@ -39,7 +39,7 @@ func TestDiscoverModelsUsesDraftOverlay(t *testing.T) {
 	saved := ai.Config{
 		Enabled: true, Provider: "openai",
 		BaseURL: "https://should-not-be-used.invalid/v1", Model: "m-old",
-		APIKey: "saved-key", TimeoutSeconds: 30, MaxOutputTokens: 512,
+		APIKey: "saved-key", AllowPrivate: true, TimeoutSeconds: 30, MaxOutputTokens: 512,
 	}
 	raw, err := json.Marshal(saved)
 	require.NoError(t, err)
@@ -66,7 +66,7 @@ func TestDiscoverModelsFallsBackToSavedKey(t *testing.T) {
 	saved := ai.Config{
 		Enabled: true, Provider: "openai",
 		BaseURL: srv.URL, Model: "m1",
-		APIKey: "saved-key", TimeoutSeconds: 30, MaxOutputTokens: 512,
+		APIKey: "saved-key", AllowPrivate: true, TimeoutSeconds: 30, MaxOutputTokens: 512,
 	}
 	raw, err := json.Marshal(saved)
 	require.NoError(t, err)

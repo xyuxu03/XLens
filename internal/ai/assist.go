@@ -20,6 +20,19 @@ import (
 
 const assistActionTimeout = 15 * time.Minute
 
+// Background is the shared runtime supervisor implemented by orchestration.
+// AI declares the minimal interface to avoid importing service packages.
+type Background interface {
+	Go(name string, fn func(context.Context)) bool
+}
+
+// WithBackground makes Assist action workers supervised by the shared runtime.
+// Main wiring: aiSvc.WithBackground(background).
+func (s *Service) WithBackground(background Background) *Service {
+	s.background = background
+	return s
+}
+
 type assistRuntime struct {
 	runner     ReconRunner
 	factory    AssistAgentFactory
@@ -38,9 +51,17 @@ func (s *Service) WithAssist(runner ReconRunner, factory AssistAgentFactory, che
 	return s
 }
 
-func (s *Service) assistStore() (AssistStore, error) {
+func (s *Service) actionStore() (AssistStore, error) {
 	store, ok := s.store.(AssistStore)
-	if !ok || s.assist == nil || s.assist.runner == nil || s.assist.factory == nil || s.assist.checkpoint == nil {
+	if !ok {
+		return nil, fmt.Errorf("%w: AI action store is not configured", ErrDisabled)
+	}
+	return store, nil
+}
+
+func (s *Service) assistStore() (AssistStore, error) {
+	store, err := s.actionStore()
+	if err != nil || s.assist == nil || s.assist.runner == nil || s.assist.factory == nil || s.assist.checkpoint == nil {
 		return nil, fmt.Errorf("%w: bounded assist is not configured", ErrDisabled)
 	}
 	return store, nil
@@ -113,7 +134,19 @@ func (s *Service) runAgent(ctx context.Context, run *Run, input string, resume b
 	if err != nil {
 		return AssistTurn{}, err
 	}
-	callCtx, cancel := context.WithTimeout(ctx, cfg.Timeout())
+	estimatedInput := estimateTokens(input)
+	if estimatedInput == 0 {
+		estimatedInput = estimateTokens(interruptID, "resume")
+	}
+	if run.InputTokens+run.OutputTokens+estimatedInput >= MaxAssistTokens {
+		return AssistTurn{}, ErrBudgetExceeded
+	}
+	runCtx, unregister := s.registerRun(ctx, run.ID)
+	defer unregister()
+	if err := s.ensureRunActive(runCtx, run); err != nil {
+		return AssistTurn{}, err
+	}
+	callCtx, cancel := context.WithTimeout(runCtx, cfg.Timeout())
 	defer cancel()
 	var turn AssistTurn
 	if resume {
@@ -121,6 +154,16 @@ func (s *Service) runAgent(ctx context.Context, run *Run, input string, resume b
 	} else {
 		turn, err = agent.Run(callCtx, input)
 	}
+	estimatedUsage := false
+	if turn.InputTokens <= 0 {
+		turn.InputTokens = estimatedInput
+		estimatedUsage = true
+	}
+	if turn.OutputTokens <= 0 {
+		turn.OutputTokens = estimateTokens(turn.Output)
+		estimatedUsage = true
+	}
+	markEstimatedUsage(run, estimatedUsage)
 	run.ModelCalls += turn.ModelCalls
 	run.InputTokens += turn.InputTokens
 	run.OutputTokens += turn.OutputTokens
@@ -155,12 +198,15 @@ func (s *Service) waitApproval(store AssistStore, run *Run, turn AssistTurn) err
 }
 
 func (s *Service) DecideAction(ctx context.Context, actionID string, approved bool) (*AssistRunResult, error) {
-	store, err := s.assistStore()
+	store, err := s.actionStore()
 	if err != nil {
 		return nil, err
 	}
 	action, err := store.GetAction(ctx, actionID)
 	if err != nil {
+		return nil, err
+	}
+	if err := authorizeAction(ctx, action); err != nil {
 		return nil, err
 	}
 	if action.Status != ActionProposed {
@@ -170,8 +216,21 @@ func (s *Service) DecideAction(ctx context.Context, actionID string, approved bo
 	if err != nil {
 		return nil, err
 	}
+	if run.Kind == ChatKind {
+		return s.decideChatAction(ctx, store, action, run, approved)
+	}
+	if s.assist == nil || s.assist.runner == nil || s.assist.factory == nil || s.assist.checkpoint == nil {
+		return nil, fmt.Errorf("%w: bounded assist is not configured", ErrDisabled)
+	}
 	if run.Kind != KindReconPlanner || run.Status != RunWaitingApproval || action.InterruptID == "" {
 		return nil, fmt.Errorf("%w: run is not waiting for this action", ErrActionConflict)
+	}
+	if claimer, ok := store.(interface {
+		ClaimAction(context.Context, *Action) error
+	}); ok {
+		if err := claimer.ClaimAction(ctx, action); err != nil {
+			return nil, fmt.Errorf("%w: %v", ErrActionConflict, err)
+		}
 	}
 	turn, err := s.runAgent(ctx, run, "", true, action.InterruptID, approved)
 	if err != nil {
@@ -216,15 +275,22 @@ func (s *Service) startActionWorker(runID, actionID string) bool {
 	ctx, cancel := context.WithCancel(context.Background())
 	s.assist.workers[runID] = cancel
 	s.assist.mu.Unlock()
-	go func() {
+	worker := func(parent context.Context) {
+		stopParent := context.AfterFunc(parent, cancel)
 		defer func() {
+			stopParent()
 			s.assist.mu.Lock()
 			delete(s.assist.workers, runID)
 			s.assist.mu.Unlock()
 			cancel()
 		}()
 		s.executeAction(ctx, runID, actionID)
-	}()
+	}
+	if s.background != nil {
+		s.background.Go("ai-assist-action:"+runID, worker)
+	} else {
+		go worker(context.Background())
+	}
 	return true
 }
 
@@ -302,6 +368,7 @@ func (s *Service) executeAction(ctx context.Context, runID, actionID string) {
 		s.finishActionError(run, action, err)
 		return
 	}
+	summary = RedactJSON(summary)
 	action.ResultSummary = summary
 	finished := s.now().UTC()
 	action.FinishedAt = &finished
@@ -385,29 +452,37 @@ func (s *Service) completeRun(run *Run, summary string) error {
 }
 
 func (s *Service) CancelRun(ctx context.Context, runID string) (*Run, error) {
-	if s.assist == nil {
-		return nil, fmt.Errorf("%w: bounded assist is not configured", ErrDisabled)
+	if s.store == nil {
+		return nil, fmt.Errorf("%w: ai store is not configured", ErrDisabled)
 	}
 	run, err := s.store.GetRun(ctx, runID)
 	if err != nil {
 		return nil, err
 	}
-	if run.Status == RunCompleted || run.Status == RunFailed || run.Status == RunCancelled {
+	if err := authorizeRun(ctx, run); err != nil {
+		return nil, err
+	}
+	if run.Status == RunCompleted || run.Status == RunFailed || run.Status == RunCancelled || run.Status == RunInterrupted {
 		return run, nil
 	}
 	run.Status = RunCancelled
+	run.Error = "cancelled by user"
 	run.FinishedAt = func() *time.Time { t := s.now().UTC(); return &t }()
 	if err := s.store.UpdateRun(ctx, run); err != nil {
 		return nil, err
 	}
-	s.assist.mu.Lock()
-	cancel := s.assist.workers[run.ID]
-	s.assist.mu.Unlock()
-	if cancel != nil {
-		cancel()
-	}
-	if s.assist.checkpoint != nil {
-		_ = s.assist.checkpoint.Delete(ctx, run.ID)
+	// Every model call, not only Assist, participates in this registry.
+	s.cancelActiveRun(run.ID)
+	if s.assist != nil {
+		s.assist.mu.Lock()
+		cancel := s.assist.workers[run.ID]
+		s.assist.mu.Unlock()
+		if cancel != nil {
+			cancel()
+		}
+		if s.assist.checkpoint != nil {
+			_ = s.assist.checkpoint.Delete(ctx, run.ID)
+		}
 	}
 	// Deliberately no ReconRunner.Cancel: cancelling AI observation must not
 	// cancel a scan that is already independently running.
@@ -433,6 +508,18 @@ func (s *Service) StopAction(ctx context.Context, actionID string) (*Action, err
 }
 
 func (s *Service) RecoverAssist(ctx context.Context) error {
+	if recovery, ok := s.store.(runRecoveryStore); ok {
+		if err := recovery.RecoverRuns(ctx); err != nil {
+			return err
+		}
+	}
+	if recovery, ok := s.store.(interface {
+		RecoverChatActions(context.Context) error
+	}); ok {
+		if err := recovery.RecoverChatActions(ctx); err != nil {
+			return err
+		}
+	}
 	store, err := s.assistStore()
 	if err != nil {
 		return nil
@@ -454,15 +541,22 @@ func (s *Service) RecoverAssist(ctx context.Context) error {
 }
 
 func (s *Service) GetAction(ctx context.Context, id string) (*Action, error) {
-	store, err := s.assistStore()
+	store, err := s.actionStore()
 	if err != nil {
 		return nil, err
 	}
-	return store.GetAction(ctx, id)
+	action, err := store.GetAction(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	if err := authorizeAction(ctx, action); err != nil {
+		return nil, err
+	}
+	return action, nil
 }
 
 func (s *Service) ListActions(ctx context.Context, q ActionQuery) ([]*Action, error) {
-	store, err := s.assistStore()
+	store, err := s.actionStore()
 	if err != nil {
 		return nil, err
 	}
@@ -471,6 +565,16 @@ func (s *Service) ListActions(ctx context.Context, q ActionQuery) ([]*Action, er
 		q.Offset = 0
 	}
 	actions, err := store.ListActions(ctx, q)
+	principal := principalFrom(ctx)
+	if principal.Authenticated {
+		filtered := make([]*Action, 0, len(actions))
+		for _, action := range actions {
+			if action.UserID == "" || action.UserID == principal.UserID {
+				filtered = append(filtered, action)
+			}
+		}
+		actions = filtered
+	}
 	if actions == nil {
 		actions = []*Action{}
 	}
@@ -478,7 +582,7 @@ func (s *Service) ListActions(ctx context.Context, q ActionQuery) ([]*Action, er
 }
 
 func (s *Service) assistResult(runID string) (*AssistRunResult, error) {
-	store, err := s.assistStore()
+	store, err := s.actionStore()
 	if err != nil {
 		return nil, err
 	}
@@ -507,6 +611,9 @@ func (t *boundAssistTools) GetAsset(ctx context.Context, assetID string) (*asset
 		return nil, fmt.Errorf("%w: asset is outside the bound project", ErrInvalidInput)
 	}
 	copyAsset := *item
+	copyAsset.Value = RedactText(item.Value)
+	copyAsset.Source = RedactText(item.Source)
+	copyAsset.Tags = RedactStrings(item.Tags)
 	copyAsset.Attrs = boundedMap(item.Attrs, 0)
 	if _, _, err := assetEvidence(&copyAsset); err != nil {
 		return nil, err

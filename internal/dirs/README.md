@@ -1,7 +1,7 @@
 # internal/dirs — 单二进制自包含的运行目录解析
 
 > 分层与依赖红线见 [docs/module-map.md](../../docs/module-map.md)；仓库总览见 [README.md](../../README.md)。
-> 只做路径解析与建目录，不读取配置内容，也不打开数据库/日志文件。
+> 负责路径解析、建目录、数据目录单实例锁和敏感权限只读检查；不读取配置内容，也不打开数据库/日志内容。
 
 ## Summary
 
@@ -12,7 +12,9 @@
 | 文件 | 职责一句 |
 |---|---|
 | dirs.go | `Layout`、`Resolve` 解析顺序、平台回退、`Ensure` 建目录 |
-| dirs_test.go | 显式根、便携标记、Linux XDG、可写性探测与 `ConfigPath` 测试 |
+| lock.go / lock_unix.go / lock_windows.go | 数据目录 `.xlens.lock` 的跨平台非阻塞独占锁与释放 |
+| permissions.go | 检查既有敏感文件是否宽于 0600；绝不自动 chmod |
+| dirs_test.go | 显式根、便携标记、Linux XDG、可写性探测、锁互斥与权限只读检查测试 |
 
 ## 对外契约（Use this package）
 
@@ -23,13 +25,15 @@
 | `(*Layout).Ensure() error` | 对非空目录 `MkdirAll(..., 0o750)`，首个失败即返回 |
 | `(*Layout).ConfigPath() string` | `filepath.Join(Config, "xlens.yaml")` |
 | `ExecDir()` / `IsPortableRoot(dir)` | 可执行文件所在目录；目录下有 `config/` 或 `xlens.yaml` 即为便携根 |
+| `AcquireInstanceLock(dir)` | 创建并以 OS flock/LockFileEx 非阻塞独占数据目录；冲突返回 `ErrInstanceLocked`，进程崩溃也不会留下 stale PID 锁 |
+| `CheckPrivatePermissions(paths...)` | 返回宽于 0600 的既有普通文件；忽略缺失文件且不修改权限 |
 | `ErrNoHome` | 导出的哨兵错误（见“已知限制”） |
 
 `Layout.Root` 在显式根/可执行目录分支非空，平台回退分支为空；`Portable` 标记是否项目目录式布局；错误主要来自 `filepath.Abs` 与平台目录查询（`os.UserConfigDir`/`os.UserHomeDir`/`os.UserCacheDir`）。
 
 ## 状态与生命周期
 
-无长期状态。`Resolve` 创建并立即删除写探测临时文件（`.xlens-write-probe-*`）；`Ensure` 是唯一持久化目录的入口，由 `cmd/xlens` 在加载配置后调用。
+`Resolve` 创建并立即删除写探测临时文件（`.xlens-write-probe-*`）；`Ensure` 创建目录。控制面额外持有 `InstanceLock` 直到后台任务和 DB 全部关闭；锁文件保留不影响 OS 锁释放。权限检查无长期状态。
 
 ## 不变量
 
@@ -39,7 +43,7 @@
 
 ## 依赖
 
-- 出：仅标准库；入：`cmd/xlens`（`boot` 调用 `Resolve`/`Ensure`/`ConfigPath`）；红线：不依赖任何 internal 包，不接触 storage/config。
+- 出：标准库，Windows 锁使用 `golang.org/x/sys/windows`；入：`cmd/xlens`（`boot` 调用 `Resolve`/`Ensure`/`ConfigPath`，runtime/restore 持有实例锁）；红线：不依赖任何 internal 包，不接触 storage/config。
 
 ## 失败模式与日志
 

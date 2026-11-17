@@ -37,7 +37,7 @@ const props = withDefaults(
   }
 );
 
-const emit = defineEmits<{ (e: 'stat-click', stat: HeroStat): void }>();
+const emit = defineEmits<{ (e: 'statClick', stat: HeroStat): void }>();
 
 const toneVar = (tone: HeroStat['tone']) =>
   tone === 'default' || !tone ? 'var(--xl-text-tertiary)' : `rgb(var(--${tone}-color))`;
@@ -87,7 +87,7 @@ const statItems = computed(() => props.stats);
         class="hero-stat"
         :class="{ 'is-clickable': stat.clickable, 'is-active': stat.active }"
         :aria-pressed="stat.active"
-        @click="stat.clickable && emit('stat-click', stat)"
+        @click="stat.clickable && emit('statClick', stat)"
       >
         <span class="hero-stat__icon" :style="{ color: toneVar(stat.tone), background: `color-mix(in srgb, ${toneVar(stat.tone)} 12%, transparent)` }">
           <SvgIcon :icon="stat.icon" />

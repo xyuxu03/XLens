@@ -67,6 +67,32 @@ func fakeMIIT(t *testing.T) *httptest.Server {
 	}))
 }
 
+func TestICPTaskRecoveryCompletesInterruptedTask(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "test.db")
+	ctx := context.Background()
+	require.NoError(t, storage.Migrate(ctx, path))
+	db, err := storage.Connect(ctx, path)
+	require.NoError(t, err)
+	defer db.Close()
+	store := storage.NewStore(db)
+	srv := fakeMIIT(t)
+	defer srv.Close()
+	client, err := icp.New(icp.Config{BaseURL: srv.URL, Interval: time.Millisecond, CacheTTL: time.Minute})
+	require.NoError(t, err)
+	svc := NewICPTaskService(client, store, slog.Default())
+	now := time.Now().UTC()
+	task := &icp.Task{ID: "icp_interrupted", Query: "example.com", QueryType: "web", Status: icp.TaskRunning, MaxPages: 1, CreatedAt: now, StartedAt: &now}
+	require.NoError(t, store.CreateICPTask(ctx, task))
+	require.NoError(t, svc.Recover(ctx))
+	require.Eventually(t, func() bool {
+		got, err := svc.Get(ctx, task.ID)
+		return err == nil && got.Status == icp.TaskCompleted
+	}, 5*time.Second, 20*time.Millisecond)
+	shutdownCtx, cancel := context.WithTimeout(ctx, time.Second)
+	defer cancel()
+	require.NoError(t, svc.Shutdown(shutdownCtx))
+}
+
 func TestICPTaskLifecycle(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "test.db")
 	ctx := context.Background()

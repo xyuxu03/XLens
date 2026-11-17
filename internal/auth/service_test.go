@@ -2,6 +2,7 @@ package auth
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -84,12 +85,9 @@ func TestDisabledUserCannotLoginOrRefresh(t *testing.T) {
 	_, err = s.Refresh(ctx, sess.RefreshToken)
 	require.ErrorIs(t, err, ErrUserDisabled)
 
-	// Existing access token of a disabled user is rejected at verify time too:
-	// the middleware refreshes identity from claims; disabled check happens on
-	// login/refresh. Verify still passes (short TTL) — acceptable per design.
-	p, err := s.VerifyAccess(sess.Token)
-	require.NoError(t, err)
-	require.False(t, p.Admin(), "viewer is not admin")
+	// Existing access is revoked immediately too, not only at login/refresh.
+	_, err = s.VerifyAccess(sess.Token)
+	require.ErrorIs(t, err, ErrUserDisabled)
 }
 
 func TestUserManagementValidation(t *testing.T) {
@@ -157,6 +155,70 @@ func TestRegisterBootstrap(t *testing.T) {
 	require.ErrorIs(t, err, ErrRegistrationClosed)
 	_, err = s.Register(ctx, "bob", "short")
 	require.ErrorIs(t, err, ErrRegistrationClosed)
+}
+
+func TestAccountChangesRevokeAccessAndRefresh(t *testing.T) {
+	tests := []struct {
+		name   string
+		role   user.Role
+		change func(*Service, string) error
+	}{
+		{name: "password", role: user.RoleAdmin, change: func(s *Service, id string) error {
+			return s.SetPassword(context.Background(), id, "new-password123")
+		}},
+		{name: "demotion", role: user.RoleAdmin, change: func(s *Service, id string) error {
+			return s.SetRole(context.Background(), id, user.RoleViewer)
+		}},
+		{name: "disable", role: user.RoleAdmin, change: func(s *Service, id string) error {
+			return s.SetDisabled(context.Background(), id, true)
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			s := newService(t)
+			u, err := s.CreateUser(context.Background(), "alice", "password123", tt.role)
+			require.NoError(t, err)
+			sess, err := s.Login(context.Background(), "alice", "password123")
+			require.NoError(t, err)
+			require.NoError(t, tt.change(s, u.ID))
+
+			_, err = s.VerifyAccess(sess.Token)
+			require.Error(t, err, "old access token must be revoked immediately")
+			_, err = s.Refresh(context.Background(), sess.RefreshToken)
+			require.Error(t, err, "old refresh token must be revoked immediately")
+		})
+	}
+}
+
+func TestConcurrentFirstRegistrationHasSingleWinner(t *testing.T) {
+	s := newService(t)
+	start := make(chan struct{})
+	results := make(chan error, 2)
+	for _, username := range []string{"root-a", "root-b"} {
+		go func() {
+			<-start
+			_, err := s.Register(context.Background(), username, "password123")
+			results <- err
+		}()
+	}
+	close(start)
+	var succeeded, closed int
+	for range 2 {
+		err := <-results
+		switch {
+		case err == nil:
+			succeeded++
+		case errors.Is(err, ErrRegistrationClosed):
+			closed++
+		default:
+			t.Fatalf("unexpected registration error: %v", err)
+		}
+	}
+	require.Equal(t, 1, succeeded)
+	require.Equal(t, 1, closed)
+	count, err := s.Count(context.Background())
+	require.NoError(t, err)
+	require.Equal(t, 1, count)
 }
 
 func TestSystemAdminProtected(t *testing.T) {

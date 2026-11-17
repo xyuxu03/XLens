@@ -142,6 +142,20 @@ func (r *NotifyRepo) GetNotifyCursor(ctx context.Context) (int64, error) {
 	return seq, err
 }
 
+func (r *NotifyRepo) NotificationDelivered(ctx context.Context, eventSeq int64, channelID, eventType string) (bool, error) {
+	var count int
+	err := r.db.QueryRowContext(ctx, `SELECT COUNT(1) FROM notification_delivery WHERE event_seq = ? AND channel_id = ? AND event_type = ?`, eventSeq, channelID, eventType).Scan(&count)
+	return count > 0, err
+}
+
+func (r *NotifyRepo) MarkNotificationDelivered(ctx context.Context, eventSeq int64, channelID, eventType string) error {
+	_, err := r.db.ExecContext(ctx, `
+INSERT INTO notification_delivery (event_seq, channel_id, event_type, delivered_at)
+VALUES (?, ?, ?, ?)
+ON CONFLICT(event_seq, channel_id, event_type) DO NOTHING`, eventSeq, channelID, eventType, formatTime(nowUTC()))
+	return err
+}
+
 func (r *NotifyRepo) SetNotifyCursor(ctx context.Context, seq int64) error {
 	_, err := r.db.ExecContext(ctx, `INSERT INTO notification_state (id, last_event_seq) VALUES ('notify', ?)
 ON CONFLICT(id) DO UPDATE SET last_event_seq = excluded.last_event_seq`, seq)

@@ -15,6 +15,7 @@ import (
 	"runtime/debug"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -80,21 +81,34 @@ func main() {
 	// modes (mcp stdio, user management, migration).
 	switch {
 	case len(os.Args) < 2:
-		runServe(nil)
+		if err := runServe(nil); err != nil {
+			fmt.Fprintln(os.Stderr, "xlens:", err)
+			os.Exit(1)
+		}
 		return
 	case os.Args[1] == "web":
-		runServe(os.Args[2:])
+		if err := runServe(os.Args[2:]); err != nil {
+			fmt.Fprintln(os.Stderr, "xlens:", err)
+			os.Exit(1)
+		}
 	case os.Args[1] == "mcp":
 		runMCP(os.Args[2:])
 	case os.Args[1] == "migrate":
 		runMigrate(os.Args[2:])
+	case os.Args[1] == "backup":
+		runBackup(os.Args[2:])
+	case os.Args[1] == "restore":
+		runRestore(os.Args[2:])
 	case os.Args[1] == "user":
 		runUser(os.Args[2:])
 	case os.Args[1] == "version":
 		fmt.Println("xlens", version.Version)
 	case strings.HasPrefix(os.Args[1], "-"):
 		// Flags without a subcommand: web mode (e.g. xlens --data-dir /x).
-		runServe(os.Args[1:])
+		if err := runServe(os.Args[1:]); err != nil {
+			fmt.Fprintln(os.Stderr, "xlens:", err)
+			os.Exit(1)
+		}
 	default:
 		usage()
 		os.Exit(2)
@@ -107,6 +121,8 @@ func usage() {
 	fmt.Fprintln(os.Stderr, "  web      browser mode: REST + SSE + MCP + embedded console (the default)")
 	fmt.Fprintln(os.Stderr, "  mcp      serve MCP over stdio (local agent usage)")
 	fmt.Fprintln(os.Stderr, "  migrate  apply database migrations and exit")
+	fmt.Fprintln(os.Stderr, "  backup   online SQLite backup: --output FILE")
+	fmt.Fprintln(os.Stderr, "  restore  offline staged restore: --input FILE (server must be stopped)")
 	fmt.Fprintln(os.Stderr, "  user     account management: add|list|passwd|role|disable")
 	fmt.Fprintln(os.Stderr, "  version  print the version")
 	fmt.Fprintln(os.Stderr, "web flags: --port N (listen port)  --host H (bind host, e.g. 0.0.0.0)")
@@ -119,9 +135,18 @@ func usage() {
 // fallback), locate or generate the config, and start dual-writer (stderr +
 // rotating file) logging. args is the flag slice of the running mode (may be
 // nil for the bare web run).
+func registerBootFlags(fs *flag.FlagSet) (configPath, dataDir *string) {
+	configPath = fs.String("config", "", "config file (default: <config dir>/xlens.yaml, then ./xlens.yaml)")
+	dataDir = fs.String("data-dir", "", "root for config/data/logs/cache (overrides portable/platform layout)")
+	return configPath, dataDir
+}
+
 func boot(fs *flag.FlagSet, args []string) (*config.Config, *dirs.Layout, *slog.Logger, func()) {
-	cfgFlag := fs.String("config", "", "config file (default: <config dir>/xlens.yaml, then ./xlens.yaml)")
-	dataDirFlag := fs.String("data-dir", "", "root for config/data/logs/cache (overrides portable/platform layout)")
+	cfgFlag, dataDirFlag := registerBootFlags(fs)
+	return bootWithFlags(fs, args, cfgFlag, dataDirFlag)
+}
+
+func bootWithFlags(fs *flag.FlagSet, args []string, cfgFlag, dataDirFlag *string) (*config.Config, *dirs.Layout, *slog.Logger, func()) {
 	_ = fs.Parse(args)
 
 	explicit := *dataDirFlag
@@ -162,9 +187,19 @@ func boot(fs *flag.FlagSet, args []string) (*config.Config, *dirs.Layout, *slog.
 		// fall back to the resolved layout, whose failure carries the
 		// writable-root hint.
 		target := layout.ConfigPath()
+		cfgPath = target
 		// Console output only — the token must not land in the log file.
 		if token, err := config.WriteDefault(target); err == nil {
 			fmt.Printf("xlens: 首次启动，已生成配置 %s\nxlens: master token: %s\n", target, token)
+			loaded, lerr := config.Load(target)
+			if lerr != nil {
+				fmt.Fprintln(os.Stderr, "config error:", lerr)
+				os.Exit(1)
+			}
+			c = loaded
+		} else if fileExists(target) {
+			// Another first boot won the O_EXCL creation race. Always load the
+			// winning file; never run with a different in-memory token.
 			loaded, lerr := config.Load(target)
 			if lerr != nil {
 				fmt.Fprintln(os.Stderr, "config error:", lerr)
@@ -199,6 +234,7 @@ func boot(fs *flag.FlagSet, args []string) (*config.Config, *dirs.Layout, *slog.
 	}
 
 	log, closeLog := setupLog(c, layout)
+	warnPrivatePermissions(log, cfgPath, filepath.Join(layout.Logs, "xlens.log"))
 	return c, layout, log, closeLog
 }
 
@@ -232,7 +268,11 @@ func setupLog(c *config.Config, layout *dirs.Layout) (*slog.Logger, func()) {
 	if layout != nil && layout.Logs != "" {
 		if rot, err := logging.NewRotator(layout.Logs, "xlens.log"); err == nil {
 			writers = append(writers, rot)
-			closeFn = func() { _ = rot.Close() }
+			closeFn = func() {
+				if err := rot.Close(); err != nil {
+					fmt.Fprintf(os.Stderr, "xlens: close log: %v\n", err)
+				}
+			}
 		} else {
 			fmt.Fprintf(os.Stderr, "xlens: 日志文件不可用（%v），仅输出到控制台\n", err)
 		}
@@ -260,6 +300,72 @@ func runMigrate(args []string) {
 	log.Info("migrations applied")
 }
 
+func runBackup(args []string) {
+	fs := flag.NewFlagSet("backup", flag.ExitOnError)
+	output := fs.String("output", "", "new backup file (default: <data>/backups/xlens-TIMESTAMP.db)")
+	c, layout, log, closeLog := boot(fs, args)
+	defer closeLog()
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+	source := dbPath(c, layout)
+	db, err := storage.Connect(ctx, source)
+	if err != nil {
+		log.Error("connect database", "err", err)
+		os.Exit(1)
+	}
+	defer func() { _ = db.Close() }()
+	destination := *output
+	if destination == "" {
+		destination = filepath.Join(layout.Data, "backups", "xlens-"+time.Now().UTC().Format("20060102-150405")+".db")
+	}
+	destination, err = filepath.Abs(destination)
+	if err != nil {
+		log.Error("resolve backup path", "err", err)
+		os.Exit(1)
+	}
+	if sourceFile, ok := storage.DatabaseFilePath(source); ok {
+		if sourceAbs, absErr := filepath.Abs(sourceFile); absErr == nil && sourceAbs == destination {
+			log.Error("backup output must differ from the live database")
+			os.Exit(1)
+		}
+	}
+	if err := storage.Backup(ctx, db, destination); err != nil {
+		log.Error("backup failed", "err", err)
+		os.Exit(1)
+	}
+	log.Info("backup verified", "output", destination)
+}
+
+func runRestore(args []string) {
+	fs := flag.NewFlagSet("restore", flag.ExitOnError)
+	input := fs.String("input", "", "verified backup file to restore")
+	c, layout, log, closeLog := boot(fs, args)
+	defer closeLog()
+	if *input == "" {
+		log.Error("restore requires --input FILE")
+		os.Exit(2)
+	}
+	lock, err := dirs.AcquireInstanceLock(layout.Data)
+	if err != nil {
+		log.Error("restore requires the XLens server to be stopped", "err", err)
+		os.Exit(1)
+	}
+	defer func() { _ = lock.Close() }()
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+	target, ok := storage.DatabaseFilePath(dbPath(c, layout))
+	if !ok {
+		log.Error("restore requires a local file-backed database")
+		os.Exit(1)
+	}
+	rollback, err := storage.RestoreOffline(ctx, target, *input)
+	if err != nil {
+		log.Error("restore failed", "err", err)
+		os.Exit(1)
+	}
+	log.Info("restore verified", "database", target, "previous_database", rollback)
+}
+
 // runUser manages console accounts (xlens user add|list|passwd|role|disable).
 // Agents keep authenticating with the static config token; accounts serve the
 // web console login.
@@ -273,10 +379,11 @@ func runUser(args []string) {
 	username := fs.String("u", "", "username")
 	password := fs.String("p", "", "password")
 	role := fs.String("r", "", "role (system_admin|admin|viewer)")
+	cfgFlag, dataDirFlag := registerBootFlags(fs)
 	if err := fs.Parse(args[1:]); err != nil {
 		os.Exit(2)
 	}
-	c, layout, log, closeLog := boot(fs, args)
+	c, layout, log, closeLog := bootWithFlags(fs, nil, cfgFlag, dataDirFlag)
 	defer closeLog()
 	ctx := context.Background()
 
@@ -361,43 +468,72 @@ func runUser(args []string) {
 // plane + worker plane in one binary, architecture §2). Shared by serve
 // (REST/SSE + streamable-HTTP MCP) and the stdio MCP subcommand.
 type runtime struct {
-	store     *storage.Store
-	svc       *service.Services
-	ai        *xlai.Service
-	authSvc   *auth.Service
-	mcpTokens *auth.MCPTokenService
-	mcpPolicy *xlmcp.Policy
-	sch       *scheduler.Scheduler
-	wpool     *worker.Pool
-	execs     map[string]model.Executor
-	rateCtl   *rate.Controller
-	workers   chan struct{} // closed when the worker pool drains
-	closeFns  []func()
+	store       *storage.Store
+	svc         *service.Services
+	ai          *xlai.Service
+	authSvc     *auth.Service
+	mcpTokens   *auth.MCPTokenService
+	mcpPolicy   *xlmcp.Policy
+	sch         *scheduler.Scheduler
+	wpool       *worker.Pool
+	execs       map[string]model.Executor
+	rateCtl     *rate.Controller
+	background  *orchestration.Background
+	schedulerUp *atomic.Bool
+	closeFns    []func()
+}
+
+// icpTaskRecovery is the lifecycle seam implemented by the ICP task service.
+// Recover must resume/requeue persisted work using the supplied runtime root.
+type icpTaskRecovery interface {
+	Recover(context.Context) error
+}
+
+type icpTaskShutdown interface {
+	Shutdown(context.Context) error
 }
 
 // buildRuntime wires storage, rate, planner, queue, executors (real PD
 // adapters behind typed executors), emit factory, scheduler and worker pool,
 // then starts the background loops.
 func buildRuntime(ctx context.Context, c *config.Config, layout *dirs.Layout, log *slog.Logger) (*runtime, error) {
+	instanceLock, err := dirs.AcquireInstanceLock(layout.Data)
+	if err != nil {
+		return nil, err
+	}
 	databasePath := dbPath(c, layout)
+	privatePaths := []string{filepath.Join(layout.Data, "auth-secret")}
+	if filename, ok := storage.DatabaseFilePath(databasePath); ok {
+		privatePaths = append(privatePaths, filename, filename+"-wal", filename+"-shm")
+	}
+	warnPrivatePermissions(log, privatePaths...)
 	db, err := storage.Connect(ctx, databasePath)
 	if err != nil {
+		_ = instanceLock.Close()
 		return nil, fmt.Errorf("connect database: %w", err)
 	}
 	if err := storage.Migrate(ctx, dbPath(c, layout)); err != nil {
 		_ = db.Close()
+		_ = instanceLock.Close()
 		return nil, fmt.Errorf("migrate: %w", err)
 	}
 	store := storage.NewStore(db)
+	background := orchestration.NewBackground(ctx, log)
+	backgroundCtx := background.Context()
 
 	rateCtl := rate.New(rateConfig(c))
-	go sweepRateBuckets(ctx, rateCtl, log)
-	go pruneEvents(ctx, store, c, log)
+	background.Go("rate bucket sweeper", func(taskCtx context.Context) { sweepRateBuckets(taskCtx, rateCtl, log) })
+	background.Go("event retention", func(taskCtx context.Context) { pruneEvents(taskCtx, store, c, log) })
 
 	pl := planner.New(mapcidr.New())
+	attemptBudgets := make(map[string]int, len(c.Engine.Capabilities))
+	for name, capabilityConfig := range c.Engine.Capabilities {
+		attemptBudgets[name] = capabilityConfig.MaxAttempts
+	}
 	q := queue.New(store,
 		queue.WithLeaseTTL(60*time.Second),
 		queue.WithMaxAttempts(c.Engine.DefaultMaxAttempts),
+		queue.WithCapabilityMaxAttempts(attemptBudgets),
 	)
 	findings := count.NewStageFindings()
 	reg := cancel.New()
@@ -413,8 +549,10 @@ func buildRuntime(ctx context.Context, c *config.Config, layout *dirs.Layout, lo
 	}
 	execs, closers, vulnConfigured, vulnTemplateDirs, err2 := buildExecutors(c, layout, store, rateCtl, asnAd, log)
 	if err2 != nil {
+		_ = background.Shutdown(5 * time.Second)
 		rateCtl.Close()
 		_ = db.Close()
+		_ = instanceLock.Close()
 		return nil, fmt.Errorf("build executors: %w", err2)
 	}
 	// Wire the available capabilities into the scheduler so optional stages
@@ -449,8 +587,13 @@ func buildRuntime(ctx context.Context, c *config.Config, layout *dirs.Layout, lo
 	}, log).WithCancels(reg)
 
 	svc := service.New(store, store, store, pl, sch, asnResolver, log)
+	svc.Scans.WithBackground(background)
+	if svc.RuntimeConfig != nil {
+		svc.RuntimeConfig.WithDefaultPreset(c.Policy.DefaultPreset)
+	}
 	aiStore := storage.NewAIRepo(db)
 	aiSvc := xlai.NewService(aiStore, store, svc.Queries, einoadk.NewOpenAI).
+		WithBackground(background).
 		WithAssist(service.NewAIReconRunner(svc.Scans), einoadk.NewAssistAgent, aiStore).
 		WithJSEndpointSink(storage.NewEndpointRepo(db)).
 		WithChatExecutor(service.NewAIChatExecutor(svc.Queries, svc.Scans, svc.Projects, svc.ICPLookup, svc.Schedules))
@@ -470,7 +613,7 @@ func buildRuntime(ctx context.Context, c *config.Config, layout *dirs.Layout, lo
 	reduce.SetTechnologyMatcher(svc.Fingerprints.Match)
 	// Prime fresh deployments with starter wordlists, Nuclei templates and
 	// fingerprints; custom namespaces are preserved.
-	if counts, seedErr := rules.SeedBuiltinRuleAssets(context.Background(), layout.Data, svc.VulnTemplateRoot, svc.CDNs, svc.Fingerprints); seedErr != nil {
+	if counts, seedErr := rules.SeedBuiltinRuleAssets(backgroundCtx, layout.Data, svc.VulnTemplateRoot, svc.CDNs, svc.Fingerprints); seedErr != nil {
 		log.Warn("seed builtin rule assets", "counts", counts, "err", seedErr)
 	} else if total := counts["dictionaries"] + counts["nuclei"] + counts["fingerprints"] + counts["cdn"]; total > 0 {
 		log.Info("synced builtin rule assets", "counts", counts)
@@ -479,18 +622,24 @@ func buildRuntime(ctx context.Context, c *config.Config, layout *dirs.Layout, lo
 		reduce.SetCDNMatcher(svc.CDNs.Match)
 	}
 	svc.Screenshots = scan.NewScreenshotService(store, store, store, svc.Scans, httpx.New(httpx.Config{}, log), layout.Data)
-	sch.WithOnScanComplete(func(ctx context.Context, scanID string) {
-		shotCtx, cancel := context.WithTimeout(ctx, 10*time.Minute)
-		defer cancel()
-		n, err := svc.Screenshots.CaptureScan(shotCtx, scanID, 12)
-		if err != nil {
-			log.Warn("scan screenshots failed", "scan", scanID, "err", err)
-		} else if n > 0 {
-			log.Info("scan screenshots captured", "scan", scanID, "count", n)
+	svc.Projects.WithDeleteCleanup(func(ctx context.Context, projectID string) {
+		if err := svc.Screenshots.DeleteProject(ctx, projectID); err != nil {
+			log.Warn("delete project screenshots", "project", projectID, "err", err)
 		}
-		// AI JS analysis is manual-only (POST /api/v1/ai/js/analyze): a
-		// completed scan must never create an unbounded token bill. Operators
-		// trigger it explicitly; results land in ai_endpoint_candidate.
+	})
+	sch.WithOnScanComplete(func(_ context.Context, scanID string) {
+		background.Go("scan screenshots", func(taskCtx context.Context) {
+			shotCtx, cancel := context.WithTimeout(taskCtx, 10*time.Minute)
+			defer cancel()
+			n, err := svc.Screenshots.CaptureScan(shotCtx, scanID, 12)
+			if err != nil {
+				log.Warn("scan screenshots failed", "scan", scanID, "err", err)
+			} else if n > 0 {
+				log.Info("scan screenshots captured", "scan", scanID, "count", n)
+			}
+			// AI JS analysis is manual-only (POST /api/v1/ai/js/analyze): a
+			// completed scan must never create an unbounded token bill.
+		})
 	})
 	if c.Enrich.ICP.Enabled {
 		if client, err := icp.New(icp.Config{
@@ -508,6 +657,11 @@ func buildRuntime(ctx context.Context, c *config.Config, layout *dirs.Layout, lo
 			svc.ICPLookup = client
 			if ts, ok := any(store).(icp.TaskStore); ok {
 				svc.ICP = platform.NewICPTaskService(client, ts, log)
+				if recovery, ok := any(svc.ICP).(icpTaskRecovery); ok {
+					if err := recovery.Recover(backgroundCtx); err != nil {
+						log.Warn("recover ICP tasks", "err", err)
+					}
+				}
 			}
 		}
 	}
@@ -552,74 +706,83 @@ func buildRuntime(ctx context.Context, c *config.Config, layout *dirs.Layout, lo
 	}
 	if ms, ok := any(store).(monitor.Store); ok {
 		svc.IntelMonitors = platform.NewIntelMonitorService(ms, svc.GitHub, svc.CVE, log)
-		go svc.IntelMonitors.Run(ctx)
+		background.Go("intelligence monitors", svc.IntelMonitors.Run)
 	}
 	if ns, ok := any(store).(model.NotifyStore); ok {
 		svc.Notifications = notify.NewNotificationService(ns, store, svc.Scans, c.Notify.ConsoleURL, log).WithAudit(svc.Audit)
-		go svc.Notifications.Run(ctx)
+		background.Go("notifications", svc.Notifications.Run)
 		if svc.IntelMonitors != nil {
 			svc.IntelMonitors.WithNotify(svc.Notifications.NotifyIntel)
 		}
 	}
 	if svc.Schedules != nil {
-		go runSchedules(ctx, svc.Schedules, log)
+		background.Go("schedules", func(taskCtx context.Context) { runSchedules(taskCtx, svc.Schedules, log) })
 	}
 
 	mcpTokens := auth.NewMCPTokenService(store)
 	mcpPolicy := xlmcp.NewPolicy(svc)
 
-	go func() {
-		defer func() {
-			if r := recover(); r != nil {
-				log.Error("scheduler panic", "panic", r, "stack", string(debug.Stack()))
-			}
-		}()
-		if err := sch.Run(ctx); err != nil && !errors.Is(err, context.Canceled) {
+	schedulerUp := &atomic.Bool{}
+	schedulerUp.Store(true)
+	background.Go("scheduler", func(taskCtx context.Context) {
+		defer schedulerUp.Store(false)
+		if err := sch.Run(taskCtx); err != nil && !errors.Is(err, context.Canceled) {
 			log.Error("scheduler stopped", "err", err)
 		}
-	}()
+	})
 	// The lease reaper reclaims jobs whose worker died (crash, SIGKILL,
 	// hung executor): without it a restart leaves zombie leases that starve
 	// their stage forever.
-	go q.RunReaper(ctx, queue.DefaultReapInterval, log)
-	workers := make(chan struct{})
-	go func() {
-		defer close(workers)
-		defer func() {
-			if r := recover(); r != nil {
-				log.Error("worker pool panic", "panic", r, "stack", string(debug.Stack()))
-			}
-		}()
-		_ = wpool.Run(ctx)
-	}()
+	background.Go("lease reaper", func(taskCtx context.Context) { q.RunReaper(taskCtx, queue.DefaultReapInterval, log) })
+	background.Go("worker pool", func(taskCtx context.Context) { _ = wpool.Run(taskCtx) })
 
 	return &runtime{
-		store:     store,
-		svc:       svc,
-		ai:        aiSvc,
-		authSvc:   authSvc,
-		mcpTokens: mcpTokens,
-		mcpPolicy: mcpPolicy,
-		sch:       sch,
-		wpool:     wpool,
-		execs:     execs,
-		rateCtl:   rateCtl,
-		workers:   workers,
-		closeFns:  append([]func(){func() { _ = db.Close() }}, closers...),
+		store:       store,
+		svc:         svc,
+		ai:          aiSvc,
+		authSvc:     authSvc,
+		mcpTokens:   mcpTokens,
+		mcpPolicy:   mcpPolicy,
+		sch:         sch,
+		wpool:       wpool,
+		execs:       execs,
+		rateCtl:     rateCtl,
+		background:  background,
+		schedulerUp: schedulerUp,
+		closeFns: append([]func(){func() { _ = db.Close() }}, append(closers, func() {
+			if err := instanceLock.Close(); err != nil {
+				log.Warn("release data directory lock", "err", err)
+			}
+		})...),
 	}, nil
 }
 
-func (rt *runtime) close(log *slog.Logger) {
+func (rt *runtime) close(log *slog.Logger) error {
+	if err := rt.background.Shutdown(15 * time.Second); err != nil {
+		// Keep the DB open when work is still live: closing it here would only
+		// replace a visible drain failure with misleading sql.ErrClosed errors.
+		return err
+	}
+	if rt.svc != nil && rt.svc.ICP != nil {
+		if lifecycle, ok := any(rt.svc.ICP).(icpTaskShutdown); ok {
+			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+			err := lifecycle.Shutdown(ctx)
+			cancel()
+			if err != nil {
+				return fmt.Errorf("ICP shutdown: %w", err)
+			}
+		}
+	}
 	rt.rateCtl.Close()
 	for _, fn := range rt.closeFns {
 		fn()
 	}
-	_ = log
+	return nil
 }
 
 // runServe assembles the runtime and serves REST/SSE + streamable-HTTP MCP
 // on one port with one Bearer token (M4 + M5).
-func runServe(args []string) {
+func runServe(args []string) (retErr error) {
 	fs := flag.NewFlagSet("web", flag.ExitOnError)
 	// Spring-Boot-style boot overrides, parsed together with --config /
 	// --data-dir (registered before boot parses the shared slice).
@@ -632,8 +795,7 @@ func runServe(args []string) {
 	log.Info("xlens boot", "config", layout.ConfigPath(), "data_dir", layout.Data, "logs", layout.Logs)
 	if *portFlag != 0 || *hostFlag != "" {
 		if *portFlag < 1 || *portFlag > 65535 {
-			fmt.Fprintln(os.Stderr, "invalid --port (1-65535):", *portFlag)
-			os.Exit(2)
+			return fmt.Errorf("invalid --port (1-65535): %d", *portFlag)
 		}
 		host, port, err := net.SplitHostPort(c.Listen)
 		if err != nil { // malformed listen config: fall back to sane parts
@@ -658,14 +820,28 @@ func runServe(args []string) {
 
 	rt, err := buildRuntime(ctx, c, layout, log)
 	if err != nil {
-		log.Error("startup", "err", err)
-		os.Exit(1)
+		return fmt.Errorf("startup: %w", err)
 	}
-	defer rt.close(log)
+	runtimeClosed := false
+	defer func() {
+		if runtimeClosed {
+			return
+		}
+		runtimeClosed = true
+		if err := rt.close(log); err != nil {
+			log.Error("runtime shutdown", "err", err)
+			if retErr == nil {
+				retErr = err
+			}
+		}
+	}()
+	if !loopbackListen(c.Listen) && strings.TrimSpace(c.Token) == "" && rt.authSvc == nil {
+		return fmt.Errorf("refusing non-loopback listen without a static token or available account authentication")
+	}
 
 	router := gin.New()
-	router.Use(gin.Recovery(), api.SecurityHeaders(), api.HTTPBasicAuth(c.HTTPAuth))
-	api.New(rt.svc, rt.authSvc, c.Token).WithAI(rt.ai).WithMCPTokens(rt.mcpTokens).WithMCPPolicy(rt.mcpPolicy).Mount(router)
+	router.Use(gin.Recovery(), limitRequestBodies(maxHTTPRequestBodyBytes), api.SecurityHeaders(), api.HTTPBasicAuth(c.HTTPAuth))
+	api.New(rt.svc, rt.authSvc, c.Token).WithBackground(rt.background).WithAI(rt.ai).WithMCPTokens(rt.mcpTokens).WithMCPPolicy(rt.mcpPolicy).Mount(router)
 	// Embedded Vue console (same-origin; `make release` bakes the real build).
 	if webui.Placeholder() {
 		log.Info("web console not embedded in this build", "hint", "make release")
@@ -674,8 +850,24 @@ func runServe(args []string) {
 	health := func(gc *gin.Context) {
 		gc.JSON(http.StatusOK, gin.H{"status": "ok", "version": version.Version})
 	}
-	router.GET("/health", health)
-	router.GET("/api/v1/health", health)
+	ready := func(gc *gin.Context) {
+		if !rt.schedulerUp.Load() {
+			gc.JSON(http.StatusServiceUnavailable, gin.H{"status": "not_ready", "version": version.Version, "error": "scheduler is not running"})
+			return
+		}
+		checkCtx, cancel := context.WithTimeout(gc.Request.Context(), 2*time.Second)
+		defer cancel()
+		status, err := rt.svc.System.Health(checkCtx)
+		if err != nil {
+			log.Warn("readiness check failed", "err", err)
+			gc.JSON(http.StatusServiceUnavailable, gin.H{"status": "not_ready", "version": version.Version, "error": "persistence is not ready"})
+			return
+		}
+		gc.JSON(http.StatusOK, gin.H{"status": "ok", "version": version.Version, "health": status})
+	}
+	router.GET("/health", health) // liveness: process and HTTP loop only
+	router.GET("/health/ready", ready)
+	router.GET("/api/v1/health", ready)
 
 	// MCP streamable HTTP on the same port and the same Bearer authentication
 	// (architecture §11; stdio is the only auth-exempt transport, §15.5).
@@ -720,30 +912,46 @@ func runServe(args []string) {
 		Addr:              c.Listen,
 		Handler:           router,
 		ReadHeaderTimeout: 30 * time.Second,
+		ReadTimeout:       60 * time.Second,
+		IdleTimeout:       2 * time.Minute,
+		// No global WriteTimeout: SSE responses are intentionally long-lived.
+		BaseContext: func(net.Listener) context.Context { return ctx },
 	}
 	if c.HTTPAuth.Enabled {
 		log.Info("HTTP Basic Auth enabled for console and REST API; use HTTPS on public networks")
 	}
+	listener, err := net.Listen("tcp", c.Listen)
+	if err != nil {
+		return fmt.Errorf("listen %s: %w", c.Listen, err)
+	}
+	serveErrors := make(chan error, 1)
 	go func() {
 		log.Info("xlens listening", "addr", c.Listen, "version", version.Version,
 			"capabilities", len(rt.execs), "workers", rt.wpool.Capabilities())
-		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
-			log.Error("http server error", "err", err)
-			os.Exit(1)
-		}
+		serveErrors <- srv.Serve(listener)
 	}()
 
-	<-ctx.Done()
-	log.Info("shutting down")
+	select {
+	case <-ctx.Done():
+		log.Info("shutting down")
+	case err := <-serveErrors:
+		if err != nil && !errors.Is(err, http.ErrServerClosed) {
+			return fmt.Errorf("http server: %w", err)
+		}
+		return nil
+	}
 	shutCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	_ = srv.Shutdown(shutCtx)
-	select {
-	case <-rt.workers:
-	case <-time.After(15 * time.Second):
-		log.Warn("workers did not drain in time")
+	if err := srv.Shutdown(shutCtx); err != nil {
+		_ = srv.Close()
+		return fmt.Errorf("http shutdown: %w", err)
+	}
+	runtimeClosed = true
+	if err := rt.close(log); err != nil {
+		return fmt.Errorf("runtime shutdown: %w", err)
 	}
 	log.Info("stopped")
+	return nil
 }
 
 // runMCP serves the same platform over MCP stdio (local agent usage, no
@@ -760,7 +968,11 @@ func runMCP(args []string) {
 		log.Error("startup", "err", err)
 		os.Exit(1)
 	}
-	defer rt.close(log)
+	defer func() {
+		if err := rt.close(log); err != nil {
+			log.Error("runtime shutdown", "err", err)
+		}
+	}()
 
 	log.Info("xlens mcp (stdio) ready", "capabilities", len(rt.execs))
 	if err := xlmcp.ServeStdioWithPolicy(ctx, rt.svc, version.Version, rt.mcpPolicy); err != nil && !errors.Is(err, context.Canceled) {
@@ -768,6 +980,62 @@ func runMCP(args []string) {
 		os.Exit(1)
 	}
 	log.Info("stopped")
+}
+
+const maxHTTPRequestBodyBytes = 2 << 20
+
+type limitedRequestBody struct {
+	io.ReadCloser
+	ginContext *gin.Context
+}
+
+func (b *limitedRequestBody) Read(p []byte) (int, error) {
+	n, err := b.ReadCloser.Read(p)
+	var tooLarge *http.MaxBytesError
+	if errors.As(err, &tooLarge) {
+		b.ginContext.AbortWithStatusJSON(http.StatusRequestEntityTooLarge, gin.H{"error": "request body too large"})
+	}
+	return n, err
+}
+
+// limitRequestBodies bounds every REST/MCP mutation before JSON decoding. SSE
+// GET streams have no request body and keep their normal long-lived lifecycle.
+func limitRequestBodies(maxBytes int64) gin.HandlerFunc {
+	return func(gc *gin.Context) {
+		if gc.Request.Body == nil || maxBytes <= 0 {
+			gc.Next()
+			return
+		}
+		if gc.Request.ContentLength > maxBytes {
+			gc.AbortWithStatusJSON(http.StatusRequestEntityTooLarge, gin.H{"error": "request body too large"})
+			return
+		}
+		gc.Request.Body = &limitedRequestBody{
+			ReadCloser: http.MaxBytesReader(gc.Writer, gc.Request.Body, maxBytes),
+			ginContext: gc,
+		}
+		gc.Next()
+	}
+}
+
+func loopbackListen(address string) bool {
+	host, _, err := net.SplitHostPort(address)
+	if err != nil {
+		return false
+	}
+	host = strings.ToLower(strings.TrimSuffix(strings.TrimSpace(host), "."))
+	if host == "localhost" {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
+}
+
+func warnPrivatePermissions(log *slog.Logger, paths ...string) {
+	for _, issue := range dirs.CheckPrivatePermissions(paths...) {
+		log.Warn("sensitive file permissions are broader than 0600; XLens will not chmod an existing file",
+			"path", issue.Path, "mode", fmt.Sprintf("%#o", issue.Mode.Perm()), "hint", "restrict it to the XLens service account")
+	}
 }
 
 // buildExecutors wires the PD adapters behind typed executors with base
@@ -826,6 +1094,11 @@ func buildExecutors(c *config.Config, layout *dirs.Layout, outputs exec.OutputSt
 		KnownFiles:        c.Adapters.Katana.KnownFiles,
 		FormExtraction:    c.Adapters.Katana.FormExtraction,
 		ScrapeJSResponses: c.Adapters.Katana.ScrapeJSResponses,
+		JSLuice:           c.Adapters.Katana.JSLuice,
+		AutomaticFormFill: c.Adapters.Katana.AutomaticFormFill,
+		MaxPages:          c.Adapters.Katana.MaxPages,
+		MaxResults:        c.Adapters.Katana.MaxResults,
+		MaxBodyBytes:      c.Adapters.Katana.MaxBodyBytes,
 	}, log)
 	templateDirs, vulnConfigured := resolveNucleiTemplateDirs(c, layout, log)
 	vulnAd := nuclei.New(nuclei.Config{
@@ -860,7 +1133,10 @@ func buildExecutors(c *config.Config, layout *dirs.Layout, outputs exec.OutputSt
 	// Base queries translate platform config into capability semantics; the
 	// per-stage policy snapshot governs scheduling (concurrency/batch) on the
 	// worker side.
-	defaultExec := policy.ExecutionPolicy{Timeout: c.Engine.DefaultTimeout}
+	resolveExec := executionConfig(c, "resolve", 0)
+	resolveExec.Concurrency = c.Adapters.DNSX.Concurrency
+	portExec := executionConfig(c, "port_scan", c.Adapters.Naabu.Timeout)
+	portExec.PPS = c.Adapters.Naabu.Rate
 	// Resolve the port coverage once at boot: explicit ports/topPorts win,
 	// else the port_preset (common/top-1000/full/custom) picks the default.
 	// Before this resolution naabu fell back to its hardcoded 80,443, leaving
@@ -868,63 +1144,42 @@ func buildExecutors(c *config.Config, layout *dirs.Layout, outputs exec.OutputSt
 	resolvedPorts, resolvedTopPorts := policy.ResolvePortPreset(
 		c.Adapters.Naabu.PortPreset, c.Adapters.Naabu.Ports, c.Adapters.Naabu.TopPorts)
 	execs := map[string]model.Executor{
-		"subdomain": exec.Subdomain(subAd, exec.SubdomainQuery(defaultExec, policy.SubdomainOptions{
+		"subdomain": exec.Subdomain(subAd, exec.SubdomainQuery(executionConfig(c, "subdomain", 0), policy.SubdomainOptions{
 			Sources: c.Adapters.Subfinder.Sources,
 		})).WithOutputs(outputs).WithRate(rateCtl, rate.ClassQPS),
-		"resolve": exec.Resolve(dnsAd, exec.ResolveQuery(policy.ExecutionPolicy{
-			Concurrency: c.Adapters.DNSX.Concurrency,
-			Timeout:     c.Engine.DefaultTimeout,
-		}, policy.DNSOptions{
+		"resolve": exec.Resolve(dnsAd, exec.ResolveQuery(resolveExec, policy.DNSOptions{
 			Resolvers: c.Adapters.DNSX.Resolvers,
 		})).WithOutputs(outputs).WithRate(rateCtl, rate.ClassQPS),
-		"generate": exec.Generate(genAd, exec.GeneratorQuery(defaultExec, policy.BruteforceOptions{
+		"generate": exec.Generate(genAd, exec.GeneratorQuery(executionConfig(c, "generate", 0), policy.BruteforceOptions{
 			Wordlist: defaultBruteWords,
 		})).WithOutputs(outputs).WithRate(rateCtl, rate.ClassQPS),
-		"port_scan": exec.Port(portAd, exec.PortQuery(policy.ExecutionPolicy{
-			PPS:     c.Adapters.Naabu.Rate,
-			Timeout: c.Adapters.Naabu.Timeout,
-		}, policy.PortOptions{
+		"port_scan": exec.Port(portAd, exec.PortQuery(portExec, policy.PortOptions{
 			Mode:     c.Adapters.Naabu.ScanMode,
 			Ports:    resolvedPorts,
 			TopPorts: resolvedTopPorts,
 		})).
 			WithOutputs(outputs).WithRate(rateCtl, rate.ClassPPS),
-		"http_probe": exec.HTTP(httpAd, exec.HTTPQuery(policy.ExecutionPolicy{
-			Concurrency: c.Engine.For("http_probe").Concurrency,
-			Timeout:     c.Engine.DefaultTimeout,
-		}, policy.HTTPOptions{})).
+		"http_probe": exec.HTTP(httpAd, exec.HTTPQuery(executionConfig(c, "http_probe", 0), policy.HTTPOptions{})).
 			WithOutputs(outputs).WithRate(rateCtl, rate.ClassQPS),
-		"tls_inspect": exec.TLS(tlsAd, exec.TLSQuery(policy.ExecutionPolicy{
-			Concurrency: c.Engine.For("tls_inspect").Concurrency,
-			Timeout:     c.Engine.DefaultTimeout,
-		}, policy.TLSOptions{})).
+		"tls_inspect": exec.TLS(tlsAd, exec.TLSQuery(executionConfig(c, "tls_inspect", 0), policy.TLSOptions{})).
 			WithOutputs(outputs).WithRate(rateCtl, rate.ClassQPS),
-		"service_fingerprint": exec.Fingerprint(fpAd, exec.FingerprintQuery(policy.ExecutionPolicy{
-			Concurrency: c.Engine.For("service_fingerprint").Concurrency,
-			Timeout:     c.Engine.DefaultTimeout,
-		})).WithRate(rateCtl, rate.ClassQPS),
-		"crawl": exec.Crawl(crawlAd, exec.CrawlQuery(policy.ExecutionPolicy{
-			Timeout: c.Adapters.Katana.Timeout,
-		}, policy.CrawlOptions{
+		"service_fingerprint": exec.Fingerprint(fpAd, exec.FingerprintQuery(executionConfig(c, "service_fingerprint", 0))).WithRate(rateCtl, rate.ClassQPS),
+		"crawl": exec.Crawl(crawlAd, exec.CrawlQuery(executionConfig(c, "crawl", c.Adapters.Katana.Timeout), policy.CrawlOptions{
 			Depth:          c.Adapters.Katana.Depth,
 			RateLimit:      c.Adapters.Katana.RateLimit,
 			KnownFiles:     c.Adapters.Katana.KnownFiles,
 			FormExtraction: c.Adapters.Katana.FormExtraction,
 			JSExtract:      c.Adapters.Katana.ScrapeJSResponses,
 		})).WithOutputs(outputs).WithRate(rateCtl, rate.ClassQPS),
-		"vuln_scan": exec.VulnScan(vulnAd, exec.VulnScanQuery(policy.ExecutionPolicy{
-			Timeout: c.Adapters.Nuclei.Timeout,
-		}, policy.VulnOptions{
+		"vuln_scan": exec.VulnScan(vulnAd, exec.VulnScanQuery(executionConfig(c, "vuln_scan", c.Adapters.Nuclei.Timeout), policy.VulnOptions{
 			Tags:         c.Adapters.Nuclei.Tags,
 			Severities:   strings.Split(c.Adapters.Nuclei.Severities, ","),
 			TemplateDirs: templateDirs,
 		})).WithOutputs(outputs).WithRate(rateCtl, rate.ClassQPS),
 		"asn_resolve": exec.ASN(asnAd).WithOutputs(outputs).WithRate(rateCtl, rate.ClassQPS),
-		"api_extract": exec.APIExtract(extractAd, exec.ExtractQuery(defaultExec, policy.DefaultExtract())).
+		"api_extract": exec.APIExtract(extractAd, exec.ExtractQuery(executionConfig(c, "api_extract", 0), policy.DefaultExtract())).
 			WithOutputs(outputs).WithRate(rateCtl, rate.ClassQPS),
-		"fuzz": exec.Fuzz(fuzzAd, exec.FuzzQuery(policy.ExecutionPolicy{
-			Timeout: c.Engine.DefaultTimeout,
-		}, policy.FuzzOptions{
+		"fuzz": exec.Fuzz(fuzzAd, exec.FuzzQuery(executionConfig(c, "fuzz", 0), policy.FuzzOptions{
 			Wordlist: c.Adapters.Fuzz.Wordlist,
 		})).WithRate(rateCtl, rate.ClassQPS),
 	}
@@ -1035,6 +1290,16 @@ func hasYAMLFiles(dir string) bool {
 		return nil
 	})
 	return found
+}
+
+// executionConfig wires engine.capabilities.<name> into executor base queries.
+// Adapter-specific whole-scan timeouts retain their documented precedence.
+func executionConfig(c *config.Config, name string, adapterTimeout time.Duration) policy.ExecutionPolicy {
+	cc := c.Engine.For(name)
+	if adapterTimeout > 0 {
+		cc.Timeout = adapterTimeout
+	}
+	return policy.ExecutionPolicy{Concurrency: cc.Concurrency, Timeout: cc.Timeout}
 }
 
 func workerSlots(c *config.Config, execs map[string]model.Executor) map[string]int {

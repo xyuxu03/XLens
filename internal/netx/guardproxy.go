@@ -28,7 +28,8 @@ type GuardProxy struct {
 	ln        net.Listener
 	srv       *http.Server
 	allow     func(hostport string) bool
-	transport *http.Transport // plain-HTTP forwarding, upstream-aware
+	rules     Rules
+	transport http.RoundTripper // plain-HTTP forwarding, upstream-aware
 	upstream  string
 	socks     proxy.Dialer // set when upstream is socks5 (CONNECT chaining)
 }
@@ -39,10 +40,19 @@ func StartGuardProxy(allow func(hostport string) bool, upstream string) (*GuardP
 	if allow == nil {
 		return nil, fmt.Errorf("guard proxy: nil allow rule")
 	}
+	return StartGuardProxyWithRules(Rules{AllowHost: allow}, upstream)
+}
+
+// StartGuardProxyWithRules additionally validates every resolved target IP and
+// pins direct/SOCKS connections to the validated address.
+func StartGuardProxyWithRules(rules Rules, upstream string) (*GuardProxy, error) {
+	if rules.AllowHost == nil {
+		return nil, fmt.Errorf("guard proxy: nil allow rule")
+	}
 	if err := Validate(upstream); err != nil {
 		return nil, err
 	}
-	tr, err := Transport(upstream)
+	tr, err := GuardedTransport(upstream, rules)
 	if err != nil {
 		return nil, err
 	}
@@ -56,7 +66,7 @@ func StartGuardProxy(allow func(hostport string) bool, upstream string) (*GuardP
 	if err != nil {
 		return nil, fmt.Errorf("guard proxy listen: %w", err)
 	}
-	p := &GuardProxy{ln: ln, allow: allow, transport: tr, upstream: upstream, socks: socks}
+	p := &GuardProxy{ln: ln, allow: rules.AllowHost, rules: rules, transport: tr, upstream: upstream, socks: socks}
 	p.srv = &http.Server{Handler: p, ReadHeaderTimeout: 15 * time.Second}
 	go func() { _ = p.srv.Serve(ln) }()
 	return p, nil
@@ -86,7 +96,7 @@ func (p *GuardProxy) handlePlain(w http.ResponseWriter, r *http.Request) {
 	if host == "" {
 		host = r.Host
 	}
-	if !p.allow(host) {
+	if !p.allow(host) || CheckDestination(r.Context(), withDefaultPort(host, "80"), p.rules) != nil {
 		p.denied(w, host)
 		return
 	}
@@ -112,7 +122,7 @@ func (p *GuardProxy) handlePlain(w http.ResponseWriter, r *http.Request) {
 // handleConnect tunnels HTTPS traffic after the allow check.
 func (p *GuardProxy) handleConnect(w http.ResponseWriter, r *http.Request) {
 	target := r.Host
-	if !p.allow(target) {
+	if !p.allow(target) || CheckDestination(r.Context(), withDefaultPort(target, "443"), p.rules) != nil {
 		p.denied(w, target)
 		return
 	}
@@ -151,17 +161,28 @@ func tunnel(dst, src net.Conn) {
 // dialUpstream dials a CONNECT target directly, via socks5, or via an HTTP(S)
 // upstream CONNECT.
 func (p *GuardProxy) dialUpstream(ctx context.Context, addr string) (net.Conn, error) {
+	addr = withDefaultPort(addr, "443")
+	if err := CheckDestination(ctx, addr, p.rules); err != nil {
+		return nil, err
+	}
 	switch Scheme(p.upstream) {
 	case "":
-		return (&net.Dialer{Timeout: 15 * time.Second}).DialContext(ctx, "tcp", addr)
+		return GuardedDialContext(&net.Dialer{Timeout: 15 * time.Second}, p.rules)(ctx, "tcp", addr)
 	case "socks5":
 		if cd, ok := p.socks.(proxy.ContextDialer); ok {
-			return cd.DialContext(ctx, "tcp", addr)
+			return pinnedDialContext(cd, p.rules)(ctx, "tcp", addr)
 		}
-		return p.socks.Dial("tcp", addr)
+		return nil, fmt.Errorf("socks5 dialer does not support context")
 	default:
 		return httpConnectTunnel(ctx, p.upstream, addr)
 	}
+}
+
+func withDefaultPort(hostport, port string) string {
+	if _, _, err := net.SplitHostPort(hostport); err == nil {
+		return hostport
+	}
+	return net.JoinHostPort(strings.Trim(hostport, "[]"), port)
 }
 
 // httpConnectTunnel opens a tunnel to addr through an HTTP(S) proxy.

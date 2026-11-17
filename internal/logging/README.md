@@ -19,12 +19,12 @@
 | 入口 | 行为与语义 |
 |---|---|
 | `NewRotator(dir, name string) (*Rotator, error)` | 创建 `<dir>/<name>`，目录 0750；默认 `MaxBytes=10 MiB`、`Keep=7`；失败返回 `os` 错误 |
-| `(*Rotator).Write(p []byte) (int, error)` | 并发安全（`sync.Mutex`）。`size+len(p) > MaxBytes` 时先滚动；滚动失败则继续写原文件并返回 `len(p), nil` |
+| `(*Rotator).Write(p []byte) (int, error)` | 并发安全（`sync.Mutex`）。`size+len(p) > MaxBytes` 时先滚动；滚动失败返回真实错误并告警 stderr，关闭句柄不复用，后续写入可重开恢复 |
 | `(*Rotator).Close() error` | 幂等关闭；已关闭返回 `nil` |
 | `(*Rotator).Path() string` | 当前活动日志文件路径 |
 | `DualWriter(console io.Writer, file *Rotator) io.Writer` | 返回 `io.MultiWriter`；调用方负责关闭 rotator |
 
-`MaxBytes`/`Keep` 是导出字段，可在首次写入前调整；滚动后旧文件重命名为 `<name>-<unix-millis>`。
+`MaxBytes`/`Keep` 是导出字段，可在首次写入前调整；滚动后旧文件重命名为 `<name>-<unix-nanos>`。
 
 ## 状态与生命周期
 
@@ -32,9 +32,9 @@
 
 ## 不变量
 
-1. 分段必须保持 `<name>-<unix-millis>` 命名：`prune` 用前缀 `r.name+"-"` 识别并按文件名字典序删除，改命名会导致旧分段永不清理。
+1. 分段必须保持 `<name>-<unix-nanos>` 命名：`prune` 用前缀 `r.name+"-"` 识别并按文件名字典序删除，改命名会导致旧分段永不清理。
 2. `Write` 必须在持锁状态下维护 `size`，否则滚动阈值漂移、可能产生超大文件。
-3. 滚动失败不得丢日志：当前实现回退写原文件并返回成功。
+3. 滚动失败不得假成功：返回错误，恢复可写句柄或置 nil 让下次重开；不得继续向已关闭文件写入。
 4. `DualWriter` 不拥有 `Rotator`，不得隐式 `Close`。
 
 ## 依赖
@@ -43,7 +43,7 @@
 
 ## 失败模式与日志
 
-目录/文件打不开 → `NewRotator` 返回错误，`cmd/xlens` 提示“日志文件不可用，仅输出到控制台”并降级 stderr。滚动失败 → 继续写当前文件且不报错。清理错误被忽略；本包自身不写 slog。
+目录/文件打不开 → `NewRotator` 返回错误，`cmd/xlens` 提示“日志文件不可用，仅输出到控制台”并降级 stderr。滚动/清理失败 → 返回错误并向 stderr 明确告警；本包自身不写 slog。
 
 ## 测试
 

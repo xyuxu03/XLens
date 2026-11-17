@@ -161,6 +161,40 @@ func resolveExisting(root, path string) (string, error) {
 	return absPath, nil
 }
 
+// makeDestinationDirs checks each existing component before creating its
+// child. Unlike MkdirAll on the full destination, a pre-existing symlink below
+// root is rejected before any directory can be created through it.
+func makeDestinationDirs(root, dir string) error {
+	if err := os.MkdirAll(root, 0o755); err != nil {
+		return err
+	}
+	rel, err := filepath.Rel(root, dir)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(os.PathSeparator)) {
+		return fmt.Errorf("%w: outside root", ErrRulePath)
+	}
+	if rel == "." {
+		return nil
+	}
+	cur := root
+	for _, part := range strings.Split(rel, string(os.PathSeparator)) {
+		cur = filepath.Join(cur, part)
+		info, err := os.Lstat(cur)
+		if errors.Is(err, fs.ErrNotExist) {
+			if err := os.Mkdir(cur, 0o755); err != nil && !errors.Is(err, fs.ErrExist) {
+				return err
+			}
+			info, err = os.Lstat(cur)
+		}
+		if err != nil {
+			return err
+		}
+		if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
+			return fmt.Errorf("%w: non-directory or symlink component %s", ErrRulePath, cur)
+		}
+	}
+	return nil
+}
+
 // prepareDestination validates a would-be file and its parents. It creates
 // missing directories but never follows a symlink below the managed root.
 func prepareDestination(root, path string) (string, error) {
@@ -175,10 +209,7 @@ func prepareDestination(root, path string) (string, error) {
 	if !PathWithin(absRoot, absPath) || absPath == absRoot {
 		return "", fmt.Errorf("%w: outside root", ErrRulePath)
 	}
-	if err := os.MkdirAll(absRoot, 0o755); err != nil {
-		return "", err
-	}
-	if err := os.MkdirAll(filepath.Dir(absPath), 0o755); err != nil {
+	if err := makeDestinationDirs(absRoot, filepath.Dir(absPath)); err != nil {
 		return "", err
 	}
 	if err := rejectSymlinkComponents(absRoot, filepath.Dir(absPath), true); err != nil {

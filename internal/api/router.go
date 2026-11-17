@@ -5,6 +5,8 @@
 package api
 
 import (
+	"context"
+
 	"github.com/gin-gonic/gin"
 
 	xlai "github.com/xyuxu/xlens/internal/ai"
@@ -13,17 +15,35 @@ import (
 	"github.com/xyuxu/xlens/internal/service"
 )
 
+type backgroundRunner interface {
+	Go(name string, fn func(context.Context)) bool
+}
+
 type Router struct {
-	svc       *service.Services
-	ai        *xlai.Service
-	authSvc   *auth.Service
-	mcpTokens *auth.MCPTokenService
-	mcpPolicy *xlmcp.Policy
-	token     string
+	svc        *service.Services
+	ai         *xlai.Service
+	authSvc    *auth.Service
+	mcpTokens  *auth.MCPTokenService
+	mcpPolicy  *xlmcp.Policy
+	token      string
+	background backgroundRunner
 }
 
 func New(svc *service.Services, authSvc *auth.Service, token string) *Router {
 	return &Router{svc: svc, authSvc: authSvc, token: token}
+}
+
+func (r *Router) WithBackground(background backgroundRunner) *Router {
+	r.background = background
+	return r
+}
+
+func (r *Router) goBackground(name string, fn func(context.Context)) {
+	if r.background != nil {
+		r.background.Go(name, fn)
+		return
+	}
+	go fn(context.Background())
 }
 
 func (r *Router) WithAI(svc *xlai.Service) *Router {

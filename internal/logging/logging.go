@@ -3,6 +3,7 @@
 package logging
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -66,10 +67,11 @@ func (r *Rotator) Write(p []byte) (int, error) {
 	}
 	if r.size+int64(len(p)) > r.MaxBytes {
 		if err := r.rotate(); err != nil {
-			// rotation failed: keep writing to the current file
-			// rather than dropping the log line.
-			_, _ = r.f.Write(p)
-			return len(p), nil
+			// Never report success after a failed rotation. The console half of
+			// DualWriter still receives this line, and stderr gets an explicit
+			// diagnostic even when a slog backend discards writer errors.
+			fmt.Fprintf(os.Stderr, "xlens: log rotation failed: %v\n", err)
+			return 0, fmt.Errorf("rotate log: %w", err)
 		}
 	}
 	n, err := r.f.Write(p)
@@ -93,23 +95,34 @@ func (r *Rotator) Close() error {
 func (r *Rotator) Path() string { return filepath.Join(r.dir, r.name) }
 
 func (r *Rotator) rotate() error {
-	if err := r.f.Close(); err != nil {
-		return err
+	if r.f == nil {
+		return fmt.Errorf("active log is closed")
 	}
-	stamp := time.Now().UnixMilli()
-	archived := filepath.Join(r.dir, fmt.Sprintf("%s-%d", r.name, stamp))
+	closeErr := r.f.Close()
+	// A closed handle must never remain in r.f: the next Write either uses a
+	// freshly opened file or returns its own open error.
+	r.f = nil
+	if closeErr != nil {
+		openErr := r.open()
+		return errors.Join(closeErr, openErr)
+	}
+	archived := filepath.Join(r.dir, fmt.Sprintf("%s-%d", r.name, time.Now().UnixNano()))
 	if err := os.Rename(filepath.Join(r.dir, r.name), archived); err != nil {
-		return err
+		// Rename failed before the active path changed. Reopen it so this
+		// writer can recover on a later call, while still returning the error.
+		openErr := r.open()
+		return errors.Join(err, openErr)
 	}
-	r.prune()
-	return r.open()
+	openErr := r.open()
+	pruneErr := r.prune()
+	return errors.Join(openErr, pruneErr)
 }
 
 // prune removes the oldest archived segments beyond Keep.
-func (r *Rotator) prune() {
+func (r *Rotator) prune() error {
 	entries, err := os.ReadDir(r.dir)
 	if err != nil {
-		return
+		return err
 	}
 	var archived []string
 	for _, e := range entries {
@@ -118,12 +131,16 @@ func (r *Rotator) prune() {
 		}
 	}
 	if len(archived) <= r.Keep {
-		return
+		return nil
 	}
 	sort.Strings(archived) // timestamp suffixes sort chronologically
+	var errs []error
 	for _, old := range archived[:len(archived)-r.Keep] {
-		_ = os.Remove(filepath.Join(r.dir, old))
+		if err := os.Remove(filepath.Join(r.dir, old)); err != nil {
+			errs = append(errs, err)
+		}
 	}
+	return errors.Join(errs...)
 }
 
 // DualWriter returns a writer duplicating writes to the console and the

@@ -150,6 +150,11 @@ func (r *TargetRepo) CountTargetsByType(ctx context.Context, targetSetID string)
 	return out, rows.Err()
 }
 
+func (r *TargetRepo) UpdateTargetSetState(ctx context.Context, targetSetID, state string) error {
+	_, err := r.db.ExecContext(ctx, `UPDATE target SET state = ? WHERE target_set_id = ?`, state, targetSetID)
+	return err
+}
+
 func (r *TargetRepo) UpdateTargetState(ctx context.Context, id, state string) error {
 	res, err := r.db.ExecContext(ctx, `UPDATE target SET state = ? WHERE id = ?`, state, id)
 	if err != nil {

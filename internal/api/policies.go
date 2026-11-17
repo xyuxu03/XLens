@@ -34,6 +34,10 @@ func (r *Router) listCustomPolicies(c *gin.Context) {
 	if err == nil && items == nil {
 		items = []*model.PolicyDefinition{}
 	}
+	if err == nil && secretHidden(c) {
+		response(c, viewerPolicies(items), nil, http.StatusOK)
+		return
+	}
 	response(c, items, err, http.StatusOK)
 }
 
@@ -60,6 +64,10 @@ func (r *Router) getCustomPolicy(c *gin.Context) {
 		return
 	}
 	item, err := r.svc.Policies.Get(c.Request.Context(), c.Query("project_id"), c.Param("ref"))
+	if err == nil && secretHidden(c) {
+		response(c, viewerPolicy(item), nil, http.StatusOK)
+		return
+	}
 	response(c, item, err, http.StatusOK)
 }
 

@@ -4,7 +4,7 @@
 
 ## Summary
 
-编排：`ScheduleService`（周期/一次性/监控调度）、`MonitorService`（相邻运行变更 diff）、`BatchService`（多目标扇出）。依赖 `scan`。
+编排：`ScheduleService`（周期/一次性/监控调度，生产 SQLite 在创建扫描前 CAS claim）、`MonitorService`（相邻运行变更 diff）、`BatchService`（多目标扇出）、`Background`（统一根 Context、取消与 Wait）。依赖 `scan`。
 
 ## 依赖方向
 

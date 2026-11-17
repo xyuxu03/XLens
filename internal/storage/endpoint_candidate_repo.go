@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"strings"
 
+	"github.com/xyuxu/xlens/internal/ai"
 	"github.com/xyuxu/xlens/internal/scanner/model"
 )
 
@@ -33,6 +34,13 @@ func scanEndpointCandidate(row *sql.Rows) (*model.EndpointCandidate, error) {
 // UpsertEndpointCandidates persists one AI-inferred candidate. It never
 // touches the canonical endpoint table.
 func (r *EndpointRepo) UpsertEndpointCandidates(ctx context.Context, c *model.EndpointCandidate) error {
+	if normalized, ok := ai.NormalizeEndpointURL(c.URL); ok {
+		c.URL = normalized
+	}
+	c.Method = strings.ToUpper(strings.TrimSpace(c.Method))
+	if normalized, ok := ai.NormalizeEndpointURL(c.FromURL); ok {
+		c.FromURL = normalized
+	}
 	params := c.Params
 	if params == nil {
 		params = []model.Param{}
@@ -48,12 +56,6 @@ ON CONFLICT (project_id, method, url) DO UPDATE SET
     params = CASE WHEN CAST(excluded.params AS TEXT) = '[]' THEN ai_endpoint_candidate.params ELSE excluded.params END,
     auth_required = CASE WHEN ai_endpoint_candidate.auth_required = 1 THEN 1 ELSE excluded.auth_required END,
     confidence = CASE WHEN ai_endpoint_candidate.confidence = 'candidate' THEN ai_endpoint_candidate.confidence ELSE excluded.confidence END,
-    from_url = CASE WHEN excluded.from_url = '' THEN ai_endpoint_candidate.from_url ELSE excluded.from_url END,
-    run_id = CASE WHEN excluded.run_id = '' THEN ai_endpoint_candidate.run_id ELSE excluded.run_id END,
-    scan_id = CASE WHEN excluded.scan_id = '' THEN ai_endpoint_candidate.scan_id ELSE excluded.scan_id END,
-    evidence_refs = excluded.evidence_refs,
-    model = CASE WHEN excluded.model = '' THEN ai_endpoint_candidate.model ELSE excluded.model END,
-    prompt_version = CASE WHEN excluded.prompt_version = '' THEN ai_endpoint_candidate.prompt_version ELSE excluded.prompt_version END,
     updated_at = excluded.updated_at`,
 		c.ID, c.ProjectID, c.RunID, c.ScanID, c.Method, c.URL, mustJSON(params), c.AuthRequired,
 		c.Confidence, c.Source, c.FromURL, mustJSON(refs), c.Model, c.PromptVersion,
@@ -96,8 +98,10 @@ func endpointCandidateWhere(q model.EndpointCandidateQuery) (string, []any) {
 		args = append(args, q.ProjectID)
 	}
 	if strings.TrimSpace(q.RunID) != "" {
-		clauses = append(clauses, "run_id = ?")
-		args = append(args, q.RunID)
+		clauses = append(clauses, `(run_id = ? OR EXISTS (
+ SELECT 1 FROM ai_endpoint_candidate_observation o
+ WHERE o.candidate_id = ai_endpoint_candidate.id AND o.run_id = ?))`)
+		args = append(args, q.RunID, q.RunID)
 	}
 	if q.Promoted != nil {
 		if *q.Promoted {

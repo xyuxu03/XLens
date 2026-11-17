@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, h, nextTick, onMounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
-import { NTag, NProgress, NButton, NDropdown, NDescriptions, NDescriptionsItem, type DropdownOption } from 'naive-ui';
+import { NTag, NProgress, NButton, NDropdown, type DropdownOption } from 'naive-ui';
 import AssetExplorer from '@/components/custom/asset/asset-explorer.vue';
 import {
   fetchGetScan,
@@ -21,7 +21,9 @@ import { scanStatusMeta, stageStatusMeta, formatDuration, formatDateTime, format
 import { copyToClipboard } from '@/utils/clipboard';
 import { usePolling } from '@/composables/usePolling';
 import { enumQuery, useRouteQueryState } from '@/composables/useRouteQueryState';
+import { useCapabilities } from '@/composables/useCapabilities';
 
+const { canWrite } = useCapabilities();
 const route = useRoute();
 const router = useRouter();
 const scanId = computed(() => String(route.params.id ?? ''));
@@ -323,19 +325,19 @@ const diffEmptyDescription = computed(() => {
           </div>
 
           <div class="scan-hero__actions">
-            <NButton v-if="detail?.status === 'running'" size="small" @click="doAction('pause')">
+            <NButton v-if="canWrite && detail?.status === 'running'" size="small" @click="doAction('pause')">
               <template #icon><SvgIcon icon="mdi:pause" /></template>
               暂停
             </NButton>
-            <NButton v-if="detail?.status === 'paused'" size="small" @click="doAction('resume')">
+            <NButton v-if="canWrite && detail?.status === 'paused'" size="small" @click="doAction('resume')">
               <template #icon><SvgIcon icon="mdi:play" /></template>
               恢复
             </NButton>
-            <NButton v-if="detail?.status === 'failed'" size="small" @click="doAction('retry')">
+            <NButton v-if="canWrite && detail?.status === 'failed'" size="small" @click="doAction('retry')">
               <template #icon><SvgIcon icon="mdi:refresh" /></template>
               重试
             </NButton>
-            <NButton v-if="isActive || detail?.status === 'paused'" size="small" type="error" secondary @click="doAction('cancel')">
+            <NButton v-if="canWrite && (isActive || detail?.status === 'paused')" size="small" type="error" secondary @click="doAction('cancel')">
               <template #icon><SvgIcon icon="mdi:stop" /></template>
               终止
             </NButton>
@@ -356,7 +358,7 @@ const diffEmptyDescription = computed(() => {
             <span class="scan-kpi__label">阶段进度</span>
             <span class="scan-kpi__value">
               <template v-if="currentStage">进行中 · {{ currentStage.name }}</template>
-              <template v-else class="xl-num">{{ stageProgress.done }}/{{ stageProgress.total }} 已完成</template>
+              <template v-else>{{ stageProgress.done }}/{{ stageProgress.total }} 已完成</template>
             </span>
           </div>
           <div class="scan-kpi">
@@ -455,16 +457,16 @@ const diffEmptyDescription = computed(() => {
         <div class="xl-data-region">
           <NSpin :show="diffLoading" class="h-full">
             <NDataTable
-            :columns="[
-              { title: '类型', key: 'type', width: 130 },
-              { title: '资产', key: 'value', minWidth: 280, ellipsis: { tooltip: true } },
-              { title: '来源', key: 'source', width: 140, render: (row: Api.Asset.Asset) => row.source || '—' },
-              { title: '首次发现', key: 'first_seen', width: 170, render: (row: Api.Asset.Asset) => formatDateTime(row.first_seen) },
-              { title: '最近发现', key: 'last_seen', width: 170, render: (row: Api.Asset.Asset) => formatDateTime(row.last_seen) }
-            ]"
-            :data="scanDiff?.assets ?? []"
-            :bordered="false"
-            size="small"
+              :columns="[
+                { title: '类型', key: 'type', width: 130 },
+                { title: '资产', key: 'value', minWidth: 280, ellipsis: { tooltip: true } },
+                { title: '来源', key: 'source', width: 140, render: (row: Api.Asset.Asset) => row.source || '—' },
+                { title: '首次发现', key: 'first_seen', width: 170, render: (row: Api.Asset.Asset) => formatDateTime(row.first_seen) },
+                { title: '最近发现', key: 'last_seen', width: 170, render: (row: Api.Asset.Asset) => formatDateTime(row.last_seen) }
+              ]"
+              :data="scanDiff?.assets ?? []"
+              :bordered="false"
+              size="small"
               :scroll-x="900"
               flex-height
               class="h-full"

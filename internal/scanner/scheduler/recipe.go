@@ -61,11 +61,15 @@ func (s *Scheduler) driveRecipe(ctx context.Context, sc *model.Scan, stages []*m
 				_ = s.event(ctx, sc.ID, EvStageFailed, map[string]any{"stage": current.Name, "error": "recipe dependency order is invalid"})
 				continue
 			}
-			if current.Optional && !s.capAvailable(current.Capability) {
-				if err := s.store.UpdateStageStatus(ctx, current.ID, model.StageDone, "capability not available"); err != nil {
+			if !s.capAvailable(current.Capability) {
+				status, eventType := model.StageFailed, EvStageFailed
+				if current.Optional {
+					status, eventType = model.StageDone, EvStageDone
+				}
+				if err := s.store.UpdateStageStatus(ctx, current.ID, status, "capability not available"); err != nil {
 					return err
 				}
-				_ = s.event(ctx, sc.ID, EvStageDone, map[string]any{"stage": current.Name, "capability": current.Capability, "skipped": "no executor"})
+				_ = s.event(ctx, sc.ID, eventType, map[string]any{"stage": current.Name, "capability": current.Capability, "skipped": "no executor"})
 				continue
 			}
 			if err := s.materializeStage(ctx, sc, current, stages); err != nil {
@@ -87,6 +91,8 @@ func (s *Scheduler) driveRecipe(ctx context.Context, sc *model.Scan, stages []*m
 		status, errMsg, typ := model.StageDone, "", EvStageDone
 		if current.Status != model.StageRunning {
 			status, errMsg, typ = model.StageFailed, "invalid recipe phase status", EvStageFailed
+		} else if counts.Dead > 0 {
+			status, errMsg, typ = model.StageFailed, "one or more jobs exhausted leases", EvStageFailed
 		} else if counts.Failed > 0 && counts.Done == 0 {
 			status, errMsg, typ = model.StageFailed, "all jobs failed", EvStageFailed
 		}

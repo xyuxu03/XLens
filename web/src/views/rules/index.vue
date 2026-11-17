@@ -29,7 +29,9 @@ import { DRAWER_WIDTH } from '@/constants/ui';
 import { SEVERITY_STYLE } from '@/components/custom/asset/catalog';
 import PageHero, { type HeroStat } from '@/components/custom/layout/page-hero.vue';
 import EmptyState from '@/components/custom/ui/empty-state.vue';
+import { useCapabilities } from '@/composables/useCapabilities';
 
+const { canWrite } = useCapabilities();
 const activeTab = ref('templates');
 
 function saveBlob(blob: Blob, filename: string) {
@@ -177,7 +179,7 @@ const sourceText = ref('');
 const sourceTitle = computed(() => {
   if (sourceIsNew.value) return '新建 Nuclei 模板';
   const base = (sourcePath.value.split(/[\\/]/).pop() || '模板').replace(/^xray-/, '');
-  return `${sourceManaged.value ? '编辑' : '查看'} ${base}`;
+  return `${canWrite.value && sourceManaged.value ? '编辑' : '查看'} ${base}`;
 });
 
 const newTemplateYAML = `id: xlens-custom-template
@@ -284,7 +286,7 @@ async function exportSelectedTemplates() {
 }
 
 const templateColumns = computed(() => [
-  { type: 'selection' as const, width: 36 },
+  ...(canWrite.value ? [{ type: 'selection' as const, width: 36 }] : []),
   {
     title: '模板 ID',
     key: 'id',
@@ -325,9 +327,9 @@ const templateColumns = computed(() => [
     fixed: 'right' as const,
     render: (row: Api.Rules.Template) => {
       const actions = [
-        h(NButton, { size: 'tiny', quaternary: true, onClick: () => openSource(row) }, { default: () => (row.managed ? '编辑' : '源码') })
+        h(NButton, { size: 'tiny', quaternary: true, onClick: () => openSource(row) }, { default: () => (canWrite.value && row.managed ? '编辑' : '源码') })
       ];
-      if (row.enabled) {
+      if (canWrite.value && row.enabled) {
         actions.push(h(NButton, { size: 'tiny', quaternary: true, onClick: () => openDryRun(row) }, { default: () => 'DryRun' }));
       }
       actions.push(
@@ -337,7 +339,7 @@ const templateColumns = computed(() => [
             trigger: 'click',
             options: [
               { label: '下载', key: 'download' },
-              ...(row.managed
+              ...(canWrite.value && row.managed
                 ? [
                     { label: row.enabled ? '禁用' : '启用', key: 'toggle' },
                     { label: () => h('span', { class: 'text-error' }, '删除'), key: 'delete' }
@@ -533,15 +535,16 @@ async function deleteFp(ids: string[]) {
   await loadFingerprints();
 }
 
-const fpColumns = [
-  { type: 'selection' as const, width: 36 },
+const fpColumns = computed(() => [
+  ...(canWrite.value ? [{ type: 'selection' as const, width: 36 }] : []),
   {
     title: '指纹名称',
     key: 'name',
     minWidth: 160,
     ellipsis: { tooltip: true },
-    render: (row: Api.Rules.Fingerprint) =>
-      h('a', { class: 'text-primary', onClick: () => openFpEdit(row) }, row.name)
+    render: (row: Api.Rules.Fingerprint) => canWrite.value
+      ? h('a', { class: 'text-primary', onClick: () => openFpEdit(row) }, row.name)
+      : h('span', row.name)
   },
   { title: '匹配字段', key: 'field', width: 110 },
   {
@@ -557,17 +560,19 @@ const fpColumns = [
     width: 80,
     render: (row: Api.Rules.Fingerprint) => (row.regex ? '正则' : '文本')
   },
-  {
-    title: '操作',
-    key: 'actions',
-    width: 120,
-    render: (row: Api.Rules.Fingerprint) =>
-      h('div', { class: 'xl-row-actions' }, [
-        h(NButton, { size: 'tiny', quaternary: true, onClick: () => openFpEdit(row) }, { default: () => '编辑' }),
-        h(NButton, { size: 'tiny', quaternary: true, type: 'error', onClick: () => deleteFp([row.id]) }, { default: () => '删除' })
-      ])
-  }
-];
+  ...(canWrite.value
+    ? [{
+        title: '操作',
+        key: 'actions',
+        width: 120,
+        render: (row: Api.Rules.Fingerprint) =>
+          h('div', { class: 'xl-row-actions' }, [
+            h(NButton, { size: 'tiny', quaternary: true, onClick: () => openFpEdit(row) }, { default: () => '编辑' }),
+            h(NButton, { size: 'tiny', quaternary: true, type: 'error', onClick: () => deleteFp([row.id]) }, { default: () => '删除' })
+          ])
+      }]
+    : [])
+]);
 
 onMounted(async () => {
   syncPageActive = true;
@@ -598,322 +603,323 @@ onUnmounted(() => {
 <template>
   <div class="h-full">
     <NCard size="small" :bordered="false" class="xl-workbench" content-class="xl-workbench__content">
-    <PageHero
-      title="规则与模板库"
-      description="Nuclei 漏洞模板、Web 指纹与爆破字典的统一管理"
-      icon="mdi:file-code-outline"
-      :stats="heroStats"
-    />
+      <PageHero
+        title="规则与模板库"
+        description="Nuclei 漏洞模板、Web 指纹与爆破字典的统一管理"
+        icon="mdi:file-code-outline"
+        :stats="heroStats"
+      />
 
-    <NTabs v-model:value="activeTab" type="card" size="small" class="xl-tabs">
-      <NTab name="templates">
-        <span class="xl-tab-label">漏洞模板<span class="xl-tab-count">{{ total }}</span></span>
-      </NTab>
-      <NTab name="fingerprints">
-        <span class="xl-tab-label">指纹库<span class="xl-tab-count">{{ fpTotal }}</span></span>
-      </NTab>
-      <NTab name="dicts">
-        <span class="xl-tab-label">字典<span class="xl-tab-count">{{ dicts.length }}</span></span>
-      </NTab>
-    </NTabs>
+      <NTabs v-model:value="activeTab" type="card" size="small" class="xl-tabs">
+        <NTab name="templates">
+          <span class="xl-tab-label">漏洞模板<span class="xl-tab-count">{{ total }}</span></span>
+        </NTab>
+        <NTab name="fingerprints">
+          <span class="xl-tab-label">指纹库<span class="xl-tab-count">{{ fpTotal }}</span></span>
+        </NTab>
+        <NTab name="dicts">
+          <span class="xl-tab-label">字典<span class="xl-tab-count">{{ dicts.length }}</span></span>
+        </NTab>
+      </NTabs>
 
-    <div class="xl-filter-bar xl-filter-bar--card">
-      <template v-if="activeTab === 'dicts'">
-        <NSelect
-          v-model:value="dictName"
-          :options="dicts.map(item => ({ label: `${item.title}${item.custom ? ' · 自定义' : ''}`, value: item.name }))"
-          size="small"
-          class="xl-control-input"
-        />
-      </template>
-      <template v-else-if="activeTab === 'fingerprints'">
-        <NInput
-          v-model:value="fpSearch"
-          placeholder="搜索指纹名称 / 匹配规则"
-          size="small"
-          clearable
-          class="xl-control-search"
-        >
-          <template #prefix><SvgIcon icon="mdi:magnify" class="text-16px opacity-60" /></template>
-        </NInput>
-      </template>
-      <span v-else class="text-xs" style="color: var(--xl-text-secondary)">
-        内置模板 + 自建模板，禁用项同样可见并可恢复
-      </span>
-      <div class="flex-1" />
-      <template v-if="activeTab === 'templates'">
-        <NPopover trigger="click" placement="bottom-end" :show-arrow="false">
-          <template #trigger>
-            <NButton size="small" :loading="syncing">
-              <template #icon><SvgIcon icon="mdi:cloud-sync-outline" /></template>
-              {{ syncing ? '后台同步中' : '同步模板' }}
-            </NButton>
-          </template>
-          <div class="w-360px flex-col gap-12px">
-            <div>
-              <div class="text-sm font-600">同步 Nuclei 模板</div>
-              <div class="mt-4px text-xs text-secondary">同步在后台运行，切换页面不会中断任务。</div>
-            </div>
-            <NSelect v-model:value="syncSource" size="small" :options="SYNC_SOURCE_OPTIONS" />
-            <NInput
-              v-if="syncSource === '__custom__'"
-              v-model:value="customSyncSource"
-              size="small"
-              placeholder="https://…/nuclei-templates.zip"
-            />
-            <NButton
-              size="small"
-              type="primary"
-              :loading="syncing"
-              :disabled="syncSource === '__custom__' && !customSyncSource.trim()"
-              @click="syncCommunity"
-            >
-              <template #icon><SvgIcon icon="mdi:cloud-sync-outline" /></template>
-              开始同步
-            </NButton>
-          </div>
-        </NPopover>
-        <NUpload :show-file-list="false" accept=".zip,.yaml,.yml" :custom-request="onUpload">
-          <NButton size="small" :loading="uploading">
-            <template #icon><SvgIcon icon="mdi:upload-outline" /></template>
-            上传模板
-          </NButton>
-        </NUpload>
-        <NButton circle size="small" :loading="loading" title="刷新模板索引" aria-label="刷新模板索引" @click="rebuildIndex">
-          <template #icon><SvgIcon icon="mdi:refresh" /></template>
-        </NButton>
-        <NButton size="small" type="primary" @click="openTemplateCreate">
-          <template #icon><SvgIcon icon="mdi:plus" /></template>
-          新建模板
-        </NButton>
-      </template>
-      <template v-else-if="activeTab === 'dicts'">
-        <NUpload :show-file-list="false" accept=".txt,text/plain" :custom-request="onDictionaryUpload">
-          <NButton size="small" :loading="dictionaryUploading">
-            <template #icon><SvgIcon icon="mdi:upload-outline" /></template>
-            上传 TXT
-          </NButton>
-        </NUpload>
-        <NButton circle size="small" :loading="wordLoading" title="刷新字典" aria-label="刷新字典" @click="reloadWords">
-          <template #icon><SvgIcon icon="mdi:refresh" /></template>
-        </NButton>
-      </template>
-      <template v-else>
-        <NButton circle size="small" :loading="fpLoading" title="刷新指纹" aria-label="刷新指纹" @click="loadFingerprints">
-          <template #icon><SvgIcon icon="mdi:refresh" /></template>
-        </NButton>
-        <NButton size="small" type="primary" @click="openFpCreate">
-          <template #icon><SvgIcon icon="mdi:plus" /></template>
-          新建指纹
-        </NButton>
-      </template>
-    </div>
-
-    <NAlert v-if="activeTab === 'templates' && syncState?.running" type="info" :bordered="false" class="shrink-0">
-      模板正在后台同步，可以切换界面或刷新页面；重新进入后会继续显示状态。
-    </NAlert>
-    <NAlert v-else-if="activeTab === 'templates' && syncState?.status === 'failed'" type="error" :bordered="false" class="shrink-0">
-      {{ syncState.error }}。可在“同步模板”中更换同步源后重试。
-    </NAlert>
-
-    <template v-if="activeTab === 'templates'">
-      <div v-if="templateChecked.length" class="xl-selection-bar">
-        <span class="text-xs text-secondary">已选 {{ templateChecked.length }} 个模板</span>
-        <NButton size="small" @click="exportSelectedTemplates">
-          <template #icon><SvgIcon icon="mdi:download-outline" /></template>
-          导出选中
-        </NButton>
-        <NButton size="small" quaternary @click="templateChecked = []">取消选择</NButton>
-      </div>
-      <div class="xl-data-region">
-        <NDataTable
-          v-model:checked-row-keys="templateChecked"
-          :columns="templateColumns"
-          :data="items"
-          :loading="loading"
-          :bordered="false"
-          size="small"
-          flex-height
-          class="h-full"
-          :scroll-x="1250"
-          :row-key="(row: Api.Rules.Template) => row.path"
-        >
-          <template #empty>
-            <EmptyState compact icon="mdi:file-search-outline" title="没有匹配的模板" description="调整搜索条件，或同步/上传新的 Nuclei 模板。" />
-          </template>
-        </NDataTable>
-      </div>
-      <div class="xl-pagination">
+      <div class="xl-filter-bar xl-filter-bar--card">
+        <template v-if="activeTab === 'dicts'">
+          <NSelect
+            v-model:value="dictName"
+            :options="dicts.map(item => ({ label: `${item.title}${item.custom ? ' · 自定义' : ''}`, value: item.name }))"
+            size="small"
+            class="xl-control-input"
+          />
+        </template>
+        <template v-else-if="activeTab === 'fingerprints'">
+          <NInput
+            v-model:value="fpSearch"
+            placeholder="搜索指纹名称 / 匹配规则"
+            size="small"
+            clearable
+            class="xl-control-search"
+          >
+            <template #prefix><SvgIcon icon="mdi:magnify" class="text-16px opacity-60" /></template>
+          </NInput>
+        </template>
+        <span v-else class="text-xs" style="color: var(--xl-text-secondary)">
+          内置模板 + 自建模板，禁用项同样可见并可恢复
+        </span>
         <div class="flex-1" />
-        <NPagination
-          v-model:page="page"
-          v-model:page-size="pageSize"
-          :item-count="total"
-          :page-sizes="pageSizes"
-          show-size-picker
-        >
-          <template #prefix>共 {{ total }} 条</template>
-        </NPagination>
-      </div>
-    </template>
-
-    <template v-else-if="activeTab === 'dicts'">
-      <div class="xl-data-region">
-        <NDataTable
-          :columns="wordColumns"
-          :data="wordRows"
-          :loading="wordLoading"
-          :bordered="false"
-          size="small"
-          flex-height
-          class="h-full"
-        >
-          <template #empty><EmptyState compact icon="mdi:book-open-page-variant-outline" title="暂无字典条目" description="上传 TXT 字典或切换其他字典查看。" /></template>
-        </NDataTable>
-      </div>
-      <div class="xl-pagination">
-        <NTag v-if="dicts.find(item => item.name === dictName)?.custom" size="small" type="warning" :bordered="false">
-          自定义覆盖
-        </NTag>
-        <div class="flex-1" />
-        <NPagination
-          v-model:page="wordPage"
-          v-model:page-size="wordPageSize"
-          :item-count="wordTotal"
-          :page-sizes="wordPageSizes"
-          show-size-picker
-        >
-          <template #prefix>共 {{ wordTotal }} 条</template>
-        </NPagination>
-      </div>
-    </template>
-
-    <template v-else-if="activeTab === 'fingerprints'">
-      <div v-if="fpChecked.length" class="xl-selection-bar">
-        <span class="text-xs text-secondary">已选 {{ fpChecked.length }} 条自定义指纹</span>
-        <NButton size="small" type="error" @click="deleteFp(fpChecked)">
-          <template #icon><SvgIcon icon="mdi:delete-outline" /></template>
-          删除选中
-        </NButton>
-        <NButton size="small" quaternary @click="fpChecked = []">取消选择</NButton>
-      </div>
-      <div class="xl-data-region">
-        <NDataTable
-          v-model:checked-row-keys="fpChecked"
-          :columns="fpColumns"
-          :data="fpRules"
-          :loading="fpLoading"
-          :bordered="false"
-          size="small"
-          flex-height
-          class="h-full"
-          :row-key="(row: Api.Rules.Fingerprint) => row.id"
-        >
-          <template #empty><EmptyState compact icon="mdi:fingerprint-off" title="没有匹配的指纹" description="尝试更换关键词，或新建一条自定义指纹。" /></template>
-        </NDataTable>
-      </div>
-      <div class="xl-pagination">
-        <div class="flex-1" />
-        <NPagination
-          v-model:page="fpPage"
-          v-model:page-size="fpPageSize"
-          :item-count="fpTotal"
-          :page-sizes="fpPageSizes"
-          show-size-picker
-        >
-          <template #prefix>共 {{ fpTotal }} 条</template>
-        </NPagination>
-      </div>
-    </template>
-
-    <NDrawer v-model:show="sourceVisible" :width="DRAWER_WIDTH.wide" placement="right">
-      <NDrawerContent :title="sourceTitle" closable>
-        <NSpin :show="sourceLoading">
-          <div class="h-full flex-col gap-12px">
-            <NFormItem label="模板路径" :show-feedback="false">
-              <NInput v-model:value="sourcePath" :readonly="!sourceIsNew" placeholder="custom/example.yaml" />
-            </NFormItem>
-            <NInput
-              v-model:value="sourceText"
-              type="textarea"
-              class="font-mono text-xs"
-              :readonly="!sourceIsNew && !sourceManaged"
-              :autosize="{ minRows: 24, maxRows: 38 }"
-              placeholder="Nuclei YAML"
-            />
-            <div class="flex-y-center justify-end gap-8px">
-              <NTag v-if="!sourceIsNew && !sourceManaged" size="small" :bordered="false">外部目录只读</NTag>
-              <NTag v-if="!sourceEnabled" size="small" :bordered="false">已禁用</NTag>
-              <NButton @click="sourceVisible = false">关闭</NButton>
+        <template v-if="activeTab === 'templates'">
+          <NPopover v-if="canWrite" trigger="click" placement="bottom-end" :show-arrow="false">
+            <template #trigger>
+              <NButton size="small" :loading="syncing">
+                <template #icon><SvgIcon icon="mdi:cloud-sync-outline" /></template>
+                {{ syncing ? '后台同步中' : '同步模板' }}
+              </NButton>
+            </template>
+            <div class="w-360px flex-col gap-12px">
+              <div>
+                <div class="text-sm font-600">同步 Nuclei 模板</div>
+                <div class="mt-4px text-xs text-secondary">同步在后台运行，切换页面不会中断任务。</div>
+              </div>
+              <NSelect v-model:value="syncSource" size="small" :options="SYNC_SOURCE_OPTIONS" />
+              <NInput
+                v-if="syncSource === '__custom__'"
+                v-model:value="customSyncSource"
+                size="small"
+                placeholder="https://…/nuclei-templates.zip"
+              />
               <NButton
-                v-if="sourceIsNew || sourceManaged"
+                size="small"
                 type="primary"
-                :loading="sourceSaving"
-                :disabled="!sourcePath.trim() || !sourceText.trim()"
-                @click="saveSource"
+                :loading="syncing"
+                :disabled="syncSource === '__custom__' && !customSyncSource.trim()"
+                @click="syncCommunity"
               >
-                保存
+                <template #icon><SvgIcon icon="mdi:cloud-sync-outline" /></template>
+                开始同步
               </NButton>
             </div>
-          </div>
-        </NSpin>
-      </NDrawerContent>
-    </NDrawer>
-
-    <NModal v-model:show="dryRunVisible" preset="card" title="单模板 DryRun" style="width: 640px; max-width: calc(100vw - 40px)" :bordered="false">
-      <NForm label-placement="top">
-        <NFormItem label="模板">
-          <NInput :value="dryRunTemplate?.id" readonly />
-        </NFormItem>
-        <NFormItem label="项目">
-          <NSelect
-            v-model:value="dryRunForm.project_id"
-            :options="projectOptions"
-            placeholder="选择项目"
-            filterable
-          />
-        </NFormItem>
-        <NFormItem label="单个目标">
-          <NInput v-model:value="dryRunForm.target" placeholder="https://example.com" @keyup.enter="submitDryRun" />
-        </NFormItem>
-        <div class="flex justify-end gap-8px">
-          <NButton @click="dryRunVisible = false">取消</NButton>
-          <NButton
-            type="primary"
-            :loading="dryRunning"
-            :disabled="!dryRunForm.project_id || !dryRunForm.target.trim()"
-            @click="submitDryRun"
-          >
-            创建扫描
+          </NPopover>
+          <NUpload v-if="canWrite" :show-file-list="false" accept=".zip,.yaml,.yml" :custom-request="onUpload">
+            <NButton size="small" :loading="uploading">
+              <template #icon><SvgIcon icon="mdi:upload-outline" /></template>
+              上传模板
+            </NButton>
+          </NUpload>
+          <NButton circle size="small" :loading="loading" title="刷新模板索引" aria-label="刷新模板索引" @click="rebuildIndex">
+            <template #icon><SvgIcon icon="mdi:refresh" /></template>
           </NButton>
-        </div>
-      </NForm>
-    </NModal>
+          <NButton v-if="canWrite" size="small" type="primary" @click="openTemplateCreate">
+            <template #icon><SvgIcon icon="mdi:plus" /></template>
+            新建模板
+          </NButton>
+        </template>
+        <template v-else-if="activeTab === 'dicts'">
+          <NUpload v-if="canWrite" :show-file-list="false" accept=".txt,text/plain" :custom-request="onDictionaryUpload">
+            <NButton size="small" :loading="dictionaryUploading">
+              <template #icon><SvgIcon icon="mdi:upload-outline" /></template>
+              上传 TXT
+            </NButton>
+          </NUpload>
+          <NButton circle size="small" :loading="wordLoading" title="刷新字典" aria-label="刷新字典" @click="reloadWords">
+            <template #icon><SvgIcon icon="mdi:refresh" /></template>
+          </NButton>
+        </template>
+        <template v-else>
+          <NButton circle size="small" :loading="fpLoading" title="刷新指纹" aria-label="刷新指纹" @click="loadFingerprints">
+            <template #icon><SvgIcon icon="mdi:refresh" /></template>
+          </NButton>
+          <NButton v-if="canWrite" size="small" type="primary" @click="openFpCreate">
+            <template #icon><SvgIcon icon="mdi:plus" /></template>
+            新建指纹
+          </NButton>
+        </template>
+      </div>
 
-    <NModal
-      v-model:show="fpModal"
-      preset="card"
-      :title="fpEditing ? '编辑指纹' : '新建指纹'"
-      style="width: 600px; max-width: calc(100vw - 40px)"
-      :bordered="false"
-    >
-      <NForm label-placement="top" class="flex flex-col gap-12px">
-        <NFormItem label="指纹名称">
-          <NInput v-model:value="fpForm.name" placeholder="例如：泛微 OA" />
-        </NFormItem>
-        <NFormItem label="匹配字段">
-          <NSelect v-model:value="fpForm.field" :options="fpFieldOptions" />
-        </NFormItem>
-        <NFormItem label="匹配规则">
-          <NInput v-model:value="fpForm.pattern" type="textarea" :rows="3" placeholder="文本或正则表达式" />
-        </NFormItem>
-        <NCheckbox v-model:checked="fpForm.regex">使用正则表达式</NCheckbox>
-        <div class="flex justify-end gap-8px">
-          <NButton @click="fpModal = false">取消</NButton>
-          <NButton type="primary" :disabled="!fpForm.name.trim() || !fpForm.pattern.trim()" @click="saveFp">保存</NButton>
+      <NAlert v-if="activeTab === 'templates' && syncState?.running" type="info" :bordered="false" class="shrink-0">
+        模板正在后台同步，可以切换界面或刷新页面；重新进入后会继续显示状态。
+      </NAlert>
+      <NAlert v-else-if="activeTab === 'templates' && syncState?.status === 'failed'" type="error" :bordered="false" class="shrink-0">
+        {{ syncState.error }}。可在“同步模板”中更换同步源后重试。
+      </NAlert>
+
+      <template v-if="activeTab === 'templates'">
+        <div v-if="canWrite && templateChecked.length" class="xl-selection-bar">
+          <span class="text-xs text-secondary">已选 {{ templateChecked.length }} 个模板</span>
+          <NButton size="small" @click="exportSelectedTemplates">
+            <template #icon><SvgIcon icon="mdi:download-outline" /></template>
+            导出选中
+          </NButton>
+          <NButton size="small" quaternary @click="templateChecked = []">取消选择</NButton>
         </div>
-      </NForm>
-    </NModal>
+        <div class="xl-data-region">
+          <NDataTable
+            v-model:checked-row-keys="templateChecked"
+            :columns="templateColumns"
+            :data="items"
+            :loading="loading"
+            :bordered="false"
+            size="small"
+            flex-height
+            class="h-full"
+            :scroll-x="1250"
+            :row-key="(row: Api.Rules.Template) => row.path"
+          >
+            <template #empty>
+              <EmptyState compact icon="mdi:file-search-outline" title="没有匹配的模板" description="调整搜索条件，或同步/上传新的 Nuclei 模板。" />
+            </template>
+          </NDataTable>
+        </div>
+        <div class="xl-pagination">
+          <div class="flex-1" />
+          <NPagination
+            v-model:page="page"
+            v-model:page-size="pageSize"
+            :item-count="total"
+            :page-sizes="pageSizes"
+            show-size-picker
+          >
+            <template #prefix>共 {{ total }} 条</template>
+          </NPagination>
+        </div>
+      </template>
+
+      <template v-else-if="activeTab === 'dicts'">
+        <div class="xl-data-region">
+          <NDataTable
+            :columns="wordColumns"
+            :data="wordRows"
+            :loading="wordLoading"
+            :bordered="false"
+            size="small"
+            flex-height
+            class="h-full"
+          >
+            <template #empty><EmptyState compact icon="mdi:book-open-page-variant-outline" title="暂无字典条目" description="上传 TXT 字典或切换其他字典查看。" /></template>
+          </NDataTable>
+        </div>
+        <div class="xl-pagination">
+          <NTag v-if="dicts.find(item => item.name === dictName)?.custom" size="small" type="warning" :bordered="false">
+            自定义覆盖
+          </NTag>
+          <div class="flex-1" />
+          <NPagination
+            v-model:page="wordPage"
+            v-model:page-size="wordPageSize"
+            :item-count="wordTotal"
+            :page-sizes="wordPageSizes"
+            show-size-picker
+          >
+            <template #prefix>共 {{ wordTotal }} 条</template>
+          </NPagination>
+        </div>
+      </template>
+
+      <template v-else-if="activeTab === 'fingerprints'">
+        <div v-if="canWrite && fpChecked.length" class="xl-selection-bar">
+          <span class="text-xs text-secondary">已选 {{ fpChecked.length }} 条自定义指纹</span>
+          <NButton size="small" type="error" @click="deleteFp(fpChecked)">
+            <template #icon><SvgIcon icon="mdi:delete-outline" /></template>
+            删除选中
+          </NButton>
+          <NButton size="small" quaternary @click="fpChecked = []">取消选择</NButton>
+        </div>
+        <div class="xl-data-region">
+          <NDataTable
+            v-model:checked-row-keys="fpChecked"
+            :columns="fpColumns"
+            :data="fpRules"
+            :loading="fpLoading"
+            :bordered="false"
+            size="small"
+            flex-height
+            class="h-full"
+            :row-key="(row: Api.Rules.Fingerprint) => row.id"
+          >
+            <template #empty><EmptyState compact icon="mdi:fingerprint-off" title="没有匹配的指纹" description="尝试更换关键词，或新建一条自定义指纹。" /></template>
+          </NDataTable>
+        </div>
+        <div class="xl-pagination">
+          <div class="flex-1" />
+          <NPagination
+            v-model:page="fpPage"
+            v-model:page-size="fpPageSize"
+            :item-count="fpTotal"
+            :page-sizes="fpPageSizes"
+            show-size-picker
+          >
+            <template #prefix>共 {{ fpTotal }} 条</template>
+          </NPagination>
+        </div>
+      </template>
+
+      <NDrawer v-model:show="sourceVisible" :width="DRAWER_WIDTH.wide" placement="right">
+        <NDrawerContent :title="sourceTitle" closable>
+          <NSpin :show="sourceLoading">
+            <div class="h-full flex-col gap-12px">
+              <NFormItem label="模板路径" :show-feedback="false">
+                <NInput v-model:value="sourcePath" :readonly="!canWrite || !sourceIsNew" placeholder="custom/example.yaml" />
+              </NFormItem>
+              <NInput
+                v-model:value="sourceText"
+                type="textarea"
+                class="font-mono text-xs"
+                :readonly="!canWrite || (!sourceIsNew && !sourceManaged)"
+                :autosize="{ minRows: 24, maxRows: 38 }"
+                placeholder="Nuclei YAML"
+              />
+              <div class="flex-y-center justify-end gap-8px">
+                <NTag v-if="!sourceIsNew && !sourceManaged" size="small" :bordered="false">外部目录只读</NTag>
+                <NTag v-if="!sourceEnabled" size="small" :bordered="false">已禁用</NTag>
+                <NButton @click="sourceVisible = false">关闭</NButton>
+                <NButton
+                  v-if="canWrite && (sourceIsNew || sourceManaged)"
+                  type="primary"
+                  :loading="sourceSaving"
+                  :disabled="!sourcePath.trim() || !sourceText.trim()"
+                  @click="saveSource"
+                >
+                  保存
+                </NButton>
+              </div>
+            </div>
+          </NSpin>
+        </NDrawerContent>
+      </NDrawer>
+
+      <NModal v-if="canWrite" v-model:show="dryRunVisible" preset="card" title="单模板 DryRun" style="width: 640px; max-width: calc(100vw - 40px)" :bordered="false">
+        <NForm label-placement="top">
+          <NFormItem label="模板">
+            <NInput :value="dryRunTemplate?.id" readonly />
+          </NFormItem>
+          <NFormItem label="项目">
+            <NSelect
+              v-model:value="dryRunForm.project_id"
+              :options="projectOptions"
+              placeholder="选择项目"
+              filterable
+            />
+          </NFormItem>
+          <NFormItem label="单个目标">
+            <NInput v-model:value="dryRunForm.target" placeholder="https://example.com" @keyup.enter="submitDryRun" />
+          </NFormItem>
+          <div class="flex justify-end gap-8px">
+            <NButton @click="dryRunVisible = false">取消</NButton>
+            <NButton
+              type="primary"
+              :loading="dryRunning"
+              :disabled="!dryRunForm.project_id || !dryRunForm.target.trim()"
+              @click="submitDryRun"
+            >
+              创建扫描
+            </NButton>
+          </div>
+        </NForm>
+      </NModal>
+
+      <NModal
+        v-if="canWrite"
+        v-model:show="fpModal"
+        preset="card"
+        :title="fpEditing ? '编辑指纹' : '新建指纹'"
+        style="width: 600px; max-width: calc(100vw - 40px)"
+        :bordered="false"
+      >
+        <NForm label-placement="top" class="flex flex-col gap-12px">
+          <NFormItem label="指纹名称">
+            <NInput v-model:value="fpForm.name" placeholder="例如：泛微 OA" />
+          </NFormItem>
+          <NFormItem label="匹配字段">
+            <NSelect v-model:value="fpForm.field" :options="fpFieldOptions" />
+          </NFormItem>
+          <NFormItem label="匹配规则">
+            <NInput v-model:value="fpForm.pattern" type="textarea" :rows="3" placeholder="文本或正则表达式" />
+          </NFormItem>
+          <NCheckbox v-model:checked="fpForm.regex">使用正则表达式</NCheckbox>
+          <div class="flex justify-end gap-8px">
+            <NButton @click="fpModal = false">取消</NButton>
+            <NButton type="primary" :disabled="!fpForm.name.trim() || !fpForm.pattern.trim()" @click="saveFp">保存</NButton>
+          </div>
+        </NForm>
+      </NModal>
     </NCard>
   </div>
 </template>

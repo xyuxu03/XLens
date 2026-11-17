@@ -18,7 +18,7 @@ var migrationsFS embed.FS
 
 // Migrate applies the embedded SQLite schema.
 func Migrate(ctx context.Context, path string) error {
-	db, err := sql.Open("sqlite", buildDSN(path))
+	db, err := Connect(ctx, path)
 	if err != nil {
 		return fmt.Errorf("open sqlite: %w", err)
 	}

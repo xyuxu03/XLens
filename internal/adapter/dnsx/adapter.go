@@ -47,6 +47,9 @@ type Adapter struct {
 	// cdnMatcher is the optional custom CDN snapshot. It is installed during
 	// startup, before workers begin resolving names.
 	cdnMatcher cdn.MatchFunc
+	// queryMultiple is a test seam for resolver failure semantics. Production
+	// always uses dnsx's QueryMultiple.
+	queryMultiple func(*dnsxlib.DNSX, string) (*retryabledns.DNSData, error)
 }
 
 // bulkAccelerator resolves a whole name batch in one external process and
@@ -215,15 +218,34 @@ func (a *Adapter) Resolve(ctx context.Context, q capability.ResolveQuery, emit f
 				return ctx.Err()
 			}
 			a.log.Warn("bulk acceleration failed, falling back to native resolve", "err", err)
-		} else if a.emitHits(ctx, client, hits, q, emit) {
+		} else {
+			if err := a.emitHits(ctx, client, hits, q, emit); err != nil {
+				if ctx.Err() != nil {
+					return ctx.Err()
+				}
+				return err
+			}
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
 			return nil
 		}
 	}
 
+	workCtx, stopWork := context.WithCancel(ctx)
+	defer stopWork()
 	jobs := make(chan string)
 	var wg sync.WaitGroup
 	var emitMu sync.Mutex
-	emitErr := error(nil)
+	var emitErr error
+	fail := func(err error) {
+		emitMu.Lock()
+		if emitErr == nil {
+			emitErr = err
+		}
+		emitMu.Unlock()
+		stopWork()
+	}
 	for i := 0; i < concurrency; i++ {
 		wg.Add(1)
 		go func() {
@@ -231,18 +253,18 @@ func (a *Adapter) Resolve(ctx context.Context, q capability.ResolveQuery, emit f
 			defer func() {
 				if r := recover(); r != nil {
 					a.log.Error("dnsx worker panic", "panic", r)
-					emitMu.Lock()
-					if emitErr == nil {
-						emitErr = fmt.Errorf("dnsx panic: %v", r)
-					}
-					emitMu.Unlock()
+					fail(fmt.Errorf("dnsx panic: %v", r))
 				}
 			}()
 			for name := range jobs {
-				if ctx.Err() != nil {
+				if workCtx.Err() != nil {
 					return
 				}
-				result, ok := a.resolveOne(ctx, client, name, q)
+				result, ok, err := a.resolveOne(workCtx, client, name, q)
+				if err != nil {
+					fail(fmt.Errorf("resolve %s: %w", name, err))
+					return
+				}
 				if !ok {
 					continue
 				}
@@ -250,22 +272,19 @@ func (a *Adapter) Resolve(ctx context.Context, q capability.ResolveQuery, emit f
 				if emitErr == nil {
 					if err := emit(result); err != nil {
 						emitErr = err
+						stopWork()
 					}
 				}
 				emitMu.Unlock()
 			}
 		}()
 	}
+feed:
 	for _, name := range names {
-		if ctx.Err() != nil {
-			break
-		}
 		select {
 		case jobs <- name:
-		case <-ctx.Done():
-			close(jobs)
-			wg.Wait()
-			return ctx.Err()
+		case <-workCtx.Done():
+			break feed
 		}
 	}
 	close(jobs)
@@ -281,10 +300,13 @@ func (a *Adapter) Resolve(ctx context.Context, q capability.ResolveQuery, emit f
 // resolveOne runs the native per-name record build (shared by the worker
 // pool and the accelerated hit enrichment). ok=false means "no answer, not
 // an asset" — standard bruteforce hygiene.
-func (a *Adapter) resolveOne(ctx context.Context, client *dnsxlib.DNSX, name string, q capability.ResolveQuery) (capability.ResolveResult, bool) {
+func (a *Adapter) resolveOne(ctx context.Context, client *dnsxlib.DNSX, name string, q capability.ResolveQuery) (capability.ResolveResult, bool, error) {
 	res, err := a.query(ctx, client, name)
 	if err != nil {
-		return capability.ResolveResult{}, false
+		return capability.ResolveResult{}, false, err
+	}
+	if res == nil {
+		return capability.ResolveResult{}, false, nil
 	}
 	result := capability.ResolveResult{
 		Name: name,
@@ -298,7 +320,7 @@ func (a *Adapter) resolveOne(ctx context.Context, client *dnsxlib.DNSX, name str
 	// so brute-force candidates do not flood the graph (the reducer
 	// drops it too, this avoids the round-trip).
 	if len(result.IPs) == 0 && result.CNAME == "" && len(result.PTRs) == 0 {
-		return result, false
+		return result, false, nil
 	}
 	if q.CDNCheck && len(result.IPs) > 0 {
 		if ok, cdnName, err := a.base.CdnCheck(name); err == nil && ok {
@@ -311,12 +333,13 @@ func (a *Adapter) resolveOne(ctx context.Context, client *dnsxlib.DNSX, name str
 		zone, ok := parentZone(name)
 		if ok {
 			isW, err := a.IsWildcard(ctx, zone)
-			if err == nil && isW {
-				result.Wildcard = true
+			if err != nil {
+				return capability.ResolveResult{}, false, err
 			}
+			result.Wildcard = isW
 		}
 	}
-	return result, true
+	return result, true, nil
 }
 
 func (a *Adapter) applyCustomCDN(result *capability.ResolveResult) {
@@ -339,29 +362,31 @@ func (a *Adapter) applyCustomCDN(result *capability.ResolveResult) {
 }
 
 // emitHits enriches and emits the accelerated hit set (deterministic order).
-// Returns false when it could not run (caller falls back to native).
-func (a *Adapter) emitHits(ctx context.Context, client *dnsxlib.DNSX, hits map[string][]string, q capability.ResolveQuery, emit func(capability.ResolveResult) error) bool {
+func (a *Adapter) emitHits(ctx context.Context, client *dnsxlib.DNSX, hits map[string][]string, q capability.ResolveQuery, emit func(capability.ResolveResult) error) error {
 	if len(hits) == 0 {
 		// The bulk resolver found nothing — that IS the answer for a brute
 		// batch (all candidates NXDOMAIN): report an empty result set; a
 		// native fallback would find no more with the same resolvers.
-		return true
+		return nil
 	}
 	for _, name := range sortedNames(hits) {
-		if ctx.Err() != nil {
-			return true
+		if err := ctx.Err(); err != nil {
+			return err
 		}
 		// The hit set is much smaller than the candidate set: enrich each
 		// hit through the native client (full record + CDN + wildcard).
-		result, ok := a.resolveOne(ctx, client, name, q)
+		result, ok, err := a.resolveOne(ctx, client, name, q)
+		if err != nil {
+			return fmt.Errorf("resolve %s: %w", name, err)
+		}
 		if !ok {
 			continue
 		}
 		if err := emit(result); err != nil {
-			a.log.Warn("emit accelerated result failed", "err", err)
+			return err
 		}
 	}
-	return true
+	return nil
 }
 
 func sortedNames(m map[string][]string) []string {
@@ -385,6 +410,11 @@ func (a *Adapter) query(ctx context.Context, client *dnsxlib.DNSX, name string) 
 				ch <- out{nil, fmt.Errorf("dnsx query panic: %v", r)}
 			}
 		}()
+		if a.queryMultiple != nil {
+			data, err := a.queryMultiple(client, name)
+			ch <- out{data, err}
+			return
+		}
 		data, err := client.QueryMultiple(name)
 		ch <- out{data, err}
 	}()
@@ -409,23 +439,26 @@ func (a *Adapter) IsWildcard(ctx context.Context, domain string) (bool, error) {
 		return false, err
 	}
 	probe := hex.EncodeToString(buf) + "." + domain
-	ch := make(chan []string, 1)
+	type lookupResult struct {
+		ips []string
+		err error
+	}
+	ch := make(chan lookupResult, 1)
 	go func() {
 		defer func() {
 			if r := recover(); r != nil {
-				ch <- nil
+				ch <- lookupResult{err: fmt.Errorf("dnsx wildcard panic: %v", r)}
 			}
 		}()
 		ips, err := a.base.Lookup(probe)
-		if err != nil {
-			ch <- nil
-			return
-		}
-		ch <- ips
+		ch <- lookupResult{ips: ips, err: err}
 	}()
 	select {
-	case ips := <-ch:
-		value := len(ips) > 0
+	case result := <-ch:
+		if result.err != nil && result.err.Error() != "no ips found" { // NXDOMAIN/NODATA
+			return false, result.err
+		}
+		value := len(result.ips) > 0
 		a.wcMu.Lock()
 		a.wildcard[domain] = wildcardEntry{value: value, expireAt: time.Now().Add(10 * time.Minute)}
 		a.wcMu.Unlock()

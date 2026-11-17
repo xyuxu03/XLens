@@ -133,7 +133,14 @@ type ScanStore interface {
 	CountScans(ctx context.Context, q ScanQuery) (int, error)
 	ListActiveScans(ctx context.Context) ([]*Scan, error)
 	UpdateScanStatus(ctx context.Context, id string, status ScanStatus, errMsg string) error
+	// UpdateScanStatusIfCurrent prevents a stale scheduler pass from
+	// overwriting a newer lifecycle transition such as cancel or retry.
+	UpdateScanStatusIfCurrent(ctx context.Context, id string, expected, status ScanStatus, errMsg string) (bool, error)
 	UpdateScanProgress(ctx context.Context, id string, p ScanProgress) error
+	// AcquireScheduler serializes one evaluation pass across processes. The
+	// token is unique per pass; ReleaseScheduler is a no-op for stale owners.
+	AcquireScheduler(ctx context.Context, scanID, owner, token string, ttl time.Duration) (bool, error)
+	ReleaseScheduler(ctx context.Context, scanID, token string) error
 	// DeleteScan removes a scan and its scan-attributed records (stages,
 	// jobs, events, observations, outputs — FK cascade). Discovered assets
 	// are project-level and survive. Only called for terminal scans.
@@ -168,14 +175,14 @@ type JobStore interface {
 	LeaseJob(ctx context.Context, capability, owner string, ttl time.Duration) (*Job, error)
 	// MarkJobRunning moves a leased job to running once its worker starts
 	// executing it (observability: leased != executing).
-	MarkJobRunning(ctx context.Context, jobID, owner string) error
+	MarkJobRunning(ctx context.Context, jobID, owner, leaseToken string) error
 	// Heartbeat renews a lease and returns ErrLeaseLost if the lease expired
 	// or was taken over by another worker.
-	Heartbeat(ctx context.Context, jobID, owner string, ttl time.Duration) error
-	CompleteJob(ctx context.Context, jobID, owner string) error
+	Heartbeat(ctx context.Context, jobID, owner, leaseToken string, ttl time.Duration) error
+	CompleteJob(ctx context.Context, jobID, owner, leaseToken string) error
 	// FailJob marks a job failed. If retry is true and attempts remain, it is
 	// requeued instead.
-	FailJob(ctx context.Context, jobID, owner, errMsg string, retry bool) error
+	FailJob(ctx context.Context, jobID, owner, leaseToken, errMsg string, retry bool) error
 	// RequeueExpired reclaims jobs whose lease expired and returns how many
 	// were requeued (or marked dead when attempts are exhausted).
 	RequeueExpired(ctx context.Context) (int, error)
@@ -199,6 +206,7 @@ type TargetStore interface {
 	ListTargets(ctx context.Context, targetSetID string, fromSeq int64, limit int) ([]*Target, error)
 	CountTargetsByType(ctx context.Context, targetSetID string) (map[TargetType]int, error)
 	UpdateTargetState(ctx context.Context, id, state string) error
+	UpdateTargetSetState(ctx context.Context, targetSetID, state string) error
 	AppendTargets(ctx context.Context, targetSetID string, targets []*Target) error
 }
 

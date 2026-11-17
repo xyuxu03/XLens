@@ -39,6 +39,12 @@ const advanced = reactive({
 });
 
 const estimate = ref<Api.Policy.ExpansionEstimate | null>(null);
+const batchEstimates = ref<Record<string, Api.Scan.CreateScanResult>>({});
+const confirmationEstimates = computed(() =>
+  Object.entries(batchEstimates.value)
+    .filter(([, result]) => result.requires_confirmation && result.estimate)
+    .map(([target, result]) => ({ target, estimate: result.estimate! }))
+);
 const creating = ref(false);
 const confirmVisible = ref(false);
 
@@ -171,6 +177,10 @@ function buildParams(): Api.Meta.DiscoveryParams {
 
 async function createDiscovery(confirm: boolean) {
   creating.value = true;
+  if (!confirm) {
+    estimate.value = null;
+    batchEstimates.value = {};
+  }
   // 多目标按目标拆成独立任务，与 ARL 的任务模型一致：单个目标失败/停止不影响其他目标。
   if (targets.value.length > 1) {
     const { data, error } = await fetchCreateBatch({
@@ -180,10 +190,15 @@ async function createDiscovery(confirm: boolean) {
       strategy: form.strategy,
       preset: form.preset as Api.Policy.PolicyPreset,
       params: buildParams(),
-      confirm: true
+      confirm
     });
     creating.value = false;
     if (error) return;
+    if (data?.requires_confirmation && !confirm) {
+      batchEstimates.value = data.estimates ?? {};
+      confirmVisible.value = true;
+      return;
+    }
     const started = data?.scans.length ?? 0;
     if (!started) {
       window.$message?.error('没有任务被创建，请检查目标是否有效');
@@ -357,7 +372,23 @@ function confirmAndCreate() {
     </div>
 
     <NModal v-model:show="confirmVisible" preset="dialog" type="warning" title="超出展开预算，确认继续？">
-      <div v-if="estimate" class="text-sm text-secondary">
+      <div v-if="confirmationEstimates.length" class="text-sm text-secondary">
+        <div v-for="item in confirmationEstimates" :key="item.target" class="mb-12px">
+          <p class="font-mono break-all">{{ item.target }}</p>
+          <p>
+            将展开为
+            <b class="tabular-nums">{{ formatCount(item.estimate.addresses) }}</b>
+            个地址 /
+            <b class="tabular-nums">{{ formatCount(item.estimate.targets) }}</b>
+            个目标，预估时长
+            <b>{{ formatNsDuration(item.estimate.est_duration) }}</b>
+            。
+          </p>
+          <p v-if="item.estimate.reasons?.length" class="mt-2 text-xs">{{ item.estimate.reasons.join('；') }}</p>
+        </div>
+        <p class="mt-2 text-xs">确认后将按上述目标创建批次任务。这是一个安全/法律约束的二次确认。</p>
+      </div>
+      <div v-else-if="estimate" class="text-sm text-secondary">
         <p>
           该发现任务将展开为
           <b class="tabular-nums">{{ formatCount(estimate.addresses) }}</b>

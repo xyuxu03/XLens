@@ -12,6 +12,11 @@ export default defineConfig({
 }).then(configs => [
   ...configs,
   {
+    languageOptions: {
+      globals: {
+        Api: 'readonly'
+      }
+    },
     ignores: ['public/**', 'dist/**', 'mockServiceWorker.js']
   }
 ]);

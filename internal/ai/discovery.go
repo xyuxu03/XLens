@@ -33,13 +33,21 @@ func (s *Service) DiscoverModels(ctx context.Context, draft Config) ([]Discovere
 	if err != nil {
 		return nil, err
 	}
+	previousOrigin := modelOrigin(cfg.BaseURL)
 	if strings.TrimSpace(draft.BaseURL) != "" {
-		cfg.BaseURL = draft.BaseURL
+		cfg.BaseURL = strings.TrimRight(strings.TrimSpace(draft.BaseURL), "/")
+		if modelOrigin(cfg.BaseURL) != previousOrigin {
+			// A blank draft key never authorizes reuse at a new origin.
+			cfg.APIKey = ""
+		}
 	}
 	if strings.TrimSpace(draft.APIKey) != "" {
 		cfg.APIKey = draft.APIKey
 	} else if draft.ClearAPIKey {
 		cfg.APIKey = ""
+	}
+	if draft.AllowPrivate {
+		cfg.AllowPrivate = true
 	}
 	cfg.BaseURL = strings.TrimRight(strings.TrimSpace(cfg.BaseURL), "/")
 	return DiscoverModels(ctx, cfg)
@@ -87,7 +95,9 @@ func DiscoverModels(ctx context.Context, cfg Config) ([]DiscoveredModel, error) 
 	if key := strings.TrimSpace(cfg.APIKey); key != "" {
 		req.Header.Set("Authorization", "Bearer "+key)
 	}
-	resp, err := http.DefaultClient.Do(req)
+	client := NewModelHTTPClient(cfg.AllowPrivate, 20*time.Second)
+	defer client.CloseIdleConnections()
+	resp, err := client.Do(req)
 	if err != nil {
 		return nil, err
 	}

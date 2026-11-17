@@ -37,13 +37,25 @@ func (r *Router) estimateScan(c *gin.Context) {
 }
 
 func (r *Router) listScans(c *gin.Context) {
+	limit, ok := boundedIntQuery(c, "limit", 100, 1, 1000)
+	if !ok {
+		return
+	}
+	offset, ok := boundedIntQuery(c, "offset", 0, 0, 1000000000)
+	if !ok {
+		return
+	}
 	q := model.ScanQuery{
 		ProjectID: r.resolvePID(c),
 		BatchID:   c.Query("batch_id"),
-		Limit:     intQuery(c, "limit", 100),
-		Offset:    intQuery(c, "offset", 0),
+		Limit:     limit,
+		Offset:    offset,
 	}
-	if st := c.Query("status"); st != "" && model.ScanStatus(st).Valid() {
+	if st := c.Query("status"); st != "" {
+		if !model.ScanStatus(st).Valid() {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "unknown scan status " + st})
+			return
+		}
 		q.Statuses = []model.ScanStatus{model.ScanStatus(st)}
 	}
 	if c.Query("with_total") == "1" {
@@ -60,15 +72,26 @@ func (r *Router) listScans(c *gin.Context) {
 		if scans == nil {
 			scans = []*model.Scan{}
 		}
+		if secretHidden(c) {
+			scans = viewerScans(scans)
+		}
 		c.JSON(http.StatusOK, gin.H{"items": scans, "total": total, "offset": q.Offset, "limit": q.Limit})
 		return
 	}
 	scans, err := r.svc.Scans.List(c.Request.Context(), q)
+	if err == nil && secretHidden(c) {
+		response(c, viewerScans(scans), nil, http.StatusOK)
+		return
+	}
 	response(c, scans, err, http.StatusOK)
 }
 
 func (r *Router) getScan(c *gin.Context) {
 	sc, err := r.svc.Scans.Get(c.Request.Context(), c.Param("id"))
+	if err == nil && secretHidden(c) {
+		response(c, viewerScanDetail(sc), nil, http.StatusOK)
+		return
+	}
 	response(c, sc, err, http.StatusOK)
 }
 
@@ -92,6 +115,9 @@ func (r *Router) scanReport(c *gin.Context) {
 		mapError(c, err)
 		return
 	}
+	if secretHidden(c) && rep.Format == scan.ReportFormatJSON {
+		rep.Body = redactRawJSON(rep.Body)
+	}
 	c.Header("Content-Disposition", `attachment; filename="`+rep.Filename+`"`)
 	c.Header("X-Content-Type-Options", "nosniff")
 	c.Data(http.StatusOK, rep.MIME, rep.Body)
@@ -103,7 +129,15 @@ func (r *Router) scanSummary(c *gin.Context) {
 }
 
 func (r *Router) scanTargets(c *gin.Context) {
-	tv, err := r.svc.Scans.Targets(c.Request.Context(), c.Param("id"), intQuery(c, "from", 0), intQuery(c, "limit", 200))
+	from, ok := boundedIntQuery(c, "from", 0, 0, 1000000000)
+	if !ok {
+		return
+	}
+	limit, ok := boundedIntQuery(c, "limit", 200, 1, 1000)
+	if !ok {
+		return
+	}
+	tv, err := r.svc.Scans.Targets(c.Request.Context(), c.Param("id"), from, limit)
 	response(c, tv, err, http.StatusOK)
 }
 
@@ -167,8 +201,16 @@ func (r *Router) appendStage(c *gin.Context) {
 }
 
 func (r *Router) scanResults(c *gin.Context) {
+	limit, ok := boundedIntQuery(c, "limit", 500, 1, 1000)
+	if !ok {
+		return
+	}
+	offset, ok := boundedIntQuery(c, "offset", 0, 0, 1000000000)
+	if !ok {
+		return
+	}
 	res, err := r.svc.Scans.Results(c.Request.Context(), c.Param("id"),
-		c.Query("type"), intQuery(c, "limit", 500), intQuery(c, "offset", 0), c.Query("with_total") == "1")
+		c.Query("type"), limit, offset, c.Query("with_total") == "1")
 	if err == nil && res != nil && secretHidden(c) {
 		nr := *res
 		nr.Assets = asset.MaskedAssets(nr.Assets)
@@ -179,7 +221,15 @@ func (r *Router) scanResults(c *gin.Context) {
 }
 
 func (r *Router) scanEvents(c *gin.Context) {
-	events, err := r.svc.Scans.Events(c.Request.Context(), c.Param("id"), int64Query(c, "since", 0), intQuery(c, "limit", 200))
+	since, ok := nonNegativeInt64Query(c, "since", 0)
+	if !ok {
+		return
+	}
+	limit, ok := boundedIntQuery(c, "limit", 200, 1, 1000)
+	if !ok {
+		return
+	}
+	events, err := r.svc.Scans.Events(c.Request.Context(), c.Param("id"), since, limit)
 	if err == nil && secretHidden(c) {
 		for _, event := range events {
 			if event.Type == "asset_discovered" && event.Payload["asset_type"] == string(asset.TypeSecret) {

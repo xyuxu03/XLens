@@ -5,10 +5,12 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
+	"net/netip"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/projectdiscovery/fastdialer/fastdialer"
 	"github.com/projectdiscovery/goflags"
 	"github.com/projectdiscovery/gologger"
 	"github.com/projectdiscovery/gologger/levels"
@@ -17,6 +19,7 @@ import (
 
 	"github.com/xyuxu/xlens/internal/adapter/adapterpool"
 	"github.com/xyuxu/xlens/internal/capability"
+	"github.com/xyuxu/xlens/internal/netx"
 )
 
 type Config struct {
@@ -73,7 +76,8 @@ func (a *Adapter) Inspect(ctx context.Context, q capability.TLSQuery, emit func(
 	if q.Timeout > 0 {
 		timeout = q.Timeout
 	}
-	poolKey := mode + "|" + q.SNI + "|" + timeout.String()
+	rules, guarded := netx.RulesFromContext(ctx)
+	poolKey := mode + "|" + q.SNI + "|" + timeout.String() + "|" + rules.Key
 	item, err := a.svcs.Acquire(poolKey, func() (*tlsx.Service, error) {
 		opts := &clients.Options{
 			Timeout:     int(timeout.Seconds()),
@@ -84,6 +88,18 @@ func (a *Adapter) Inspect(ctx context.Context, q capability.TLSQuery, emit func(
 		}
 		if q.SNI != "" {
 			opts.ServerName = goflags.StringSlice{q.SNI}
+		}
+		if guarded {
+			dialerOpts := fastdialer.DefaultOptions
+			dialerOpts.DialerTimeout = timeout
+			dialerOpts.OnValidateTarget = func(hostname, ip, port string) error {
+				return validateTLSAddress(rules, hostname, ip, port)
+			}
+			fd, err := fastdialer.NewDialer(dialerOpts)
+			if err != nil {
+				return nil, fmt.Errorf("create guarded TLS dialer: %w", err)
+			}
+			opts.Fastdialer = fd
 		}
 		return tlsx.New(opts)
 	})
@@ -170,6 +186,17 @@ func (a *Adapter) Inspect(ctx context.Context, q capability.TLSQuery, emit func(
 	emitMu.Lock()
 	defer emitMu.Unlock()
 	return emitErr
+}
+
+func validateTLSAddress(rules netx.Rules, hostname, ip, port string) error {
+	if rules.AllowHost != nil && !rules.AllowHost(net.JoinHostPort(hostname, port)) {
+		return netx.DestinationDenied
+	}
+	addr, err := netip.ParseAddr(ip)
+	if err != nil || (rules.AllowIP != nil && !rules.AllowIP(addr.Unmap())) {
+		return netx.DestinationDenied
+	}
+	return nil
 }
 
 func (a *Adapter) connect(ctx context.Context, svc *tlsx.Service, hp hostPort) (*clients.Response, error) {

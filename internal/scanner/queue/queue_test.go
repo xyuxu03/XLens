@@ -15,6 +15,24 @@ import (
 // seedScan creates a running scan so jobs referencing it are leasable
 // (leases only serve scans in pending/running, mirroring the PG join).
 
+func TestCapabilityAttemptBudgetIsUsedWhenStageHasNoOverride(t *testing.T) {
+	q := New(func() *storage.Store {
+		s := storagetest.Open(t)
+		storagetest.SeedProject(t, s, "p1")
+		storagetest.SeedScan(t, s, "p1", "s1")
+		return s
+	}(), WithCapabilityMaxAttempts(map[string]int{"resolve": 7}))
+	created, err := q.Enqueue(context.Background(), JobSpec{
+		ScanID: "s1", StageID: "st-s1", Capability: "resolve", InputKind: "resolve_names",
+		Records: []any{model.ResolveName{Name: "a.example.com"}},
+	})
+	require.NoError(t, err)
+	require.True(t, created)
+	job, err := q.Lease(context.Background(), "resolve", "worker")
+	require.NoError(t, err)
+	require.Equal(t, 7, job.MaxAttempts)
+}
+
 func TestEnqueueIsIdempotentAndOrderIndependent(t *testing.T) {
 	q := New(func() *storage.Store {
 		s := storagetest.Open(t)
@@ -83,10 +101,10 @@ func TestLeaseHeartbeatComplete(t *testing.T) {
 	_, err = q.Lease(ctx, "port_scan", "worker2")
 	require.ErrorIs(t, err, model.ErrNotFound)
 
-	require.NoError(t, q.Heartbeat(ctx, j.ID, "worker1"))
-	require.ErrorIs(t, q.Heartbeat(ctx, j.ID, "worker2"), model.ErrLeaseLost)
+	require.NoError(t, q.Heartbeat(ctx, j.ID, "worker1", j.LeaseToken))
+	require.ErrorIs(t, q.Heartbeat(ctx, j.ID, "worker2", j.LeaseToken), model.ErrLeaseLost)
 
-	require.NoError(t, q.Complete(ctx, j.ID, "worker1"))
+	require.NoError(t, q.Complete(ctx, j.ID, "worker1", j.LeaseToken))
 	got, err := store.GetJob(ctx, j.ID)
 	require.NoError(t, err)
 	require.Equal(t, model.JobDone, got.Status)
@@ -104,13 +122,13 @@ func TestFailRetriesThenDead(t *testing.T) {
 
 	j, err := q.Lease(ctx, "resolve", "w")
 	require.NoError(t, err)
-	require.NoError(t, q.Fail(ctx, j.ID, "w", "boom", true))
+	require.NoError(t, q.Fail(ctx, j.ID, "w", j.LeaseToken, "boom", true))
 	// Requeued with attempt=1; lease again.
 	j2, err := q.Lease(ctx, "resolve", "w")
 	require.NoError(t, err)
 	require.Equal(t, 2, j2.Attempt)
 	// Fail again: attempts exhausted -> failed (not requeued).
-	require.NoError(t, q.Fail(ctx, j2.ID, "w", "boom", true))
+	require.NoError(t, q.Fail(ctx, j2.ID, "w", j2.LeaseToken, "boom", true))
 	_, err = q.Lease(ctx, "resolve", "w")
 	require.ErrorIs(t, err, model.ErrNotFound)
 }

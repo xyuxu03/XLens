@@ -25,8 +25,11 @@ type ICPTaskService struct {
 	log    *slog.Logger
 	sem    chan struct{}
 
-	mu      sync.Mutex
-	cancels map[string]context.CancelFunc
+	mu        sync.Mutex
+	cancels   map[string]context.CancelFunc
+	root      context.Context
+	accepting bool
+	wg        sync.WaitGroup
 }
 
 func NewICPTaskService(client *icp.Client, store icp.TaskStore, log *slog.Logger) *ICPTaskService {
@@ -34,11 +37,13 @@ func NewICPTaskService(client *icp.Client, store icp.TaskStore, log *slog.Logger
 		log = slog.Default()
 	}
 	return &ICPTaskService{
-		client:  client,
-		store:   store,
-		log:     log,
-		sem:     make(chan struct{}, 1),
-		cancels: make(map[string]context.CancelFunc),
+		client:    client,
+		store:     store,
+		log:       log,
+		sem:       make(chan struct{}, 1),
+		cancels:   make(map[string]context.CancelFunc),
+		root:      context.Background(),
+		accepting: true,
 	}
 }
 
@@ -111,7 +116,9 @@ func (s *ICPTaskService) Create(ctx context.Context, req CreateICPTaskRequest) (
 	if err := s.store.CreateICPTask(ctx, t); err != nil {
 		return nil, err
 	}
-	go s.run(t.ID)
+	if err := s.start(t.ID); err != nil {
+		return t, err
+	}
 	return t, nil
 }
 
@@ -130,8 +137,28 @@ func normalizeICPQuery(raw string) string {
 	return raw
 }
 
+func (s *ICPTaskService) start(id string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.accepting {
+		return contract.Conflict("icp task service is shutting down; task left pending for recovery")
+	}
+	if _, running := s.cancels[id]; running {
+		return nil
+	}
+	s.wg.Add(1)
+	go func() {
+		defer s.wg.Done()
+		s.run(id)
+	}()
+	return nil
+}
+
 func (s *ICPTaskService) run(id string) {
-	ctx, cancel := context.WithCancel(context.Background())
+	s.mu.Lock()
+	root := s.root
+	s.mu.Unlock()
+	ctx, cancel := context.WithCancel(root)
 	s.mu.Lock()
 	s.cancels[id] = cancel
 	s.mu.Unlock()
@@ -321,7 +348,9 @@ func (s *ICPTaskService) Retry(ctx context.Context, ref string) (*icp.Task, erro
 	if err := s.store.UpdateICPTask(ctx, t); err != nil {
 		return nil, err
 	}
-	go s.run(t.ID)
+	if err := s.start(t.ID); err != nil {
+		return t, err
+	}
 	return t, nil
 }
 
@@ -337,6 +366,55 @@ func (s *ICPTaskService) Delete(ctx context.Context, ref string) error {
 	}
 	s.mu.Unlock()
 	return s.store.DeleteICPTask(ctx, t.ID)
+}
+
+// Recover requeues every persisted pending or interrupted task onto the
+// runtime's root context. It is called once during startup, before the DB can
+// be closed, so a process crash cannot leave work permanently running.
+func (s *ICPTaskService) Recover(ctx context.Context) error {
+	s.mu.Lock()
+	s.root = ctx
+	s.accepting = true
+	s.mu.Unlock()
+	for _, status := range []string{string(icp.TaskPending), string(icp.TaskRunning)} {
+		for offset := 0; ; offset += 500 {
+			tasks, err := s.store.ListICPTasks(ctx, icp.TaskQuery{Status: status, Limit: 500, Offset: offset})
+			if err != nil {
+				return err
+			}
+			for _, task := range tasks {
+				if err := s.start(task.ID); err != nil {
+					return err
+				}
+			}
+			if len(tasks) < 500 {
+				break
+			}
+		}
+	}
+	return nil
+}
+
+// Shutdown stops accepting work, cancels active requests, and waits for their
+// final state to be persisted before the runtime closes the database.
+func (s *ICPTaskService) Shutdown(ctx context.Context) error {
+	s.mu.Lock()
+	s.accepting = false
+	for _, cancel := range s.cancels {
+		cancel()
+	}
+	s.mu.Unlock()
+	done := make(chan struct{})
+	go func() {
+		s.wg.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }
 
 // Cooldown exposes the registry client's WAF cooldown for the REST layer.

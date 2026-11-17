@@ -8,7 +8,7 @@ import (
 	"path/filepath"
 )
 
-// GenerateToken mints a random 32-hex master token.
+// GenerateToken mints a random 24-byte (48 hex characters) master token.
 func GenerateToken() (string, error) {
 	b := make([]byte, 24)
 	if _, err := rand.Read(b); err != nil {
@@ -63,11 +63,9 @@ log:
 `
 
 // WriteDefault generates a first-run config file with a fresh master token.
-// It refuses to overwrite an existing file.
+// O_EXCL makes creation atomic: concurrent first boots can never overwrite the
+// winning token. A failed write is removed rather than leaving a partial config.
 func WriteDefault(path string) (token string, err error) {
-	if _, err := os.Stat(path); err == nil {
-		return "", fmt.Errorf("config already exists at %s", path)
-	}
 	token, err = GenerateToken()
 	if err != nil {
 		return "", fmt.Errorf("generate token: %w", err)
@@ -75,8 +73,26 @@ func WriteDefault(path string) (token string, err error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
 		return "", err
 	}
-	if err := os.WriteFile(path, []byte(fmt.Sprintf(defaultTemplate, token)), 0o600); err != nil {
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
 		return "", err
 	}
+	complete := false
+	defer func() {
+		_ = f.Close()
+		if !complete {
+			_ = os.Remove(path)
+		}
+	}()
+	if _, err := f.WriteString(fmt.Sprintf(defaultTemplate, token)); err != nil {
+		return "", err
+	}
+	if err := f.Sync(); err != nil {
+		return "", err
+	}
+	if err := f.Close(); err != nil {
+		return "", err
+	}
+	complete = true
 	return token, nil
 }

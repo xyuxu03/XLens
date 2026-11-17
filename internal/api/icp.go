@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/gin-gonic/gin"
 
@@ -83,12 +84,27 @@ func (r *Router) listICPTasks(c *gin.Context) {
 	if !r.icpTasksConfigured(c) {
 		return
 	}
+	limit, ok := boundedIntQuery(c, "limit", 50, 1, 200)
+	if !ok {
+		return
+	}
+	offset, ok := boundedIntQuery(c, "offset", 0, 0, 1000000000)
+	if !ok {
+		return
+	}
+	status := c.Query("status")
+	switch icp.TaskStatus(status) {
+	case "", icp.TaskPending, icp.TaskRunning, icp.TaskCompleted, icp.TaskFailed, icp.TaskStopped:
+	default:
+		c.JSON(http.StatusBadRequest, gin.H{"error": "unknown ICP task status " + status})
+		return
+	}
 	q := icp.TaskQuery{
 		ProjectID: r.resolvePID(c),
-		Status:    c.Query("status"),
+		Status:    status,
 		Query:     c.Query("q"),
-		Limit:     intQuery(c, "limit", 50),
-		Offset:    intQuery(c, "offset", 0),
+		Limit:     limit,
+		Offset:    offset,
 	}
 	out, err := r.svc.ICP.List(c.Request.Context(), q)
 	response(c, out, err, http.StatusOK)
@@ -158,7 +174,7 @@ func (r *Router) batchExportICPTasks(c *gin.Context) {
 	var buf strings.Builder
 	buf.WriteString("\ufeff")
 	w := csv.NewWriter(&buf)
-	_ = w.Write([]string{"查询内容", "类型", "域名/名称", "包名", "版本", "网站名称", "备案主体", "主体性质", "主备案号", "服务备案号", "内容类型", "审核时间", "限制访问"})
+	writeICPCSVRow(w, []string{"查询内容", "类型", "域名/名称", "包名", "版本", "网站名称", "备案主体", "主体性质", "主备案号", "服务备案号", "内容类型", "审核时间", "限制访问"})
 	for _, t := range tasks {
 		for _, rec := range t.Records {
 			name := rec.Domain
@@ -168,7 +184,7 @@ func (r *Router) batchExportICPTasks(c *gin.Context) {
 			if name == "" {
 				name = rec.AppName
 			}
-			_ = w.Write([]string{t.Query, icpTypeLabel(t.QueryType), name, rec.PackageName, rec.Version, rec.ServiceName, rec.UnitName, rec.NatureName,
+			writeICPCSVRow(w, []string{t.Query, icpTypeLabel(t.QueryType), name, rec.PackageName, rec.Version, rec.ServiceName, rec.UnitName, rec.NatureName,
 				rec.MainLicence, rec.ServiceLicence, rec.ContentTypeName, rec.UpdateRecordTime, rec.LimitAccess})
 		}
 	}
@@ -195,7 +211,7 @@ func (r *Router) exportICPTask(c *gin.Context) {
 	var buf strings.Builder
 	buf.WriteString("\ufeff") // BOM so Excel opens UTF-8 CSV correctly
 	w := csv.NewWriter(&buf)
-	_ = w.Write([]string{"类型", "域名/名称", "包名", "版本", "网站名称", "备案主体", "主体性质", "主备案号", "服务备案号", "内容类型", "审核时间", "限制访问"})
+	writeICPCSVRow(w, []string{"类型", "域名/名称", "包名", "版本", "网站名称", "备案主体", "主体性质", "主备案号", "服务备案号", "内容类型", "审核时间", "限制访问"})
 	for _, rec := range t.Records {
 		name := rec.Domain
 		if name == "" {
@@ -204,13 +220,38 @@ func (r *Router) exportICPTask(c *gin.Context) {
 		if name == "" {
 			name = rec.AppName
 		}
-		_ = w.Write([]string{icpTypeLabel(t.QueryType), name, rec.PackageName, rec.Version, rec.ServiceName, rec.UnitName, rec.NatureName,
+		writeICPCSVRow(w, []string{icpTypeLabel(t.QueryType), name, rec.PackageName, rec.Version, rec.ServiceName, rec.UnitName, rec.NatureName,
 			rec.MainLicence, rec.ServiceLicence, rec.ContentTypeName, rec.UpdateRecordTime, rec.LimitAccess})
 	}
 	w.Flush()
 	c.Header("Content-Type", "text/csv; charset=utf-8")
 	c.Header("Content-Disposition", fmt.Sprintf(`attachment; filename="icp-%d.csv"`, t.Seq))
 	c.String(http.StatusOK, buf.String())
+}
+
+func writeICPCSVRow(w *csv.Writer, row []string) {
+	safe := make([]string, len(row))
+	for i, cell := range row {
+		safe[i] = neutralizeCSVFormula(cell)
+	}
+	_ = w.Write(safe)
+}
+
+// neutralizeCSVFormula prevents spreadsheet evaluation even when a dangerous
+// prefix is hidden behind whitespace, control characters or a BOM.
+func neutralizeCSVFormula(cell string) string {
+	for _, r := range cell {
+		if unicode.IsSpace(r) || unicode.IsControl(r) || r == '\ufeff' {
+			continue
+		}
+		switch r {
+		case '=', '+', '-', '@':
+			return "'" + cell
+		default:
+			return cell
+		}
+	}
+	return cell
 }
 
 func icpTypeLabel(t string) string {

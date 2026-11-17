@@ -4,9 +4,12 @@ import (
 	"context"
 	"errors"
 	"net"
+	"net/netip"
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
+	"github.com/xyuxu/xlens/internal/netx"
 )
 
 func TestResolvePortTargetsUsesSystemResolverAndKeepsNames(t *testing.T) {
@@ -32,6 +35,20 @@ func TestResolvePortTargetsUsesSystemResolverAndKeepsNames(t *testing.T) {
 	require.Equal(t, "example.com", names["192.0.2.1"])
 	require.Equal(t, "example.com", names["2001:db8::1"])
 	require.NotContains(t, names, "192.0.2.10")
+}
+
+func TestResolvePortTargetsFiltersEveryResolvedIP(t *testing.T) {
+	lookup := func(context.Context, string) ([]net.IPAddr, error) {
+		return []net.IPAddr{{IP: net.ParseIP("127.0.0.1")}, {IP: net.ParseIP("192.0.2.1")}}, nil
+	}
+	rules := netx.Rules{AllowIP: func(ip netip.Addr) bool { return !ip.IsLoopback() }}
+	targets, names := resolvePortTargetsWithRules(context.Background(), []string{"example.com"}, lookup, rules)
+	require.Equal(t, []string{"192.0.2.1"}, targets)
+	require.Equal(t, "example.com", names["192.0.2.1"])
+
+	rules.AllowIP = func(ip netip.Addr) bool { return ip.IsLoopback() }
+	targets, _ = resolvePortTargetsWithRules(context.Background(), []string{"example.com"}, lookup, rules)
+	require.Equal(t, []string{"127.0.0.1"}, targets, "explicit loopback allow remains effective")
 }
 
 func TestResolvePortTargetsSkipsEmptyBatch(t *testing.T) {

@@ -18,8 +18,10 @@ import { splitScopeText as splitScope, projectScopeList as scopeList } from '@/u
 import { MODAL_WIDTH } from '@/constants/ui';
 import PageHero, { type HeroStat } from '@/components/custom/layout/page-hero.vue';
 import { useTablePage } from '@/composables/useTablePage';
+import { useCapabilities } from '@/composables/useCapabilities';
 
 const router = useRouter();
+const { canWrite } = useCapabilities();
 const loading = ref(false);
 const projects = ref<Api.Project.Project[]>([]);
 const showCreate = ref(false);
@@ -43,21 +45,24 @@ async function load() {
   if (!projRes.error && projRes.data) {
     projects.value = projRes.data;
     void loadAssetTotals(projRes.data);
-    void loadScanTotals();
+    void loadScanTotals(projRes.data);
   }
   if (!listRes.error && listRes.data) proxies.value = listRes.data.proxies ?? [];
   if (!defRes.error && defRes.data) defaultProxy.value = defRes.data;
   loading.value = false;
 }
 
-/** 扫描任务按项目聚合：一次请求拿全量，避免 N 个项目各发一次。 */
-async function loadScanTotals() {
-  const { data, error } = await fetchListScansPaged({ limit: 1000, offset: 0 });
-  if (error || !data) return;
+/** 扫描任务按项目聚合：with_total 返回准确总数，不受列表分页上限影响。 */
+async function loadScanTotals(list: Api.Project.Project[]) {
+  const results = await Promise.allSettled(
+    list.map(project => fetchListScansPaged({ project_id: project.id, limit: 1, offset: 0 }))
+  );
   const totals: Record<string, number> = {};
-  for (const scan of data.items ?? []) {
-    totals[scan.project_id] = (totals[scan.project_id] ?? 0) + 1;
-  }
+  results.forEach((result, index) => {
+    if (result.status === 'fulfilled' && !result.value.error && result.value.data) {
+      totals[list[index]!.id] = result.value.data.total;
+    }
+  });
   scanTotals.value = totals;
 }
 
@@ -211,8 +216,8 @@ function exportGroups() {
   URL.revokeObjectURL(url);
 }
 
-const columns = [
-  { type: 'selection' as const, width: 38 },
+const columns = computed(() => [
+  ...(canWrite.value ? [{ type: 'selection' as const, width: 38 }] : []),
   {
     title: '项目名称',
     key: 'name',
@@ -261,18 +266,24 @@ const columns = [
     render: (row: Api.Project.Project) => {
       const rowBtn = (label: string, onClick: () => void) =>
         h(NButton, { size: 'tiny', quaternary: true, onClick }, { default: () => label });
-      return h('div', { class: 'xl-row-actions' }, [
-        rowBtn('详情', () => router.push(`/group-detail/${row.seq}`)),
-        rowBtn('扫描', () => router.push({ path: '/task-new', query: { project_id: row.id } })),
-        rowBtn('范围约束', () => openScope(row)),
+      const buttons = [rowBtn('详情', () => router.push(`/group-detail/${row.seq}`))];
+      if (canWrite.value) {
+        buttons.push(
+          rowBtn('扫描', () => router.push({ path: '/task-new', query: { project_id: row.id } })),
+          rowBtn('范围约束', () => openScope(row))
+        );
+      }
+      buttons.push(
         h(
           NDropdown,
           {
             trigger: 'click',
             options: [
-              { label: '项目设置', key: 'settings' },
+              ...(canWrite.value ? [{ label: '项目设置', key: 'settings' }] : []),
               { label: '监控', key: 'monitor' },
-              { label: () => h('span', { class: 'text-error' }, '删除'), key: 'delete' }
+              ...(canWrite.value
+                ? [{ label: () => h('span', { class: 'text-error' }, '删除'), key: 'delete' }]
+                : [])
             ],
             onSelect: key => {
               if (key === 'settings') {
@@ -292,142 +303,143 @@ const columns = [
           },
           { default: () => h(NButton, { size: 'tiny', quaternary: true }, { default: () => '更多' }) }
         )
-      ]);
+      );
+      return h('div', { class: 'xl-row-actions' }, buttons);
     }
   }
-];
+]);
 </script>
 
 <template>
   <div class="h-full">
     <NCard size="small" :bordered="false" class="xl-workbench" content-class="xl-workbench__content">
-    <PageHero
-      title="项目管理"
-      description="按业务边界组织资产，统一维护范围约束与出站策略"
-      icon="mdi:folder-multiple-outline"
-      :stats="heroStats"
-    />
+      <PageHero
+        title="项目管理"
+        description="按业务边界组织资产，统一维护范围约束与出站策略"
+        icon="mdi:folder-multiple-outline"
+        :stats="heroStats"
+      />
 
-    <div class="xl-filter-bar xl-filter-bar--card">
-      <NSelect v-model:value="groupFilter" :options="groupOptions" size="small" class="xl-control-select" />
-      <NInput
-        v-model:value="nameFilter"
-        size="small"
-        placeholder="搜索名称 / 范围"
-        clearable
-        class="xl-control-search"
-      >
-        <template #prefix><SvgIcon icon="mdi:magnify" class="text-16px opacity-60" /></template>
-      </NInput>
-      <div class="flex-1" />
-      <NButton size="small" :disabled="!groupFilter && !nameFilter" @click="() => { groupFilter = ''; nameFilter = ''; }">
-        <template #icon><SvgIcon icon="mdi:filter-off-outline" /></template>
-        重置
-      </NButton>
-      <NButton size="small" @click="exportGroups">
-        <template #icon><SvgIcon icon="mdi:download-outline" /></template>
-        导出
-      </NButton>
-      <NButton size="small" :loading="loading" @click="load">
-        <template #icon><SvgIcon icon="mdi:refresh" /></template>
-        刷新
-      </NButton>
-      <NButton size="small" type="primary" @click="showCreate = true">
-        <template #icon><SvgIcon icon="mdi:plus" /></template>
-        新建项目
-      </NButton>
-    </div>
+      <div class="xl-filter-bar xl-filter-bar--card">
+        <NSelect v-model:value="groupFilter" :options="groupOptions" size="small" class="xl-control-select" />
+        <NInput
+          v-model:value="nameFilter"
+          size="small"
+          placeholder="搜索名称 / 范围"
+          clearable
+          class="xl-control-search"
+        >
+          <template #prefix><SvgIcon icon="mdi:magnify" class="text-16px opacity-60" /></template>
+        </NInput>
+        <div class="flex-1" />
+        <NButton size="small" :disabled="!groupFilter && !nameFilter" @click="() => { groupFilter = ''; nameFilter = ''; }">
+          <template #icon><SvgIcon icon="mdi:filter-off-outline" /></template>
+          重置
+        </NButton>
+        <NButton size="small" @click="exportGroups">
+          <template #icon><SvgIcon icon="mdi:download-outline" /></template>
+          导出
+        </NButton>
+        <NButton size="small" :loading="loading" @click="load">
+          <template #icon><SvgIcon icon="mdi:refresh" /></template>
+          刷新
+        </NButton>
+        <NButton v-if="canWrite" size="small" type="primary" @click="showCreate = true">
+          <template #icon><SvgIcon icon="mdi:plus" /></template>
+          新建项目
+        </NButton>
+      </div>
 
-    <div v-if="checkedRowKeys.length" class="xl-selection-bar">
-      <span class="text-xs text-secondary">已选 {{ checkedRowKeys.length }} 个项目</span>
-      <NInput v-model:value="moveGroup" size="small" placeholder="目标集团" class="w-180px" />
-      <NButton size="small" @click="assignGroup">移动到集团</NButton>
-      <NPopconfirm @positive-click="removeSelected">
-        <template #trigger><NButton size="small" type="error">批量删除</NButton></template>
-        删除选中的 {{ checkedRowKeys.length }} 个项目及其资产、扫描与调度？
-      </NPopconfirm>
-      <NButton size="small" @click="checkedRowKeys = []">取消选择</NButton>
-    </div>
+      <div v-if="canWrite && checkedRowKeys.length" class="xl-selection-bar">
+        <span class="text-xs text-secondary">已选 {{ checkedRowKeys.length }} 个项目</span>
+        <NInput v-model:value="moveGroup" size="small" placeholder="目标集团" class="w-180px" />
+        <NButton size="small" @click="assignGroup">移动到集团</NButton>
+        <NPopconfirm @positive-click="removeSelected">
+          <template #trigger><NButton size="small" type="error">批量删除</NButton></template>
+          删除选中的 {{ checkedRowKeys.length }} 个项目及其资产、扫描与调度？
+        </NPopconfirm>
+        <NButton size="small" @click="checkedRowKeys = []">取消选择</NButton>
+      </div>
 
-    <div class="xl-data-region">
-      <NDataTable
-        v-model:checked-row-keys="checkedRowKeys"
-        :columns="columns"
-        :data="paged"
-        :loading="loading"
-        :bordered="false"
-        size="small"
-        :single-line="false"
-        flex-height
-        class="h-full"
-        :scroll-x="1180"
-        :row-key="(row: Api.Project.Project) => row.id"
-      >
-        <template #empty>
-          <EmptyState
-            compact
-            icon="mdi:folder-multiple-outline"
-            title="暂无项目"
-            description="新建项目后即可按业务边界组织资产与扫描任务。"
-          >
-            <NButton size="small" type="primary" @click="showCreate = true">新建项目</NButton>
-          </EmptyState>
-        </template>
-      </NDataTable>
-    </div>
+      <div class="xl-data-region">
+        <NDataTable
+          v-model:checked-row-keys="checkedRowKeys"
+          :columns="columns"
+          :data="paged"
+          :loading="loading"
+          :bordered="false"
+          size="small"
+          :single-line="false"
+          flex-height
+          class="h-full"
+          :scroll-x="1180"
+          :row-key="(row: Api.Project.Project) => row.id"
+        >
+          <template #empty>
+            <EmptyState
+              compact
+              icon="mdi:folder-multiple-outline"
+              title="暂无项目"
+              description="新建项目后即可按业务边界组织资产与扫描任务。"
+            >
+              <NButton v-if="canWrite" size="small" type="primary" @click="showCreate = true">新建项目</NButton>
+            </EmptyState>
+          </template>
+        </NDataTable>
+      </div>
 
-    <div class="xl-pagination">
-      <NPagination v-model:page="page" v-model:page-size="pageSize" :item-count="total" :page-sizes="pageSizes" show-size-picker>
-        <template #prefix>共 {{ total }} 条</template>
-      </NPagination>
-    </div>
+      <div class="xl-pagination">
+        <NPagination v-model:page="page" v-model:page-size="pageSize" :item-count="total" :page-sizes="pageSizes" show-size-picker>
+          <template #prefix>共 {{ total }} 条</template>
+        </NPagination>
+      </div>
 
-    <NModal v-model:show="showCreate" preset="card" title="新建项目" :style="{ width: `${MODAL_WIDTH.rich}px`, maxWidth: 'calc(100vw - 40px)' }" :bordered="false">
-      <NForm label-placement="top" :show-feedback="false" class="flex flex-col gap-16px">
-        <NFormItem label="项目名称">
-          <NInput v-model:value="createForm.name" placeholder="例如：某集团外部暴露面" @keyup.enter="submitCreate" />
-        </NFormItem>
-        <NFormItem label="所属集团">
-          <NInput v-model:value="createForm.group" placeholder="集团名称" />
-        </NFormItem>
-        <NFormItem label="出站代理">
-          <NSelect v-model:value="createForm.proxyId" :options="proxyOptions()" placeholder="扫描流量经哪个代理出站" />
-        </NFormItem>
-        <NCollapse>
-          <NCollapseItem title="扫描范围约束（可选）" name="scope">
-            <div class="flex-col gap-8px">
-              <div class="text-xs text-tertiary">
-                留空表示不限制目标；设置后，新建任务的目标必须落在该范围内。
+      <NModal v-if="canWrite" v-model:show="showCreate" preset="card" title="新建项目" :style="{ width: `${MODAL_WIDTH.rich}px`, maxWidth: 'calc(100vw - 40px)' }" :bordered="false">
+        <NForm label-placement="top" :show-feedback="false" class="flex flex-col gap-16px">
+          <NFormItem label="项目名称">
+            <NInput v-model:value="createForm.name" placeholder="例如：某集团外部暴露面" @keyup.enter="submitCreate" />
+          </NFormItem>
+          <NFormItem label="所属集团">
+            <NInput v-model:value="createForm.group" placeholder="集团名称" />
+          </NFormItem>
+          <NFormItem label="出站代理">
+            <NSelect v-model:value="createForm.proxyId" :options="proxyOptions()" placeholder="扫描流量经哪个代理出站" />
+          </NFormItem>
+          <NCollapse>
+            <NCollapseItem title="扫描范围约束（可选）" name="scope">
+              <div class="flex-col gap-8px">
+                <div class="text-xs text-tertiary">
+                  留空表示不限制目标；设置后，新建任务的目标必须落在该范围内。
+                </div>
+                <NInput
+                  v-model:value="createForm.scope"
+                  type="textarea"
+                  :rows="4"
+                  class="font-mono"
+                  placeholder="example.com&#10;1.2.3.0/24"
+                />
               </div>
-              <NInput
-                v-model:value="createForm.scope"
-                type="textarea"
-                :rows="4"
-                class="font-mono"
-                placeholder="example.com&#10;1.2.3.0/24"
-              />
-            </div>
-          </NCollapseItem>
-        </NCollapse>
-        <div class="flex justify-end gap-2">
-          <NButton @click="showCreate = false">取消</NButton>
-          <NButton type="primary" :disabled="!createForm.name.trim()" @click="submitCreate">创建</NButton>
-        </div>
-      </NForm>
-    </NModal>
+            </NCollapseItem>
+          </NCollapse>
+          <div class="flex justify-end gap-2">
+            <NButton @click="showCreate = false">取消</NButton>
+            <NButton type="primary" :disabled="!createForm.name.trim()" @click="submitCreate">创建</NButton>
+          </div>
+        </NForm>
+      </NModal>
 
-    <NModal v-model:show="scopeVisible" preset="card" title="编辑范围约束" :style="{ width: `${MODAL_WIDTH.rich}px`, maxWidth: 'calc(100vw - 40px)' }" :bordered="false">
-      <NForm label-placement="top" :show-feedback="false" class="flex flex-col gap-16px">
-        <NFormItem label="所属集团"><NInput v-model:value="scopeForm.group" placeholder="留空表示未分组" /></NFormItem>
-        <NFormItem :label="`项目：${scopeForm.name}`">
-          <NInput v-model:value="scopeForm.scopeText" type="textarea" :rows="8" placeholder="每行一个域名、IP 或 CIDR" />
-        </NFormItem>
-        <div class="flex justify-end gap-2">
-          <NButton @click="scopeVisible = false">取消</NButton>
-          <NButton type="primary" :loading="scopeForm.saving" @click="saveScope">保存</NButton>
-        </div>
-      </NForm>
-    </NModal>
+      <NModal v-if="canWrite" v-model:show="scopeVisible" preset="card" title="编辑范围约束" :style="{ width: `${MODAL_WIDTH.rich}px`, maxWidth: 'calc(100vw - 40px)' }" :bordered="false">
+        <NForm label-placement="top" :show-feedback="false" class="flex flex-col gap-16px">
+          <NFormItem label="所属集团"><NInput v-model:value="scopeForm.group" placeholder="留空表示未分组" /></NFormItem>
+          <NFormItem :label="`项目：${scopeForm.name}`">
+            <NInput v-model:value="scopeForm.scopeText" type="textarea" :rows="8" placeholder="每行一个域名、IP 或 CIDR" />
+          </NFormItem>
+          <div class="flex justify-end gap-2">
+            <NButton @click="scopeVisible = false">取消</NButton>
+            <NButton type="primary" :loading="scopeForm.saving" @click="saveScope">保存</NButton>
+          </div>
+        </NForm>
+      </NModal>
     </NCard>
   </div>
 </template>

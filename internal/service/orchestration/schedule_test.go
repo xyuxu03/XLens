@@ -2,12 +2,14 @@ package orchestration_test
 
 import (
 	"context"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/require"
 
 	"github.com/xyuxu/xlens/internal/core/asset"
+	"github.com/xyuxu/xlens/internal/scanner/model"
 	"github.com/xyuxu/xlens/internal/service/orchestration"
 	"github.com/xyuxu/xlens/internal/service/servicetest"
 	"github.com/xyuxu/xlens/internal/storage/storagetest"
@@ -90,4 +92,47 @@ func TestScheduleFireCreatesScan(t *testing.T) {
 	due, err := ss.ListDue(ctx, now.Add(time.Hour))
 	require.NoError(t, err)
 	require.Len(t, due, 1)
+}
+
+func TestScheduleConcurrentFireClaimsOnlyOneRun(t *testing.T) {
+	ctx := context.Background()
+	st := storagetest.Open(t)
+	require.NoError(t, st.CreateProject(ctx, &asset.Project{ID: "proj_p", Name: "one"}))
+	now := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
+	ss := servicetest.NewSchedSvc(st, servicetest.NewScanSvc(st), now)
+	sc, err := ss.Create(ctx, orchestration.CreateScheduleRequest{
+		ProjectID: "proj_p", Strategy: "subdomain", Targets: []string{"example.com"}, Cron: "0 * * * *",
+	})
+	require.NoError(t, err)
+
+	start := make(chan struct{})
+	errs := make(chan error, 2)
+	var wg sync.WaitGroup
+	for range 2 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-start
+			errs <- ss.Fire(ctx, sc)
+		}()
+	}
+	close(start)
+	wg.Wait()
+	close(errs)
+	var succeeded, conflicted int
+	for err := range errs {
+		if err == nil {
+			succeeded++
+		} else {
+			conflicted++
+		}
+	}
+	require.Equal(t, 1, succeeded)
+	require.Equal(t, 1, conflicted)
+	got, err := ss.Get(ctx, sc.ID)
+	require.NoError(t, err)
+	require.Equal(t, 1, got.RunCount)
+	scans, err := st.ListScans(ctx, model.ScanQuery{ScheduleID: sc.ID})
+	require.NoError(t, err)
+	require.Len(t, scans, 1)
 }

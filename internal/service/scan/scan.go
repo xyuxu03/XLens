@@ -17,6 +17,7 @@ import (
 	"github.com/xyuxu/xlens/internal/core/asset"
 	"github.com/xyuxu/xlens/internal/core/audit"
 	"github.com/xyuxu/xlens/internal/discovery"
+	scanexec "github.com/xyuxu/xlens/internal/scanner/exec"
 	"github.com/xyuxu/xlens/internal/scanner/model"
 	"github.com/xyuxu/xlens/internal/scanner/pipeline"
 	"github.com/xyuxu/xlens/internal/scanner/planner"
@@ -27,6 +28,10 @@ import (
 	"github.com/xyuxu/xlens/internal/service/platform"
 	"github.com/xyuxu/xlens/internal/service/rules"
 )
+
+type backgroundRunner interface {
+	Go(name string, fn func(context.Context)) bool
+}
 
 // ScanService creates and drives scans through the planner + scheduler. All
 // entry points funnel through here — there is no bypass path around the
@@ -53,8 +58,9 @@ type ScanService struct {
 	// Pipeline names one instead of a built-in template.
 	pipelines *rules.PipelineService
 	// policies resolves preset=custom:<id-or-name> into a stored policy layer.
-	policies *rules.PolicyService
-	runtime  *platform.RuntimeConfigService
+	policies   *rules.PolicyService
+	runtime    *platform.RuntimeConfigService
+	background backgroundRunner
 	// audit records scan deletions (批次 5); nil-safe.
 	audit *platform.AuditService
 	log   *slog.Logger
@@ -83,6 +89,13 @@ func (s *ScanService) WithRuntimeConfig(r *platform.RuntimeConfigService) *ScanS
 
 // WithAudit wires the audit recorder for scan deletions (批次 5).
 func (s *ScanService) WithAudit(a *platform.AuditService) *ScanService { s.audit = a; return s }
+
+// WithBackground includes authentication preflight in runtime shutdown and
+// database lifecycle management. Tests without a runner keep the local fallback.
+func (s *ScanService) WithBackground(background backgroundRunner) *ScanService {
+	s.background = background
+	return s
+}
 
 // CreateScanRequest is the payload for scan creation. Either Pipeline (a
 // built-in template) or Strategy (a discovery strategy, ADR 0009) selects the
@@ -195,7 +208,18 @@ func (s *ScanService) Create(ctx context.Context, req CreateScanRequest) (*Creat
 	// never blocks or fails scan creation.
 	if auth := planAuth(plan); !auth.Empty() {
 		if t := firstWebTarget(plan.Targets); t != "" {
-			go preflightAuth(context.WithoutCancel(ctx), s.store, plan.Scan.ID, t, auth, s.log)
+			preflightCtx := context.WithoutCancel(ctx)
+			var snapshot policy.ScanPolicy
+			if err := json.Unmarshal(plan.Scan.Policy, &snapshot); err == nil {
+				preflightCtx = scanexec.ContextWithGuard(preflightCtx, snapshot.Enforcement, snapshot.ProxyURL)
+			}
+			if s.background != nil {
+				s.background.Go("scan auth preflight", func(context.Context) {
+					preflightAuth(preflightCtx, s.store, plan.Scan.ID, t, auth, s.log)
+				})
+			} else {
+				go preflightAuth(preflightCtx, s.store, plan.Scan.ID, t, auth, s.log)
+			}
 		}
 	}
 	s.audit.Record(ctx, audit.ActionScanCreated, "scan", plan.Scan.ID,

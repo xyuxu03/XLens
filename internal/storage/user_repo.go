@@ -27,10 +27,10 @@ VALUES (?, ?, ?, ?, ?, ?, ?)`,
 	return err
 }
 
-// RegisterUser inserts a self-registered account in one BEGIN IMMEDIATE
-// transaction and assigns the role atomically: system_admin when none exists
-// yet, viewer otherwise (ADR 0007 §6). The single-writer transaction makes
-// concurrent first registrations safe — exactly one commits as system_admin.
+// RegisterUser inserts the bootstrap account in one BEGIN IMMEDIATE
+// transaction. The same transaction closes registration as soon as a
+// system_admin exists, so concurrent first registrations cannot create a
+// second (viewer) account.
 func (r *UserRepo) RegisterUser(ctx context.Context, u *user.User) error {
 	return immediateTx(ctx, r.db, func(conn *sql.Conn) error {
 		var sysAdmins int
@@ -38,10 +38,10 @@ func (r *UserRepo) RegisterUser(ctx context.Context, u *user.User) error {
 			`SELECT count(*) FROM xlens_user WHERE role = 'system_admin'`).Scan(&sysAdmins); err != nil {
 			return err
 		}
-		u.Role = user.RoleViewer
-		if sysAdmins == 0 {
-			u.Role = user.RoleSystemAdmin
+		if sysAdmins > 0 {
+			return user.ErrRegistrationClosed
 		}
+		u.Role = user.RoleSystemAdmin
 		_, err := conn.ExecContext(ctx, `
 INSERT INTO xlens_user (id, username, password_hash, role, disabled, created_at, last_login_at)
 VALUES (?, ?, ?, ?, ?, ?, ?)`,
@@ -68,14 +68,14 @@ func (r *UserRepo) HasSystemAdmin(ctx context.Context) (bool, error) {
 	return true, nil
 }
 
-const userSelect = `SELECT id, username, password_hash, role, disabled, created_at, last_login_at FROM xlens_user`
+const userSelect = `SELECT id, username, password_hash, role, disabled, session_version, created_at, last_login_at FROM xlens_user`
 
 func scanUser(row *sql.Rows) (*user.User, error) {
 	var u user.User
 	var role string
 	var createdRaw []byte
 	var lastLogin sql.NullString
-	if err := row.Scan(&u.ID, &u.Username, &u.PasswordHash, &role, &u.Disabled, &createdRaw, &lastLogin); err != nil {
+	if err := row.Scan(&u.ID, &u.Username, &u.PasswordHash, &role, &u.Disabled, &u.SessionVersion, &createdRaw, &lastLogin); err != nil {
 		return nil, err
 	}
 	u.Role = user.Role(role)
@@ -123,15 +123,15 @@ func (r *UserRepo) ListUsers(ctx context.Context) ([]*user.User, error) {
 }
 
 func (r *UserRepo) UpdateUserPassword(ctx context.Context, id, passwordHash string) error {
-	return r.updateUser(ctx, id, `UPDATE xlens_user SET password_hash = ? WHERE id = ?`, passwordHash, id)
+	return r.updateUser(ctx, id, `UPDATE xlens_user SET password_hash = ?, session_version = session_version + 1 WHERE id = ?`, passwordHash, id)
 }
 
 func (r *UserRepo) UpdateUserRole(ctx context.Context, id string, role user.Role) error {
-	return r.updateUser(ctx, id, `UPDATE xlens_user SET role = ? WHERE id = ?`, string(role), id)
+	return r.updateUser(ctx, id, `UPDATE xlens_user SET role = ?, session_version = session_version + 1 WHERE id = ?`, string(role), id)
 }
 
 func (r *UserRepo) SetUserDisabled(ctx context.Context, id string, disabled bool) error {
-	return r.updateUser(ctx, id, `UPDATE xlens_user SET disabled = ? WHERE id = ?`, disabled, id)
+	return r.updateUser(ctx, id, `UPDATE xlens_user SET disabled = ?, session_version = session_version + 1 WHERE id = ?`, disabled, id)
 }
 
 func (r *UserRepo) TouchLogin(ctx context.Context, id string, at time.Time) error {

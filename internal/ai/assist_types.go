@@ -64,9 +64,16 @@ type Action struct {
 	Error         string          `json:"error,omitempty"`
 	DedupeKey     string          `json:"dedupe_key"`
 	InterruptID   string          `json:"-"`
-	CreatedAt     time.Time       `json:"created_at"`
-	DecidedAt     *time.Time      `json:"decided_at,omitempty"`
-	FinishedAt    *time.Time      `json:"finished_at,omitempty"`
+	// Chat tool approvals reuse the existing action API. ToolArgs contains the
+	// executable arguments and is never serialized; Preview is redacted for UI.
+	UserID     string          `json:"-"`
+	ToolName   string          `json:"tool_name,omitempty"`
+	ToolArgs   json.RawMessage `json:"-"`
+	Preview    json.RawMessage `json:"preview,omitempty"`
+	Version    int             `json:"-"`
+	CreatedAt  time.Time       `json:"created_at"`
+	DecidedAt  *time.Time      `json:"decided_at,omitempty"`
+	FinishedAt *time.Time      `json:"finished_at,omitempty"`
 }
 
 type ActionAsset struct {

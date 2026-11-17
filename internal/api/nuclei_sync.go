@@ -16,6 +16,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"github.com/xyuxu/xlens/internal/core/audit"
+	"github.com/xyuxu/xlens/internal/netx"
 )
 
 // nucleiCommunitySources are tried in order until one yields a valid archive.
@@ -55,6 +56,9 @@ type nucleiSyncStatus struct {
 }
 
 var nucleiSyncMutex sync.Mutex
+var newNucleiSyncHTTPClient = func() (*http.Client, error) {
+	return netx.GuardedClient(&http.Client{Timeout: 10 * time.Minute}, "", netx.PublicOnlyRules())
+}
 var nucleiSyncJob = struct {
 	sync.Mutex
 	status nucleiSyncStatus
@@ -126,7 +130,9 @@ func (r *Router) syncNucleiTemplates(c *gin.Context) {
 	nucleiSyncJob.status = nucleiSyncStatus{Status: "running", Running: true, StartedAt: &now}
 	nucleiSyncJob.Unlock()
 	entry := nucleiSyncAuditEntry(c)
-	go r.runNucleiSync(root, sources, entry)
+	r.goBackground("nuclei template sync", func(ctx context.Context) {
+		r.runNucleiSync(ctx, root, sources, entry)
+	})
 	c.JSON(http.StatusAccepted, currentNucleiSyncStatus())
 }
 
@@ -147,9 +153,9 @@ func nucleiSyncAuditEntry(c *gin.Context) audit.Entry {
 
 // runNucleiSync deliberately uses a background context: route changes,
 // refreshes, browser aborts and proxy disconnects cannot cancel the download.
-func (r *Router) runNucleiSync(root string, sources []nucleiCommunityCandidate, auditEntry audit.Entry) {
+func (r *Router) runNucleiSync(parent context.Context, root string, sources []nucleiCommunityCandidate, auditEntry audit.Entry) {
 	defer nucleiSyncMutex.Unlock()
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+	ctx, cancel := context.WithTimeout(parent, 10*time.Minute)
 	defer cancel()
 	status := nucleiSyncStatus{Status: "failed", StartedAt: currentNucleiSyncStatus().StartedAt}
 	defer func() {
@@ -184,7 +190,11 @@ func (r *Router) downloadCommunityArchive(ctx context.Context, archiveURL, root 
 		return 0, 0, err
 	}
 	req.Header.Set("User-Agent", "XLens-template-sync")
-	resp, err := http.DefaultClient.Do(req)
+	client, err := newNucleiSyncHTTPClient()
+	if err != nil {
+		return 0, 0, err
+	}
+	resp, err := client.Do(req)
 	if err != nil {
 		return 0, 0, err
 	}

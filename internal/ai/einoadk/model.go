@@ -19,7 +19,8 @@ type openAIModel struct {
 // network request. Network I/O happens only when Complete is called.
 func NewOpenAI(cfg ai.Config) (ai.Completer, error) {
 	config := openai.ChatModelConfig{
-		APIKey: cfg.APIKey, BaseURL: cfg.BaseURL, Model: cfg.Model, Timeout: cfg.Timeout(),
+		APIKey: cfg.APIKey, BaseURL: cfg.BaseURL, Model: cfg.Model,
+		HTTPClient: ai.NewModelHTTPClient(cfg.AllowPrivate, cfg.Timeout()),
 	}
 	if _, err := openai.NewChatModel(context.Background(), &config); err != nil {
 		return nil, err

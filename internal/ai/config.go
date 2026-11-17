@@ -17,14 +17,17 @@ const settingsKey = "ai.runtime"
 const maxPersonaLength = 4000
 
 type Config struct {
-	Enabled         bool   `json:"enabled"`
-	Provider        string `json:"provider"`
-	BaseURL         string `json:"base_url"`
-	Model           string `json:"model"`
-	APIKey          string `json:"api_key,omitempty"`
-	ClearAPIKey     bool   `json:"clear_api_key,omitempty"`
-	TimeoutSeconds  int    `json:"timeout_seconds"`
-	MaxOutputTokens int    `json:"max_output_tokens"`
+	Enabled     bool   `json:"enabled"`
+	Provider    string `json:"provider"`
+	BaseURL     string `json:"base_url"`
+	Model       string `json:"model"`
+	APIKey      string `json:"api_key,omitempty"`
+	ClearAPIKey bool   `json:"clear_api_key,omitempty"`
+	// AllowPrivate explicitly permits loopback/private/link-local model
+	// endpoints. The default denies them at configuration and dial time.
+	AllowPrivate    bool `json:"allow_private,omitempty"`
+	TimeoutSeconds  int  `json:"timeout_seconds"`
+	MaxOutputTokens int  `json:"max_output_tokens"`
 	// Persona is an optional character card (e.g. a 鲸鱼娘-style roleplay
 	// description) applied only to the chat surface; empty keeps the default
 	// neutral assistant voice.
@@ -37,6 +40,7 @@ type PublicConfig struct {
 	BaseURL         string `json:"base_url"`
 	Model           string `json:"model"`
 	APIKeySet       bool   `json:"api_key_set"`
+	AllowPrivate    bool   `json:"allow_private"`
 	TimeoutSeconds  int    `json:"timeout_seconds"`
 	MaxOutputTokens int    `json:"max_output_tokens"`
 	Persona         string `json:"persona,omitempty"`
@@ -52,7 +56,7 @@ func defaultConfig() Config {
 func (c Config) public() PublicConfig {
 	return PublicConfig{
 		Enabled: c.Enabled, Provider: c.Provider, BaseURL: c.BaseURL, Model: c.Model,
-		APIKeySet: c.APIKey != "", TimeoutSeconds: c.TimeoutSeconds, MaxOutputTokens: c.MaxOutputTokens,
+		APIKeySet: c.APIKey != "", AllowPrivate: c.AllowPrivate, TimeoutSeconds: c.TimeoutSeconds, MaxOutputTokens: c.MaxOutputTokens,
 		Persona: c.Persona,
 	}
 }
@@ -95,14 +99,18 @@ func (s *Service) UpdateConfig(ctx context.Context, cfg Config) (PublicConfig, e
 	if err != nil {
 		return PublicConfig{}, err
 	}
-	if cfg.ClearAPIKey {
-		cfg.APIKey = ""
-	} else if cfg.APIKey == "" {
-		cfg.APIKey = current.APIKey
-	}
+	clearKey := cfg.ClearAPIKey
 	cfg.ClearAPIKey = false
 	cfg.Provider = strings.ToLower(strings.TrimSpace(cfg.Provider))
 	cfg.BaseURL = strings.TrimRight(strings.TrimSpace(cfg.BaseURL), "/")
+	if !clearKey && cfg.APIKey == "" && modelOrigin(cfg.BaseURL) != "" && modelOrigin(cfg.BaseURL) == modelOrigin(current.BaseURL) {
+		// Saved credentials are bound to their exact origin. Path-only changes
+		// may reuse them; scheme/host/effective-port changes may not.
+		cfg.APIKey = current.APIKey
+	}
+	if clearKey {
+		cfg.APIKey = ""
+	}
 	cfg.Model = strings.TrimSpace(cfg.Model)
 	cfg.Persona = strings.TrimSpace(cfg.Persona)
 	if err := cfg.validate(); err != nil {

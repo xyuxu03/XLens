@@ -21,10 +21,10 @@ type Store interface {
 	EnqueueJob(ctx context.Context, j *model.Job) (bool, error)
 	EnqueueJobs(ctx context.Context, jobs []*model.Job) (int, error)
 	LeaseJob(ctx context.Context, capability, owner string, ttl time.Duration) (*model.Job, error)
-	MarkJobRunning(ctx context.Context, jobID, owner string) error
-	Heartbeat(ctx context.Context, jobID, owner string, ttl time.Duration) error
-	CompleteJob(ctx context.Context, jobID, owner string) error
-	FailJob(ctx context.Context, jobID, owner, errMsg string, retry bool) error
+	MarkJobRunning(ctx context.Context, jobID, owner, leaseToken string) error
+	Heartbeat(ctx context.Context, jobID, owner, leaseToken string, ttl time.Duration) error
+	CompleteJob(ctx context.Context, jobID, owner, leaseToken string) error
+	FailJob(ctx context.Context, jobID, owner, leaseToken, errMsg string, retry bool) error
 	RequeueExpired(ctx context.Context) (int, error)
 	CancelJobsByScan(ctx context.Context, scanID string) (int, error)
 	ListQueuedCapabilities(ctx context.Context) ([]string, error)
@@ -39,11 +39,12 @@ const (
 
 // Queue wraps a store with job building and lease lifecycle defaults.
 type Queue struct {
-	store       Store
-	ttl         time.Duration
-	maxAttempts int
-	now         func() time.Time
-	newID       func() string
+	store          Store
+	ttl            time.Duration
+	maxAttempts    int
+	capMaxAttempts map[string]int
+	now            func() time.Time
+	newID          func() string
 }
 
 // Option customizes a Queue.
@@ -54,6 +55,19 @@ func WithLeaseTTL(d time.Duration) Option { return func(q *Queue) { q.ttl = d } 
 
 // WithMaxAttempts sets the default job max attempts.
 func WithMaxAttempts(n int) Option { return func(q *Queue) { q.maxAttempts = n } }
+
+// WithCapabilityMaxAttempts sets runtime fallbacks per capability. A stage's
+// explicit retry policy still takes precedence in JobSpec.MaxAttempts.
+func WithCapabilityMaxAttempts(values map[string]int) Option {
+	return func(q *Queue) {
+		q.capMaxAttempts = make(map[string]int, len(values))
+		for capability, attempts := range values {
+			if attempts > 0 {
+				q.capMaxAttempts[capability] = attempts
+			}
+		}
+	}
+}
 
 // WithClock injects a clock (tests).
 func WithClock(now func() time.Time) Option { return func(q *Queue) { q.now = now } }
@@ -103,6 +117,9 @@ func (q *Queue) Enqueue(ctx context.Context, spec JobSpec) (bool, error) {
 	}
 	maxAttempts := spec.MaxAttempts
 	if maxAttempts <= 0 {
+		maxAttempts = q.capMaxAttempts[spec.Capability]
+	}
+	if maxAttempts <= 0 {
 		maxAttempts = q.maxAttempts
 	}
 	return q.store.EnqueueJob(ctx, &model.Job{
@@ -133,23 +150,23 @@ func (q *Queue) Lease(ctx context.Context, capability, owner string) (*model.Job
 // MarkRunning moves a leased job to running once the worker actually starts
 // executing it. Without this the lease window showed as `leased=N, running=0`
 // for the whole job lifetime, which reads like a stalled stage.
-func (q *Queue) MarkRunning(ctx context.Context, jobID, owner string) error {
-	return q.store.MarkJobRunning(ctx, jobID, owner)
+func (q *Queue) MarkRunning(ctx context.Context, jobID, owner, leaseToken string) error {
+	return q.store.MarkJobRunning(ctx, jobID, owner, leaseToken)
 }
 
 // Heartbeat renews a lease.
-func (q *Queue) Heartbeat(ctx context.Context, jobID, owner string) error {
-	return q.store.Heartbeat(ctx, jobID, owner, q.ttl)
+func (q *Queue) Heartbeat(ctx context.Context, jobID, owner, leaseToken string) error {
+	return q.store.Heartbeat(ctx, jobID, owner, leaseToken, q.ttl)
 }
 
 // Complete marks a job done.
-func (q *Queue) Complete(ctx context.Context, jobID, owner string) error {
-	return q.store.CompleteJob(ctx, jobID, owner)
+func (q *Queue) Complete(ctx context.Context, jobID, owner, leaseToken string) error {
+	return q.store.CompleteJob(ctx, jobID, owner, leaseToken)
 }
 
 // Fail marks a job failed, requeueing when retry is true and attempts remain.
-func (q *Queue) Fail(ctx context.Context, jobID, owner, errMsg string, retry bool) error {
-	return q.store.FailJob(ctx, jobID, owner, errMsg, retry)
+func (q *Queue) Fail(ctx context.Context, jobID, owner, leaseToken, errMsg string, retry bool) error {
+	return q.store.FailJob(ctx, jobID, owner, leaseToken, errMsg, retry)
 }
 
 // Reap reclaims expired leases once.

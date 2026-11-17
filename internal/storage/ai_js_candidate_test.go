@@ -43,11 +43,29 @@ func TestAIEndpointCandidatesStayOutOfFacts(t *testing.T) {
 	require.Empty(t, candidates[0].PromotedEndpointID)
 	require.Equal(t, []string{"https://app.example.com/main.js"}, candidates[0].EvidenceRefs)
 
-	// A deterministic rule parser reproduces the same method+URL.
+	// A second run adds an observation without overwriting first attribution.
+	run := &ai.Run{ID: "air_history", ProjectID: "p1", Kind: ai.KindJSAPICandidates, Status: ai.RunRunning, CreatedAt: time.Now()}
+	require.NoError(t, store.CreateRun(ctx, run))
+	written, err = store.WriteJSEndpoints(ctx, "p1", run.ID, []ai.JSEndpoint{{
+		Method: "GET", URL: "HTTPS://APP.EXAMPLE.COM:443/api/user/../user/profile#fragment",
+		Confidence: "candidate", From: "https://app.example.com/other.js", EvidenceRefs: []string{"js:https://app.example.com/other.js"},
+	}})
+	require.NoError(t, err)
+	require.Equal(t, 1, written)
+	candidates, err = store.ListEndpointCandidates(ctx, model.EndpointCandidateQuery{ProjectID: "p1"})
+	require.NoError(t, err)
+	require.Len(t, candidates, 1)
+	require.Empty(t, candidates[0].RunID)
+	require.Equal(t, []string{"https://app.example.com/main.js"}, candidates[0].EvidenceRefs)
+	history, err := store.ListEndpointCandidates(ctx, model.EndpointCandidateQuery{ProjectID: "p1", RunID: run.ID})
+	require.NoError(t, err)
+	require.Len(t, history, 1)
+
+	// A deterministic rule parser reproduces the same method+URL and source.
 	now := time.Now().UTC()
 	require.NoError(t, store.UpsertEndpoint(ctx, &model.Endpoint{
 		ID: "ep1", ProjectID: "p1", Method: "GET", URL: "https://app.example.com/api/user/profile",
-		Confidence: "candidate", Source: "js", FirstSeen: now, LastSeen: now,
+		Confidence: "candidate", Source: "js", From: "https://app.example.com/main.js", FirstSeen: now, LastSeen: now,
 	}))
 
 	candidates, err = store.ListEndpointCandidates(ctx, model.EndpointCandidateQuery{ProjectID: "p1"})
@@ -59,4 +77,22 @@ func TestAIEndpointCandidatesStayOutOfFacts(t *testing.T) {
 	only, err := store.ListEndpointCandidates(ctx, model.EndpointCandidateQuery{ProjectID: "p1", Promoted: &promoted})
 	require.NoError(t, err)
 	require.Len(t, only, 1)
+
+	written, err = store.WriteJSEndpoints(ctx, "p1", "", []ai.JSEndpoint{{
+		Method: "GET", URL: "https://app.example.com/api/unrelated", Confidence: "candidate",
+		From: "https://app.example.com/a.js", EvidenceRefs: []string{"js:https://app.example.com/a.js"},
+	}})
+	require.NoError(t, err)
+	require.Equal(t, 1, written)
+	require.NoError(t, store.UpsertEndpoint(ctx, &model.Endpoint{
+		ID: "ep-unrelated", ProjectID: "p1", Method: "GET", URL: "https://app.example.com/api/unrelated",
+		Confidence: "candidate", Source: "js", From: "https://app.example.com/b.js", FirstSeen: now, LastSeen: now,
+	}))
+	unrelated, err := store.ListEndpointCandidates(ctx, model.EndpointCandidateQuery{ProjectID: "p1"})
+	require.NoError(t, err)
+	for _, candidate := range unrelated {
+		if candidate.URL == "https://app.example.com/api/unrelated" {
+			require.Equal(t, "ep-unrelated", candidate.PromotedEndpointID, "different deterministic evidence is an independent reproduction")
+		}
+	}
 }

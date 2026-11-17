@@ -3,6 +3,7 @@ package storage
 import (
 	"context"
 	"database/sql"
+	"fmt"
 
 	"github.com/xyuxu/xlens/internal/scanner/model"
 )
@@ -14,62 +15,66 @@ type OutputRepo struct {
 
 func NewOutputRepo(db *sql.DB) *OutputRepo { return &OutputRepo{db: db} }
 
-// AppendStageOutputs persists a batch of stage outputs inside one transaction
-// (one fsync instead of one per record — the generate capability emits tens
-// of thousands of brute candidates per job). Order is preserved; seq values
-// stay monotonic per stage because inserts are serialized by SQLite writes.
+// AppendStageOutputs persists a batch in one immediate transaction. New
+// producer records carry (job_id, producer_seq), making retries idempotent
+// even when a crash forces a new attempt after a partial flush. The lease check rejects a stale worker even if it ignores
+// cancellation and tries to flush after another attempt has taken over.
 func (r *OutputRepo) AppendStageOutputs(ctx context.Context, batch []*model.StageOutput) (int64, error) {
 	if len(batch) == 0 {
 		return 0, nil
 	}
-	if len(batch) == 1 {
-		return r.AppendStageOutput(ctx, batch[0])
-	}
-	tx, err := r.db.BeginTx(ctx, nil)
-	if err != nil {
-		return 0, err
-	}
-	stmt, err := tx.PrepareContext(ctx, `
-INSERT INTO stage_output (stage_id, scan_id, record, created_at)
-VALUES (?, ?, ?, ?)`)
-	if err != nil {
-		_ = tx.Rollback()
-		return 0, err
-	}
-	defer stmt.Close()
 	var last int64
-	for _, o := range batch {
-		res, err := stmt.ExecContext(ctx, o.StageID, o.ScanID, rawJSON(o.Record), formatTime(o.CreatedAt))
+	err := immediateTx(ctx, r.db, func(conn *sql.Conn) error {
+		validated := map[string]bool{}
+		stmt, err := conn.PrepareContext(ctx, `
+INSERT INTO stage_output (stage_id, scan_id, job_id, attempt, producer_seq, record, created_at)
+VALUES (?, ?, ?, ?, ?, ?, ?)
+ON CONFLICT(job_id, producer_seq) WHERE job_id <> '' DO NOTHING`)
 		if err != nil {
-			_ = tx.Rollback()
-			return 0, err
+			return err
 		}
-		id, err := res.LastInsertId()
-		if err != nil {
-			_ = tx.Rollback()
-			return 0, err
+		defer func() { _ = stmt.Close() }()
+		for _, o := range batch {
+			if o.JobID != "" {
+				if !validated[o.JobID] {
+					if err := validateOutputProducer(ctx, conn, o); err != nil {
+						return err
+					}
+					validated[o.JobID] = true
+				}
+			}
+			if _, err := stmt.ExecContext(ctx, o.StageID, o.ScanID, o.JobID, o.Attempt, o.ProducerSeq, rawJSON(o.Record), formatTime(o.CreatedAt)); err != nil {
+				return err
+			}
 		}
-		last = id
+		return conn.QueryRowContext(ctx, `SELECT COALESCE(MAX(seq), 0) FROM stage_output WHERE stage_id = ?`, batch[len(batch)-1].StageID).Scan(&last)
+	})
+	return last, err
+}
+
+func validateOutputProducer(ctx context.Context, conn *sql.Conn, o *model.StageOutput) error {
+	var token, status string
+	var attempt int
+	var expires sql.NullString
+	err := conn.QueryRowContext(ctx, `SELECT lease_token, status, attempt, lease_expires_at FROM job WHERE id = ?`, o.JobID).
+		Scan(&token, &status, &attempt, &expires)
+	if err != nil {
+		return fmt.Errorf("validate output producer: %w", err)
 	}
-	if err := tx.Commit(); err != nil {
-		return 0, err
+	if token == "" || token != o.LeaseToken || attempt != o.Attempt ||
+		(status != string(model.JobLeased) && status != string(model.JobRunning)) ||
+		!expires.Valid || expires.String < formatTime(nowUTC()) {
+		return model.ErrLeaseLost
 	}
-	return last, nil
+	return nil
 }
 
 func (r *OutputRepo) AppendStageOutput(ctx context.Context, o *model.StageOutput) (int64, error) {
-	res, err := r.db.ExecContext(ctx, `
-INSERT INTO stage_output (stage_id, scan_id, record, created_at)
-VALUES (?, ?, ?, ?)`,
-		o.StageID, o.ScanID, rawJSON(o.Record), formatTime(o.CreatedAt))
-	if err != nil {
-		return 0, err
-	}
-	return res.LastInsertId()
+	return r.AppendStageOutputs(ctx, []*model.StageOutput{o})
 }
 
 func (r *OutputRepo) ListStageOutputs(ctx context.Context, stageID string, sinceSeq int64, limit int) ([]*model.StageOutput, error) {
-	sqlStr := `SELECT seq, stage_id, scan_id, record, created_at FROM stage_output
+	sqlStr := `SELECT seq, stage_id, scan_id, job_id, attempt, producer_seq, record, created_at FROM stage_output
 WHERE stage_id = ? AND seq > ? ORDER BY seq`
 	args := []any{stageID, sinceSeq}
 	if limit > 0 {
@@ -83,7 +88,7 @@ WHERE stage_id = ? AND seq > ? ORDER BY seq`
 	return collect(rows, func(row *sql.Rows) (*model.StageOutput, error) {
 		var o model.StageOutput
 		var rec, createdRaw []byte
-		if err := row.Scan(&o.Seq, &o.StageID, &o.ScanID, &rec, &createdRaw); err != nil {
+		if err := row.Scan(&o.Seq, &o.StageID, &o.ScanID, &o.JobID, &o.Attempt, &o.ProducerSeq, &rec, &createdRaw); err != nil {
 			return nil, err
 		}
 		o.Record = rec

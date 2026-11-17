@@ -13,12 +13,56 @@ export function testAIConfig() {
 }
 
 /** 一键获取模型：用表单当前填写的 base_url/key（可为未保存的草稿）探测端点的模型目录。 */
-export function fetchAIModels(draft?: { base_url?: string; api_key?: string; clear_api_key?: boolean }) {
+export function fetchAIModels(draft?: { base_url?: string; api_key?: string; clear_api_key?: boolean; allow_private?: boolean }) {
   return request<Api.AI.ModelList>({ url: '/ai/models', method: 'post', data: draft ?? {} });
 }
 
 export function createAIChat(data: Api.AI.ChatRequest) {
   return request<Api.AI.ChatResponse>({ url: '/ai/chat', method: 'post', data });
+}
+
+export function createAIAnalysis(assetId: string) {
+  return request<Api.AI.AnalyzeResult>({ url: '/ai/runs', method: 'post', data: { asset_id: assetId } });
+}
+
+export function createAIAssist(assetId: string) {
+  return request<Api.AI.AssistRunResult>({ url: '/ai/assist/runs', method: 'post', data: { asset_id: assetId } });
+}
+
+export function analyzeAIJS(data: Api.AI.JSAnalyzeRequest) {
+  return request<Api.AI.JSAnalyzeResult>({ url: '/ai/js/analyze', method: 'post', data });
+}
+
+export function fetchAIRuns(params?: Api.AI.ListParams) {
+  return request<Api.AI.Run[]>({ url: '/ai/runs', params });
+}
+
+export function fetchAIInsights(params?: Api.AI.ListParams) {
+  return request<Api.AI.Insight[]>({ url: '/ai/insights', params });
+}
+
+export function fetchAIActions(params?: Api.AI.ListParams) {
+  return request<Api.AI.Action[]>({ url: '/ai/actions', params });
+}
+
+export function approveAIAction(id: string) {
+  return request<Api.AI.AssistRunResult>({ url: `/ai/actions/${encodeURIComponent(id)}/approve`, method: 'post' });
+}
+
+export function rejectAIAction(id: string) {
+  return request<Api.AI.AssistRunResult>({ url: `/ai/actions/${encodeURIComponent(id)}/reject`, method: 'post' });
+}
+
+export function stopAIAction(id: string) {
+  return request<Api.AI.Action>({ url: `/ai/actions/${encodeURIComponent(id)}/stop`, method: 'post' });
+}
+
+export function cancelAIRun(id: string) {
+  return request<Api.AI.Run>({ url: `/ai/runs/${encodeURIComponent(id)}/cancel`, method: 'post' });
+}
+
+export function fetchAIEndpointCandidates(params?: Api.AI.ListParams & { promoted?: boolean }) {
+  return request<Api.AI.Page<Api.AI.EndpointCandidate>>({ url: '/ai/endpoint-candidates', params });
 }
 
 export interface ChatStreamOptions {
@@ -100,11 +144,11 @@ export async function streamAIChat(data: Api.AI.ChatRequest, options: ChatStream
 }
 
 /** 读取已持久化的对话记录（刷新后恢复上下文）。 */
-export function fetchAIChatMessages(conversationId = 'default') {
-  return request<Api.AI.ChatMessageList>({ url: '/ai/chat/messages', params: { conversation_id: conversationId } });
+export function fetchAIChatMessages(conversationId = 'default', projectId?: string) {
+  return request<Api.AI.ChatMessageList>({ url: '/ai/chat/messages', params: { conversation_id: conversationId, project_id: projectId } });
 }
 
 /** 清空对话：这是删除会话记录的唯一入口。 */
-export function clearAIChatMessages(conversationId = 'default') {
-  return request<Api.AI.ClearChatResult>({ url: '/ai/chat/messages', method: 'delete', params: { conversation_id: conversationId } });
+export function clearAIChatMessages(conversationId = 'default', projectId?: string) {
+  return request<Api.AI.ClearChatResult>({ url: '/ai/chat/messages', method: 'delete', params: { conversation_id: conversationId, project_id: projectId } });
 }

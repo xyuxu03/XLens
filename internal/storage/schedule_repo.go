@@ -127,6 +127,36 @@ UPDATE scan_schedule SET last_run_at = ?, next_run_at = ?, last_scan_id = ?, las
 	return err
 }
 
+// ClaimScheduleRun atomically claims exactly one fire generation before a scan
+// is created. The expected next-run timestamp and run count form the CAS
+// version, so concurrent runners cannot both create a scan for the same fire.
+func (r *ScheduleRepo) ClaimScheduleRun(ctx context.Context, id string, expectedRunCount int, expectedNext *time.Time, lastRun time.Time, nextRun *time.Time) (bool, error) {
+	res, err := r.db.ExecContext(ctx, `
+UPDATE scan_schedule SET last_run_at = ?, next_run_at = ?, last_scan_id = '', last_error = '',
+    enabled = CASE WHEN kind = 'once' THEN 0 ELSE enabled END,
+    run_count = run_count + 1, updated_at = ?
+WHERE id = ? AND run_count = ? AND next_run_at IS ?`,
+		formatTime(lastRun), nullableTime(nextRun), formatTime(nowUTC()), id, expectedRunCount, nullableTime(expectedNext))
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n == 1, err
+}
+
+// CompleteScheduleRun attaches the outcome only to the claimed generation.
+func (r *ScheduleRepo) CompleteScheduleRun(ctx context.Context, id string, runCount int, scanID, errMsg string) (bool, error) {
+	res, err := r.db.ExecContext(ctx, `
+UPDATE scan_schedule SET last_scan_id = ?, last_error = ?, updated_at = ?
+WHERE id = ? AND run_count = ?`,
+		scanID, errMsg, formatTime(nowUTC()), id, runCount)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n == 1, err
+}
+
 func (r *ScheduleRepo) SetScheduleEnabled(ctx context.Context, id string, enabled bool, nextRun *time.Time) error {
 	res, err := r.db.ExecContext(ctx, `UPDATE scan_schedule SET enabled = ?, next_run_at = ?, updated_at = ? WHERE id = ?`,
 		enabled, nullableTime(nextRun), formatTime(nowUTC()), id)

@@ -262,7 +262,7 @@ func TestOpenAICompatibleEndpoint(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	model, err := einoadk.NewOpenAI(ai.Config{
-		Provider: "openai", APIKey: "test-key", BaseURL: srv.URL, Model: "test-model", MaxOutputTokens: 128,
+		Provider: "openai", APIKey: "test-key", BaseURL: srv.URL, Model: "test-model", MaxOutputTokens: 128, AllowPrivate: true,
 	})
 	require.NoError(t, err)
 	out, err := model.Complete(ctx, ai.CompletionRequest{Input: "return a small JSON object", MaxOutputTokens: 128})

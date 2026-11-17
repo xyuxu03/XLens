@@ -22,6 +22,7 @@ var (
 	ErrInvalidInput   = errors.New("invalid ai input")
 	ErrInvalidModel   = errors.New("invalid model response")
 	ErrEvidenceNeeded = errors.New("model response has no valid evidence reference")
+	ErrMaxTurns       = errors.New("max_turns_exceeded")
 )
 
 type RunStatus string
@@ -38,26 +39,29 @@ const (
 )
 
 type Run struct {
-	ID            string     `json:"id"`
-	ProjectID     string     `json:"project_id"`
-	ScanID        string     `json:"scan_id,omitempty"`
-	AssetID       string     `json:"asset_id,omitempty"`
-	Kind          string     `json:"kind"`
-	Mode          string     `json:"mode"`
-	Status        RunStatus  `json:"status"`
-	Provider      string     `json:"provider"`
-	Model         string     `json:"model"`
-	PromptVersion string     `json:"prompt_version"`
-	ActionRound   int        `json:"action_round"`
-	Summary       string     `json:"summary,omitempty"`
-	ModelCalls    int        `json:"model_calls"`
-	InputTokens   int        `json:"input_tokens"`
-	OutputTokens  int        `json:"output_tokens"`
-	CacheHit      bool       `json:"cache_hit"`
-	Error         string     `json:"error,omitempty"`
-	CreatedAt     time.Time  `json:"created_at"`
-	StartedAt     *time.Time `json:"started_at,omitempty"`
-	FinishedAt    *time.Time `json:"finished_at,omitempty"`
+	ID               string     `json:"id"`
+	ProjectID        string     `json:"project_id"`
+	ScanID           string     `json:"scan_id,omitempty"`
+	AssetID          string     `json:"asset_id,omitempty"`
+	Kind             string     `json:"kind"`
+	Mode             string     `json:"mode"`
+	Status           RunStatus  `json:"status"`
+	Provider         string     `json:"provider"`
+	Model            string     `json:"model"`
+	PromptVersion    string     `json:"prompt_version"`
+	ActionRound      int        `json:"action_round"`
+	Summary          string     `json:"summary,omitempty"`
+	ModelCalls       int        `json:"model_calls"`
+	InputTokens      int        `json:"input_tokens"`
+	OutputTokens     int        `json:"output_tokens"`
+	CacheHit         bool       `json:"cache_hit"`
+	Error            string     `json:"error,omitempty"`
+	TokenUsageSource string     `json:"token_usage_source,omitempty"`
+	Version          int        `json:"-"`
+	UserID           string     `json:"-"`
+	CreatedAt        time.Time  `json:"created_at"`
+	StartedAt        *time.Time `json:"started_at,omitempty"`
+	FinishedAt       *time.Time `json:"finished_at,omitempty"`
 }
 
 type Insight struct {
@@ -109,6 +113,30 @@ type Store interface {
 	AppendChatMessage(ctx context.Context, m *StoredChatMessage) error
 	ListChatMessages(ctx context.Context, conversationID string, limit int) ([]*StoredChatMessage, error)
 	ClearChatMessages(ctx context.Context, conversationID string) (int, error)
+}
+
+// OwnedChatStore binds transcripts to the authenticated principal and the
+// immutable chat project scope. Legacy Store implementations remain useful in
+// unit tests and unauthenticated local embeddings; authenticated API traffic
+// requires this interface.
+type OwnedChatStore interface {
+	AppendOwnedChatMessage(ctx context.Context, m *StoredChatMessage) error
+	ListOwnedChatMessages(ctx context.Context, userID, projectID, conversationID string, limit int) ([]*StoredChatMessage, error)
+	ClearOwnedChatMessages(ctx context.Context, userID, projectID, conversationID string) (int, error)
+}
+
+// RunCompletionStore makes result creation and terminal Run CAS one SQLite
+// transaction. Implementations must reject completion of a cancelled run.
+type AtomicJSEndpointSink interface {
+	JSEndpointSink
+	AtomicJSEndpointSink()
+}
+
+type RunCompletionStore interface {
+	CompleteInsightRun(ctx context.Context, run *Run, insight *Insight) error
+	CompleteJSRun(ctx context.Context, run *Run, insight *Insight, endpoints []JSEndpoint) (int, error)
+	CompleteCachedJSRun(ctx context.Context, run *Run, endpoints []JSEndpoint) (int, error)
+	ReplayJSRun(ctx context.Context, run *Run, endpoints []JSEndpoint) (int, error)
 }
 
 type SettingsStore interface {

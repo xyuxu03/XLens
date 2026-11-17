@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -14,6 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/xyuxu/xlens/internal/enrich/monitor"
+	"github.com/xyuxu/xlens/internal/netx"
 	"github.com/xyuxu/xlens/internal/service/notify"
 	"github.com/xyuxu/xlens/internal/storage"
 )
@@ -39,6 +41,7 @@ func TestNotifyIntelWebhook(t *testing.T) {
 	defer srv.Close()
 
 	svc := notify.NewNotificationService(store, store, nil, "http://console", slog.Default())
+	svc.SetOutboundRules(netx.Rules{AllowIP: func(ip netip.Addr) bool { return ip.IsLoopback() }})
 	enabled := true
 	_, err = svc.Create(ctx, notify.NotificationChannelRequest{
 		Name: "hook", Kind: "webhook", Config: map[string]any{"url": srv.URL},

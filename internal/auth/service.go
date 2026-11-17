@@ -31,7 +31,7 @@ var (
 	// ErrRegistrationClosed is returned when self-registration is disabled:
 	// open registration exists only for the first-boot system_admin
 	// bootstrap — afterwards accounts are created by the system_admin.
-	ErrRegistrationClosed = errors.New("registration is closed: accounts are created by the system_admin")
+	ErrRegistrationClosed = user.ErrRegistrationClosed
 )
 
 // Service is the account system: login, session refresh and user management.
@@ -155,12 +155,9 @@ func (s *Service) Refresh(ctx context.Context, refreshToken string) (*Session, e
 	if err != nil {
 		return nil, ErrInvalidCredentials
 	}
-	u, err := s.users.GetUser(ctx, claims.UserID)
+	u, err := s.sessionUser(ctx, claims)
 	if err != nil {
-		return nil, ErrInvalidCredentials
-	}
-	if u.Disabled {
-		return nil, ErrUserDisabled
+		return nil, err
 	}
 	access, refresh, err := s.tokens.Mint(u)
 	if err != nil {
@@ -187,8 +184,16 @@ func (p Principal) Admin() bool { return p.Kind == user.RoleAdmin || p.Kind == u
 // (system_admin only; ADR 0007 §6).
 func (p Principal) CanManageUsers() bool { return p.Kind == user.RoleSystemAdmin }
 
-// VerifyAccess validates an access token into a principal.
+// VerifyAccess validates an access token and its current account state. It is
+// kept for embedders without a request context; HTTP callers should use
+// VerifyAccessContext so cancellation and deadlines reach the account lookup.
 func (s *Service) VerifyAccess(token string) (*Principal, error) {
+	return s.VerifyAccessContext(context.Background(), token)
+}
+
+// VerifyAccessContext rejects stale roles/session versions and disabled or
+// deleted accounts immediately, rather than trusting claims until expiry.
+func (s *Service) VerifyAccessContext(ctx context.Context, token string) (*Principal, error) {
 	if s.tokens == nil {
 		return nil, errors.New("auth tokens not configured")
 	}
@@ -196,7 +201,25 @@ func (s *Service) VerifyAccess(token string) (*Principal, error) {
 	if err != nil {
 		return nil, ErrInvalidCredentials
 	}
-	return &Principal{Kind: claims.Role, UserID: claims.UserID, Username: claims.Username}, nil
+	u, err := s.sessionUser(ctx, claims)
+	if err != nil {
+		return nil, err
+	}
+	return &Principal{Kind: u.Role, UserID: u.ID, Username: u.Username}, nil
+}
+
+func (s *Service) sessionUser(ctx context.Context, claims *Claims) (*user.User, error) {
+	u, err := s.users.GetUser(ctx, claims.UserID)
+	if err != nil {
+		return nil, ErrInvalidCredentials
+	}
+	if u.Disabled {
+		return nil, ErrUserDisabled
+	}
+	if u.SessionVersion != claims.SessionVersion || u.Role != claims.Role {
+		return nil, ErrInvalidCredentials
+	}
+	return u, nil
 }
 
 // UserInfo is the frontend Api.Auth.UserInfo shape. Roles map to the soybean

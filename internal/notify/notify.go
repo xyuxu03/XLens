@@ -21,6 +21,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/xyuxu/xlens/internal/netx"
 )
 
 // Channel kinds.
@@ -140,11 +142,20 @@ func (m Message) Markdown() string {
 	return b.String()
 }
 
-// Send dispatches a message to one channel configuration.
+// Send dispatches a message to one channel configuration. Notification egress
+// is public-only by default, including DNS answers and every redirect hop.
 func Send(ctx context.Context, hc *http.Client, kind string, cfg map[string]any, msg Message) error {
-	if hc == nil {
-		hc = http.DefaultClient
+	return SendWithRules(ctx, hc, kind, cfg, msg, netx.PublicOnlyRules())
+}
+
+// SendWithRules allows an explicitly controlled private destination while
+// preserving the same DNS and redirect checks as the public-only default.
+func SendWithRules(ctx context.Context, hc *http.Client, kind string, cfg map[string]any, msg Message, rules netx.Rules) error {
+	guarded, err := netx.GuardedClient(hc, rules.ProxyURL, rules)
+	if err != nil {
+		return err
 	}
+	hc = guarded
 	switch kind {
 	case KindWebhook:
 		return sendWebhook(ctx, hc, cfg, msg)
@@ -181,6 +192,10 @@ func postJSON(ctx context.Context, hc *http.Client, rawURL string, body any, hea
 }
 
 func postRaw(ctx context.Context, hc *http.Client, rawURL, contentType string, body []byte, headers map[string]string) error {
+	u, parseErr := url.Parse(rawURL)
+	if parseErr != nil || u.Host == "" || u.User != nil || (u.Scheme != "http" && u.Scheme != "https") {
+		return fmt.Errorf("notification destination must be an http(s) URL without userinfo")
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, rawURL, bytes.NewReader(body))
 	if err != nil {
 		return err

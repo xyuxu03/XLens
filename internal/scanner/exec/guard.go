@@ -1,11 +1,13 @@
 package exec
 
 import (
+	"context"
 	"net/netip"
 	"net/url"
 	"strings"
 
 	"github.com/xyuxu/xlens/internal/core/asset"
+	"github.com/xyuxu/xlens/internal/netx"
 	"github.com/xyuxu/xlens/internal/scanner/merger"
 	"github.com/xyuxu/xlens/internal/scanner/policy"
 )
@@ -123,6 +125,34 @@ func (g guard) ipAllowed(ip netip.Addr) bool {
 		}
 	}
 	return g.egress.Allowed(ip)
+}
+
+// resolvedIPAllowed is the packet-boundary check applied after DNS. Scope
+// CIDRs constrain resolved addresses just like literal IP targets; a scope
+// containing only domains deliberately leaves derived IPs unrestricted.
+func (g guard) resolvedIPAllowed(ip netip.Addr) bool {
+	if !g.ipAllowed(ip) {
+		return false
+	}
+	return g.scope == nil || g.scope.InScope(asset.TypeIP, ip.String())
+}
+
+// rules adapts the executor's policy to netx without introducing a netx ->
+// scanner/merger dependency. The key keeps policy-specific engine pools apart.
+func (g guard) rules(upstream string) netx.Rules {
+	return netx.Rules{
+		AllowHost: g.hostAllowed,
+		AllowIP:   g.resolvedIPAllowed,
+		Key:       g.key(),
+		ProxyURL:  upstream,
+	}
+}
+
+// ContextWithGuard installs the same resolved-IP policy used by GuardProxy for
+// raw TCP adapters and first-party preflight clients whose capability query
+// types have no policy field.
+func ContextWithGuard(ctx context.Context, enforcement *policy.Enforcement, upstream string) context.Context {
+	return netx.WithRules(ctx, guardOf(enforcement).rules(upstream))
 }
 
 // prefixAllowed decides a CIDR target: denied when it intersects any deny

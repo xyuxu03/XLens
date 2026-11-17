@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/xyuxu/xlens/internal/core/asset"
+	"github.com/xyuxu/xlens/internal/netx"
 	"github.com/xyuxu/xlens/internal/scanner/model"
 	"github.com/xyuxu/xlens/internal/scanner/policy"
 )
@@ -71,9 +72,17 @@ func preflightAuth(ctx context.Context, store model.EventStore, scanID string, t
 	if auth.Cookies != "" {
 		hdrs["Cookie"] = auth.Cookies
 	}
-	client := &http.Client{Timeout: 8 * time.Second, CheckRedirect: func(req *http.Request, via []*http.Request) error {
+	rules, ok := netx.RulesFromContext(ctx)
+	if !ok {
+		rules = netx.PublicOnlyRules()
+	}
+	client, err := netx.GuardedClient(&http.Client{Timeout: 8 * time.Second, CheckRedirect: func(req *http.Request, via []*http.Request) error {
 		return http.ErrUseLastResponse // do not follow: the first verdict is what matters
-	}}
+	}}, rules.ProxyURL, rules)
+	if err != nil {
+		log.Warn("auth preflight: build guarded client failed", "err", err)
+		return
+	}
 	for _, scheme := range []string{"https", "http"} {
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, scheme+"://"+target+"/", nil)
 		if err != nil {

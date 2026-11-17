@@ -1,13 +1,29 @@
 package scheduler
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
+	"time"
 
+	"github.com/google/uuid"
 	"github.com/xyuxu/xlens/internal/scanner/model"
 )
 
-// evaluateScan advances one scan's state machine by one pass.
+// evaluateScan advances one scan's state machine by one pass. A database
+// lease covers both Run ticks and lifecycle entry points, so materialization
+// and settlement cannot interleave across schedulers or processes.
 func (s *Scheduler) evaluateScan(ctx context.Context, scanID string) error {
+	token := uuid.NewString()
+	acquired, err := s.store.AcquireScheduler(ctx, scanID, "scheduler", token, 30*time.Second)
+	if err != nil || !acquired {
+		return err
+	}
+	defer func() { _ = s.store.ReleaseScheduler(context.Background(), scanID, token) }()
+	return s.evaluateScanLocked(ctx, scanID)
+}
+
+func (s *Scheduler) evaluateScanLocked(ctx context.Context, scanID string) error {
 	sc, err := s.store.GetScan(ctx, scanID)
 	if err != nil {
 		return err
@@ -33,7 +49,11 @@ func (s *Scheduler) evaluateScan(ctx context.Context, scanID string) error {
 
 // startScan transitions a fresh scan to running.
 func (s *Scheduler) startScan(ctx context.Context, sc *model.Scan) error {
-	if err := s.store.UpdateScanStatus(ctx, sc.ID, model.ScanRunning, ""); err != nil {
+	if err := s.store.UpdateTargetSetState(ctx, sc.TargetSetID, model.TargetStateExpanded); err != nil {
+		return err
+	}
+	updated, err := s.store.UpdateScanStatusIfCurrent(ctx, sc.ID, model.ScanPending, model.ScanRunning, "")
+	if err != nil || !updated {
 		return err
 	}
 	_ = s.event(ctx, sc.ID, EvScanStarted, map[string]any{"pipeline": sc.Pipeline})
@@ -78,11 +98,15 @@ func (s *Scheduler) driveRunning(ctx context.Context, sc *model.Scan, stages []*
 			// Auto-skip optional stages whose capability has no executor
 			// wired (e.g. fuzz when adapters.fuzz.enabled=false): mark done so the
 			// scan proceeds instead of hanging on a stage no worker leases.
-			if st.Optional && !s.capAvailable(st.Capability) {
-				if err := s.store.UpdateStageStatus(ctx, st.ID, model.StageDone, "capability not available"); err != nil {
+			if !s.capAvailable(st.Capability) {
+				status, eventType := model.StageFailed, EvStageFailed
+				if st.Optional {
+					status, eventType = model.StageDone, EvStageDone
+				}
+				if err := s.store.UpdateStageStatus(ctx, st.ID, status, "capability not available"); err != nil {
 					return err
 				}
-				_ = s.event(ctx, sc.ID, EvStageDone, map[string]any{"stage": st.Name, "capability": st.Capability, "skipped": "no executor"})
+				_ = s.event(ctx, sc.ID, eventType, map[string]any{"stage": st.Name, "capability": st.Capability, "skipped": "no executor"})
 				changed = true
 				continue
 			}
@@ -115,7 +139,9 @@ func (s *Scheduler) driveRunning(ctx context.Context, sc *model.Scan, stages []*
 				continue
 			}
 			status, errMsg, typ := model.StageDone, "", EvStageDone
-			if counts.Failed > 0 && counts.Done == 0 {
+			if counts.Dead > 0 {
+				status, errMsg, typ = model.StageFailed, "one or more jobs exhausted leases", EvStageFailed
+			} else if counts.Failed > 0 && counts.Done == 0 {
 				status, errMsg, typ = model.StageFailed, "all jobs failed", EvStageFailed
 			}
 			if err := s.store.UpdateStageStatus(ctx, st.ID, status, errMsg); err != nil {
@@ -194,10 +220,23 @@ func (s *Scheduler) checkFeedback(ctx context.Context, sc *model.Scan, stages []
 				}
 				continue
 			}
+			converted, err = s.unseenStageInputs(ctx, st.ID, converted)
+			if err != nil {
+				return false, err
+			}
+			if len(converted) == 0 {
+				if err := s.store.SetStageCursor(ctx, st.ID, key, newSeq); err != nil {
+					return false, err
+				}
+				continue
+			}
 			if err := s.store.UpdateStageStatus(ctx, st.ID, model.StagePending, "feedback"); err != nil {
 				return false, err
 			}
 			if err := s.store.UpdateStageFeedback(ctx, st.ID, st.Round+1, st.BudgetUsed); err != nil {
+				return false, err
+			}
+			if err := s.reopenDoneDescendants(ctx, stages, st.Name); err != nil {
 				return false, err
 			}
 			_ = s.event(ctx, sc.ID, EvStageFeedback, map[string]any{
@@ -210,6 +249,68 @@ func (s *Scheduler) checkFeedback(ctx context.Context, sc *model.Scan, stages []
 		}
 	}
 	return false, nil
+}
+
+// unseenStageInputs filters records already materialized by this stage. The
+// durable job inputs, rather than process memory, provide restart-safe feedback
+// deduplication (for example a certificate repeating the same SAN every round).
+func (s *Scheduler) unseenStageInputs(ctx context.Context, stageID string, records []json.RawMessage) ([]json.RawMessage, error) {
+	jobs, err := s.store.ListJobsByStage(ctx, stageID)
+	if err != nil {
+		return nil, err
+	}
+	seen := make(map[string]struct{})
+	for _, job := range jobs {
+		var inputs []json.RawMessage
+		if err := json.Unmarshal(job.Inputs, &inputs); err != nil {
+			return nil, err
+		}
+		for _, input := range inputs {
+			var compact bytes.Buffer
+			if err := json.Compact(&compact, input); err != nil {
+				return nil, err
+			}
+			seen[compact.String()] = struct{}{}
+		}
+	}
+	out := make([]json.RawMessage, 0, len(records))
+	for _, record := range records {
+		var compact bytes.Buffer
+		if err := json.Compact(&compact, record); err != nil {
+			return nil, err
+		}
+		if _, exists := seen[compact.String()]; !exists {
+			out = append(out, record)
+		}
+	}
+	return out, nil
+}
+
+// reopenDoneDescendants propagates a feedback generation through ordinary
+// input edges. Existing cursors are retained, so each downstream stage consumes
+// only newly produced records instead of replaying the entire scan.
+func (s *Scheduler) reopenDoneDescendants(ctx context.Context, stages []*model.Stage, root string) error {
+	affected := map[string]bool{root: true}
+	changed := true
+	for changed {
+		changed = false
+		for _, candidate := range stages {
+			if affected[candidate.Name] || candidate.Status != model.StageDone {
+				continue
+			}
+			for _, edge := range candidate.Inputs {
+				if affected[edge.From] {
+					if err := s.store.UpdateStageStatus(ctx, candidate.ID, model.StagePending, "upstream feedback"); err != nil {
+						return err
+					}
+					affected[candidate.Name] = true
+					changed = true
+					break
+				}
+			}
+		}
+	}
+	return nil
 }
 
 // settleScan finalizes the scan when all stages are terminal.
@@ -239,23 +340,35 @@ func (s *Scheduler) settleScan(ctx context.Context, sc *model.Scan) error {
 		status = model.ScanFailed
 		errMsg = "one or more stages failed"
 	}
-	if err := s.store.UpdateScanStatus(ctx, sc.ID, status, errMsg); err != nil {
+	updated, err := s.store.UpdateScanStatusIfCurrent(ctx, sc.ID, model.ScanRunning, status, errMsg)
+	if err != nil || !updated {
 		return err
 	}
-	// The completion event carries the outcome stats so zero-finding or
-	// partial-failure scans are visible from the timeline (audit P1-1/P1-2).
+	if err := s.store.UpdateTargetSetState(ctx, sc.TargetSetID, model.TargetStateDone); err != nil {
+		return err
+	}
+	// Publish the final aggregate before emitting completion. Consumers must
+	// never receive the previous tick's progress in a terminal event.
+	if err := s.reportProgress(ctx, sc.ID); err != nil {
+		return err
+	}
+	finalScan, err := s.store.GetScan(ctx, sc.ID)
+	if err != nil {
+		return err
+	}
 	_ = s.event(ctx, sc.ID, EvScanCompleted, map[string]any{
 		"status":   string(status),
-		"findings": sc.Progress.Findings,
-		"done":     sc.Progress.Done,
-		"failed":   sc.Progress.Failed,
-		"total":    sc.Progress.TotalJobs,
+		"findings": finalScan.Progress.Findings,
+		"done":     finalScan.Progress.Done,
+		"failed":   finalScan.Progress.Failed,
+		"dead":     finalScan.Progress.Dead,
+		"total":    finalScan.Progress.TotalJobs,
 	})
 	if status == model.ScanFailed {
 		_ = s.event(ctx, sc.ID, EvScanFailed, map[string]any{"error": errMsg})
 	}
 	s.fireComplete(sc.ID, status)
-	return s.reportProgress(ctx, sc.ID)
+	return nil
 }
 
 // fireComplete runs the optional post-scan hook detached from the control
@@ -264,15 +377,19 @@ func (s *Scheduler) fireComplete(scanID string, status model.ScanStatus) {
 	if s.onScanComplete == nil || status != model.ScanCompleted {
 		return
 	}
+	ctx := s.runCtx
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	s.hooks.Add(1)
 	go func() {
+		defer s.hooks.Done()
 		defer func() {
 			if r := recover(); r != nil {
 				s.log.Error("on_scan_complete panic", "panic", r, "scan", scanID)
 			}
 		}()
-		// Deliberately not tied to the scan context: enrichment continues
-		// after the scan is already terminal.
-		s.onScanComplete(context.Background(), scanID) //nolint:contextcheck
+		s.onScanComplete(ctx, scanID)
 	}()
 }
 
@@ -287,7 +404,8 @@ func (s *Scheduler) drainPausing(ctx context.Context, sc *model.Scan, stages []*
 		return s.reportProgress(ctx, sc.ID)
 	}
 	// Queued jobs stay queued (they will not be leased while paused).
-	if err := s.store.UpdateScanStatus(ctx, sc.ID, model.ScanPaused, ""); err != nil {
+	updated, err := s.store.UpdateScanStatusIfCurrent(ctx, sc.ID, model.ScanPausing, model.ScanPaused, "")
+	if err != nil || !updated {
 		return err
 	}
 	return s.event(ctx, sc.ID, EvScanPaused, nil)
@@ -331,29 +449,26 @@ func (s *Scheduler) finishCancelling(ctx context.Context, sc *model.Scan, stages
 		TotalJobs: counts.Total,
 		Done:      counts.Done,
 		Failed:    counts.Failed,
+		Dead:      counts.Dead,
 		Cancelled: counts.Cancelled + counts.Queued + counts.Leased + counts.Running,
 	}); err != nil {
 		return err
 	}
-	if err := s.store.UpdateScanStatus(ctx, sc.ID, model.ScanCancelled, ""); err != nil {
+	updated, err := s.store.UpdateScanStatusIfCurrent(ctx, sc.ID, model.ScanCancelling, model.ScanCancelled, "")
+	if err != nil || !updated {
 		return err
 	}
 	return s.event(ctx, sc.ID, EvScanCancelled, nil)
 }
 
-// depsSettled reports whether all dependencies are terminal.
-// Optional (best-effort) dependencies do NOT block downstream stages: if
-// a dep is Optional, the downstream can start as soon as the non-optional
-// deps are settled. This prevents a slow brute/generate stage from blocking
-// the entire resolve→http→vuln chain when passive subdomain sources already
-// produced results (the brute outputs arrive later via the feedback edge).
+// depsSettled reports whether every input dependency has reached a stable
+// terminal watermark. Optional controls failure propagation, not readiness:
+// starting a consumer before an optional producer finishes would silently
+// discard all of that producer's later output.
 func depsSettled(st *model.Stage, byName map[string]*model.Stage) bool {
 	for _, d := range st.Deps {
 		dep, ok := byName[d]
 		if !ok {
-			continue
-		}
-		if dep.Optional {
 			continue
 		}
 		if !dep.Status.Terminal() {
@@ -417,6 +532,7 @@ func (s *Scheduler) reportProgress(ctx context.Context, scanID string) error {
 		Running:   counts.Running,
 		Done:      counts.Done,
 		Failed:    counts.Failed,
+		Dead:      counts.Dead,
 		Cancelled: counts.Cancelled,
 		Findings:  findings,
 	})

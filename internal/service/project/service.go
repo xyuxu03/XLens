@@ -34,6 +34,13 @@ type ProjectService struct {
 	// proxies validates egress_policy.proxy_id references against the pool;
 	// nil = format check only.
 	proxies *platform.ProxyService
+	// cleanup runs only after a successful atomic delete. The composition root
+	// can use it to remove non-database artifacts such as screenshots.
+	cleanup func(context.Context, string)
+}
+
+type atomicProjectDeleteStore interface {
+	DeleteProjectAtomic(ctx context.Context, id string) error
 }
 
 // WithDeleteGuards wires the stores the delete path needs.
@@ -54,6 +61,14 @@ func (s *ProjectService) WithAudit(a *platform.AuditService) *ProjectService {
 // validation (nil = references are format-checked only).
 func (s *ProjectService) WithProxies(p *platform.ProxyService) *ProjectService {
 	s.proxies = p
+	return s
+}
+
+// WithDeleteCleanup registers cleanup for artifacts outside the DB transaction
+// (for example, <data>/screenshots/<project-id>). It runs synchronously only
+// after the database delete commits, never on a rejected/active project.
+func (s *ProjectService) WithDeleteCleanup(cleanup func(context.Context, string)) *ProjectService {
+	s.cleanup = cleanup
 	return s
 }
 
@@ -165,6 +180,18 @@ func (s *ProjectService) Delete(ctx context.Context, ref string) error {
 	if err != nil {
 		return err
 	}
+	if atomic, ok := s.projects.(atomicProjectDeleteStore); ok {
+		if err := atomic.DeleteProjectAtomic(ctx, p.ID); err != nil {
+			return err
+		}
+		if s.cleanup != nil {
+			s.cleanup(context.WithoutCancel(ctx), p.ID)
+		}
+		s.audit.Record(ctx, audit.ActionProjectDeleted, "project", p.ID, p.Name)
+		return nil
+	}
+	// Lightweight alternative stores used by embedders/tests may not expose the
+	// transactional method; retain the old guarded flow for those stores.
 	if s.scans != nil {
 		active, err := s.scans.ListActiveScans(ctx)
 		if err != nil {
@@ -183,6 +210,9 @@ func (s *ProjectService) Delete(ctx context.Context, ref string) error {
 	}
 	if err := s.projects.DeleteProject(ctx, p.ID); err != nil {
 		return err
+	}
+	if s.cleanup != nil {
+		s.cleanup(context.WithoutCancel(ctx), p.ID)
 	}
 	s.audit.Record(ctx, audit.ActionProjectDeleted, "project", p.ID, p.Name)
 	return nil

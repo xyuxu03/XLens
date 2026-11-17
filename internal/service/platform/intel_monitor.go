@@ -272,9 +272,9 @@ func (s *IntelMonitorService) execute(ctx context.Context, m *monitor.Monitor) (
 	if newCount > 0 && s.notify != nil {
 		if fresh, err := s.store.ListResultsSince(ctx, m.ID, now.Add(-time.Second)); err == nil && len(fresh) > 0 {
 			mc := *m
-			// Detach from the run's cancellation but keep trace values: the
-			// notification must still be delivered if the caller goes away.
-			go s.notify(context.WithoutCancel(ctx), &mc, fresh)
+			// Keep delivery in the monitored run: no detached goroutine can
+			// outlive the runtime root or race database closure during shutdown.
+			s.notify(runCtx, &mc, fresh)
 		}
 	}
 	finished := s.now().UTC()

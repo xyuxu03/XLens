@@ -54,10 +54,14 @@ func rateKey(c *gin.Context) string {
 		b, _ := io.ReadAll(io.LimitReader(c.Request.Body, 64<<10))
 		c.Request.Body = io.NopCloser(bytes.NewReader(b))
 		var body struct {
+			UserName string `json:"userName"`
 			Username string `json:"username"`
 			Email    string `json:"email"`
 		}
 		if err := json.Unmarshal(b, &body); err == nil {
+			if u := strings.ToLower(strings.TrimSpace(body.UserName)); u != "" {
+				return "u:" + u
+			}
 			if u := strings.ToLower(strings.TrimSpace(body.Username)); u != "" {
 				return "u:" + u
 			}

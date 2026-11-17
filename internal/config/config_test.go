@@ -3,6 +3,7 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 
@@ -82,4 +83,46 @@ engine:
 `)
 	_, err := Load(p)
 	require.Error(t, err)
+}
+
+func TestWriteDefaultConcurrentCreationKeepsOneToken(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config", "xlens.yaml")
+	const attempts = 8
+	tokens := make(chan string, attempts)
+	errs := make(chan error, attempts)
+	var wg sync.WaitGroup
+	for range attempts {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			token, err := WriteDefault(path)
+			tokens <- token
+			errs <- err
+		}()
+	}
+	wg.Wait()
+	close(tokens)
+	close(errs)
+
+	var winningToken string
+	for token := range tokens {
+		if token != "" {
+			require.Empty(t, winningToken, "only one creator may win")
+			winningToken = token
+		}
+	}
+	require.NotEmpty(t, winningToken)
+	errorCount := 0
+	for err := range errs {
+		if err != nil {
+			errorCount++
+		}
+	}
+	require.Equal(t, attempts-1, errorCount)
+	cfg, err := Load(path)
+	require.NoError(t, err)
+	require.Equal(t, winningToken, cfg.Token)
+	info, err := os.Stat(path)
+	require.NoError(t, err)
+	require.Zero(t, info.Mode().Perm()&0o077)
 }

@@ -27,7 +27,7 @@
 | `Load(path string) (*Config, error)` | `path` 为空时只加载默认值与环境变量；非空时叠加 YAML。环境变量前缀 `XLENS_`，前缀去掉后转小写，`__` 映射为 `.`（如 `XLENS_DATABASE__PATH` → `database.path`）。任何阶段失败都返回带上下文的错误（`load defaults:` / `load <path>:` / `load env:` / `unmarshal:`），校验失败返回具体字段错误 |
 | `(*EngineConfig).For(capability string) CapabilityConfig` | 查 `Capabilities[capability]`；其中为 0 的 `Concurrency` / `Timeout` / `MaxAttempts` 分别用 `DefaultConcurrency`、`DefaultTimeout`、`DefaultMaxAttempts` 补齐；未配置的能力返回全默认值。不会修改接收者 |
 | `GenerateToken() (string, error)` | 用 `crypto/rand` 生成 24 字节并编码为 hex 的 token |
-| `WriteDefault(path string) (token string, err error)` | 生成新 token 并写入首次运行 YAML（目录 0750、文件 0600）。目标已存在时返回错误 `config already exists at <path>`，不覆盖 |
+| `WriteDefault(path string) (token string, err error)` | 生成新 token 并以 `O_CREATE|O_EXCL` 原子创建首次运行 YAML（目录 0750、文件 0600，写后 fsync）。目标已存在时返回 OS 错误，不覆盖；写失败清理不完整文件 |
 
 关键默认值（`defaults()`）：`listen=127.0.0.1:8080`、`log.level=info`、`log.format=text`、
 `events.retention_days=30`、`engine.default_concurrency=8`、`engine.default_timeout=15m`、
@@ -52,7 +52,7 @@ map，避免调用方改动污染后续加载。`WriteDefault` 是唯一写文�
    `defaultTemplate` 的注释项保持同步；任一处漂移会让“文档里的键”实际无效。
 2. `Load` 的合并顺序不得调整：环境变量必须最后加载，才能覆盖 YAML。
 3. `Engine.For` 只补齐零值，不得覆盖显式配置（包括显式设为 1 的并发）。
-4. `WriteDefault` 必须先 `os.Stat` 再写，禁止覆盖已有配置，否则会重置 master token 与部署参数。
+4. `WriteDefault` 必须使用 `O_EXCL` 原子创建，禁止 Stat-后写入或覆盖已有配置；并发首启只能产生一个磁盘 token。
 
 ## 依赖
 
@@ -76,8 +76,6 @@ map，避免调用方改动污染后续加载。`WriteDefault` 是唯一写文�
 
 ## 已知限制与技术债
 
-- `GenerateToken` 注释写“random 32-hex master token”，实际生成 24 字节 → 48 个 hex 字符；
-  注释与实现不一致（现状 + 疑似问题，未改代码）。
 - 环境变量只能覆盖已知键，未知 `XLENS_*` 被静默忽略；没有“未知键告警”。
 - `defaults()` 与 `defaultTemplate` 靠人工同步，没有生成或比对测试。
 - 数据根目录存在两套变量：`cmd/xlens` 显式读 `XLEN_DATA_DIR`，而本包的 `data_dir` 键可由

@@ -92,6 +92,52 @@ type ScreenshotResult struct {
 	CreatedAt time.Time `json:"created_at"`
 }
 
+// DeleteProject removes only <root>/<projectID>. The ID comes from the
+// already-resolved project row, but is still validated because this is a
+// filesystem boundary. A project-directory symlink is rejected, never followed.
+func (s *ScreenshotService) DeleteProject(ctx context.Context, projectID string) error {
+	if !validScreenshotProjectID(projectID) || strings.TrimSpace(s.root) == "" {
+		return fmt.Errorf("invalid screenshot project id %q", projectID)
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	root, err := filepath.Abs(s.root)
+	if err != nil {
+		return err
+	}
+	path := filepath.Join(root, projectID)
+	rel, err := filepath.Rel(root, path)
+	if err != nil || rel != projectID {
+		return fmt.Errorf("invalid screenshot project path")
+	}
+	info, err := os.Lstat(path)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
+		return fmt.Errorf("screenshot project path is not a real directory")
+	}
+	return os.RemoveAll(path)
+}
+
+func validScreenshotProjectID(projectID string) bool {
+	if len(projectID) <= len("proj_") || len(projectID) > 256 || !strings.HasPrefix(projectID, "proj_") {
+		return false
+	}
+	for _, char := range strings.TrimPrefix(projectID, "proj_") {
+		if (char >= 'a' && char <= 'z') || (char >= 'A' && char <= 'Z') ||
+			(char >= '0' && char <= '9') || char == '-' || char == '_' {
+			continue
+		}
+		return false
+	}
+	return true
+}
+
 func (s *ScreenshotService) Capture(ctx context.Context, projectRef, assetID string, fullPage bool) (*ScreenshotResult, error) {
 	if s.browser == nil {
 		return nil, contract.Invalid("screenshot capability is not configured")
@@ -203,6 +249,8 @@ func (s *ScreenshotService) CaptureScan(ctx context.Context, scanID string, limi
 	}
 	seen := make(map[string]struct{}, len(candidates))
 	captured := 0
+	failed := 0
+	var lastErr error
 	for _, a := range candidates {
 		if captured >= limit {
 			break
@@ -224,10 +272,16 @@ func (s *ScreenshotService) CaptureScan(ctx context.Context, scanID string, limi
 		}
 		seen[host] = struct{}{}
 		if _, err := s.Capture(ctx, a.ProjectID, a.ID, false); err != nil {
-			// Scope rejections and browser failures are per-asset; keep going.
+			// Scope rejections and browser failures are per-asset; keep going,
+			// but do not turn a completely failed batch into a false success.
+			failed++
+			lastErr = err
 			continue
 		}
 		captured++
+	}
+	if captured == 0 && failed > 0 {
+		return 0, fmt.Errorf("all %d screenshot attempts failed: %w", failed, lastErr)
 	}
 	return captured, nil
 }

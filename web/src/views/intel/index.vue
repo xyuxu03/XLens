@@ -18,7 +18,9 @@ import { formatFromNow } from '@/utils/format';
 import { DRAWER_WIDTH, MODAL_WIDTH } from '@/constants/ui';
 import PageHero, { type HeroStat } from '@/components/custom/layout/page-hero.vue';
 import EmptyState from '@/components/custom/ui/empty-state.vue';
+import { useCapabilities } from '@/composables/useCapabilities';
 
+const { canWrite, canManageSystem } = useCapabilities();
 const activeTab = ref<'github' | 'cve' | 'monitor'>('github');
 
 function requestErrorMessage(error: unknown) {
@@ -214,7 +216,7 @@ async function openMonitorDetail(row: Api.Intel.Monitor) {
   if (!error && data) monitorDetail.value = data;
 }
 
-const monitorColumns: DataTableColumns<Api.Intel.Monitor> = [
+const monitorColumns = computed<DataTableColumns<Api.Intel.Monitor>>(() => [
   { title: 'ID', key: 'seq', width: 60, render: row => h('span', { class: 'font-mono tabular-nums' }, `${row.seq}`) },
   {
     title: '监控',
@@ -236,24 +238,35 @@ const monitorColumns: DataTableColumns<Api.Intel.Monitor> = [
   { title: '运行', key: 'run_count', width: 70, render: row => row.run_count },
   { title: '上次运行', key: 'last_run_at', width: 120, render: row => (row.last_run_at ? formatFromNow(row.last_run_at) : '—') },
   { title: '下次运行', key: 'next_run_at', width: 120, render: row => (row.enabled && row.next_run_at ? formatFromNow(row.next_run_at) : '—') },
-  { title: '启用', key: 'enabled', width: 70, render: row => h(NSwitch, { size: 'small', value: row.enabled, 'onUpdate:value': (v: boolean) => toggleMonitor(row, v) }) },
+  {
+    title: '启用',
+    key: 'enabled',
+    width: 70,
+    render: row => canWrite.value
+      ? h(NSwitch, { size: 'small', value: row.enabled, 'onUpdate:value': (v: boolean) => toggleMonitor(row, v) })
+      : h(NTag, { size: 'small', bordered: false, type: row.enabled ? 'success' : 'default' }, { default: () => (row.enabled ? '启用' : '停用') })
+  },
   {
     title: '操作',
     key: 'actions',
     width: 210,
     fixed: 'right',
-    render: row =>
-      h('div', { class: 'xl-row-actions' }, [
-        h(NButton, { size: 'tiny', onClick: () => openMonitorDetail(row) }, { default: () => '结果' }),
-        h(NButton, { size: 'tiny', onClick: () => runMonitor(row) }, { default: () => '执行' }),
-        h(NButton, { size: 'tiny', onClick: () => openMonitorEdit(row) }, { default: () => '编辑' }),
-        h(NPopconfirm, { onPositiveClick: () => removeMonitor(row) }, {
-          trigger: () => h(NButton, { size: 'tiny' }, { default: () => '删除' }),
-          default: () => `删除监控「${row.name || row.query}」及其历史？`
-        })
-      ])
+    render: row => {
+      const buttons = [h(NButton, { size: 'tiny', onClick: () => openMonitorDetail(row) }, { default: () => '结果' })];
+      if (canWrite.value) {
+        buttons.push(
+          h(NButton, { size: 'tiny', onClick: () => runMonitor(row) }, { default: () => '执行' }),
+          h(NButton, { size: 'tiny', onClick: () => openMonitorEdit(row) }, { default: () => '编辑' }),
+          h(NPopconfirm, { onPositiveClick: () => removeMonitor(row) }, {
+            trigger: () => h(NButton, { size: 'tiny' }, { default: () => '删除' }),
+            default: () => `删除监控「${row.name || row.query}」及其历史？`
+          })
+        );
+      }
+      return h('div', { class: 'xl-row-actions' }, buttons);
+    }
   }
-];
+]);
 
 const monitorResults = computed(() => monitorDetail.value?.results ?? []);
 const monitorRuns = computed(() => monitorDetail.value?.runs ?? []);
@@ -305,7 +318,7 @@ const heroStats = computed<HeroStat[]>(() => [
         <NAlert v-if="!githubConfigured" type="warning" :bordered="false" class="mb-12px">
           <div class="flex items-center gap-8px">
             <span>未配置 GitHub Token（搜索限额 10 次/分钟，配置后 30 次/分钟）。</span>
-            <NButton size="tiny" type="warning" @click="$router.push('/system-settings/enrich')">去配置</NButton>
+            <NButton v-if="canManageSystem" size="tiny" type="warning" @click="$router.push('/system-settings/enrich')">去配置</NButton>
           </div>
         </NAlert>
         <div class="xl-filter-bar xl-filter-bar--card">
@@ -367,7 +380,7 @@ const heroStats = computed<HeroStat[]>(() => [
 
       <template v-else>
         <div class="xl-filter-bar xl-filter-bar--card">
-          <NButton size="small" type="primary" @click="openMonitorCreate">
+          <NButton v-if="canWrite" size="small" type="primary" @click="openMonitorCreate">
             <template #icon><SvgIcon icon="mdi:plus" /></template>
             新建监控
           </NButton>
@@ -389,14 +402,14 @@ const heroStats = computed<HeroStat[]>(() => [
           >
             <template #empty>
               <EmptyState compact icon="mdi:radar" title="暂无监控任务" description="新建监控后，系统会按 Cron 周期自动检索并推送新增结果。">
-                <NButton size="small" type="primary" @click="openMonitorCreate">新建监控</NButton>
+                <NButton v-if="canWrite" size="small" type="primary" @click="openMonitorCreate">新建监控</NButton>
               </EmptyState>
             </template>
           </NDataTable>
         </div>
       </template>
 
-      <NModal v-model:show="monitorModal" preset="card" :title="editingMonitor ? '编辑监控' : '新建监控'" :style="{ width: `${MODAL_WIDTH.rich}px`, maxWidth: 'calc(100vw - 32px)' }" :bordered="false">
+      <NModal v-if="canWrite" v-model:show="monitorModal" preset="card" :title="editingMonitor ? '编辑监控' : '新建监控'" :style="{ width: `${MODAL_WIDTH.rich}px`, maxWidth: 'calc(100vw - 32px)' }" :bordered="false">
         <NForm label-placement="top" :show-feedback="false">
           <NFormItem label="类型">
             <NSelect v-model:value="monitorForm.kind" :options="kindOptions" />

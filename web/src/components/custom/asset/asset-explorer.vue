@@ -3,7 +3,7 @@ import { computed, h, nextTick, onMounted, reactive, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { NButton, NTag } from 'naive-ui';
 import {
-  fetchListAssets,
+  fetchAllAssets,
   fetchListAssetsPaged,
   fetchAssetTypeCountsFiltered,
   fetchListProjects,
@@ -32,7 +32,9 @@ import {
 import { usePagedQuery } from '@/composables/usePagedQuery';
 import { csvQuery, enumQuery, stringQuery, useRouteQueryState } from '@/composables/useRouteQueryState';
 import { DRAWER_WIDTH } from '@/constants/ui';
+import { useCapabilities } from '@/composables/useCapabilities';
 
+const { canWrite } = useCapabilities();
 const props = withDefaults(
   defineProps<{
     /** data scope: whole platform / one asset group / one scan */
@@ -52,7 +54,15 @@ const props = withDefaults(
     /** 页面外层已经有 PageHero 标题时，隐藏组件自带的标题 */
     hideTitle?: boolean;
   }>(),
-  { scope: 'global', compact: false, hideTitle: false }
+  {
+    scope: 'global',
+    projectId: '',
+    scanId: '',
+    dimensions: () => [],
+    title: '',
+    compact: false,
+    hideTitle: false
+  }
 );
 
 const route = useRoute();
@@ -364,10 +374,9 @@ function goProfile(row: Api.Asset.Asset) {
 const exporting = ref(false);
 async function exportCsv() {
   exporting.value = true;
-  const { data, error } = await fetchListAssets({
-    ...buildAssetListQuery(dimension.value, filterState.value, queryContext.value),
-    limit: 1000
-  });
+  const { data, error } = await fetchAllAssets(
+    buildAssetListQuery(dimension.value, filterState.value, queryContext.value)
+  );
   exporting.value = false;
   if (error || !data) {
     window.$message?.error('导出失败');
@@ -389,7 +398,7 @@ async function exportCsv() {
 }
 
 const riskVisible = ref(false);
-const canCruise = computed(() => dimensionIsScannable(dimension.value));
+const canCruise = computed(() => canWrite.value && dimensionIsScannable(dimension.value));
 const riskAssetQuery = computed(() =>
   buildAssetSelectionQuery(dimension.value, filterState.value, { scanId: queryContext.value.scanId })
 );
@@ -424,8 +433,8 @@ function actionsColumn(width = 160) {
   };
 }
 
-const selectable = computed(() => props.scope !== 'global' || canCruise.value);
-const showBulkDelete = computed(() => props.scope !== 'global');
+const selectable = computed(() => canWrite.value && (props.scope !== 'global' || canCruise.value));
+const showBulkDelete = computed(() => canWrite.value && props.scope !== 'global');
 const deleting = ref(false);
 async function bulkDelete() {
   deleting.value = true;
@@ -650,135 +659,135 @@ defineExpose({ counts, switchDimension, dimensions: primaryDims });
 <template>
   <div class="h-full">
     <NCard size="small" :bordered="false" class="xl-workbench" content-class="h-full flex flex-col">
-    <div class="xl-filter-bar xl-filter-bar--card">
-      <span v-if="title && !hideTitle" class="xl-page-title min-w-0 truncate">
-        <SvgIcon icon="mdi:folder-outline" class="shrink-0 text-20px" />
-        {{ title }}
-      </span>
-      <span v-else-if="!compact && !hideTitle && scope === 'global'" class="xl-page-title">
-        <SvgIcon icon="mdi:magnify-scan" class="text-20px" />
-        资产搜索
-      </span>
-      <NSelect
-        v-if="!compact && showProjectFilter"
-        v-model:value="projectFilter"
-        :options="projectOptions"
-        size="small"
-        placeholder="全部项目"
-        clearable
-        filterable
-        class="xl-control-input"
-      />
-      <NInput
-        v-model:value="filterState.search"
-        size="small"
-        clearable
-        placeholder="搜索 URL / 标题 / 指纹 / 来源"
-        class="xl-control-search"
-      >
-        <template #prefix><SvgIcon icon="mdi:magnify" class="text-16px opacity-60" /></template>
-      </NInput>
-      <NBadge :value="advancedCount" :show="advancedCount > 0" :offset="[-2, 2]">
-        <NButton size="small" @click="openAdvanced">
-          <template #icon><SvgIcon icon="mdi:filter-variant" /></template>
-          高级筛选
+      <div class="xl-filter-bar xl-filter-bar--card">
+        <span v-if="title && !hideTitle" class="xl-page-title min-w-0 truncate">
+          <SvgIcon icon="mdi:folder-outline" class="shrink-0 text-20px" />
+          {{ title }}
+        </span>
+        <span v-else-if="!compact && !hideTitle && scope === 'global'" class="xl-page-title">
+          <SvgIcon icon="mdi:magnify-scan" class="text-20px" />
+          资产搜索
+        </span>
+        <NSelect
+          v-if="!compact && showProjectFilter"
+          v-model:value="projectFilter"
+          :options="projectOptions"
+          size="small"
+          placeholder="全部项目"
+          clearable
+          filterable
+          class="xl-control-input"
+        />
+        <NInput
+          v-model:value="filterState.search"
+          size="small"
+          clearable
+          placeholder="搜索 URL / 标题 / 指纹 / 来源"
+          class="xl-control-search"
+        >
+          <template #prefix><SvgIcon icon="mdi:magnify" class="text-16px opacity-60" /></template>
+        </NInput>
+        <NBadge :value="advancedCount" :show="advancedCount > 0" :offset="[-2, 2]">
+          <NButton size="small" @click="openAdvanced">
+            <template #icon><SvgIcon icon="mdi:filter-variant" /></template>
+            高级筛选
+          </NButton>
+        </NBadge>
+        <NButton size="small" type="primary" :loading="loading" @click="reload()">
+          <template #icon><SvgIcon icon="mdi:magnify" /></template>
+          搜索
         </NButton>
-      </NBadge>
-      <NButton size="small" type="primary" :loading="loading" @click="reload()">
-        <template #icon><SvgIcon icon="mdi:magnify" /></template>
-        搜索
-      </NButton>
-      <NButton size="small" :disabled="!hasFilters" @click="resetFilters">
-        <template #icon><SvgIcon icon="mdi:filter-off-outline" /></template>
-        重置
-      </NButton>
-      <div class="flex-1" />
-      <slot name="actions" />
-      <NButton size="small" :loading="exporting" @click="exportCsv">
-        <template #icon><SvgIcon icon="mdi:download-outline" /></template>
-        导出
-      </NButton>
-    </div>
-
-    <div class="flex items-end gap-8px">
-      <NTabs
-        :value="activeMinorDim ? undefined : active"
-        type="card"
-        size="small"
-        class="xl-tabs asset-dimension-tabs min-w-0 flex-1"
-        :tabs-padding="0"
-        @update:value="switchDimension"
-      >
-        <NTab v-for="dim in primaryDims" :key="dim.key" :name="dim.key">
-          <span class="xl-tab-label">
-            <SvgIcon :icon="dim.icon" class="text-14px" />
-            {{ dim.label }}
-            <span class="xl-tab-count">{{ dimensionCount(dim) }}</span>
-          </span>
-        </NTab>
-      </NTabs>
-      <NDropdown v-if="minorDims.length" trigger="click" :options="minorOptions" @select="switchDimension">
-        <NButton size="small" :secondary="Boolean(activeMinorDim)" :type="activeMinorDim ? 'primary' : 'default'">
-          <span class="flex-y-center gap-4px">
-            <SvgIcon :icon="activeMinorDim?.icon ?? 'mdi:dots-horizontal'" />
-            {{ activeMinorDim?.label ?? '更多' }}
-            <SvgIcon icon="mdi:chevron-down" />
-          </span>
+        <NButton size="small" :disabled="!hasFilters" @click="resetFilters">
+          <template #icon><SvgIcon icon="mdi:filter-off-outline" /></template>
+          重置
         </NButton>
-      </NDropdown>
-    </div>
+        <div class="flex-1" />
+        <slot name="actions" />
+        <NButton size="small" :loading="exporting" @click="exportCsv">
+          <template #icon><SvgIcon icon="mdi:download-outline" /></template>
+          导出
+        </NButton>
+      </div>
 
-    <div
-      v-if="checkedRowKeys.length"
-      class="xl-selection-bar"
-    >
-      <span class="text-sm">已选 {{ checkedRowKeys.length }} 条</span>
-      <NButton v-if="canCruise" size="small" type="primary" @click="riskVisible = true">风险巡航</NButton>
-      <NPopconfirm v-if="showBulkDelete" @positive-click="bulkDelete">
-        <template #trigger>
-          <NButton size="small" :loading="deleting">批量删除</NButton>
-        </template>
-        删除选中的 {{ checkedRowKeys.length }} 条资产及其关系边？
-      </NPopconfirm>
-      <NButton size="small" @click="checkedRowKeys = []">取消选择</NButton>
-    </div>
+      <div class="flex items-end gap-8px">
+        <NTabs
+          :value="activeMinorDim ? undefined : active"
+          type="card"
+          size="small"
+          class="xl-tabs asset-dimension-tabs min-w-0 flex-1"
+          :tabs-padding="0"
+          @update:value="switchDimension"
+        >
+          <NTab v-for="dim in primaryDims" :key="dim.key" :name="dim.key">
+            <span class="xl-tab-label">
+              <SvgIcon :icon="dim.icon" class="text-14px" />
+              {{ dim.label }}
+              <span class="xl-tab-count">{{ dimensionCount(dim) }}</span>
+            </span>
+          </NTab>
+        </NTabs>
+        <NDropdown v-if="minorDims.length" trigger="click" :options="minorOptions" @select="switchDimension">
+          <NButton size="small" :secondary="Boolean(activeMinorDim)" :type="activeMinorDim ? 'primary' : 'default'">
+            <span class="flex-y-center gap-4px">
+              <SvgIcon :icon="activeMinorDim?.icon ?? 'mdi:dots-horizontal'" />
+              {{ activeMinorDim?.label ?? '更多' }}
+              <SvgIcon icon="mdi:chevron-down" />
+            </span>
+          </NButton>
+        </NDropdown>
+      </div>
 
-    <div class="xl-data-region">
-      <NDataTable
-        v-model:checked-row-keys="checkedRowKeys"
-        :columns="tableColumns"
-        :data="items"
-        :loading="loading"
-        :bordered="false"
-        size="small"
-        :single-line="false"
-        flex-height
-        class="h-full"
-        :scroll-x="1000"
-        :row-key="(row: Api.Asset.Asset) => row.id"
+      <div
+        v-if="checkedRowKeys.length"
+        class="xl-selection-bar"
       >
-        <template #empty>
-          <EmptyState
-            compact
-            icon="mdi:database-off-outline"
-            :title="`暂无${dimension.label}`"
-            description="当前筛选条件下没有匹配资产，可清空搜索或切换维度查看。"
-          />
-        </template>
-      </NDataTable>
-    </div>
+        <span class="text-sm">已选 {{ checkedRowKeys.length }} 条</span>
+        <NButton v-if="canCruise" size="small" type="primary" @click="riskVisible = true">风险巡航</NButton>
+        <NPopconfirm v-if="showBulkDelete" @positive-click="bulkDelete">
+          <template #trigger>
+            <NButton size="small" :loading="deleting">批量删除</NButton>
+          </template>
+          删除选中的 {{ checkedRowKeys.length }} 条资产及其关系边？
+        </NPopconfirm>
+        <NButton size="small" @click="checkedRowKeys = []">取消选择</NButton>
+      </div>
 
-    <div class="xl-pagination">
-      <NPagination
-        v-model:page="page"
-        v-model:page-size="pageSize"
-        :item-count="total"
-        :page-sizes="pageSizes"
-        show-size-picker
-      >
-        <template #prefix>共 {{ total }} 条</template>
-      </NPagination>
-    </div>
+      <div class="xl-data-region">
+        <NDataTable
+          v-model:checked-row-keys="checkedRowKeys"
+          :columns="tableColumns"
+          :data="items"
+          :loading="loading"
+          :bordered="false"
+          size="small"
+          :single-line="false"
+          flex-height
+          class="h-full"
+          :scroll-x="1000"
+          :row-key="(row: Api.Asset.Asset) => row.id"
+        >
+          <template #empty>
+            <EmptyState
+              compact
+              icon="mdi:database-off-outline"
+              :title="`暂无${dimension.label}`"
+              description="当前筛选条件下没有匹配资产，可清空搜索或切换维度查看。"
+            />
+          </template>
+        </NDataTable>
+      </div>
+
+      <div class="xl-pagination">
+        <NPagination
+          v-model:page="page"
+          v-model:page-size="pageSize"
+          :item-count="total"
+          :page-sizes="pageSizes"
+          show-size-picker
+        >
+          <template #prefix>共 {{ total }} 条</template>
+        </NPagination>
+      </div>
     </NCard>
 
     <AssetDetailDrawer v-model:show="detailVisible" :asset="detailAsset" @updated="refresh" />

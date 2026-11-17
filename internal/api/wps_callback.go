@@ -131,11 +131,13 @@ func (r *Router) wpsCallback(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"result": "ok"})
-	go r.runWPSCommand(ch.ID, clean)
+	r.goBackground("wps command", func(ctx context.Context) {
+		r.runWPSCommand(ctx, ch.ID, clean)
+	})
 }
 
-func (r *Router) runWPSCommand(channelID, content string) {
-	ctx, cancel := context.WithTimeout(context.Background(), 150*time.Second)
+func (r *Router) runWPSCommand(parent context.Context, channelID, content string) {
+	ctx, cancel := context.WithTimeout(parent, 150*time.Second)
 	defer cancel()
 	ch, err := r.svc.Notifications.RawChannel(ctx, channelID)
 	if err != nil {

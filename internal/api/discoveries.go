@@ -27,7 +27,15 @@ func (r *Router) createDiscovery(c *gin.Context) {
 }
 
 func (r *Router) listDiscoveries(c *gin.Context) {
-	scans, err := r.svc.Scans.ListDiscoveries(c.Request.Context(), r.resolvePID(c), intQuery(c, "limit", 100))
+	limit, ok := boundedIntQuery(c, "limit", 100, 1, 500)
+	if !ok {
+		return
+	}
+	scans, err := r.svc.Scans.ListDiscoveries(c.Request.Context(), r.resolvePID(c), limit)
+	if err == nil && secretHidden(c) {
+		response(c, viewerScans(scans), nil, http.StatusOK)
+		return
+	}
 	response(c, scans, err, http.StatusOK)
 }
 

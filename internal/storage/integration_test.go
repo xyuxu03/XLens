@@ -238,8 +238,8 @@ func TestJobQueueLeaseAndReaper(t *testing.T) {
 	require.ErrorIs(t, err, model.ErrNotFound)
 
 	// Heartbeat by the wrong owner loses the lease.
-	require.ErrorIs(t, st.Heartbeat(ctx, j.ID, "w2", time.Minute), model.ErrLeaseLost)
-	require.NoError(t, st.Heartbeat(ctx, j.ID, "w1", time.Minute))
+	require.ErrorIs(t, st.Heartbeat(ctx, j.ID, "w2", leased.LeaseToken, time.Minute), model.ErrLeaseLost)
+	require.NoError(t, st.Heartbeat(ctx, j.ID, "w1", leased.LeaseToken, time.Minute))
 
 	// Expired lease is requeued by the reaper.
 	j2 := &model.Job{
@@ -262,13 +262,13 @@ func TestJobQueueLeaseAndReaper(t *testing.T) {
 	// Fail with retry requeues; second lease then completes.
 	released2, err := st.LeaseJob(ctx, "dnsx", "w1", time.Minute)
 	require.NoError(t, err)
-	require.NoError(t, st.FailJob(ctx, released2.ID, "w1", "boom", true))
+	require.NoError(t, st.FailJob(ctx, released2.ID, "w1", released2.LeaseToken, "boom", true))
 	afterFail, err := st.GetJob(ctx, released2.ID)
 	require.NoError(t, err)
 	require.Equal(t, model.JobQueued, afterFail.Status)
 
 	// Complete the first leased job.
-	require.NoError(t, st.CompleteJob(ctx, j.ID, "w1"))
+	require.NoError(t, st.CompleteJob(ctx, j.ID, "w1", leased.LeaseToken))
 	done, err := st.GetJob(ctx, j.ID)
 	require.NoError(t, err)
 	require.Equal(t, model.JobDone, done.Status)
@@ -388,22 +388,22 @@ func TestUserRegisterAtomicRole(t *testing.T) {
 	st, ctx := newStore(t)
 	now := time.Now().UTC()
 
-	// First registration becomes system_admin, later ones viewer (ADR 0007 §6).
+	// First registration becomes system_admin; all later self-registration is
+	// rejected inside the same transaction (including concurrent requests).
 	first := &user.User{ID: "usr-1", Username: "root", PasswordHash: "x", CreatedAt: now}
 	require.NoError(t, st.RegisterUser(ctx, first))
 	require.Equal(t, user.RoleSystemAdmin, first.Role)
 
 	second := &user.User{ID: "usr-2", Username: "alice", PasswordHash: "x", CreatedAt: now}
-	require.NoError(t, st.RegisterUser(ctx, second))
-	require.Equal(t, user.RoleViewer, second.Role)
+	require.ErrorIs(t, st.RegisterUser(ctx, second), user.ErrRegistrationClosed)
 
 	ok, err := st.HasSystemAdmin(ctx)
 	require.NoError(t, err)
 	require.True(t, ok)
 
-	// Duplicate username rejected.
+	// Duplicate username rejected by administrative account creation too.
 	dup := &user.User{ID: "usr-3", Username: "root", PasswordHash: "x", CreatedAt: now}
-	require.ErrorIs(t, st.RegisterUser(ctx, dup), user.ErrConflict)
+	require.ErrorIs(t, st.CreateUser(ctx, dup), user.ErrConflict)
 }
 
 // TestMCPTokenRoundtrip exercises the console-issued agent token store: only

@@ -24,8 +24,12 @@ func (s *Scheduler) Pause(ctx context.Context, scanID, mode string) error {
 	if sc.Status != model.ScanRunning && sc.Status != model.ScanPending {
 		return fmt.Errorf("%w: scan %s not pausable in status %s", model.ErrInvalidState, scanID, sc.Status)
 	}
-	if err := s.store.UpdateScanStatus(ctx, scanID, model.ScanPausing, ""); err != nil {
+	updated, err := s.store.UpdateScanStatusIfCurrent(ctx, scanID, sc.Status, model.ScanPausing, "")
+	if err != nil {
 		return err
+	}
+	if !updated {
+		return fmt.Errorf("%w: scan %s changed before pause", model.ErrInvalidState, scanID)
 	}
 	if mode == PauseGraceful {
 		s.cancelReg.CancelScan(scanID)
@@ -42,8 +46,12 @@ func (s *Scheduler) Resume(ctx context.Context, scanID string) error {
 	if sc.Status != model.ScanPaused {
 		return fmt.Errorf("%w: scan %s not resumable in status %s", model.ErrInvalidState, scanID, sc.Status)
 	}
-	if err := s.store.UpdateScanStatus(ctx, scanID, model.ScanRunning, ""); err != nil {
+	updated, err := s.store.UpdateScanStatusIfCurrent(ctx, scanID, model.ScanPaused, model.ScanRunning, "")
+	if err != nil {
 		return err
+	}
+	if !updated {
+		return fmt.Errorf("%w: scan %s changed before resume", model.ErrInvalidState, scanID)
 	}
 	_ = s.event(ctx, scanID, EvScanResumed, nil)
 	return s.evaluateScan(ctx, scanID)
@@ -58,8 +66,12 @@ func (s *Scheduler) Cancel(ctx context.Context, scanID string) error {
 	if sc.Status.Terminal() {
 		return nil
 	}
-	if err := s.store.UpdateScanStatus(ctx, scanID, model.ScanCancelling, ""); err != nil {
+	updated, err := s.store.UpdateScanStatusIfCurrent(ctx, scanID, sc.Status, model.ScanCancelling, "")
+	if err != nil {
 		return err
+	}
+	if !updated {
+		return fmt.Errorf("%w: scan %s changed before cancel", model.ErrInvalidState, scanID)
 	}
 	s.cancelReg.CancelScan(scanID)
 	if _, err := s.q.CancelScan(ctx, scanID); err != nil {
@@ -71,7 +83,8 @@ func (s *Scheduler) Cancel(ctx context.Context, scanID string) error {
 // Retry reopens a scan's failed/dead jobs (attempt reset) and reopens the
 // stages that own them. See ADR 0006 (retry_scan vs rescan).
 func (s *Scheduler) Retry(ctx context.Context, scanID string) error {
-	if _, err := s.store.GetScan(ctx, scanID); err != nil {
+	sc, err := s.store.GetScan(ctx, scanID)
+	if err != nil {
 		return err
 	}
 	n, err := s.store.RequeueFailedByScan(ctx, scanID)
@@ -85,6 +98,7 @@ func (s *Scheduler) Retry(ctx context.Context, scanID string) error {
 	if err != nil {
 		return err
 	}
+	reopened := map[string]bool{}
 	for _, st := range stages {
 		counts, err := s.store.CountJobsByStage(ctx, st.ID)
 		if err != nil {
@@ -94,24 +108,51 @@ func (s *Scheduler) Retry(ctx context.Context, scanID string) error {
 			if err := s.store.UpdateStageStatus(ctx, st.ID, model.StageRunning, "retry"); err != nil {
 				return err
 			}
+			reopened[st.Name] = true
 		}
 	}
-	if err := s.store.UpdateScanStatus(ctx, scanID, model.ScanRunning, "retry"); err != nil {
+	// A dependency failure can cancel descendants before they ever create a
+	// job. Reopen those descendants or retry would leave the original DAG
+	// permanently truncated even after the failed frontier succeeds.
+	changed := true
+	for changed {
+		changed = false
+		for _, st := range stages {
+			if reopened[st.Name] || st.Status != model.StageCancelled {
+				continue
+			}
+			for _, edge := range st.Inputs {
+				if reopened[edge.From] {
+					if err := s.store.UpdateStageStatus(ctx, st.ID, model.StagePending, "retry dependency"); err != nil {
+						return err
+					}
+					reopened[st.Name] = true
+					changed = true
+					break
+				}
+			}
+		}
+	}
+	updated, err := s.store.UpdateScanStatusIfCurrent(ctx, scanID, sc.Status, model.ScanRunning, "retry")
+	if err != nil {
 		return err
+	}
+	if !updated {
+		return fmt.Errorf("%w: scan %s changed before retry", model.ErrInvalidState, scanID)
 	}
 	_ = s.event(ctx, scanID, EvScanResumed, map[string]any{"reason": "retry", "requeued": n})
 	return s.evaluateScan(ctx, scanID)
 }
 
-// AppendStage adds a stage to a running/terminal scan (mutable DAG). Deps must
+// AppendStage adds a stage to an active scan (mutable DAG). Deps must
 // already exist among the scan's stages.
 func (s *Scheduler) AppendStage(ctx context.Context, scanID string, st *model.Stage) error {
 	sc, err := s.store.GetScan(ctx, scanID)
 	if err != nil {
 		return err
 	}
-	if sc.Status == model.ScanCancelling || sc.Status == model.ScanCancelled {
-		return fmt.Errorf("scan %s is cancelled", scanID)
+	if sc.Status != model.ScanRunning && sc.Status != model.ScanPending {
+		return fmt.Errorf("%w: scan %s cannot accept stages in status %s", model.ErrInvalidState, scanID, sc.Status)
 	}
 	if st.Capability == "" {
 		return fmt.Errorf("stage capability is required")

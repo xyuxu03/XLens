@@ -7,8 +7,9 @@ import (
 )
 
 type Graph struct {
-	store Store
-	log   *slog.Logger
+	store          Store
+	log            *slog.Logger
+	relationFilter func(FindingRelation) (bool, error)
 }
 
 func NewGraph(store Store, log *slog.Logger) *Graph {
@@ -16,6 +17,13 @@ func NewGraph(store Store, log *slog.Logger) *Graph {
 		log = slog.Default()
 	}
 	return &Graph{store: store, log: log}
+}
+
+// WithRelationFilter applies the caller's scope and egress policy to relation
+// targets before they become assets. Returning false skips only that relation.
+func (g *Graph) WithRelationFilter(filter func(FindingRelation) (bool, error)) *Graph {
+	g.relationFilter = filter
+	return g
 }
 
 func (g *Graph) Ingest(ctx context.Context, projectID, scanID string, f Finding) (*Asset, error) {
@@ -40,16 +48,27 @@ func (g *Graph) Ingest(ctx context.Context, projectID, scanID string, f Finding)
 		return nil, err
 	}
 	for _, rel := range f.Relations {
-		g.ingestRelation(ctx, projectID, scanID, a, rel)
+		if g.relationFilter != nil {
+			allowed, err := g.relationFilter(rel)
+			if err != nil {
+				return nil, err
+			}
+			if !allowed {
+				continue
+			}
+		}
+		if err := g.ingestRelation(ctx, projectID, scanID, a, rel); err != nil {
+			return nil, err
+		}
 	}
 	return a, nil
 }
 
-func (g *Graph) ingestRelation(ctx context.Context, projectID, scanID string, src *Asset, rel FindingRelation) {
+func (g *Graph) ingestRelation(ctx context.Context, projectID, scanID string, src *Asset, rel FindingRelation) error {
 	targetValue, err := Normalize(rel.Target.Type, rel.Target.Value)
 	if err != nil {
 		g.log.Warn("skip invalid relation target", "relation", rel.Relation, "type", rel.Target.Type, "value", rel.Target.Value, "err", err)
-		return
+		return nil
 	}
 	now := time.Now()
 	target := &Asset{
@@ -62,8 +81,7 @@ func (g *Graph) ingestRelation(ctx context.Context, projectID, scanID string, sr
 		LastSeen:     now,
 	}
 	if err := g.store.UpsertAsset(ctx, target); err != nil {
-		g.log.Warn("upsert relation target failed", "asset_id", target.ID, "err", err)
-		return
+		return err
 	}
 	edge := &Edge{
 		ID:        EdgeID(projectID, src.ID, target.ID, rel.Relation),
@@ -81,6 +99,7 @@ func (g *Graph) ingestRelation(ctx context.Context, projectID, scanID string, sr
 		edge.DstID = src.ID
 	}
 	if err := g.store.UpsertEdge(ctx, edge); err != nil {
-		g.log.Warn("upsert edge failed", "edge_id", edge.ID, "err", err)
+		return err
 	}
+	return nil
 }

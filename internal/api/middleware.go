@@ -26,7 +26,7 @@ func (r *Router) auth() gin.HandlerFunc {
 		case r.token != "" && subtle.ConstantTimeCompare([]byte(h), []byte("Bearer "+r.token)) == 1:
 			principal = &auth.Principal{Kind: user.RoleAdmin, IsAgent: true, Username: "agent"}
 		case r.authSvc != nil && strings.HasPrefix(h, "Bearer "):
-			p, err := r.authSvc.VerifyAccess(strings.TrimPrefix(h, "Bearer "))
+			p, err := r.authSvc.VerifyAccessContext(c.Request.Context(), strings.TrimPrefix(h, "Bearer "))
 			if err != nil {
 				c.Header("WWW-Authenticate", "Bearer")
 				c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
