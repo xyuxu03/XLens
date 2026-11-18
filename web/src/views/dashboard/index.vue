@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useCapabilities } from '@/composables/useCapabilities';
 import { computed, h, onMounted, ref, watch } from 'vue';
 import { NButton, NDataTable, NProgress, NRadioButton, NRadioGroup, NSelect, NSpin } from 'naive-ui';
 import { useRouter } from 'vue-router';
@@ -16,6 +17,7 @@ import EmptyState from '@/components/custom/ui/empty-state.vue';
 import StatusTag from '@/components/custom/ui/status-tag.vue';
 
 const router = useRouter();
+const { canWrite } = useCapabilities();
 const themeStore = useThemeStore();
 // 图表画到 canvas 上不吃 CSS var，颜色必须从主题 store 取具体值
 const themeColors = computed(() => themeStore.themeColors);
@@ -397,7 +399,7 @@ onMounted(async () => {
         <NDataTable :columns="columns" :data="scans" :loading="loading" :bordered="false" size="small" :row-key="(row: Api.Scan.Scan) => row.id">
           <template #empty>
             <EmptyState compact icon="mdi:radar" title="暂无扫描记录" description="发起第一次扫描，资产与漏洞会自动汇总到总览。">
-              <NButton size="small" type="primary" @click="router.push('/task-new')">发起第一次扫描</NButton>
+              <NButton v-if="canWrite" size="small" type="primary" @click="router.push('/task-new')">发起第一次扫描</NButton>
             </EmptyState>
           </template>
         </NDataTable>

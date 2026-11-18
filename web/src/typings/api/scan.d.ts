@@ -233,6 +233,10 @@ declare namespace Api {
       project_id?: string;
       /** single status filter (backend takes one `status` query param) */
       status?: ScanStatus;
+      /** backend-wide task name, target and pipeline search */
+      search?: string;
+      /** discovery strategy/pipeline filter */
+      strategy?: string;
       /** only scans fanned out from this batch */
       batch_id?: string;
     }
@@ -268,10 +272,14 @@ declare namespace Api {
 
     /** service.BatchView */
     interface BatchView {
-      batch: Batch;
+      /** absent on the 202 confirmation preview */
+      batch?: Batch;
       scans: Scan[];
       /** per-target creation failures (partial create is still usable) */
       errors?: Record<string, string>;
+      requires_confirmation?: boolean;
+      /** per-target expansion estimates returned by the 202 preview */
+      estimates?: Record<string, CreateScanResult>;
     }
 
     /** service.BatchResults */

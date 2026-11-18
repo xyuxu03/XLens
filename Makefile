@@ -9,7 +9,7 @@ VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 LDFLAGS := -s -w -X github.com/xyuxu/xlens/internal/version.Version=$(VERSION)
 
 # nuclei templates are NOT embedded: set adapters.nuclei.template_dirs in
-# xlens.yaml, or drop a nuclei-templates release into <data>/nuclei-templates/.
+# config.yaml (legacy xlens.yaml), or drop a nuclei-templates release into <data>/nuclei-templates/.
 
 export PATH := $(HOME)/tools/go/bin:$(HOME)/go/bin:$(PATH)
 

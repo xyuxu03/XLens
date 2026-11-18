@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"sync"
 	"testing"
 	"time"
@@ -13,6 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/xyuxu/xlens/internal/core/asset"
+	"github.com/xyuxu/xlens/internal/netx"
 	"github.com/xyuxu/xlens/internal/scanner/model"
 	"github.com/xyuxu/xlens/internal/service/notify"
 	"github.com/xyuxu/xlens/internal/service/scan"
@@ -33,7 +35,7 @@ func TestNotificationChannelMaskingAndRoundTrip(t *testing.T) {
 	})
 	require.NoError(t, err)
 	require.Equal(t, "******", ch.Config["secret"], "secret masked on create response")
-	require.Equal(t, "https://example.com/hook", ch.Config["url"])
+	require.Equal(t, "https://example.com", ch.Config["url"], "endpoint path is write-only")
 
 	got, err := ns.Get(ctx, ch.ID)
 	require.NoError(t, err)
@@ -69,6 +71,32 @@ func TestNotificationChannelMaskingAndRoundTrip(t *testing.T) {
 	require.ErrorContains(t, err, `"url" is required`)
 }
 
+func TestNotificationURLCredentialsAreWriteOnlyAndRoundTrip(t *testing.T) {
+	ctx := context.Background()
+	st := storagetest.Open(t)
+	ns := notify.NewNotificationService(st, st, nil, "", servicetest.QuietLog())
+	rawURL := "https://user:pass@example.com/robot/NOTIFY-PATH-SENTINEL?access_token=NOTIFY-QUERY-SENTINEL"
+	ch, err := ns.Create(ctx, notify.NotificationChannelRequest{
+		Name: "hook", Kind: "webhook", Events: []string{"scan_completed"},
+		Config: map[string]any{"url": rawURL, "secret": "NOTIFY-SECRET-SENTINEL"},
+	})
+	require.NoError(t, err)
+	body, err := json.Marshal(ch)
+	require.NoError(t, err)
+	for _, sentinel := range []string{"NOTIFY-PATH-SENTINEL", "NOTIFY-QUERY-SENTINEL", "NOTIFY-SECRET-SENTINEL", "user:pass"} {
+		require.NotContains(t, string(body), sentinel)
+	}
+
+	_, err = ns.Update(ctx, ch.ID, notify.NotificationChannelRequest{
+		Name: "renamed", Kind: "webhook", Events: []string{"scan_completed"}, Config: ch.Config,
+	})
+	require.NoError(t, err)
+	stored, err := st.GetChannel(ctx, ch.ID)
+	require.NoError(t, err)
+	require.Equal(t, rawURL, stored.Config["url"], "origin-only read DTO must not overwrite the full endpoint")
+	require.Equal(t, "NOTIFY-SECRET-SENTINEL", stored.Config["secret"])
+}
+
 func TestNotificationDispatchNewAssets(t *testing.T) {
 	ctx := context.Background()
 	st := storagetest.Open(t)
@@ -98,6 +126,7 @@ func TestNotificationDispatchNewAssets(t *testing.T) {
 
 	ns := notify.NewNotificationService(st, st, scans, "", servicetest.QuietLog())
 	ns.SetHTTPClient(srv.Client())
+	ns.SetOutboundRules(netx.Rules{AllowIP: func(ip netip.Addr) bool { return ip.IsLoopback() }})
 	_, err = ns.Create(ctx, notify.NotificationChannelRequest{
 		Name: "hook", Kind: "webhook",
 		Config: map[string]any{"url": srv.URL},
@@ -118,4 +147,59 @@ func TestNotificationDispatchNewAssets(t *testing.T) {
 	}
 	require.True(t, events["scan_completed"])
 	require.True(t, events["new_assets"])
+}
+
+func TestNotificationDeliveryRetriesOnlyFailedEvent(t *testing.T) {
+	ctx := context.Background()
+	st := storagetest.Open(t)
+	require.NoError(t, st.CreateProject(ctx, &asset.Project{ID: "proj_p", Name: "one"}))
+	scans := servicetest.NewScanSvc(st)
+	res, err := scans.Create(ctx, scan.CreateScanRequest{ProjectID: "proj_p", Strategy: "subdomain", Targets: []string{"example.com"}})
+	require.NoError(t, err)
+
+	calls := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		calls++
+		if calls == 1 {
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer srv.Close()
+	ns := notify.NewNotificationService(st, st, scans, "", servicetest.QuietLog())
+	ns.SetHTTPClient(srv.Client())
+	ns.SetOutboundRules(netx.Rules{AllowIP: func(ip netip.Addr) bool { return ip.IsLoopback() }})
+	_, err = ns.Create(ctx, notify.NotificationChannelRequest{
+		Name: "hook", Kind: "webhook", Config: map[string]any{"url": srv.URL}, Events: []string{"scan_completed"},
+	})
+	require.NoError(t, err)
+	seq, err := st.AppendEvent(ctx, &model.ScanEvent{ScanID: res.Scan.ID, Type: "scan_completed", CreatedAt: time.Now()})
+	require.NoError(t, err)
+
+	ns.DrainOnce(ctx)
+	require.Equal(t, 1, calls, "the temporary failure must be attempted")
+	cursor, err := st.GetNotifyCursor(ctx)
+	require.NoError(t, err)
+	require.Zero(t, cursor, "a failed delivery must not advance the source cursor")
+
+	ns.DrainOnce(ctx)
+	require.Equal(t, 2, calls, "the same event must be retried")
+	cursor, err = st.GetNotifyCursor(ctx)
+	require.NoError(t, err)
+	require.Equal(t, seq, cursor)
+	delivered, err := st.NotificationDelivered(ctx, seq, mustNotificationChannelID(t, ns), "scan_completed")
+	require.NoError(t, err)
+	require.True(t, delivered)
+
+	ns.DrainOnce(ctx)
+	require.Equal(t, 2, calls, "an acknowledged delivery must never be duplicated")
+}
+
+func mustNotificationChannelID(t *testing.T, ns *notify.NotificationService) string {
+	t.Helper()
+	channels, err := ns.List(context.Background(), "")
+	require.NoError(t, err)
+	require.Len(t, channels, 1)
+	return channels[0].ID
 }

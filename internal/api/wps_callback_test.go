@@ -13,7 +13,7 @@ import (
 func TestWPSRoutesRegistered(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	e := gin.New()
-	New(&service.Services{}, nil, "").Mount(e)
+	New(&service.Services{}, nil).Mount(e)
 	paths := map[string]bool{}
 	for _, route := range e.Routes() {
 		paths[route.Method+" "+route.Path] = true

@@ -18,7 +18,6 @@ func (r *Router) mcpConfig(c *gin.Context) {
 		"mcp_path":      "/mcp/core",
 		"advanced_path": "/mcp",
 		"token_store":   r.mcpTokens.Available(),
-		"master_token":  r.token != "",
 	})
 }
 

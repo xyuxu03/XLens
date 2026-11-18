@@ -24,14 +24,27 @@ type RuntimeConfig struct {
 	BlockedCIDRs   []string `json:"blocked_cidrs"`
 }
 
-type RuntimeConfigService struct{ store contract.SettingsStore }
+type RuntimeConfigService struct {
+	store         contract.SettingsStore
+	defaultPreset string
+}
 
 func NewRuntimeConfigService(store contract.SettingsStore) *RuntimeConfigService {
-	return &RuntimeConfigService{store: store}
+	return &RuntimeConfigService{store: store, defaultPreset: policy.PresetNormal}
+}
+
+// WithDefaultPreset wires policy.default_preset into console-free scan creation.
+// A stored console value still takes precedence for subsequent scans.
+func (s *RuntimeConfigService) WithDefaultPreset(preset string) *RuntimeConfigService {
+	preset = strings.TrimSpace(preset)
+	if _, err := policy.Preset(preset); err == nil {
+		s.defaultPreset = preset
+	}
+	return s
 }
 
 func (s *RuntimeConfigService) Config(ctx context.Context) (RuntimeConfig, error) {
-	cfg := RuntimeConfig{DefaultPreset: policy.PresetNormal}
+	cfg := RuntimeConfig{DefaultPreset: s.defaultPreset}
 	if s.store == nil {
 		return cfg, nil
 	}
@@ -42,13 +55,16 @@ func (s *RuntimeConfigService) Config(ctx context.Context) (RuntimeConfig, error
 	if err := json.Unmarshal([]byte(raw), &cfg); err != nil {
 		return RuntimeConfig{}, contract.Invalid("stored scan runtime config is invalid")
 	}
+	if strings.TrimSpace(cfg.DefaultPreset) == "" {
+		cfg.DefaultPreset = s.defaultPreset
+	}
 	return cfg, nil
 }
 
 func (s *RuntimeConfigService) Update(ctx context.Context, cfg RuntimeConfig) error {
 	cfg.DefaultPreset = strings.TrimSpace(cfg.DefaultPreset)
 	if cfg.DefaultPreset == "" {
-		cfg.DefaultPreset = policy.PresetNormal
+		cfg.DefaultPreset = s.defaultPreset
 	}
 	if _, err := policy.Preset(cfg.DefaultPreset); err != nil {
 		return contract.Invalid(err.Error())

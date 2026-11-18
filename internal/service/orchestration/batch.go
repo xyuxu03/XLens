@@ -43,9 +43,11 @@ type CreateBatchRequest struct {
 // BatchView is the read model: the batch header, its child scans, and any
 // per-target creation errors (a partial create is still useful).
 type BatchView struct {
-	Batch  *model.Batch      `json:"batch"`
-	Scans  []*model.Scan     `json:"scans"`
-	Errors map[string]string `json:"errors,omitempty"`
+	Batch                *model.Batch                      `json:"batch,omitempty"`
+	Scans                []*model.Scan                     `json:"scans"`
+	Errors               map[string]string                 `json:"errors,omitempty"`
+	RequiresConfirmation bool                              `json:"requires_confirmation,omitempty"`
+	Estimates            map[string]*scan.CreateScanResult `json:"estimates,omitempty"`
 }
 
 // BatchResults aggregates per-type counts across child scans.
@@ -73,6 +75,31 @@ func (s *BatchService) Create(ctx context.Context, req CreateBatchRequest) (*Bat
 	if s.store == nil || s.scans == nil {
 		return nil, errors.New("batch support is not configured")
 	}
+	// Expansion confirmation is a safety boundary, not a UI preference. Plan
+	// every target before creating the batch or any child scan so an unconfirmed
+	// oversized CIDR cannot slip through the multi-target path.
+	if !req.Confirm {
+		preview := &BatchView{Scans: []*model.Scan{}, Estimates: map[string]*scan.CreateScanResult{}}
+		for _, target := range req.Targets {
+			estimate, err := s.scans.Estimate(ctx, scan.CreateScanRequest{
+				ProjectID: req.ProjectID,
+				Name:      req.Name,
+				Targets:   []string{target},
+				Strategy:  req.Strategy,
+				Preset:    req.Preset,
+				Params:    req.Params,
+				Override:  req.Override,
+			})
+			if err != nil {
+				return nil, err
+			}
+			preview.Estimates[target] = estimate
+			preview.RequiresConfirmation = preview.RequiresConfirmation || estimate.RequiresConfirmation
+		}
+		if preview.RequiresConfirmation {
+			return preview, scan.ErrConfirmationRequired
+		}
+	}
 	b := &model.Batch{
 		ID:          newBatchID(),
 		ProjectID:   req.ProjectID,
@@ -99,7 +126,7 @@ func (s *BatchService) Create(ctx context.Context, req CreateBatchRequest) (*Bat
 			Preset:    req.Preset,
 			Params:    req.Params,
 			Override:  req.Override,
-			Confirm:   true, // batch fan-out is explicit: the caller chose the targets
+			Confirm:   req.Confirm,
 			BatchID:   b.ID,
 		})
 		if err != nil {

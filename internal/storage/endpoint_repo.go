@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"strings"
 
+	"github.com/xyuxu/xlens/internal/ai"
 	"github.com/xyuxu/xlens/internal/scanner/model"
 )
 
@@ -21,7 +22,20 @@ func (r *EndpointRepo) UpsertEndpoint(ctx context.Context, e *model.Endpoint) er
 	if params == nil {
 		params = []model.Param{}
 	}
-	_, err := r.db.ExecContext(ctx, `
+	if normalized, ok := ai.NormalizeEndpointURL(e.URL); ok {
+		e.URL = normalized
+	}
+	e.Method = strings.ToUpper(strings.TrimSpace(e.Method))
+	from := strings.TrimSpace(e.From)
+	if normalized, ok := ai.NormalizeEndpointURL(from); ok {
+		from = normalized
+	}
+	tx, err := r.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	_, err = tx.ExecContext(ctx, `
 INSERT INTO endpoint (id, project_id, method, url, params, content_type, status_code, auth_required, source, confidence, from_url, first_seen, last_seen)
 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT (project_id, method, url) DO UPDATE SET
@@ -41,19 +55,36 @@ ON CONFLICT (project_id, method, url) DO UPDATE SET
     from_url = CASE WHEN excluded.from_url = '' THEN endpoint.from_url ELSE excluded.from_url END,
     last_seen = excluded.last_seen`,
 		e.ID, e.ProjectID, e.Method, e.URL, mustJSON(params), e.ContentType, e.StatusCode, e.AuthRequired,
-		e.Source, e.Confidence, e.From, formatTime(e.FirstSeen), formatTime(e.LastSeen))
+		e.Source, e.Confidence, from, formatTime(e.FirstSeen), formatTime(e.LastSeen))
 	if err != nil {
 		return err
 	}
-	// A deterministic rule parser reproduced this endpoint: the matching AI
-	// candidate is now evidence-backed and can be marked as promoted.
-	_, _ = r.db.ExecContext(ctx, `
+	// Classify evidence explicitly. A matching source is same_evidence; a
+	// different non-empty deterministic parser source is independent evidence.
+	// A missing source never promotes an AI candidate.
+	if from != "" {
+		if _, err := tx.ExecContext(ctx, `
 UPDATE ai_endpoint_candidate
 SET promoted_endpoint_id = (SELECT id FROM endpoint WHERE project_id = ? AND method = ? AND url = ?),
-    updated_at = ?
+    verification = 'same_evidence', updated_at = ?
+WHERE project_id = ? AND method = ? AND url = ? AND promoted_endpoint_id = '' AND (
+    from_url = ?
+    OR EXISTS (SELECT 1 FROM ai_endpoint_candidate_observation o
+               WHERE o.candidate_id = ai_endpoint_candidate.id AND o.from_url = ?)
+)`,
+			e.ProjectID, e.Method, e.URL, formatTime(e.LastSeen), e.ProjectID, e.Method, e.URL, from, from); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `
+UPDATE ai_endpoint_candidate
+SET promoted_endpoint_id = (SELECT id FROM endpoint WHERE project_id = ? AND method = ? AND url = ?),
+    verification = 'independently_reproduced', updated_at = ?
 WHERE project_id = ? AND method = ? AND url = ? AND promoted_endpoint_id = ''`,
-		e.ProjectID, e.Method, e.URL, formatTime(e.LastSeen), e.ProjectID, e.Method, e.URL)
-	return nil
+			e.ProjectID, e.Method, e.URL, formatTime(e.LastSeen), e.ProjectID, e.Method, e.URL); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
 }
 
 const endpointSelect = `SELECT id, project_id, method, url, params, content_type, status_code, auth_required, source, confidence, from_url, first_seen, last_seen FROM endpoint`

@@ -6,7 +6,7 @@ import (
 )
 
 // SettingsRepo persists runtime settings overrides: a thin KV layer whose
-// values take precedence over the static xlens.yaml config. Deleting a key
+// values take precedence over the static config.yaml config. Deleting a key
 // (or storing "") falls back to the yaml value.
 type SettingsRepo struct {
 	db *sql.DB

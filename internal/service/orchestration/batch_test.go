@@ -6,8 +6,12 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/xyuxu/xlens/internal/adapter/mapcidr"
 	"github.com/xyuxu/xlens/internal/core/asset"
 	"github.com/xyuxu/xlens/internal/scanner/model"
+	"github.com/xyuxu/xlens/internal/scanner/planner"
+	"github.com/xyuxu/xlens/internal/scanner/queue"
+	"github.com/xyuxu/xlens/internal/scanner/scheduler"
 	"github.com/xyuxu/xlens/internal/service/orchestration"
 	"github.com/xyuxu/xlens/internal/service/scan"
 	"github.com/xyuxu/xlens/internal/service/servicetest"
@@ -55,6 +59,41 @@ func TestBatchFansOutIndependentScans(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, model.BatchPartial, got.Batch.Status)
 	require.NotNil(t, got.Batch.FinishedAt)
+}
+
+func TestBatchRequiresExpansionConfirmationBeforeCreatingAnything(t *testing.T) {
+	ctx := context.Background()
+	st, _, _ := newBatchSvc(t)
+	scans := scan.NewScanService(st, st, st, planner.New(mapcidr.New()),
+		scheduler.New(st, queue.New(st), scheduler.Config{}, servicetest.QuietLog()), nil, servicetest.QuietLog())
+	batches := orchestration.NewBatchService(st, scans)
+
+	preview, err := batches.Create(ctx, orchestration.CreateBatchRequest{
+		ProjectID: "proj_b", Name: "oversized",
+		Targets: []string{"10.0.0.0/11"}, Strategy: "network", Preset: "normal",
+	})
+	if err == nil {
+		t.Fatalf("expected confirmation, got preview=%+v estimates=%+v", preview, preview.Estimates)
+	}
+	require.ErrorIs(t, err, scan.ErrConfirmationRequired)
+	require.NotNil(t, preview)
+	require.True(t, preview.RequiresConfirmation)
+	require.Nil(t, preview.Batch)
+	require.Empty(t, preview.Scans)
+	require.True(t, preview.Estimates["10.0.0.0/11"].RequiresConfirmation)
+	batchesInDB, err := st.ListBatches(ctx, "proj_b", 100, 0)
+	require.NoError(t, err)
+	require.Empty(t, batchesInDB, "confirmation preview must not persist a batch")
+	scansInDB, err := st.ListScans(ctx, model.ScanQuery{ProjectID: "proj_b", Limit: 100})
+	require.NoError(t, err)
+	require.Empty(t, scansInDB, "confirmation preview must not persist child scans")
+
+	created, err := batches.Create(ctx, orchestration.CreateBatchRequest{
+		ProjectID: "proj_b", Name: "oversized",
+		Targets: []string{"10.0.0.0/11"}, Strategy: "network", Preset: "normal", Confirm: true,
+	})
+	require.NoError(t, err)
+	require.Len(t, created.Scans, 1)
 }
 
 func TestBatchStopDoesNotTouchTerminalSiblings(t *testing.T) {

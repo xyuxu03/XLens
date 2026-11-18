@@ -1,26 +1,15 @@
 package config
 
 import (
-	"crypto/rand"
-	"encoding/hex"
 	"fmt"
 	"os"
 	"path/filepath"
 )
 
-// GenerateToken mints a random 32-hex master token.
-func GenerateToken() (string, error) {
-	b := make([]byte, 24)
-	if _, err := rand.Read(b); err != nil {
-		return "", err
-	}
-	return hex.EncodeToString(b), nil
-}
-
 // defaultTemplate is the commented first-run config written to the config
 // directory when no config file exists. Keep keys in sync with defaults().
 const defaultTemplate = `# XLens 配置（首次启动自动生成）
-# 位置优先级：--config > <config 目录>/xlens.yaml > 运行目录 xlens.yaml
+# 位置优先级：--config > <config 目录>/config.yaml > 运行目录 config.yaml（兼容旧 xlens.yaml）
 # 运行目录（config/data/logs/cache）默认就在可执行文件所在目录下，
 # 自包含、可整体搬迁。仅当该目录不可写时才回退到平台标准位置；
 # 也可用 --data-dir / XLEN_DATA_DIR / 下方 data_dir 显式指定。
@@ -28,9 +17,8 @@ const defaultTemplate = `# XLens 配置（首次启动自动生成）
 # HTTP 监听地址（REST + SSE + MCP 同端口）
 listen: "127.0.0.1:8080"
 
-# 静态 master/Agent 凭据（Web 登录页"访问令牌"输入的就是它；
-# 账号密码登录请在首次登录页面注册，或用 xlens user add 创建账号）
-token: "%s"
+# 首次部署：打开 Web 控制台注册第一个管理员账号（system_admin 存在后
+# 注册接口自动关闭）。Agent 访问请在控制台「设置 → MCP」签发 MCP token。
 
 # 可选：控制台与未认证请求的 HTTP Basic Auth（默认关闭，REST/MCP Bearer 不变）。
 # 公网部署必须在 HTTPS 反向代理后使用；密码也可用 XLENS_HTTP_AUTH__PASSWORD。
@@ -62,21 +50,33 @@ log:
 #     resolvers: ["1.1.1.1", "8.8.8.8"]
 `
 
-// WriteDefault generates a first-run config file with a fresh master token.
-// It refuses to overwrite an existing file.
-func WriteDefault(path string) (token string, err error) {
-	if _, err := os.Stat(path); err == nil {
-		return "", fmt.Errorf("config already exists at %s", path)
-	}
-	token, err = GenerateToken()
-	if err != nil {
-		return "", fmt.Errorf("generate token: %w", err)
-	}
+// WriteDefault generates a first-run config file. O_EXCL makes creation
+// atomic: concurrent first boots can never overwrite the winning config.
+// A failed write is removed rather than leaving a partial config.
+func WriteDefault(path string) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
-		return "", err
+		return err
 	}
-	if err := os.WriteFile(path, []byte(fmt.Sprintf(defaultTemplate, token)), 0o600); err != nil {
-		return "", err
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return err
 	}
-	return token, nil
+	complete := false
+	defer func() {
+		_ = f.Close()
+		if !complete {
+			_ = os.Remove(path)
+		}
+	}()
+	if _, err := f.WriteString(defaultTemplate); err != nil {
+		return err
+	}
+	if err := f.Sync(); err != nil {
+		return err
+	}
+	if err := f.Close(); err != nil {
+		return fmt.Errorf("sync config: %w", err)
+	}
+	complete = true
+	return nil
 }

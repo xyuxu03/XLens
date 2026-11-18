@@ -274,182 +274,182 @@ const heroStats = computed<HeroStat[]>(() => [
 <template>
   <div class="h-full">
     <NCard size="small" :bordered="false" class="xl-workbench" content-class="h-full flex flex-col">
-    <PageHero
-      title="MCP 中心"
-      description="把 XLens 的能力以 Model Context Protocol 暴露给 AI 客户端"
-      icon="mdi:connection"
-      :stats="heroStats"
-    >
-      <template #actions>
-        <span class="text-xs" style="color: var(--xl-text-secondary)">{{ config.enabled ? '服务运行中' : '服务已停用' }}</span>
-        <NSwitch :value="config.enabled" :loading="switching" size="small" @update:value="toggleEnabled" />
-      </template>
-    </PageHero>
-
-    <NTabs v-model:value="activeTab" type="card" size="small" class="xl-tabs">
-      <NTab name="connect">接入</NTab>
-      <NTab name="keys">密钥管理</NTab>
-      <NTab name="tools">工具策略</NTab>
-      <NTab name="calls">调用日志</NTab>
-    </NTabs>
-
-    <div v-if="activeTab === 'connect'" class="mcp-connect">
-      <SectionCard title="Streamable HTTP" icon="mdi:connection" description="AI 客户端通过该地址接入 MCP 服务">
-        <div class="flex flex-col gap-12px">
-          <code class="mcp-endpoint xl-mono">{{ origin }}{{ config.mcp_path }}</code>
-          <div class="flex flex-wrap items-center gap-6px">
-            <NTag size="small" :bordered="false" round>Authorization: Bearer &lt;Token&gt;</NTag>
-            <NTag v-if="config.advanced_path" size="small" :bordered="false" round>高级工具入口：{{ config.advanced_path }}</NTag>
-          </div>
-          <div class="flex justify-end">
-            <NButton size="small" type="primary" @click="copyText(origin + config.mcp_path, '接入地址')">
-              <template #icon><SvgIcon icon="mdi:content-copy" /></template>
-              复制接入地址
-            </NButton>
-          </div>
-        </div>
-      </SectionCard>
-
-      <SectionCard title="opencode 配置" icon="mdi:code-json" description="签发 Token 后自动生成，可直接粘贴到 opencode">
-        <template #extra>
-          <NButton size="tiny" quaternary @click="activeTab = 'keys'">密钥管理</NButton>
+      <PageHero
+        title="MCP 中心"
+        description="把 XLens 的能力以 Model Context Protocol 暴露给 AI 客户端"
+        icon="mdi:connection"
+        :stats="heroStats"
+      >
+        <template #actions>
+          <span class="text-xs" style="color: var(--xl-text-secondary)">{{ config.enabled ? '服务运行中' : '服务已停用' }}</span>
+          <NSwitch :value="config.enabled" :loading="switching" size="small" @update:value="toggleEnabled" />
         </template>
-        <div v-if="created" class="flex flex-col gap-12px">
-          <NInput :value="created.opencode_config" type="textarea" :autosize="{ minRows: 8, maxRows: 16 }" readonly size="small" class="font-mono text-xs" />
-          <div class="flex justify-end">
-            <NButton size="small" @click="copyText(created.opencode_config, '配置')">复制配置</NButton>
+      </PageHero>
+
+      <NTabs v-model:value="activeTab" type="card" size="small" class="xl-tabs">
+        <NTab name="connect">接入</NTab>
+        <NTab name="keys">密钥管理</NTab>
+        <NTab name="tools">工具策略</NTab>
+        <NTab name="calls">调用日志</NTab>
+      </NTabs>
+
+      <div v-if="activeTab === 'connect'" class="mcp-connect">
+        <SectionCard title="Streamable HTTP" icon="mdi:connection" description="AI 客户端通过该地址接入 MCP 服务">
+          <div class="flex flex-col gap-12px">
+            <code class="mcp-endpoint xl-mono">{{ origin }}{{ config.mcp_path }}</code>
+            <div class="flex flex-wrap items-center gap-6px">
+              <NTag size="small" :bordered="false" round>Authorization: Bearer &lt;Token&gt;</NTag>
+              <NTag v-if="config.advanced_path" size="small" :bordered="false" round>高级工具入口：{{ config.advanced_path }}</NTag>
+            </div>
+            <div class="flex justify-end">
+              <NButton size="small" type="primary" @click="copyText(origin + config.mcp_path, '接入地址')">
+                <template #icon><SvgIcon icon="mdi:content-copy" /></template>
+                复制接入地址
+              </NButton>
+            </div>
           </div>
-        </div>
-        <EmptyState
-          v-else
-          compact
-          icon="mdi:code-braces"
-          title="尚未生成客户端配置"
-          description="在「密钥管理」签发一个 Token，系统会自动生成 opencode 客户端配置。"
-        >
-          <NButton size="small" type="primary" @click="openCreate">签发 Token</NButton>
-        </EmptyState>
-      </SectionCard>
-    </div>
+        </SectionCard>
 
-    <template v-if="activeTab === 'keys'">
-      <div class="xl-filter-bar xl-filter-bar--card">
-        <NButton type="primary" size="small" :disabled="!config.token_store" @click="openCreate">
-          <template #icon><SvgIcon icon="mdi:key-plus" /></template>
-          签发 Token
-        </NButton>
-        <NButton v-if="checkedKeys.length" size="small" @click="revokeSelected">吊销选中 {{ checkedKeys.length }}</NButton>
-        <div class="flex-1" />
-        <span class="xl-page-desc">{{ tokens.length }} 个 Token</span>
-      </div>
-      <div class="xl-data-region">
-        <NDataTable v-model:checked-row-keys="checkedKeys" :columns="tokenColumns" :data="paged" :loading="loading" :row-key="row => row.id" size="small" flex-height class="h-full">
-          <template #empty>
-            <EmptyState compact icon="mdi:key-outline" title="还没有 Token" description="签发 Token 后，AI 客户端才能通过 MCP 调用 XLens 工具。" />
+        <SectionCard title="opencode 配置" icon="mdi:code-json" description="签发 Token 后自动生成，可直接粘贴到 opencode">
+          <template #extra>
+            <NButton size="tiny" quaternary @click="activeTab = 'keys'">密钥管理</NButton>
           </template>
-        </NDataTable>
+          <div v-if="created" class="flex flex-col gap-12px">
+            <NInput :value="created.opencode_config" type="textarea" :autosize="{ minRows: 8, maxRows: 16 }" readonly size="small" class="font-mono text-xs" />
+            <div class="flex justify-end">
+              <NButton size="small" @click="copyText(created.opencode_config, '配置')">复制配置</NButton>
+            </div>
+          </div>
+          <EmptyState
+            v-else
+            compact
+            icon="mdi:code-braces"
+            title="尚未生成客户端配置"
+            description="在「密钥管理」签发一个 Token，系统会自动生成 opencode 客户端配置。"
+          >
+            <NButton size="small" type="primary" @click="openCreate">签发 Token</NButton>
+          </EmptyState>
+        </SectionCard>
       </div>
-      <div class="xl-pagination">
-        <div class="flex-1" />
-        <NPagination v-model:page="page" v-model:page-size="pageSize" :item-count="total" :page-sizes="pageSizes" show-size-picker />
-      </div>
-    </template>
 
-    <template v-if="activeTab === 'tools'">
-      <div class="xl-filter-bar xl-filter-bar--card">
-        <NInput v-model:value="toolSearch" size="small" clearable placeholder="工具名称 / 说明" class="xl-control-search">
-          <template #prefix><SvgIcon icon="mdi:magnify" class="text-16px opacity-60" /></template>
-        </NInput>
-        <span class="xl-page-desc">{{ toolRows.length }} 个工具</span>
-      </div>
-      <div class="xl-data-region">
-        <NDataTable :columns="toolColumns" :data="toolRows" :loading="loading" :bordered="false" size="small" :row-key="row => row.name" :scroll-x="900" flex-height class="h-full">
-          <template #empty><EmptyState compact icon="mdi:tools" title="没有匹配的工具" description="调整搜索关键词，或检查 MCP 服务是否已启用。" /></template>
-        </NDataTable>
-      </div>
-    </template>
-
-    <template v-if="activeTab === 'calls'">
-      <div class="xl-filter-bar xl-filter-bar--card">
-        <NSelect
-          v-model:value="callFilters.object_id"
-          :options="[{ label: '全部工具', value: '' }, ...(policy?.tools ?? []).map(tool => ({ label: tool.name, value: tool.name }))]"
-          size="small"
-          filterable
-          class="xl-control-search"
-        />
-        <NInput v-model:value="callFilters.actor" size="small" clearable placeholder="调用方" class="xl-control-input" />
-        <NSelect v-model:value="callFilters.since" :options="[{ label: '全部时间', value: '' }, { label: '近 24 小时', value: '1' }, { label: '近 7 天', value: '7' }, { label: '近 30 天', value: '30' }]" size="small" class="xl-control-select" />
-        <NButton size="small" @click="reloadCalls">刷新</NButton>
-        <div class="flex-1" />
-        <NButton size="small" @click="exportCalls">导出 CSV</NButton>
-      </div>
-      <div class="xl-data-region">
-        <NDataTable :columns="callColumns" :data="callItems" :loading="callLoading" :bordered="false" size="small" :row-key="row => row.id" :scroll-x="1100" flex-height class="h-full">
-          <template #empty><EmptyState compact icon="mdi:history" title="暂无 MCP 调用记录" description="AI 客户端调用工具后会在这里留下审计记录。" /></template>
-        </NDataTable>
-      </div>
-      <div class="xl-pagination">
-        <div class="flex-1" />
-        <NPagination v-model:page="callPage" v-model:page-size="callPageSize" :item-count="callTotal" :page-sizes="callPageSizes" show-size-picker />
-      </div>
-    </template>
-
-    <NModal v-model:show="createOpen" preset="card" title="签发 Token" style="width: 560px; max-width: calc(100vw - 40px)" :mask-closable="false">
-      <NForm label-placement="top" :show-feedback="false">
-        <NFormItem label="用途"><NInput v-model:value="newName" placeholder="用途标识，如 opencode" @keyup.enter="submitCreate" /></NFormItem>
-        <NFormItem label="过期时间"><NDatePicker v-model:value="newExpiresAt" type="datetime" clearable class="w-full" /></NFormItem>
-        <NCheckbox v-model:checked="newRestrictTools">限制可调用工具</NCheckbox>
-        <NSelect
-          v-model:value="newAllowedTools"
-          :disabled="!newRestrictTools"
-          :options="(policy?.tools ?? []).map(tool => ({ label: tool.name, value: tool.name }))"
-          multiple
-          filterable
-          class="mt-8px"
-        />
-      </NForm>
-      <template #footer><div class="flex justify-end gap-8px"><NButton @click="createOpen = false">取消</NButton><NButton type="primary" :loading="creating" @click="submitCreate">签发</NButton></div></template>
-    </NModal>
-
-    <NModal v-model:show="tokenPolicyVisible" preset="card" title="Token 权限" style="width: 600px; max-width: calc(100vw - 40px)">
-      <NForm label-placement="top" :show-feedback="false">
-        <NFormItem label="过期时间"><NDatePicker v-model:value="tokenPolicyForm.expiresAt" type="datetime" clearable class="w-full" /></NFormItem>
-        <NCheckbox v-model:checked="tokenPolicyForm.restrictTools">限制可调用工具</NCheckbox>
-        <NSelect
-          v-model:value="tokenPolicyForm.allowedTools"
-          :disabled="!tokenPolicyForm.restrictTools"
-          :options="(policy?.tools ?? []).map(tool => ({ label: tool.name, value: tool.name }))"
-          multiple
-          filterable
-          class="my-8px"
-        />
-        <NCheckbox v-model:checked="tokenPolicyForm.disabled">停用此 Token</NCheckbox>
-      </NForm>
-      <template #footer><div class="flex justify-end gap-8px"><NButton @click="tokenPolicyVisible = false">取消</NButton><NButton type="primary" :loading="tokenPolicySaving" @click="saveTokenPolicy">保存</NButton></div></template>
-    </NModal>
-
-    <NModal :show="!!created" preset="card" title="Token 签发成功" style="width: 760px; max-width: calc(100vw - 40px)" :mask-closable="false" @update:show="value => (created = value ? created : null)">
-      <template v-if="created">
-        <NForm :show-feedback="false" label-placement="top">
-          <NFormItem label="Bearer Token"><NInput :value="created.token" readonly /></NFormItem>
-          <NButton size="small" @click="copyText(created.token, 'Token')">复制 Token</NButton>
-          <NFormItem label="opencode 配置" class="mt-12px"><NInput :value="created.opencode_config" type="textarea" :rows="8" readonly /></NFormItem>
-          <NButton size="small" type="primary" @click="copyText(created.opencode_config, '配置')">复制配置</NButton>
-        </NForm>
+      <template v-if="activeTab === 'keys'">
+        <div class="xl-filter-bar xl-filter-bar--card">
+          <NButton type="primary" size="small" :disabled="!config.token_store" @click="openCreate">
+            <template #icon><SvgIcon icon="mdi:key-plus" /></template>
+            签发 Token
+          </NButton>
+          <NButton v-if="checkedKeys.length" size="small" @click="revokeSelected">吊销选中 {{ checkedKeys.length }}</NButton>
+          <div class="flex-1" />
+          <span class="xl-page-desc">{{ tokens.length }} 个 Token</span>
+        </div>
+        <div class="xl-data-region">
+          <NDataTable v-model:checked-row-keys="checkedKeys" :columns="tokenColumns" :data="paged" :loading="loading" :row-key="row => row.id" size="small" flex-height class="h-full">
+            <template #empty>
+              <EmptyState compact icon="mdi:key-outline" title="还没有 Token" description="签发 Token 后，AI 客户端才能通过 MCP 调用 XLens 工具。" />
+            </template>
+          </NDataTable>
+        </div>
+        <div class="xl-pagination">
+          <div class="flex-1" />
+          <NPagination v-model:page="page" v-model:page-size="pageSize" :item-count="total" :page-sizes="pageSizes" show-size-picker />
+        </div>
       </template>
-    </NModal>
 
-    <NModal :show="!!selectedCall" preset="card" title="MCP 调用详情" style="width: 760px; max-width: calc(100vw - 40px)" @update:show="value => (selectedCall = value ? selectedCall : null)">
-      <NDescriptions v-if="selectedCall" :column="1" size="small" bordered label-placement="left">
-        <NDescriptionsItem label="时间">{{ selectedCall.created_at }}</NDescriptionsItem>
-        <NDescriptionsItem label="调用方">{{ selectedCall.actor }}</NDescriptionsItem>
-        <NDescriptionsItem label="工具">{{ selectedCall.object_id }}</NDescriptionsItem>
-        <NDescriptionsItem v-for="(value, key) in callDetail(selectedCall)" :key="key" :label="key">
-          <span class="font-mono text-xs break-all">{{ value }}</span>
-        </NDescriptionsItem>
-      </NDescriptions>
-    </NModal>
+      <template v-if="activeTab === 'tools'">
+        <div class="xl-filter-bar xl-filter-bar--card">
+          <NInput v-model:value="toolSearch" size="small" clearable placeholder="工具名称 / 说明" class="xl-control-search">
+            <template #prefix><SvgIcon icon="mdi:magnify" class="text-16px opacity-60" /></template>
+          </NInput>
+          <span class="xl-page-desc">{{ toolRows.length }} 个工具</span>
+        </div>
+        <div class="xl-data-region">
+          <NDataTable :columns="toolColumns" :data="toolRows" :loading="loading" :bordered="false" size="small" :row-key="row => row.name" :scroll-x="900" flex-height class="h-full">
+            <template #empty><EmptyState compact icon="mdi:tools" title="没有匹配的工具" description="调整搜索关键词，或检查 MCP 服务是否已启用。" /></template>
+          </NDataTable>
+        </div>
+      </template>
+
+      <template v-if="activeTab === 'calls'">
+        <div class="xl-filter-bar xl-filter-bar--card">
+          <NSelect
+            v-model:value="callFilters.object_id"
+            :options="[{ label: '全部工具', value: '' }, ...(policy?.tools ?? []).map(tool => ({ label: tool.name, value: tool.name }))]"
+            size="small"
+            filterable
+            class="xl-control-search"
+          />
+          <NInput v-model:value="callFilters.actor" size="small" clearable placeholder="调用方" class="xl-control-input" />
+          <NSelect v-model:value="callFilters.since" :options="[{ label: '全部时间', value: '' }, { label: '近 24 小时', value: '1' }, { label: '近 7 天', value: '7' }, { label: '近 30 天', value: '30' }]" size="small" class="xl-control-select" />
+          <NButton size="small" @click="reloadCalls">刷新</NButton>
+          <div class="flex-1" />
+          <NButton size="small" @click="exportCalls">导出 CSV</NButton>
+        </div>
+        <div class="xl-data-region">
+          <NDataTable :columns="callColumns" :data="callItems" :loading="callLoading" :bordered="false" size="small" :row-key="row => row.id" :scroll-x="1100" flex-height class="h-full">
+            <template #empty><EmptyState compact icon="mdi:history" title="暂无 MCP 调用记录" description="AI 客户端调用工具后会在这里留下审计记录。" /></template>
+          </NDataTable>
+        </div>
+        <div class="xl-pagination">
+          <div class="flex-1" />
+          <NPagination v-model:page="callPage" v-model:page-size="callPageSize" :item-count="callTotal" :page-sizes="callPageSizes" show-size-picker />
+        </div>
+      </template>
+
+      <NModal v-model:show="createOpen" preset="card" title="签发 Token" style="width: 560px; max-width: calc(100vw - 40px)" :mask-closable="false">
+        <NForm label-placement="top" :show-feedback="false">
+          <NFormItem label="用途"><NInput v-model:value="newName" placeholder="用途标识，如 opencode" @keyup.enter="submitCreate" /></NFormItem>
+          <NFormItem label="过期时间"><NDatePicker v-model:value="newExpiresAt" type="datetime" clearable class="w-full" /></NFormItem>
+          <NCheckbox v-model:checked="newRestrictTools">限制可调用工具</NCheckbox>
+          <NSelect
+            v-model:value="newAllowedTools"
+            :disabled="!newRestrictTools"
+            :options="(policy?.tools ?? []).map(tool => ({ label: tool.name, value: tool.name }))"
+            multiple
+            filterable
+            class="mt-8px"
+          />
+        </NForm>
+        <template #footer><div class="flex justify-end gap-8px"><NButton @click="createOpen = false">取消</NButton><NButton type="primary" :loading="creating" @click="submitCreate">签发</NButton></div></template>
+      </NModal>
+
+      <NModal v-model:show="tokenPolicyVisible" preset="card" title="Token 权限" style="width: 600px; max-width: calc(100vw - 40px)">
+        <NForm label-placement="top" :show-feedback="false">
+          <NFormItem label="过期时间"><NDatePicker v-model:value="tokenPolicyForm.expiresAt" type="datetime" clearable class="w-full" /></NFormItem>
+          <NCheckbox v-model:checked="tokenPolicyForm.restrictTools">限制可调用工具</NCheckbox>
+          <NSelect
+            v-model:value="tokenPolicyForm.allowedTools"
+            :disabled="!tokenPolicyForm.restrictTools"
+            :options="(policy?.tools ?? []).map(tool => ({ label: tool.name, value: tool.name }))"
+            multiple
+            filterable
+            class="my-8px"
+          />
+          <NCheckbox v-model:checked="tokenPolicyForm.disabled">停用此 Token</NCheckbox>
+        </NForm>
+        <template #footer><div class="flex justify-end gap-8px"><NButton @click="tokenPolicyVisible = false">取消</NButton><NButton type="primary" :loading="tokenPolicySaving" @click="saveTokenPolicy">保存</NButton></div></template>
+      </NModal>
+
+      <NModal :show="!!created" preset="card" title="Token 签发成功" style="width: 760px; max-width: calc(100vw - 40px)" :mask-closable="false" @update:show="value => (created = value ? created : null)">
+        <template v-if="created">
+          <NForm :show-feedback="false" label-placement="top">
+            <NFormItem label="Bearer Token"><NInput :value="created.token" readonly /></NFormItem>
+            <NButton size="small" @click="copyText(created.token, 'Token')">复制 Token</NButton>
+            <NFormItem label="opencode 配置" class="mt-12px"><NInput :value="created.opencode_config" type="textarea" :rows="8" readonly /></NFormItem>
+            <NButton size="small" type="primary" @click="copyText(created.opencode_config, '配置')">复制配置</NButton>
+          </NForm>
+        </template>
+      </NModal>
+
+      <NModal :show="!!selectedCall" preset="card" title="MCP 调用详情" style="width: 760px; max-width: calc(100vw - 40px)" @update:show="value => (selectedCall = value ? selectedCall : null)">
+        <NDescriptions v-if="selectedCall" :column="1" size="small" bordered label-placement="left">
+          <NDescriptionsItem label="时间">{{ selectedCall.created_at }}</NDescriptionsItem>
+          <NDescriptionsItem label="调用方">{{ selectedCall.actor }}</NDescriptionsItem>
+          <NDescriptionsItem label="工具">{{ selectedCall.object_id }}</NDescriptionsItem>
+          <NDescriptionsItem v-for="(value, key) in callDetail(selectedCall)" :key="key" :label="key">
+            <span class="font-mono text-xs break-all">{{ value }}</span>
+          </NDescriptionsItem>
+        </NDescriptions>
+      </NModal>
     </NCard>
   </div>
 </template>

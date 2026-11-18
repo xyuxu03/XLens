@@ -18,11 +18,19 @@ func (r *Router) createProject(c *gin.Context) {
 
 func (r *Router) listProjects(c *gin.Context) {
 	ps, err := r.svc.Projects.List(c.Request.Context())
+	if err == nil && secretHidden(c) {
+		response(c, viewerProjects(ps), nil, http.StatusOK)
+		return
+	}
 	response(c, ps, err, http.StatusOK)
 }
 
 func (r *Router) getProject(c *gin.Context) {
 	p, err := r.svc.Projects.Get(c.Request.Context(), c.Param("id"))
+	if err == nil && secretHidden(c) {
+		response(c, viewerProject(p), nil, http.StatusOK)
+		return
+	}
 	response(c, p, err, http.StatusOK)
 }
 

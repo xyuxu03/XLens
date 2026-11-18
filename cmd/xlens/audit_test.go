@@ -49,7 +49,7 @@ func TestAuditLogSQLite(t *testing.T) {
 	router := gin.New()
 	router.Use(gin.Recovery())
 	mcpTokens := auth.NewMCPTokenService(store)
-	api.New(svc, authSvc, "master-token").WithMCPTokens(mcpTokens).Mount(router)
+	api.New(svc, authSvc).WithMCPTokens(mcpTokens).Mount(router)
 	srv := httptest.NewServer(router)
 	t.Cleanup(srv.Close)
 
@@ -128,16 +128,21 @@ func TestAuditLogSQLite(t *testing.T) {
 	require.Equal(t, http.StatusCreated, code, string(body))
 
 	// MCP token issue via the admin gate.
-	code, _ = do("POST", "/api/v1/mcp/token", adminTok, `{"name":"runner"}`)
-	require.Equal(t, http.StatusCreated, code)
+	code, body = do("POST", "/api/v1/mcp/token", adminTok, `{"name":"runner"}`)
+	require.Equal(t, http.StatusCreated, code, string(body))
+	var issuedTok struct {
+		Token string `json:"token"`
+	}
+	require.NoError(t, json.Unmarshal(body, &issuedTok))
+	require.NotEmpty(t, issuedTok.Token)
 
 	// --- Read surface -----------------------------------------------------
 	// Viewer: forbidden (system_admin-only).
 	code, body = do("GET", "/api/v1/audit-logs", viewerTok, "")
 	require.Equal(t, http.StatusForbidden, code, string(body))
-	// Agent (static token): also forbidden — audit is a human console surface.
-	code, body = do("GET", "/api/v1/audit-logs", "master-token", "")
-	require.Equal(t, http.StatusForbidden, code, string(body))
+	// Agent (MCP token): REST only accepts console JWTs → 401.
+	code, body = do("GET", "/api/v1/audit-logs", issuedTok.Token, "")
+	require.Equal(t, http.StatusUnauthorized, code, string(body))
 
 	// Admin: full list (newest first).
 	code, body = do("GET", "/api/v1/audit-logs", adminTok, "")
@@ -194,8 +199,8 @@ func TestAuditLogSQLite(t *testing.T) {
 	// itself leaves a fresh audit record attributed to the administrator.
 	code, body = do("POST", "/api/v1/audit-logs/delete", viewerTok, `{"ids":["`+lf.ID+`"]}`)
 	require.Equal(t, http.StatusForbidden, code, string(body))
-	code, body = do("POST", "/api/v1/audit-logs/delete", "master-token", `{"ids":["`+lf.ID+`"]}`)
-	require.Equal(t, http.StatusForbidden, code, string(body))
+	code, body = do("POST", "/api/v1/audit-logs/delete", issuedTok.Token, `{"ids":["`+lf.ID+`"]}`)
+	require.Equal(t, http.StatusUnauthorized, code, string(body))
 	code, body = do("POST", "/api/v1/audit-logs/delete", adminTok, `{"ids":["not-a-uuid"]}`)
 	require.Equal(t, http.StatusUnprocessableEntity, code, string(body))
 

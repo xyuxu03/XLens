@@ -26,7 +26,7 @@ func TestRouteTableSnapshot(t *testing.T) {
 	engine := gin.New()
 	// A zero-value Router is enough: Mount only closes over handler receivers,
 	// it never dereferences the services at registration time.
-	api.New(nil, nil, "").Mount(engine)
+	api.New(nil, nil).Mount(engine)
 
 	got := make([]string, 0, len(engine.Routes()))
 	for _, r := range engine.Routes() {

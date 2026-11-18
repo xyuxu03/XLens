@@ -5,12 +5,15 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/require"
 
 	"github.com/xyuxu/xlens/internal/core/asset"
+	"github.com/xyuxu/xlens/internal/netx"
 	"github.com/xyuxu/xlens/internal/scanner/model"
 	"github.com/xyuxu/xlens/internal/scanner/policy"
 	"github.com/xyuxu/xlens/internal/storage"
@@ -34,6 +37,9 @@ func TestPreflightAuth(t *testing.T) {
 	}
 	auth := policy.AuthOptions{Cookies: "session=expired"}
 	log := slog.Default()
+	allowLocal := netx.WithRules(context.Background(), netx.Rules{
+		AllowIP: func(netip.Addr) bool { return true },
+	})
 
 	t.Run("rejected cookie fires auth_invalid", func(t *testing.T) {
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -45,7 +51,7 @@ func TestPreflightAuth(t *testing.T) {
 		}))
 		t.Cleanup(srv.Close)
 		st := newStore()
-		preflightAuth(context.Background(), st, "s1", srv.Listener.Addr().String(), auth, log)
+		preflightAuth(allowLocal, st, "s1", srv.Listener.Addr().String(), auth, log)
 		evs, err := st.ListEvents(context.Background(), "s1", 0, 10)
 		require.NoError(t, err)
 		require.NotEmpty(t, evs, "auth_invalid event must land")
@@ -63,7 +69,7 @@ func TestPreflightAuth(t *testing.T) {
 		}))
 		t.Cleanup(srv.Close)
 		st := newStore()
-		preflightAuth(context.Background(), st, "s1", srv.Listener.Addr().String(), auth, log)
+		preflightAuth(allowLocal, st, "s1", srv.Listener.Addr().String(), auth, log)
 		evs, err := st.ListEvents(context.Background(), "s1", 0, 10)
 		require.NoError(t, err)
 		require.Empty(t, evs)
@@ -71,8 +77,23 @@ func TestPreflightAuth(t *testing.T) {
 
 	t.Run("no listener is not an error", func(t *testing.T) {
 		st := newStore()
-		preflightAuth(context.Background(), st, "s1", "127.0.0.1:1", auth, log)
+		preflightAuth(allowLocal, st, "s1", "127.0.0.1:1", auth, log)
 		_, err := st.ListEvents(context.Background(), "s1", 0, 10)
 		require.NoError(t, err)
+	})
+
+	t.Run("default policy denies loopback before dialing", func(t *testing.T) {
+		var hits atomic.Int32
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			hits.Add(1)
+			w.WriteHeader(http.StatusUnauthorized)
+		}))
+		t.Cleanup(srv.Close)
+		st := newStore()
+		preflightAuth(context.Background(), st, "s1", srv.Listener.Addr().String(), auth, log)
+		require.Zero(t, hits.Load())
+		evs, err := st.ListEvents(context.Background(), "s1", 0, 10)
+		require.NoError(t, err)
+		require.Empty(t, evs)
 	})
 }

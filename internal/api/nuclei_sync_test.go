@@ -5,13 +5,19 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"net"
 	"net/http"
+	"net/netip"
 	"net/http/httptest"
 	"sync"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/require"
+
+	"github.com/xyuxu/xlens/internal/netx"
 	"github.com/xyuxu/xlens/internal/service"
 )
 
@@ -34,6 +40,11 @@ func testNucleiArchive(t *testing.T) []byte {
 
 func resetNucleiSyncStatus(t *testing.T) {
 	t.Helper()
+	oldClientFactory := newNucleiSyncHTTPClient
+	newNucleiSyncHTTPClient = func() (*http.Client, error) {
+		return netx.GuardedClient(nil, "", netx.Rules{AllowIP: func(netip.Addr) bool { return true }})
+	}
+	t.Cleanup(func() { newNucleiSyncHTTPClient = oldClientFactory })
 	nucleiSyncJob.Lock()
 	nucleiSyncJob.status = nucleiSyncStatus{Status: "idle"}
 	nucleiSyncJob.Unlock()
@@ -78,6 +89,26 @@ func TestExtractZipSkipsNonTemplateYAML(t *testing.T) {
 	if extracted != 1 {
 		t.Fatalf("extracted = %d, want 1", extracted)
 	}
+}
+
+func TestNucleiSyncBlocksPrivateDNSAnswerBeforeRequest(t *testing.T) {
+	var hits atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { hits.Add(1) }))
+	defer server.Close()
+	oldClientFactory := newNucleiSyncHTTPClient
+	newNucleiSyncHTTPClient = func() (*http.Client, error) {
+		rules := netx.PublicOnlyRules()
+		rules.LookupIPAddr = func(context.Context, string) ([]net.IPAddr, error) {
+			return []net.IPAddr{{IP: net.ParseIP("127.0.0.1")}}, nil
+		}
+		return netx.GuardedClient(nil, "", rules)
+	}
+	t.Cleanup(func() { newNucleiSyncHTTPClient = oldClientFactory })
+	router := &Router{svc: &service.Services{VulnTemplateRoot: t.TempDir()}}
+	raw := strings.Replace(server.URL, "127.0.0.1", "rebind.test", 1)
+	_, _, err := router.downloadCommunityArchive(context.Background(), raw, t.TempDir())
+	require.ErrorIs(t, err, netx.DestinationDenied)
+	require.Zero(t, hits.Load())
 }
 
 func TestNucleiSyncContinuesAfterRequestCancellation(t *testing.T) {

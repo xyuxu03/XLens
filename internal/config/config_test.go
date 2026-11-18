@@ -3,6 +3,7 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 
@@ -11,7 +12,7 @@ import (
 
 func writeTemp(t *testing.T, content string) string {
 	t.Helper()
-	p := filepath.Join(t.TempDir(), "xlens.yaml")
+	p := filepath.Join(t.TempDir(), "config.yaml")
 	if err := os.WriteFile(p, []byte(content), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -82,4 +83,45 @@ engine:
 `)
 	_, err := Load(p)
 	require.Error(t, err)
+}
+
+func TestWriteDefaultConcurrentCreationKeepsOneFile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config", "config.yaml")
+	const attempts = 8
+	wins := make(chan bool, attempts)
+	errs := make(chan error, attempts)
+	var wg sync.WaitGroup
+	for range attempts {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			err := WriteDefault(path)
+			wins <- err == nil
+			errs <- err
+		}()
+	}
+	wg.Wait()
+	close(wins)
+	close(errs)
+
+	winCount := 0
+	for won := range wins {
+		if won {
+			winCount++
+		}
+	}
+	require.Equal(t, 1, winCount, "only one creator may win")
+	errorCount := 0
+	for err := range errs {
+		if err != nil {
+			errorCount++
+		}
+	}
+	require.Equal(t, attempts-1, errorCount)
+	cfg, err := Load(path)
+	require.NoError(t, err)
+	require.Equal(t, "127.0.0.1:8080", cfg.Listen)
+	info, err := os.Stat(path)
+	require.NoError(t, err)
+	require.Zero(t, info.Mode().Perm()&0o077)
 }

@@ -47,14 +47,22 @@ func TestChatRunsToolThenAnswers(t *testing.T) {
 	svc, _ := newJSTestService(t, model)
 	svc.WithChatExecutor(exec)
 
-	res, err := svc.Chat(context.Background(), ai.ChatRequest{ProjectID: "p1", Message: "扫一下 xfyun.cn"})
+	ctx := context.Background()
+	res, err := svc.Chat(ctx, ai.ChatRequest{ProjectID: "p1", Message: "扫一下 xfyun.cn"})
 	require.NoError(t, err)
-	require.Equal(t, "已启动 xfyun.cn 的 full 侦察", res.Answer)
+	require.Contains(t, res.Answer, "等待人工审批")
 	require.Len(t, res.ToolCalls, 1)
 	require.Equal(t, "recon_start", res.ToolCalls[0].Name)
+	require.Empty(t, exec.calls, "model output alone must not execute a write")
+	require.Equal(t, 1, res.Run.ModelCalls)
+	require.Equal(t, ai.RunWaitingApproval, res.Run.Status)
+	require.NotNil(t, res.PendingAction)
+
+	approved, err := svc.DecideAction(ctx, res.PendingAction.ID, true)
+	require.NoError(t, err)
 	require.Equal(t, []string{"recon_start"}, exec.calls)
-	require.Equal(t, 2, res.Run.ModelCalls)
-	require.Equal(t, ai.RunCompleted, res.Run.Status)
+	require.Equal(t, ai.RunCompleted, approved.Run.Status)
+	require.Equal(t, ai.ActionDone, approved.Actions[0].Status)
 }
 
 func TestChatAnswersWithoutTool(t *testing.T) {
@@ -172,7 +180,7 @@ func TestChatPersistsTranscript(t *testing.T) {
 	_, err := svc.Chat(ctx, ai.ChatRequest{ProjectID: "p1", Message: "你好"})
 	require.NoError(t, err)
 
-	msgs, err := svc.ChatHistory(ctx, "", 50)
+	msgs, err := svc.ChatHistoryForProject(ctx, "p1", "", 50)
 	require.NoError(t, err)
 	require.Len(t, msgs, 2)
 	require.Equal(t, "user", msgs[0].Role)
@@ -183,15 +191,15 @@ func TestChatPersistsTranscript(t *testing.T) {
 	// The transcript survives a fresh service instance over the same store
 	// (the console reloading the page).
 	reloaded := ai.NewService(store, store, store, func(ai.Config) (ai.Completer, error) { return model, nil })
-	again, err := reloaded.ChatHistory(ctx, ai.DefaultConversationID, 50)
+	again, err := reloaded.ChatHistoryForProject(ctx, "p1", ai.DefaultConversationID, 50)
 	require.NoError(t, err)
 	require.Len(t, again, 2)
 
-	deleted, err := svc.ClearChat(ctx, "")
+	deleted, err := svc.ClearChatForProject(ctx, "p1", "")
 	require.NoError(t, err)
 	require.Equal(t, 2, deleted)
 
-	empty, err := svc.ChatHistory(ctx, "", 50)
+	empty, err := svc.ChatHistoryForProject(ctx, "p1", "", 50)
 	require.NoError(t, err)
 	require.Empty(t, empty)
 }
@@ -252,10 +260,10 @@ func (s *scriptedStreamer) Stream(context.Context, ai.CompletionRequest) (ai.Com
 
 func TestChatStreamEmitsDeltasAndToolCalls(t *testing.T) {
 	model := &scriptedStreamer{chunks: [][]string{
-		{`{"tool":`, `"recon_start","args":{"targets":["xfyun.cn"]}}`},
-		{`{"answer": "已`, `启动 xfyun.cn 的`, `侦察"}`, "\n"},
+		{`{"tool":`, `"search_assets","args":{"type":"subdomain"}}`},
+		{`{"answer": "已`, `找到 xfyun.cn 的`, `资产"}`, "\n"},
 	}}
-	exec := &fakeChatExec{result: `{"run_id":"scan_1","status":"running"}`}
+	exec := &fakeChatExec{result: `{"total":1,"items":[]}`}
 	svc, _ := newJSTestService(t, model)
 	svc.WithChatExecutor(exec)
 
@@ -264,7 +272,7 @@ func TestChatStreamEmitsDeltasAndToolCalls(t *testing.T) {
 		ProjectID: "p1", Message: "扫一下 xfyun.cn",
 	}, func(evt ai.ChatEvent) { events = append(events, evt) })
 	require.NoError(t, err)
-	require.Equal(t, "已启动 xfyun.cn 的侦察", res.Answer)
+	require.Equal(t, "已找到 xfyun.cn 的资产", res.Answer)
 	require.Len(t, res.ToolCalls, 1)
 
 	var (
@@ -282,8 +290,8 @@ func TestChatStreamEmitsDeltasAndToolCalls(t *testing.T) {
 		}
 	}
 	require.Greater(t, deltas, 1, "answer must be streamed in more than one chunk")
-	require.Equal(t, "已启动 xfyun.cn 的侦察", answer.String())
+	require.Equal(t, "已找到 xfyun.cn 的资产", answer.String())
 	require.Len(t, tools, 1)
-	require.Equal(t, "recon_start", tools[0].ToolCall.Name)
-	require.JSONEq(t, `{"targets":["xfyun.cn"]}`, string(tools[0].ToolCall.Args))
+	require.Equal(t, "search_assets", tools[0].ToolCall.Name)
+	require.JSONEq(t, `{"type":"subdomain"}`, string(tools[0].ToolCall.Args))
 }

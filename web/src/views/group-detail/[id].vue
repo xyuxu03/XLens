@@ -19,7 +19,9 @@ import {
 } from '@/service/api';
 import { scanStatusMeta, formatFromNow, formatDateTime } from '@/utils/format';
 import { splitScopeText } from '@/utils/scope';
+import { useCapabilities } from '@/composables/useCapabilities';
 
+const { canWrite } = useCapabilities();
 const route = useRoute();
 const router = useRouter();
 const projectId = route.params.id as string;
@@ -82,7 +84,7 @@ const heroDescription = computed(() => {
   return parts.join(' · ');
 });
 
-const scanColumns = [
+const scanColumns = computed(() => [
   { title: '任务 ID', key: 'seq', width: 80, render: (row: Api.Scan.Scan) => h('span', { class: 'xl-mono' }, `#${row.seq ?? row.id.slice(0, 6)}`) },
   {
     title: '任务名称',
@@ -122,13 +124,19 @@ const scanColumns = [
     key: 'actions',
     width: 120,
     fixed: 'right' as const,
-    render: (row: Api.Scan.Scan) =>
-      h('div', { class: 'xl-row-actions' }, [
-        h(NButton, { size: 'tiny', quaternary: true, onClick: () => router.push(`/scan-detail/${row.id}`) }, { default: () => '详情' }),
-        h(NButton, { size: 'tiny', quaternary: true, onClick: () => router.push({ path: '/task-new', query: { project_id: projectId } }) }, { default: () => '再扫描' })
-      ])
+    render: (row: Api.Scan.Scan) => {
+      const buttons = [
+        h(NButton, { size: 'tiny', quaternary: true, onClick: () => router.push(`/scan-detail/${row.id}`) }, { default: () => '详情' })
+      ];
+      if (canWrite.value) {
+        buttons.push(
+          h(NButton, { size: 'tiny', quaternary: true, onClick: () => router.push({ path: '/task-new', query: { project_id: projectId } }) }, { default: () => '再扫描' })
+        );
+      }
+      return h('div', { class: 'xl-row-actions' }, buttons);
+    }
   }
-];
+]);
 
 const recentScanColumns = [
   {
@@ -174,7 +182,7 @@ async function load() {
 
 onMounted(async () => {
   await load();
-  if (route.query.settings === '1') activeTab.value = 'config';
+  if (route.query.settings === '1' && canWrite.value) activeTab.value = 'config';
 });
 
 // ---------------------------------------------------------------------------
@@ -273,11 +281,11 @@ async function saveAuth() {
         <NButton circle size="small" title="返回项目管理" aria-label="返回项目管理" @click="router.push('/groups')">
           <template #icon><SvgIcon icon="mdi:arrow-left" /></template>
         </NButton>
-        <NButton size="small" @click="router.push({ path: '/task-new', query: { project_id: projectId } })">
+        <NButton v-if="canWrite" size="small" @click="router.push({ path: '/task-new', query: { project_id: projectId } })">
           <template #icon><SvgIcon icon="mdi:radar" /></template>
           发起扫描
         </NButton>
-        <NButton circle size="small" title="项目配置" aria-label="项目配置" @click="activeTab = 'config'">
+        <NButton v-if="canWrite" circle size="small" title="项目配置" aria-label="项目配置" @click="activeTab = 'config'">
           <template #icon><SvgIcon icon="mdi:tune" /></template>
         </NButton>
       </template>
@@ -289,7 +297,7 @@ async function saveAuth() {
         <span class="xl-tab-label">扫描任务<span class="xl-tab-count">{{ scans.length }}</span></span>
       </NTab>
       <NTab name="assets">资产</NTab>
-      <NTab name="config">项目配置</NTab>
+      <NTab v-if="canWrite" name="config">项目配置</NTab>
     </NTabs>
 
     <!-- 概览 -->
@@ -325,7 +333,7 @@ async function saveAuth() {
             title="还没有关联资产"
             description="发起一次扫描后，该项目的资产会自动汇总到这里。"
           >
-            <NButton size="small" type="primary" @click="router.push({ path: '/task-new', query: { project_id: projectId } })">发起扫描</NButton>
+            <NButton v-if="canWrite" size="small" type="primary" @click="router.push({ path: '/task-new', query: { project_id: projectId } })">发起扫描</NButton>
           </EmptyState>
         </SectionCard>
 
@@ -388,7 +396,7 @@ async function saveAuth() {
       >
         <template #empty>
           <EmptyState compact icon="mdi:radar" title="该项目还没有扫描任务" description="发起扫描后，任务会按创建时间倒序显示在这里。">
-            <NButton size="small" type="primary" @click="router.push({ path: '/task-new', query: { project_id: projectId } })">发起扫描</NButton>
+            <NButton v-if="canWrite" size="small" type="primary" @click="router.push({ path: '/task-new', query: { project_id: projectId } })">发起扫描</NButton>
           </EmptyState>
         </template>
       </NDataTable>

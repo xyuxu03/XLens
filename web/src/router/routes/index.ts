@@ -64,9 +64,11 @@ export function getAuthVueRoutes(routes: ElegantConstRoute[]) {
     settingsRoute.redirect = to => {
       const tab = typeof to.query.tab === 'string' ? to.query.tab : '';
       if (tab && /^[a-z]+$/.test(tab)) {
-        return { path: `/system-settings/${tab}`, query: {} };
+        const target = settingsRoute.children?.find(child => child.path === `/system-settings/${tab}`);
+        if (target) return { path: target.path, query: {} };
       }
-      return { path: '/system-settings/proxy', query: {} };
+      const firstChild = settingsRoute.children?.[0];
+      return { path: firstChild?.path ?? '/403', query: {} };
     };
   }
 

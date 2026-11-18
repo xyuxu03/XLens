@@ -9,14 +9,15 @@
 `cmd/xlens` 负责解析子命令与启动 flag、解析运行目录、加载或首次生成配置、初始化日志与 SQLite、
 把 ProjectDiscovery 适配器包装成执行器、装配 planner/scheduler/queue/worker/service，然后：
 默认启动 Web 控制台（REST + SSE + streamable-HTTP MCP 同端口），或按子命令进入 MCP stdio、
-数据库迁移、账号管理、版本输出。它不实现扫描策略、不直接处理 HTTP 业务、不持有 PD 类型跨层。
+数据库迁移、在线备份、停机恢复、账号管理、版本输出。它不实现扫描策略、不直接处理 HTTP 业务、不持有 PD 类型跨层。
 最重要的函数是 `boot`（环境引导）、`buildRuntime`（依赖装配）与 `runServe`（服务与优雅退出）。
 
 ## 文件清单
 
 | 文件 | 职责一句 |
 |---|---|
-| main.go | 子命令分发、`boot`、`setupLog`、`runMigrate`/`runUser`/`runServe`/`runMCP`、`buildRuntime`、`buildExecutors` 及后台循环 |
+| main.go | 子命令分发、`boot`、`setupLog`、迁移/备份/恢复/账号/Web/MCP、runtime 装配、HTTP 限制与健康/停机 |
+| runtime_security_test.go | 请求体 413（含 chunked）与 loopback 判定测试 |
 | e2e_sqlite_test.go | 用内存假执行器在嵌入式 SQLite 上跑通 REST→调度→队列→worker→merger→资产全链路 |
 | mcp_e2e_test.go | 进程内 MCP 客户端验证 `/mcp`、`/mcp/core` 六工具面、能力调用与鉴权 |
 | audit_test.go | 审计日志写入与查询的 SQLite 端到端 |
@@ -34,7 +35,8 @@
 | `xlens` / `xlens web` / `xlens --port N` | 启动 Web 模式：REST + SSE + MCP + 内嵌控制台，同一监听地址 |
 | `xlens mcp` | 以 MCP stdio 提供同一平台；按架构约定 stdio 不做鉴权 |
 | `xlens migrate` | 应用数据库迁移后退出（失败 `log.Error` + 退出码 1） |
-| `xlens user add\|list\|passwd\|role\|disable` | 账号管理；`-u` 用户名、`-p` 密码、`-r` 角色（`system_admin\|admin\|viewer`，add 默认 viewer） |
+| `xlens backup --output FILE` | 服务可在线运行；源库 quick_check + VACUUM INTO + 备份 quick_check |
+| `xlens restore --input FILE` | 要求控制面停止，持有数据目录锁，暂存校验后替换并保留旧库 |
 | `xlens version` | 打印 `xlens <version.Version>` |
 | 未知子命令 | 打印 `usage()` 到 stderr，退出码 2 |
 
@@ -42,13 +44,13 @@ Web 模式 flag：`--config FILE`、`--data-dir DIR`、`--port N`（1–65535，
 `--host H`。数据根目录也可用环境变量 `XLEN_DATA_DIR`。`--port/--host` 会改写 `config.Listen`，
 拆分失败时回退 `127.0.0.1:8080`。
 
-`boot` 的确定性顺序：`dirs.Resolve(explicit)` → 定位配置（`--config` > `<config>/xlens.yaml` >
-`./xlens.yaml`）→ 无配置则 `config.WriteDefault`（失败则 `config.Load("")` 用内置默认值）→
+`boot` 的确定性顺序：`dirs.Resolve(explicit)` → 定位配置（`--config` > `<config>/config.yaml` >
+`./config.yaml` > 旧 `./xlens.yaml`）→ 无配置则 `config.WriteDefault`（失败则 `config.Load("")` 用内置默认值）→
 若用户未显式指定根目录且 YAML 有 `data_dir`，再 `dirs.Resolve` → `layout.Ensure` →
 `setupLog`。配置/目录错误打印到 stderr 并以退出码 1 结束。
 
-`buildRuntime` 的装配顺序：`service.ApplyPendingRestore` → `storage.Connect` → `storage.Migrate`
-→ `storage.NewStore` → `rate.New` + 后台 sweep/prune → `queue.New(lease=60s, maxAttempts)` →
+`buildRuntime` 的装配顺序：数据目录 flock → `storage.Connect` → `storage.Migrate`
+→ `storage.NewStore` → `rate.New` + 统一后台 sweep/prune → `queue.New(lease=60s, maxAttempts)` →
 `scheduler.New(...).WithCancels/WithFindings` → `asn.New` → `buildExecutors` →
 `scheduler.WithCapabilities` → `service.NewEmitFactory` → JWT 账号系统（失败降级，静态 token 仍有效）
 → `worker.New(Slots=workerSlots, LeaseTTL=60s)` → `service.New` → AI/系统/PoC/指纹/截图/通知/调度服务
@@ -57,15 +59,13 @@ Web 模式 flag：`--config FILE`、`--data-dir DIR`、`--port N`（1–65535，
 
 ## 状态与生命周期
 
-`runtime` 持有 `*storage.Store`、`*service.Services`、AI/鉴权/MCP token/策略、`*scheduler.Scheduler`、
-`*worker.Pool`、执行器 map、`*rate.Controller`、`workers chan struct{}`（worker 池排空时关闭）与
-`closeFns`。`rt.close` 先关闭 rate 控制器，再执行 `closeFns`（含 `db.Close` 与 nuclei 关闭）。
+`runtime` 持有服务、执行器、rate、`Background` 与 `closeFns`。`rt.close` 先取消并等待全部后台任务
+（15s 超时，失败不关 DB），再关闭 rate、DB、适配器与实例锁。
 
-`runServe` 用 `signal.NotifyContext` 监听 SIGINT/SIGTERM；收到后停止 HTTP（15s 超时），等待
-worker 排空（最多 15s，否则告警）。后台 goroutine：`sweepRateBuckets`（1 分钟）、`pruneEvents`
-（启动一次 + 每 6 小时，裁剪 scan_event 与 audit）、`runSchedules`（每 30s，启动即补跑）、
-`q.RunReaper`、`sch.Run`、`wpool.Run`，以及通知服务 `Run`。调度器/worker/定时任务的 panic 被
-recover 并记录堆栈。
+`runServe` 监听 SIGINT/SIGTERM；同步 `net.Listen` 使端口错误走统一清理，HTTP Shutdown 与后台 drain
+错误显式返回。普通请求体限制 2 MiB，ReadHeader/Read/Idle 分别限时；不设置全局 WriteTimeout，SSE 由
+根 Context 取消。`/health` 是 liveness，`/health/ready` 与 `/api/v1/health` 查询真实 DB 就绪状态。
+非 loopback 在静态 token 为空且账号认证不可用时拒绝启动。
 
 ## 不变量
 
@@ -75,7 +75,7 @@ recover 并记录堆栈。
 3. 所有入口共享同一条 planner→scheduler→queue→worker→exec→reduce→merger 链路，禁止旁路。
 4. Web 模式下 `/mcp` 与 `/mcp/core` 共用同一 Bearer 鉴权：`rt.mcpTokens.Enabled()` 为假返回 503，
    `auth.MCPPrincipal` 为空返回 401；浏览器 HTML 导航走 `webui.ServeIndex`，不占用 MCP 路由。
-5. 静态 `config.token` 始终是 master/Agent 凭据；账号系统初始化失败只降级，不得让静态 token 失效。
+5. 静态 `config.token` 始终是 master/Agent 凭据；账号系统初始化失败只降级，不得让静态 token 失效；非 loopback 无两类凭据时必须 fail closed。
 6. stdout 保留给 MCP stdio 协议：日志必须写 stderr（`setupLog` 用 `os.Stderr` + 滚动文件）。
 7. `vuln_scan` 只有 `resolveNucleiTemplateDirs` 找到 `.yaml/.yml` 时才标记 `vulnConfigured=true`，
    禁止“零模板空成功”。
@@ -116,10 +116,7 @@ recover 并记录堆栈。
 
 ## 已知限制与技术债
 
-- `xlens user` 的 flag 解析有历史包袱：`runUser` 先 `fs.Parse(args[1:])`，随后 `boot` 又用完整
-  `args` 再解析一次。由于 flag 包遇到子命令名即停止，`--config/--data-dir` 只有写在子命令**之后**
-  才生效；写在子命令之前会被当成子命令名。现状可用但易踩坑。
-- `runMigrate`/`runUser` 只使用 `context.Background()`，不响应 SIGINT。
+- `runMigrate` 只使用 `context.Background()`，不响应 SIGINT。
 - `buildRuntime` 中 `storage.Connect` 之后才 `Migrate`，且迁移使用重新计算的 `dbPath`；两处路径
   必须一致（当前一致，改动 `dbPath` 需整链路核对）。
 - 调度器/worker panic 被 recover 后进程继续运行，可能留下不完整状态，只记录堆栈。

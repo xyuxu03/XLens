@@ -2,9 +2,11 @@ package notify
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -13,6 +15,7 @@ import (
 	"github.com/xyuxu/xlens/internal/core/asset"
 	"github.com/xyuxu/xlens/internal/core/audit"
 	"github.com/xyuxu/xlens/internal/enrich/monitor"
+	"github.com/xyuxu/xlens/internal/netx"
 	"github.com/xyuxu/xlens/internal/notify"
 	"github.com/xyuxu/xlens/internal/scanner/model"
 	"github.com/xyuxu/xlens/internal/service/contract"
@@ -23,12 +26,23 @@ import (
 // NotificationService manages outbound notification channels and the delivery
 // worker (M11): scan completion / failure / new-asset / vulnerability events
 // are pushed to the subscribed channels.
+type notificationDeliveryStore interface {
+	NotificationDelivered(ctx context.Context, eventSeq int64, channelID, eventType string) (bool, error)
+	MarkNotificationDelivered(ctx context.Context, eventSeq int64, channelID, eventType string) error
+}
+
+type notificationDelivery struct {
+	seq   int64
+	store notificationDeliveryStore
+}
+
 type NotificationService struct {
 	store      model.NotifyStore
 	events     model.EventStore
 	scans      *scan.ScanService
 	http       *http.Client
 	consoleURL string
+	outbound   netx.Rules
 	// audit records channel CRUD (批次 5); nil-safe.
 	audit *platform.AuditService
 	log   *slog.Logger
@@ -46,6 +60,7 @@ func NewNotificationService(store model.NotifyStore, events model.EventStore, sc
 		scans:      scans,
 		http:       &http.Client{Timeout: 15 * time.Second},
 		consoleURL: strings.TrimRight(consoleURL, "/"),
+		outbound:   netx.PublicOnlyRules(),
 		log:        log,
 		now:        time.Now,
 	}
@@ -56,6 +71,14 @@ func (s *NotificationService) SetHTTPClient(hc *http.Client) *NotificationServic
 	if hc != nil {
 		s.http = hc
 	}
+	return s
+}
+
+// SetOutboundRules explicitly overrides the public-only destination policy,
+// for example for a controlled internal notification gateway. DNS answers and
+// redirects are still validated by netx; tests use the same production path.
+func (s *NotificationService) SetOutboundRules(rules netx.Rules) *NotificationService {
+	s.outbound = rules
 	return s
 }
 
@@ -91,9 +114,29 @@ func (s *NotificationService) mask(ch *model.NotificationChannel) *model.Notific
 			}
 			continue
 		}
+		if str, ok := v.(string); ok && (k == "url" || k == "webhook_url") {
+			out.Config[k] = maskNotificationURL(str)
+			continue
+		}
 		out.Config[k] = v
 	}
 	return &out
+}
+
+// Notification endpoints often carry reusable robot tokens in their path or
+// query. Keep only the origin in read DTOs; the complete URL is write-only.
+func maskNotificationURL(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme == "" || u.Host == "" {
+		return "******"
+	}
+	u.User = nil
+	u.Path = ""
+	u.RawPath = ""
+	u.RawQuery = ""
+	u.ForceQuery = false
+	u.Fragment = ""
+	return u.String()
 }
 
 // Create validates and persists a channel.
@@ -123,13 +166,21 @@ func (s *NotificationService) Update(ctx context.Context, ref string, req Notifi
 	if err != nil {
 		return nil, err
 	}
-	// Masked secrets round-trip: keep the stored value when the client sends
-	// the mask back unchanged.
+	// Masked credentials and origin-only URLs round-trip without replacing the
+	// stored secret/full endpoint.
 	for k, v := range next.Config {
-		if str, ok := v.(string); ok && str == "******" {
-			if old, ok := cur.Config[k]; ok {
-				next.Config[k] = old
-			}
+		str, ok := v.(string)
+		if !ok {
+			continue
+		}
+		old, exists := cur.Config[k]
+		if !exists {
+			continue
+		}
+		oldString, _ := old.(string)
+		maskedURL := (k == "url" || k == "webhook_url") && str == maskNotificationURL(oldString)
+		if strings.Contains(str, "******") || maskedURL {
+			next.Config[k] = old
 		}
 	}
 	next.ID = cur.ID
@@ -189,7 +240,7 @@ func (s *NotificationService) Test(ctx context.Context, ref string) error {
 		Title: "XLens 通知测试",
 		Lines: []string{"如果你收到这条消息，说明该通知渠道配置正确。"},
 	}
-	return notify.Send(ctx, s.http, ch.Kind, ch.Config, msg)
+	return notify.SendWithRules(ctx, s.http, ch.Kind, ch.Config, msg, s.outbound)
 }
 
 // Resolve finds a channel by id or public seq.
@@ -237,7 +288,7 @@ func (s *NotificationService) SendChannel(ctx context.Context, ch *model.Notific
 	if ch == nil {
 		return contract.Invalid("channel is required")
 	}
-	return notify.Send(ctx, s.http, ch.Kind, ch.Config, msg)
+	return notify.SendWithRules(ctx, s.http, ch.Kind, ch.Config, msg, s.outbound)
 }
 
 // Run is the delivery worker: it polls the global event feed for scan
@@ -261,6 +312,10 @@ func (s *NotificationService) Run(ctx context.Context) {
 	}
 }
 
+// DrainOnce processes the currently available event page synchronously. It is
+// useful for operational checks and deterministic delivery recovery tests.
+func (s *NotificationService) DrainOnce(ctx context.Context) { s.drain(ctx) }
+
 func (s *NotificationService) drain(ctx context.Context) {
 	cursor, err := s.store.GetNotifyCursor(ctx)
 	if err != nil {
@@ -272,18 +327,26 @@ func (s *NotificationService) drain(ctx context.Context) {
 		s.log.Warn("notify event feed failed", "err", err)
 		return
 	}
-	maxSeq := cursor
+	completedThrough := cursor
 	for _, ev := range events {
-		if ev.Seq > maxSeq {
-			maxSeq = ev.Seq
-		}
 		switch ev.Type {
 		case "scan_completed", "scan_failed":
-			s.NotifyScan(ctx, ev.ScanID, ev.Type)
+			var deliveryStore notificationDeliveryStore
+			if ds, ok := s.store.(notificationDeliveryStore); ok {
+				deliveryStore = ds
+			}
+			if err := s.notifyScan(ctx, ev.ScanID, ev.Type, &notificationDelivery{seq: ev.Seq, store: deliveryStore}); err != nil {
+				s.log.Warn("notification event incomplete; cursor retained for retry", "event_seq", ev.Seq, "scan", ev.ScanID, "err", err)
+				if completedThrough != cursor {
+					_ = s.store.SetNotifyCursor(ctx, completedThrough)
+				}
+				return
+			}
 		}
+		completedThrough = ev.Seq
 	}
-	if maxSeq != cursor {
-		if err := s.store.SetNotifyCursor(ctx, maxSeq); err != nil {
+	if completedThrough != cursor {
+		if err := s.store.SetNotifyCursor(ctx, completedThrough); err != nil {
 			s.log.Warn("notify cursor write failed", "err", err)
 		}
 	}
@@ -292,13 +355,22 @@ func (s *NotificationService) drain(ctx context.Context) {
 // NotifyScan dispatches the messages for a finished scan to the subscribed
 // channels. Errors are logged and never block other channels.
 func (s *NotificationService) NotifyScan(ctx context.Context, scanID, eventType string) {
+	if err := s.notifyScan(ctx, scanID, eventType, nil); err != nil {
+		s.log.Warn("manual notification dispatch incomplete", "scan", scanID, "err", err)
+	}
+}
+
+func (s *NotificationService) notifyScan(ctx context.Context, scanID, eventType string, delivery *notificationDelivery) error {
 	channels, err := s.store.ListEnabledChannels(ctx)
-	if err != nil || len(channels) == 0 {
-		return
+	if err != nil {
+		return err
+	}
+	if len(channels) == 0 {
+		return nil
 	}
 	detail, err := s.scans.Get(ctx, scanID)
 	if err != nil {
-		return
+		return err
 	}
 	diff, _ := s.scans.Diff(ctx, scanID)
 
@@ -350,6 +422,7 @@ func (s *NotificationService) NotifyScan(ctx context.Context, scanID, eventType 
 		}
 	}
 
+	var failures []error
 	for _, ch := range channels {
 		if ch.ProjectID != "" && ch.ProjectID != detail.ProjectID {
 			continue
@@ -367,13 +440,30 @@ func (s *NotificationService) NotifyScan(ctx context.Context, scanID, eventType 
 			if msg == nil {
 				continue
 			}
-			if err := notify.Send(ctx, s.http, ch.Kind, ch.Config, *msg); err != nil {
+			if delivery != nil && delivery.store != nil {
+				delivered, err := delivery.store.NotificationDelivered(ctx, delivery.seq, ch.ID, evType)
+				if err != nil {
+					failures = append(failures, err)
+					continue
+				}
+				if delivered {
+					continue
+				}
+			}
+			if err := notify.SendWithRules(ctx, s.http, ch.Kind, ch.Config, *msg, s.outbound); err != nil {
 				s.log.Warn("notification delivery failed", "channel", ch.ID, "kind", ch.Kind, "event", evType, "err", err)
-			} else {
-				s.log.Debug("notification delivered", "channel", ch.ID, "event", evType)
+				failures = append(failures, fmt.Errorf("channel %s event %s: %w", ch.ID, evType, err))
+				continue
+			}
+			s.log.Debug("notification delivered", "channel", ch.ID, "event", evType)
+			if delivery != nil && delivery.store != nil {
+				if err := delivery.store.MarkNotificationDelivered(ctx, delivery.seq, ch.ID, evType); err != nil {
+					failures = append(failures, fmt.Errorf("ack channel %s event %s: %w", ch.ID, evType, err))
+				}
 			}
 		}
 	}
+	return errors.Join(failures...)
 }
 
 // NotifyIntel dispatches new intelligence-monitor findings to subscribed
@@ -424,7 +514,7 @@ func (s *NotificationService) NotifyIntel(ctx context.Context, m *monitor.Monito
 		if !subscribed {
 			continue
 		}
-		if err := notify.Send(ctx, s.http, ch.Kind, ch.Config, msg); err != nil {
+		if err := notify.SendWithRules(ctx, s.http, ch.Kind, ch.Config, msg, s.outbound); err != nil {
 			s.log.Warn("intel notification delivery failed", "channel", ch.ID, "kind", ch.Kind, "err", err)
 		}
 	}

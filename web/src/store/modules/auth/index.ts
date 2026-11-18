@@ -2,7 +2,7 @@ import { computed, reactive, ref } from 'vue';
 import { useRoute } from 'vue-router';
 import { defineStore } from 'pinia';
 import { useLoading } from '@sa/hooks';
-import { fetchGetUserInfo, fetchListPolicies, fetchLogin, fetchRegister } from '@/service/api';
+import { fetchGetUserInfo, fetchLogin, fetchRegister } from '@/service/api';
 import { useRouterPush } from '@/hooks/common/router';
 import { localStg } from '@/utils/storage';
 import { SetupStoreId } from '@/enum';
@@ -14,8 +14,7 @@ import { clearAuthStorage, getToken } from './shared';
 /**
  * Mock mode (dev + VITE_ENABLE_MOCK=Y) serves the soybean demo auth endpoints
  * via MSW. In any other mode the backend serves the real account system
- * (POST /auth/login, GET /auth/getUserInfo, POST /auth/refreshToken) plus the
- * static master token (xlens.yaml token) accepted alongside user sessions.
+ * (POST /auth/login, GET /auth/getUserInfo, POST /auth/refreshToken).
  */
 const isMockEnabled = import.meta.env.DEV && import.meta.env.VITE_ENABLE_MOCK === 'Y';
 
@@ -179,53 +178,6 @@ const loginError = ref('');
     return false;
   }
 
-  /**
-   * Login with the XLens static access token (master/agent credential).
-   *
-   * Stores the token first (the request layer reads it from localStorage),
-   * validates it with a cheap authorized call (GET /policies), then loads the
-   * user info (the backend returns the agent identity for static tokens).
-   * On failure the stored token is cleared again.
-   */
-  async function loginByXlensToken(accessToken: string, redirect = true) {
-    startLoading();
-
-    localStg.set('token', accessToken);
-    localStg.remove('refreshToken');
-
-    const { error } = await fetchListPolicies();
-
-    if (!error) {
-      const pass = await getUserInfo();
-
-      if (pass) {
-        token.value = accessToken;
-
-        await redirectFromLogin(redirect);
-
-        window.$notification?.success({
-          title: $t('page.login.common.loginSuccess'),
-          content: $t('page.login.common.welcomeBack', { userName: userInfo.userName }),
-          duration: 4500
-        });
-        endLoading();
-        return;
-      }
-      clearAuthStorage();
-      endLoading();
-      return;
-    }
-
-    clearAuthStorage();
-    // 401 is swallowed by the request layer (silent resetStore), so surface
-    // it here; other errors (network/5xx) are already toasted by onError.
-    const status = (error as { response?: { status?: number } } | null)?.response?.status;
-    if (status === 401) {
-      window.$message?.error($t('page.login.pwdLogin.tokenInvalid'));
-    }
-    endLoading();
-  }
-
   async function initUserInfo() {
     const maybeToken = getToken();
 
@@ -284,7 +236,6 @@ const loginError = ref('');
     isMockEnabled,
     resetStore,
     login,
-    loginByXlensToken,
     register,
     initUserInfo
   };

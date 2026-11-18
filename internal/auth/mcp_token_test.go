@@ -67,7 +67,7 @@ func TestMCPEnabledPersistsAcrossServiceInstances(t *testing.T) {
 	require.True(t, svc.Enabled())
 }
 
-// TestMCPAuthorizedPaths verifies the gate accepts the static master token,
+// TestMCPAuthorizedPaths verifies the gate accepts console JWTs and
 // console-issued tokens, and rejects everything else.
 func TestMCPAuthorizedPaths(t *testing.T) {
 	store := storagetest.Open(t)
@@ -76,16 +76,14 @@ func TestMCPAuthorizedPaths(t *testing.T) {
 	issued, err := svc.Issue(ctx, "agent")
 	require.NoError(t, err)
 
-	// Master token.
-	require.True(t, MCPAuthorized("Bearer master", "master", nil, svc))
 	// Console token.
-	require.True(t, MCPAuthorized("Bearer "+issued.Plaintext, "master", nil, svc))
+	require.True(t, MCPAuthorized("Bearer "+issued.Plaintext, nil, svc))
 	// Wrong / malformed.
-	require.False(t, MCPAuthorized("Bearer nope", "master", nil, svc))
-	require.False(t, MCPAuthorized("", "master", nil, svc))
+	require.False(t, MCPAuthorized("Bearer nope", nil, svc))
+	require.False(t, MCPAuthorized("", nil, svc))
 
 	// Fully open when nothing is configured.
-	require.True(t, MCPAuthorized("", "", nil, nil))
+	require.True(t, MCPAuthorized("", nil, nil))
 }
 
 func TestMCPPrincipalRejectsViewerJWT(t *testing.T) {
@@ -101,8 +99,8 @@ func TestMCPPrincipalRejectsViewerJWT(t *testing.T) {
 	require.NoError(t, err)
 	tokens := NewMCPTokenService(store)
 
-	require.Nil(t, MCPPrincipal("Bearer "+viewer.Token, "master", accounts, tokens))
-	adminPrincipal := MCPPrincipal("Bearer "+admin.Token, "master", accounts, tokens)
+	require.Nil(t, MCPPrincipal("Bearer "+viewer.Token, accounts, tokens))
+	adminPrincipal := MCPPrincipal("Bearer "+admin.Token, accounts, tokens)
 	require.NotNil(t, adminPrincipal)
 	require.Equal(t, user.RoleSystemAdmin, adminPrincipal.Kind)
 }

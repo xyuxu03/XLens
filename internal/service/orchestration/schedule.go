@@ -28,6 +28,14 @@ type ScheduleService struct {
 	now      func() time.Time
 }
 
+// scheduleFireStore is implemented by the SQLite repository. Keeping this as
+// an optional extension preserves small third-party ScheduleStore test doubles
+// while the production path always uses the pre-create CAS claim.
+type scheduleFireStore interface {
+	ClaimScheduleRun(ctx context.Context, id string, expectedRunCount int, expectedNext *time.Time, lastRun time.Time, nextRun *time.Time) (bool, error)
+	CompleteScheduleRun(ctx context.Context, id string, runCount int, scanID, errMsg string) (bool, error)
+}
+
 // NewScheduleService builds the schedule service.
 func NewScheduleService(store model.ScheduleStore, projects asset.ProjectStore, log *slog.Logger) *ScheduleService {
 	if log == nil {
@@ -160,34 +168,64 @@ func (s *ScheduleService) RunNow(ctx context.Context, ref string) (*model.Schedu
 }
 
 // Fire creates the scan for a schedule and records the run. It is used by the
-// runner (due schedules) and RunNow. Returns an error only for hard failures;
-// scan-creation errors are recorded on the schedule's last_error.
+// runner (due schedules) and RunNow. Production storage claims the run with
+// CAS before scan creation; scan-creation errors are recorded as last_error.
 func (s *ScheduleService) Fire(ctx context.Context, sc *model.Schedule) error {
 	if s.scans == nil {
 		return contract.Invalid("schedule runner is not wired")
-	}
-	res, err := s.scans.Create(ctx, scan.CreateScanRequest{
-		ProjectID: sc.ProjectID,
-		Name:      sc.Name,
-		Targets:   sc.Targets,
-		Preset:    sc.Preset,
-		Strategy:  sc.Strategy,
-		Pipeline:  sc.Pipeline,
-		// The schedule link is what lets the monitor diff compare this run
-		// with the previous one.
-		ScheduleID: sc.ID,
-		// A schedule is a pre-authorized recurring job: skip the interactive
-		// expansion confirmation (budgets are the user's chosen scan spec).
-		Confirm: true,
-	})
-	scanID := ""
-	if res != nil && res.Scan != nil {
-		scanID = res.Scan.ID
 	}
 	next, nerr := s.nextFor(sc, s.now())
 	if nerr != nil {
 		return nerr
 	}
+	create := func() (string, error) {
+		res, err := s.scans.Create(ctx, scan.CreateScanRequest{
+			ProjectID: sc.ProjectID,
+			Name:      sc.Name,
+			Targets:   sc.Targets,
+			Preset:    sc.Preset,
+			Strategy:  sc.Strategy,
+			Pipeline:  sc.Pipeline,
+			// The schedule link lets the monitor diff compare this run with
+			// the previous one. A schedule is a pre-authorized recurring job.
+			ScheduleID: sc.ID,
+			Confirm:    true,
+		})
+		if res != nil && res.Scan != nil {
+			return res.Scan.ID, err
+		}
+		return "", err
+	}
+
+	if store, ok := s.store.(scheduleFireStore); ok {
+		lastRun := s.now()
+		claimed, err := store.ClaimScheduleRun(ctx, sc.ID, sc.RunCount, sc.NextRunAt, lastRun, next)
+		if err != nil {
+			return err
+		}
+		if !claimed {
+			return contract.Conflict("schedule was already fired or modified")
+		}
+		scanID, createErr := create()
+		errMsg := ""
+		if createErr != nil {
+			errMsg = createErr.Error()
+		}
+		completed, err := store.CompleteScheduleRun(ctx, sc.ID, sc.RunCount+1, scanID, errMsg)
+		if err != nil {
+			return err
+		}
+		if !completed {
+			return contract.Conflict("schedule run claim was lost")
+		}
+		if createErr != nil {
+			s.log.Warn("schedule fired with error", "schedule", sc.ID, "err", createErr)
+		}
+		return nil
+	}
+
+	// Compatibility path for external model.ScheduleStore implementations.
+	scanID, err := create()
 	errMsg := ""
 	if err != nil {
 		errMsg = err.Error()

@@ -61,7 +61,8 @@ func New(cfg Config, log *slog.Logger) *Adapter {
 }
 
 func (a *Adapter) Scan(ctx context.Context, q capability.PortScanQuery, emit func(capability.PortResult) error) error {
-	targets, namesByIP := resolvePortTargets(ctx, q.Targets, net.DefaultResolver.LookupIPAddr)
+	rules, _ := netx.RulesFromContext(ctx)
+	targets, namesByIP := resolvePortTargetsWithRules(ctx, q.Targets, net.DefaultResolver.LookupIPAddr, rules)
 	if len(targets) == 0 {
 		return nil
 	}
@@ -114,6 +115,8 @@ func (a *Adapter) Scan(ctx context.Context, q capability.PortScanQuery, emit fun
 	// naabu's per-port Timeout — that would turn every filtered port into a
 	// minutes-long stall. The job budget is enforced by ctx above.
 
+	scanCtx, stopScan := context.WithCancel(ctx)
+	defer stopScan()
 	var emitMu sync.Mutex
 	var emitErr error
 	opts.OnResult = func(hr *nresult.HostResult) {
@@ -147,6 +150,7 @@ func (a *Adapter) Scan(ctx context.Context, q capability.PortScanQuery, emit fun
 			}
 			if err := emit(r); err != nil {
 				emitErr = err
+				stopScan()
 				return
 			}
 		}
@@ -166,21 +170,29 @@ func (a *Adapter) Scan(ctx context.Context, q capability.PortScanQuery, emit fun
 				done <- fmt.Errorf("naabu panic: %v", r)
 			}
 		}()
-		done <- r.RunEnumeration(ctx)
+		done <- r.RunEnumeration(scanCtx)
 	}()
 	select {
 	case err := <-done:
-		if err != nil && ctx.Err() == nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		emitMu.Lock()
+		emitFailure := emitErr
+		emitMu.Unlock()
+		if emitFailure != nil {
+			return emitFailure
+		}
+		if err != nil {
 			return fmt.Errorf("naabu scan: %w", err)
 		}
+		return nil
 	case <-ctx.Done():
+		stopScan()
 		_ = r.Close()
-		<-done //nolint:staticcheck // deprecated TLS flag passthrough
+		<-done
 		return ctx.Err()
 	}
-	emitMu.Lock()
-	defer emitMu.Unlock()
-	return emitErr
 }
 
 // resolvePortTargets keeps naabu independent from its built-in DNS path.
@@ -188,6 +200,13 @@ func (a *Adapter) Scan(ctx context.Context, q capability.PortScanQuery, emit fun
 // system resolver works. The original DNS name is retained for vhost/SNI.
 // Unresolvable names are skipped; an empty batch is not a scan failure.
 func resolvePortTargets(ctx context.Context, targets []string, lookup func(context.Context, string) ([]net.IPAddr, error)) ([]string, map[string]string) {
+	return resolvePortTargetsWithRules(ctx, targets, lookup, netx.Rules{})
+}
+
+func resolvePortTargetsWithRules(ctx context.Context, targets []string, lookup func(context.Context, string) ([]net.IPAddr, error), rules netx.Rules) ([]string, map[string]string) {
+	if rules.LookupIPAddr == nil {
+		rules.LookupIPAddr = lookup
+	}
 	seen := map[string]bool{}
 	namesByIP := map[string]string{}
 	out := make([]string, 0, len(targets))
@@ -206,16 +225,14 @@ func resolvePortTargets(ctx context.Context, targets []string, lookup func(conte
 		if target == "" {
 			continue
 		}
-		if net.ParseIP(strings.Trim(target, "[]")) != nil {
-			add(strings.Trim(target, "[]"), target)
-			continue
-		}
 		if _, _, err := net.ParseCIDR(target); err == nil || isIPRange(target) {
-			add(target, target)
+			if rules.AllowHost == nil || rules.AllowHost(target) {
+				add(target, target)
+			}
 			continue
 		}
 		queryCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
-		records, err := lookup(queryCtx, target)
+		records, err := netx.ResolveAllowed(queryCtx, net.JoinHostPort(strings.Trim(target, "[]"), "0"), rules)
 		cancel()
 		if err != nil {
 			continue

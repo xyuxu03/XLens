@@ -31,7 +31,7 @@ func TestIsPortableRoot(t *testing.T) {
 	require.True(t, IsPortableRoot(withConf))
 
 	withYaml := t.TempDir()
-	require.NoError(t, os.WriteFile(filepath.Join(withYaml, "xlens.yaml"), []byte("listen: :9\n"), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(withYaml, "config.yaml"), []byte("listen: :9\n"), 0o644))
 	require.True(t, IsPortableRoot(withYaml))
 }
 
@@ -100,5 +100,31 @@ func TestDirWritable(t *testing.T) {
 func TestConfigPath(t *testing.T) {
 	l, err := Resolve("/srv/xlens")
 	require.NoError(t, err)
-	require.Equal(t, "/srv/xlens/config/xlens.yaml", l.ConfigPath())
+	require.Equal(t, "/srv/xlens/config/config.yaml", l.ConfigPath())
+}
+
+func TestInstanceLockIsExclusiveAndReleased(t *testing.T) {
+	dir := t.TempDir()
+	first, err := AcquireInstanceLock(dir)
+	require.NoError(t, err)
+	_, err = AcquireInstanceLock(dir)
+	require.ErrorIs(t, err, ErrInstanceLocked)
+	require.NoError(t, first.Close())
+	second, err := AcquireInstanceLock(dir)
+	require.NoError(t, err)
+	require.NoError(t, second.Close())
+}
+
+func TestCheckPrivatePermissionsDoesNotChmod(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Unix mode bits")
+	}
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	require.NoError(t, os.WriteFile(path, []byte("secret"), 0o644))
+	issues := CheckPrivatePermissions(path, filepath.Join(filepath.Dir(path), "missing-wal"))
+	require.Len(t, issues, 1)
+	require.Equal(t, path, issues[0].Path)
+	info, err := os.Stat(path)
+	require.NoError(t, err)
+	require.Equal(t, os.FileMode(0o644), info.Mode().Perm(), "check must not modify the real file")
 }

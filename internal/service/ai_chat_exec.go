@@ -42,11 +42,11 @@ func (e *aiChatExecutor) Execute(ctx context.Context, projectID, name string, ar
 	case "recon_start":
 		return e.reconStart(ctx, projectID, args)
 	case "recon_status":
-		return e.reconStatus(ctx, args)
+		return e.reconStatus(ctx, projectID, args)
 	case "create_project":
-		return e.createProject(ctx, args)
+		return e.createProject(ctx, projectID, args)
 	case "list_projects":
-		return e.listProjects(ctx)
+		return e.listProjects(ctx, projectID)
 	case "lookup_icp":
 		return e.lookupICP(ctx, args)
 	case "create_schedule":
@@ -54,9 +54,9 @@ func (e *aiChatExecutor) Execute(ctx context.Context, projectID, name string, ar
 	case "list_schedules":
 		return e.listSchedules(ctx, projectID)
 	case "run_schedule":
-		return e.runSchedule(ctx, args)
+		return e.runSchedule(ctx, projectID, args)
 	case "set_schedule_enabled":
-		return e.setScheduleEnabled(ctx, args)
+		return e.setScheduleEnabled(ctx, projectID, args)
 	default:
 		return "", fmt.Errorf("unknown tool %q", name)
 	}
@@ -74,6 +74,10 @@ func (e *aiChatExecutor) searchAssets(ctx context.Context, projectID string, raw
 	q := asset.AssetQuery{ProjectID: projectID, Search: strings.TrimSpace(in.Search)}
 	if in.Type != "" {
 		q.Types = []asset.Type{asset.Type(in.Type)}
+	}
+	total, err := e.queries.CountAssets(ctx, q)
+	if err != nil {
+		return "", err
 	}
 	items, err := e.queries.ListAssets(ctx, q)
 	if err != nil {
@@ -96,12 +100,17 @@ func (e *aiChatExecutor) searchAssets(ctx context.Context, projectID string, raw
 		if i >= limit {
 			break
 		}
-		rows = append(rows, row{Type: string(a.Type), Value: a.Value, Source: a.Source})
+		value := ai.RedactText(a.Value)
+		if a.Type == asset.TypeSecret {
+			value = ai.Redacted
+		}
+		rows = append(rows, row{Type: string(a.Type), Value: value, Source: ai.RedactText(a.Source)})
 	}
 	out, _ := json.Marshal(struct {
-		Total int   `json:"total"`
-		Items []row `json:"items"`
-	}{Total: len(items), Items: rows})
+		Total   int   `json:"total"`
+		HasMore bool  `json:"has_more"`
+		Items   []row `json:"items"`
+	}{Total: total, HasMore: total > len(rows), Items: rows})
 	return string(out), nil
 }
 
@@ -148,6 +157,9 @@ func (e *aiChatExecutor) reconStart(ctx context.Context, projectID string, raw j
 	}
 	res, err := e.scans.Create(ctx, scan.CreateScanRequest{
 		ProjectID: projectID, Name: "ai-chat", Targets: in.Targets, Strategy: strategy, Preset: "normal",
+		// Chat write tools reach this executor only after a human approves the
+		// exact target list; that approval is the expansion confirmation.
+		Confirm: true,
 	})
 	if err != nil {
 		return "", err
@@ -162,7 +174,7 @@ func (e *aiChatExecutor) reconStart(ctx context.Context, projectID string, raw j
 	return string(out), nil
 }
 
-func (e *aiChatExecutor) reconStatus(ctx context.Context, raw json.RawMessage) (string, error) {
+func (e *aiChatExecutor) reconStatus(ctx context.Context, projectID string, raw json.RawMessage) (string, error) {
 	var in struct {
 		RunID string `json:"run_id"`
 	}
@@ -176,13 +188,19 @@ func (e *aiChatExecutor) reconStatus(ctx context.Context, raw json.RawMessage) (
 	if detail == nil || detail.Scan == nil {
 		return "", fmt.Errorf("scan not found")
 	}
+	if projectID != "" && detail.ProjectID != projectID {
+		return "", fmt.Errorf("%w: scan is outside the chat project", ai.ErrOutOfScope)
+	}
 	out, _ := json.Marshal(map[string]any{
 		"run_id": detail.ID, "status": detail.Status, "progress": detail.ProgressMap(),
 	})
 	return string(out), nil
 }
 
-func (e *aiChatExecutor) createProject(ctx context.Context, raw json.RawMessage) (string, error) {
+func (e *aiChatExecutor) createProject(ctx context.Context, projectID string, raw json.RawMessage) (string, error) {
+	if strings.TrimSpace(projectID) != "" {
+		return "", fmt.Errorf("%w: create_project requires global chat scope", ai.ErrOutOfScope)
+	}
 	var in struct {
 		Name    string   `json:"name"`
 		Group   string   `json:"group"`
@@ -214,7 +232,7 @@ func (e *aiChatExecutor) createProject(ctx context.Context, raw json.RawMessage)
 	return string(out), nil
 }
 
-func (e *aiChatExecutor) listProjects(ctx context.Context) (string, error) {
+func (e *aiChatExecutor) listProjects(ctx context.Context, projectID string) (string, error) {
 	projects, err := e.projects.List(ctx)
 	if err != nil {
 		return "", err
@@ -226,13 +244,17 @@ func (e *aiChatExecutor) listProjects(ctx context.Context) (string, error) {
 		Group string `json:"group,omitempty"`
 	}
 	rows := make([]row, 0, len(projects))
-	for i, p := range projects {
-		if i >= 50 {
-			break
+	total := 0
+	for _, p := range projects {
+		if projectID != "" && p.ID != projectID {
+			continue
 		}
-		rows = append(rows, row{ID: p.ID, Seq: p.Seq, Name: p.Name, Group: p.Group})
+		total++
+		if len(rows) < 50 {
+			rows = append(rows, row{ID: p.ID, Seq: p.Seq, Name: p.Name, Group: p.Group})
+		}
 	}
-	out, _ := json.Marshal(map[string]any{"total": len(projects), "items": rows})
+	out, _ := json.Marshal(map[string]any{"total": total, "items": rows})
 	return string(out), nil
 }
 
@@ -285,9 +307,13 @@ func (e *aiChatExecutor) createSchedule(ctx context.Context, projectID string, r
 	if len(in.Targets) == 0 {
 		return "", fmt.Errorf("targets is required")
 	}
+	projectID = strings.TrimSpace(projectID)
 	pid := strings.TrimSpace(in.ProjectID)
-	if pid == "" {
-		pid = strings.TrimSpace(projectID)
+	if projectID != "" {
+		if pid != "" && pid != projectID {
+			return "", fmt.Errorf("%w: schedule project differs from chat scope", ai.ErrOutOfScope)
+		}
+		pid = projectID
 	}
 	createdProject := false
 	if pid == "" {
@@ -379,7 +405,7 @@ func (e *aiChatExecutor) listSchedules(ctx context.Context, projectID string) (s
 	return string(out), nil
 }
 
-func (e *aiChatExecutor) runSchedule(ctx context.Context, raw json.RawMessage) (string, error) {
+func (e *aiChatExecutor) runSchedule(ctx context.Context, projectID string, raw json.RawMessage) (string, error) {
 	if e.schedules == nil {
 		return "", fmt.Errorf("schedule support is not configured")
 	}
@@ -393,6 +419,15 @@ func (e *aiChatExecutor) runSchedule(ctx context.Context, raw json.RawMessage) (
 	if ref == "" {
 		return "", fmt.Errorf("schedule_id is required")
 	}
+	if projectID != "" {
+		existing, err := e.schedules.Get(ctx, ref)
+		if err != nil {
+			return "", err
+		}
+		if existing == nil || existing.ProjectID != projectID {
+			return "", fmt.Errorf("%w: schedule is outside the chat project", ai.ErrOutOfScope)
+		}
+	}
 	sc, err := e.schedules.RunNow(ctx, ref)
 	if err != nil {
 		return "", err
@@ -404,7 +439,7 @@ func (e *aiChatExecutor) runSchedule(ctx context.Context, raw json.RawMessage) (
 	return string(out), nil
 }
 
-func (e *aiChatExecutor) setScheduleEnabled(ctx context.Context, raw json.RawMessage) (string, error) {
+func (e *aiChatExecutor) setScheduleEnabled(ctx context.Context, projectID string, raw json.RawMessage) (string, error) {
 	if e.schedules == nil {
 		return "", fmt.Errorf("schedule support is not configured")
 	}
@@ -418,6 +453,15 @@ func (e *aiChatExecutor) setScheduleEnabled(ctx context.Context, raw json.RawMes
 	ref := strings.TrimSpace(in.ScheduleID)
 	if ref == "" {
 		return "", fmt.Errorf("schedule_id is required")
+	}
+	if projectID != "" {
+		existing, err := e.schedules.Get(ctx, ref)
+		if err != nil {
+			return "", err
+		}
+		if existing == nil || existing.ProjectID != projectID {
+			return "", fmt.Errorf("%w: schedule is outside the chat project", ai.ErrOutOfScope)
+		}
 	}
 	sc, err := e.schedules.SetEnabled(ctx, ref, in.Enabled)
 	if err != nil {

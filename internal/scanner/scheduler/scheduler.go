@@ -6,6 +6,7 @@ package scheduler
 import (
 	"context"
 	"log/slog"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -75,6 +76,8 @@ type Scheduler struct {
 	// detached goroutine so enrichment (screenshots, notifications) cannot
 	// stall the control loop.
 	onScanComplete func(context.Context, string)
+	runCtx         context.Context
+	hooks          sync.WaitGroup
 }
 
 // New builds a Scheduler.
@@ -156,6 +159,8 @@ func (s *Scheduler) stageFindings(st *model.Stage) int {
 
 // Run evaluates active scans until ctx is done. Returns ctx.Err().
 func (s *Scheduler) Run(ctx context.Context) error {
+	s.runCtx = ctx
+	defer s.hooks.Wait()
 	wake := make(chan struct{}, 1)
 	s.wake.Store(&wake)
 	defer s.wake.Store(nil)

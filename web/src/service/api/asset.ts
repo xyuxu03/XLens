@@ -10,6 +10,23 @@ export function fetchListAssetsPaged(params?: Api.Asset.AssetQuery) {
   return request<Api.Asset.AssetsPage>({ url: '/assets', params: { ...params, with_total: 1 } });
 }
 
+/** Fetch every matching asset in bounded backend pages for complete exports. */
+export async function fetchAllAssets(params?: Api.Asset.AssetQuery) {
+  const assets: Api.Asset.Asset[] = [];
+  const limit = 1000;
+  let offset = 0;
+
+  while (true) {
+    const { data, error } = await fetchListAssetsPaged({ ...params, limit, offset });
+    if (error || !data) return { data: null, error: error ?? new Error('empty asset page') };
+    assets.push(...data.items);
+    if (!data.items.length || data.items.length < limit || assets.length >= data.total) {
+      return { data: assets, error: null };
+    }
+    offset += data.items.length;
+  }
+}
+
 /** get asset (GET /assets/:id) */
 export function fetchGetAsset(id: string) {
   return request<Api.Asset.Asset>({ url: `/assets/${id}` });

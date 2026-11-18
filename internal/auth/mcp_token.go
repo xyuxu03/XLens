@@ -31,13 +31,13 @@ type mcpSettingsStore interface {
 }
 
 // MCPTokenService issues and validates console-minted MCP agent credentials
-// and owns the MCP on/off switch. The static master token and user JWTs stay
-// valid independently (architecture §11 "同一 Bearer").
+// and owns the MCP on/off switch. User JWTs stay valid independently
+// (architecture §11 "同一 Bearer").
 type MCPTokenService struct {
 	store    user.MCPTokenStore
 	settings mcpSettingsStore
 	// enabled is the runtime switch; nil store means token issuance is off
-	// (account system or DB unavailable) and the legacy static token governs.
+	// (account system or DB unavailable).
 	mu      sync.RWMutex
 	enabled bool
 	now     func() time.Time

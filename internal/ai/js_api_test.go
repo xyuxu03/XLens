@@ -2,6 +2,7 @@ package ai_test
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -14,11 +15,15 @@ import (
 type fakeJSSink struct {
 	calls int
 	got   []ai.JSEndpoint
+	err   error
 }
 
 func (f *fakeJSSink) WriteJSEndpoints(_ context.Context, _, _ string, eps []ai.JSEndpoint) (int, error) {
 	f.calls++
 	f.got = append(f.got, eps...)
+	if f.err != nil {
+		return 0, f.err
+	}
 	return len(eps), nil
 }
 
@@ -91,7 +96,7 @@ func TestJSAnalyzeDropsCrossOriginAndDanglingEvidence(t *testing.T) {
 	require.Equal(t, 0, sink.calls) // nothing valid -> sink is not invoked
 }
 
-func TestJSAnalyzeInvalidMethodFallsBackToGET(t *testing.T) {
+func TestJSAnalyzeInvalidMethodIsDropped(t *testing.T) {
 	model := &fakeCompleter{result: ai.CompletionResult{Content: `{"endpoints":[
 	  {"method":"TRACE","url":"/x","evidence_refs":["js:https://app.example.com/main.js"]}
 	]}`}}
@@ -100,8 +105,7 @@ func TestJSAnalyzeInvalidMethodFallsBackToGET(t *testing.T) {
 		ProjectID: "p1", BaseOrigin: "https://app.example.com", Sources: jsSources(),
 	})
 	require.NoError(t, err)
-	require.Len(t, res.Endpoints, 1)
-	require.Equal(t, "GET", res.Endpoints[0].Method)
+	require.Empty(t, res.Endpoints)
 }
 
 func TestJSAnalyzeEvidenceCacheSkipsModel(t *testing.T) {
@@ -121,6 +125,34 @@ func TestJSAnalyzeEvidenceCacheSkipsModel(t *testing.T) {
 	require.Zero(t, second.Run.ModelCalls)
 	require.Equal(t, first.Insight.ID, second.Insight.ID)
 	require.Equal(t, 1, model.calls)
+}
+
+func TestJSAnalyzeCandidateErrorFailsRun(t *testing.T) {
+	model := &fakeCompleter{result: ai.CompletionResult{Content: `{"endpoints":[{"method":"GET","url":"/api","confidence":"candidate","evidence_refs":["js:https://app.example.com/main.js"]}]}`}}
+	svc, store, _, _ := newTestService(t, model)
+	sink := &fakeJSSink{err: errors.New("candidate write denied")}
+	svc.WithJSEndpointSink(sink)
+	_, err := svc.AnalyzeJSEndpoints(context.Background(), ai.JSAPIAnalyzeRequest{
+		ProjectID: "p1", BaseOrigin: "https://app.example.com", Sources: jsSources(),
+	})
+	require.ErrorContains(t, err, "candidate write denied")
+	runs, listErr := store.ListRuns(context.Background(), ai.RunQuery{Limit: 1})
+	require.NoError(t, listErr)
+	require.Equal(t, ai.RunFailed, runs[0].Status)
+}
+
+func TestJSAnalyzeCacheIsProjectScoped(t *testing.T) {
+	model := &fakeCompleter{result: ai.CompletionResult{Content: `{"endpoints":[]}`}}
+	svc, store, _, _ := newTestService(t, model)
+	require.NoError(t, store.CreateProject(context.Background(), &asset.Project{ID: "p2", Name: "p2", CreatedAt: time.Now()}))
+	for _, projectID := range []string{"p1", "p2"} {
+		result, err := svc.AnalyzeJSEndpoints(context.Background(), ai.JSAPIAnalyzeRequest{
+			ProjectID: projectID, BaseOrigin: "https://app.example.com", Sources: jsSources(),
+		})
+		require.NoError(t, err)
+		require.False(t, result.Run.CacheHit)
+	}
+	require.Equal(t, 2, model.calls)
 }
 
 func TestJSAnalyzeDisabled(t *testing.T) {

@@ -2,6 +2,7 @@ package api
 
 import (
 	"errors"
+	"log/slog"
 	"net/http"
 	"strconv"
 	"strings"
@@ -82,29 +83,9 @@ func mapError(c *gin.Context, err error) {
 	case contract.IsValidation(err), auth.IsBadRequest(err):
 		c.JSON(http.StatusUnprocessableEntity, gin.H{"error": err.Error()})
 	default:
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		slog.Error("API request failed", "method", c.Request.Method, "path", c.Request.URL.Path, "error", err)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "internal server error", "code": "internal_error"})
 	}
-}
-
-func timeQuery(c *gin.Context, name string) *time.Time {
-	raw := strings.TrimSpace(c.Query(name))
-	if raw == "" {
-		return nil
-	}
-	if t, err := time.Parse(time.RFC3339, raw); err == nil {
-		return &t
-	}
-	if strings.HasSuffix(raw, "d") {
-		if n, err := strconv.Atoi(strings.TrimSuffix(raw, "d")); err == nil && n > 0 {
-			t := time.Now().Add(-time.Duration(n) * 24 * time.Hour)
-			return &t
-		}
-	}
-	if d, err := time.ParseDuration(raw); err == nil && d > 0 {
-		t := time.Now().Add(-d)
-		return &t
-	}
-	return nil
 }
 
 func intQuery(c *gin.Context, name string, def int) int {
@@ -123,4 +104,67 @@ func int64Query(c *gin.Context, name string, def int64) int64 {
 		}
 	}
 	return def
+}
+
+func parseBoolQuery(raw string) (bool, bool) {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "1", "true":
+		return true, true
+	case "0", "false":
+		return false, true
+	default:
+		return false, false
+	}
+}
+
+// boundedIntQuery rejects malformed and unbounded pagination instead of
+// silently turning it into a different (possibly unlimited) query.
+func boundedIntQuery(c *gin.Context, name string, def, min, max int) (int, bool) {
+	raw := strings.TrimSpace(c.Query(name))
+	if raw == "" {
+		return def, true
+	}
+	n, err := strconv.Atoi(raw)
+	if err != nil || n < min || (max > 0 && n > max) {
+		c.JSON(http.StatusBadRequest, gin.H{"error": name + " must be an integer between " + strconv.Itoa(min) + " and " + strconv.Itoa(max)})
+		return 0, false
+	}
+	return n, true
+}
+
+func nonNegativeInt64Query(c *gin.Context, name string, def int64) (int64, bool) {
+	raw := strings.TrimSpace(c.Query(name))
+	if raw == "" {
+		return def, true
+	}
+	n, err := strconv.ParseInt(raw, 10, 64)
+	if err != nil || n < 0 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": name + " must be a non-negative integer"})
+		return 0, false
+	}
+	return n, true
+}
+
+// checkedTimeQuery accepts the same formats as timeQuery but distinguishes an
+// omitted value from a malformed one.
+func checkedTimeQuery(c *gin.Context, name string) (*time.Time, bool) {
+	raw := strings.TrimSpace(c.Query(name))
+	if raw == "" {
+		return nil, true
+	}
+	if t, err := time.Parse(time.RFC3339, raw); err == nil {
+		return &t, true
+	}
+	if strings.HasSuffix(raw, "d") {
+		if n, err := strconv.Atoi(strings.TrimSuffix(raw, "d")); err == nil && n > 0 {
+			t := time.Now().Add(-time.Duration(n) * 24 * time.Hour)
+			return &t, true
+		}
+	}
+	if d, err := time.ParseDuration(raw); err == nil && d > 0 {
+		t := time.Now().Add(-d)
+		return &t, true
+	}
+	c.JSON(http.StatusBadRequest, gin.H{"error": name + " must be RFC3339, a positive duration, or days (for example 7d)"})
+	return nil, false
 }

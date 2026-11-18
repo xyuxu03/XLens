@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/url"
 	"strings"
 	"time"
 
@@ -115,7 +116,7 @@ func (s *ProxyService) Create(ctx context.Context, req CreateProxyRequest) (*mod
 	if err := s.store.CreateProxy(ctx, p); err != nil {
 		return nil, err
 	}
-	s.audit.Record(ctx, audit.ActionProxyCreated, "proxy", p.ID, name+" "+url)
+	s.audit.Record(ctx, audit.ActionProxyCreated, "proxy", p.ID, name+" "+RedactProxyURL(url))
 	return p, nil
 }
 
@@ -138,7 +139,7 @@ func (s *ProxyService) Update(ctx context.Context, id string, req CreateProxyReq
 	if err := s.store.UpdateProxy(ctx, cur); err != nil {
 		return nil, err
 	}
-	s.audit.Record(ctx, audit.ActionProxyUpdated, "proxy", cur.ID, name+" "+url)
+	s.audit.Record(ctx, audit.ActionProxyUpdated, "proxy", cur.ID, name+" "+RedactProxyURL(url))
 	return cur, nil
 }
 
@@ -299,12 +300,32 @@ func errStr(err error) string {
 	return err.Error()
 }
 
+// RedactProxyURL strips proxy userinfo and credential-bearing query values for
+// viewer responses, logs and audit records. The persisted URL is never changed.
+func RedactProxyURL(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return "******"
+	}
+	u.User = nil
+	q := u.Query()
+	for key := range q {
+		normalized := strings.NewReplacer("_", "", "-", "").Replace(strings.ToLower(key))
+		switch normalized {
+		case "auth", "authorization", "token", "accesstoken", "apikey", "key", "secret", "password", "passwd", "credential", "signature", "sig":
+			q.Set(key, "******")
+		}
+	}
+	u.RawQuery = q.Encode()
+	return u.String()
+}
+
 func displayDefault(id string, store model.ProxyStore, ctx context.Context) string {
 	if id == "" {
 		return "(cleared default)"
 	}
 	if p, err := store.GetProxy(ctx, id); err == nil {
-		return p.Name + " " + p.URL
+		return p.Name + " " + RedactProxyURL(p.URL)
 	}
 	return id
 }

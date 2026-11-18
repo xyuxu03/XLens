@@ -19,6 +19,8 @@ declare namespace Api {
       clear_api_key?: boolean;
       timeout_seconds: number;
       max_output_tokens: number;
+      /** 仅当明确使用受控本地模型时开启；默认阻断私网模型端点。 */
+      allow_private?: boolean;
       /** 人物设定（角色卡），仅影响 AI 对话的语气与风格；留空使用默认助手 */
       persona?: string;
     }
@@ -44,6 +46,7 @@ declare namespace Api {
       input_tokens: number;
       output_tokens: number;
       cache_hit: boolean;
+      token_usage_source?: 'provider' | 'estimated' | string;
       error?: string;
       created_at: string;
       started_at?: string;
@@ -54,6 +57,134 @@ declare namespace Api {
       content: string;
       input_tokens: number;
       output_tokens: number;
+    }
+
+    interface Insight {
+      id: string;
+      run_id: string;
+      project_id: string;
+      asset_id?: string;
+      kind: string;
+      summary: string;
+      labels?: string[];
+      confidence: string;
+      verification: string;
+      evidence_refs?: string[];
+      payload: Record<string, unknown>;
+      provider: string;
+      model: string;
+      prompt_version: string;
+      evidence_hash: string;
+      created_at: string;
+    }
+
+    interface AnalyzeResult {
+      run: Run;
+      insight?: Insight;
+    }
+
+    type ActionStatus = 'proposed' | 'approved' | 'running' | 'done' | 'failed' | 'rejected' | 'cancelled';
+
+    interface Action {
+      id: string;
+      run_id: string;
+      project_id: string;
+      round: number;
+      capability: string;
+      targets: string[];
+      rate: string;
+      reason: string;
+      evidence_refs?: string[];
+      status: ActionStatus;
+      recon_run_id?: string;
+      result_summary?: Record<string, unknown>;
+      error?: string;
+      dedupe_key: string;
+      tool_name?: string;
+      tool_args?: Record<string, unknown>;
+      preview?: { project_id?: string; tool?: string; args?: Record<string, unknown> };
+      user_id?: string;
+      created_at: string;
+      decided_at?: string;
+      finished_at?: string;
+    }
+
+    interface AssistRunResult {
+      run: Run;
+      actions: Action[];
+    }
+
+    interface JSSource {
+      url: string;
+      content: string;
+    }
+
+    interface JSAnalyzeRequest {
+      project_id: string;
+      scan_id?: string;
+      base_origin?: string;
+      sources: JSSource[];
+    }
+
+    /** POST /ai/js/target：单目标 AI API 发现（服务端自动抓取同源 JS） */
+    interface JSTargetRequest {
+      project_id: string;
+      url?: string;
+      asset_id?: string;
+    }
+
+    interface JSEndpoint {
+      method: string;
+      url: string;
+      params?: Array<{ name: string; in?: string; type?: string }>;
+      auth_required?: boolean;
+      confidence: string;
+      evidence_refs?: string[];
+      from?: string;
+    }
+
+    interface JSAnalyzeResult {
+      run: Run;
+      insight?: Insight;
+      endpoints: JSEndpoint[];
+      written: number;
+    }
+
+    interface EndpointCandidate {
+      id: string;
+      project_id: string;
+      run_id?: string;
+      scan_id?: string;
+      method: string;
+      url: string;
+      params?: Array<{ name: string; in?: string; type?: string }>;
+      auth_required: boolean;
+      confidence: string;
+      source: string;
+      from_url?: string;
+      evidence_refs?: string[];
+      model?: string;
+      prompt_version?: string;
+      promoted_endpoint_id?: string;
+      created_at: string;
+      updated_at: string;
+    }
+
+    interface Page<T> {
+      items: T[];
+      total: number;
+      offset: number;
+      limit: number;
+      has_more: boolean;
+    }
+
+    interface ListParams {
+      project_id?: string;
+      asset_id?: string;
+      run_id?: string;
+      status?: string;
+      limit?: number;
+      offset?: number;
     }
 
     interface ChatMessage {
@@ -99,6 +230,7 @@ declare namespace Api {
       answer: string;
       tool_calls: ChatToolCall[];
       run: Run;
+      pending_action?: Action;
     }
 
     /** 流式对话事件：delta 增量文本 / tool 工具调用完成 / done 结束 / error 失败。 */

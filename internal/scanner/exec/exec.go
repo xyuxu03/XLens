@@ -87,16 +87,22 @@ func (e *Executor) sink(ctx context.Context, job *model.Job, capName string, emi
 	}
 	const flushAt = 256
 	var (
-		buf    = make([]*model.StageOutput, 0, flushAt)
-		flush  func() error
-		toRecs = func(result any) []*model.StageOutput {
+		buf         = make([]*model.StageOutput, 0, flushAt)
+		flush       func() error
+		producerSeq int64
+		toRecs      = func(result any) []*model.StageOutput {
 			out := make([]*model.StageOutput, 0)
 			for _, rec := range toRecords(capName, result) {
+				producerSeq++
 				out = append(out, &model.StageOutput{
-					StageID:   job.StageID,
-					ScanID:    job.ScanID,
-					Record:    rec,
-					CreatedAt: time.Now(),
+					StageID:     job.StageID,
+					ScanID:      job.ScanID,
+					JobID:       job.ID,
+					Attempt:     job.Attempt,
+					ProducerSeq: producerSeq,
+					LeaseToken:  job.LeaseToken,
+					Record:      rec,
+					CreatedAt:   time.Now(),
 				})
 			}
 			return out
@@ -364,7 +370,7 @@ func Port(s capability.PortScanner, base capability.PortScanQuery) *Executor {
 		q.Proxy = jp.ProxyURL
 		q.Targets = q.Targets[:0]
 		q.Targets = append(q.Targets, hosts...)
-		return s.Scan(ctx, q, func(res capability.PortResult) error {
+		return s.Scan(ContextWithGuard(ctx, jp.Enforcement, jp.ProxyURL), q, func(res capability.PortResult) error {
 			// Fan out one record per known name sharing this IP so every
 			// name-vhost gets probed with its own SNI/Host header.
 			if names := namesByIP[res.IP]; len(names) > 0 && res.Host == "" {
@@ -496,7 +502,7 @@ func Fingerprint(fp capability.ServiceFingerprinter, base capability.Fingerprint
 			return err
 		}
 		q.Proxy = jp.ProxyURL
-		return fp.Fingerprint(ctx, q, func(res capability.FingerprintResult) error { return em(res) })
+		return fp.Fingerprint(ContextWithGuard(ctx, jp.Enforcement, jp.ProxyURL), q, func(res capability.FingerprintResult) error { return em(res) })
 	}
 	return e
 }
@@ -550,7 +556,7 @@ func TLS(ti capability.TLSInspector, base capability.TLSQuery) *Executor {
 		if err != nil {
 			return err
 		}
-		return ti.Inspect(ctx, q, func(res capability.TLSResult) error { return em(res) })
+		return ti.Inspect(ContextWithGuard(ctx, jp.Enforcement, jp.ProxyURL), q, func(res capability.TLSResult) error { return em(res) })
 	}
 	return e
 }

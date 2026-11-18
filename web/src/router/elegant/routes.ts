@@ -209,6 +209,7 @@ export const generatedRoutes: GeneratedRoute[] = [
         meta: {
           title: 'system-settings_ai',
           i18nKey: 'route.system-settings_ai',
+          roles: ['admin', 'system_admin'],
           icon: 'mdi:brain',
           order: 3
         }
@@ -220,6 +221,7 @@ export const generatedRoutes: GeneratedRoute[] = [
         meta: {
           title: 'system-settings_audit',
           i18nKey: 'route.system-settings_audit',
+          roles: ['system_admin'],
           icon: 'mdi:shield-account-outline',
           order: 11
         }
@@ -231,6 +233,7 @@ export const generatedRoutes: GeneratedRoute[] = [
         meta: {
           title: 'system-settings_cdn',
           i18nKey: 'route.system-settings_cdn',
+          roles: ['system_admin'],
           icon: 'mdi:cloud-outline',
           order: 5
         }
@@ -242,6 +245,7 @@ export const generatedRoutes: GeneratedRoute[] = [
         meta: {
           title: 'system-settings_enrich',
           i18nKey: 'route.system-settings_enrich',
+          roles: ['system_admin'],
           icon: 'mdi:database-search-outline',
           order: 4
         }
@@ -264,6 +268,7 @@ export const generatedRoutes: GeneratedRoute[] = [
         meta: {
           title: 'system-settings_mcp',
           i18nKey: 'route.system-settings_mcp',
+          roles: ['system_admin'],
           icon: 'mdi:console-network-outline',
           order: 6
         }
@@ -275,6 +280,7 @@ export const generatedRoutes: GeneratedRoute[] = [
         meta: {
           title: 'system-settings_notifications',
           i18nKey: 'route.system-settings_notifications',
+          roles: ['admin', 'system_admin'],
           icon: 'mdi:bell-outline',
           order: 7
         }
@@ -286,6 +292,7 @@ export const generatedRoutes: GeneratedRoute[] = [
         meta: {
           title: 'system-settings_proxy',
           i18nKey: 'route.system-settings_proxy',
+          roles: ['system_admin'],
           icon: 'mdi:swap-horizontal',
           order: 1
         }
@@ -297,6 +304,7 @@ export const generatedRoutes: GeneratedRoute[] = [
         meta: {
           title: 'system-settings_runtime',
           i18nKey: 'route.system-settings_runtime',
+          roles: ['system_admin'],
           icon: 'mdi:speedometer',
           order: 2
         }
@@ -308,6 +316,7 @@ export const generatedRoutes: GeneratedRoute[] = [
         meta: {
           title: 'system-settings_users',
           i18nKey: 'route.system-settings_users',
+          roles: ['system_admin'],
           icon: 'mdi:account-multiple-outline',
           order: 10
         }
@@ -321,6 +330,7 @@ export const generatedRoutes: GeneratedRoute[] = [
     meta: {
       title: 'task-new',
       i18nKey: 'route.task-new',
+      roles: ['admin', 'system_admin'],
       hideInMenu: true,
       activeMenu: 'tasks'
     }

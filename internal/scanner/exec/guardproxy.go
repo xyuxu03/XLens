@@ -43,7 +43,7 @@ func guardProxyURL(g guard, upstream string) (string, func(), error) {
 	for {
 		v, ok := guardProxies.Load(key)
 		if !ok {
-			p, err := netx.StartGuardProxy(g.hostAllowed, upstream)
+			p, err := netx.StartGuardProxyWithRules(g.rules(upstream), upstream)
 			if err != nil {
 				return "", nil, fmt.Errorf("start guard proxy: %w", err)
 			}

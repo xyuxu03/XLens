@@ -12,7 +12,9 @@ export {}
 /* prettier-ignore */
 declare module 'vue' {
   export interface GlobalComponents {
+    AiJsPanel: typeof import('./../components/custom/asset/ai-js-panel.vue')['default']
     AiSettings: typeof import('./../components/custom/settings/ai-settings.vue')['default']
+    AiWorkbench: typeof import('./../components/custom/ai/ai-workbench.vue')['default']
     AppProvider: typeof import('./../components/common/app-provider.vue')['default']
     AssetDetailDrawer: typeof import('./../components/custom/asset/asset-detail-drawer.vue')['default']
     AssetExplorer: typeof import('./../components/custom/asset/asset-explorer.vue')['default']
@@ -50,6 +52,7 @@ declare module 'vue' {
     NCard: typeof import('naive-ui')['NCard']
     NCheckbox: typeof import('naive-ui')['NCheckbox']
     NCheckboxGroup: typeof import('naive-ui')['NCheckboxGroup']
+    NCode: typeof import('naive-ui')['NCode']
     NCollapse: typeof import('naive-ui')['NCollapse']
     NCollapseItem: typeof import('naive-ui')['NCollapseItem']
     NColorPicker: typeof import('naive-ui')['NColorPicker']
@@ -89,6 +92,7 @@ declare module 'vue' {
     NSpin: typeof import('naive-ui')['NSpin']
     NSwitch: typeof import('naive-ui')['NSwitch']
     NTab: typeof import('naive-ui')['NTab']
+    NTabPane: typeof import('naive-ui')['NTabPane']
     NTabs: typeof import('naive-ui')['NTabs']
     NTag: typeof import('naive-ui')['NTag']
     NTooltip: typeof import('naive-ui')['NTooltip']
@@ -117,7 +121,9 @@ declare module 'vue' {
 
 // For TSX support
 declare global {
+  const AiJsPanel: typeof import('./../components/custom/asset/ai-js-panel.vue')['default']
   const AiSettings: typeof import('./../components/custom/settings/ai-settings.vue')['default']
+  const AiWorkbench: typeof import('./../components/custom/ai/ai-workbench.vue')['default']
   const AppProvider: typeof import('./../components/common/app-provider.vue')['default']
   const AssetDetailDrawer: typeof import('./../components/custom/asset/asset-detail-drawer.vue')['default']
   const AssetExplorer: typeof import('./../components/custom/asset/asset-explorer.vue')['default']
@@ -155,6 +161,7 @@ declare global {
   const NCard: typeof import('naive-ui')['NCard']
   const NCheckbox: typeof import('naive-ui')['NCheckbox']
   const NCheckboxGroup: typeof import('naive-ui')['NCheckboxGroup']
+  const NCode: typeof import('naive-ui')['NCode']
   const NCollapse: typeof import('naive-ui')['NCollapse']
   const NCollapseItem: typeof import('naive-ui')['NCollapseItem']
   const NColorPicker: typeof import('naive-ui')['NColorPicker']
@@ -194,6 +201,7 @@ declare global {
   const NSpin: typeof import('naive-ui')['NSpin']
   const NSwitch: typeof import('naive-ui')['NSwitch']
   const NTab: typeof import('naive-ui')['NTab']
+  const NTabPane: typeof import('naive-ui')['NTabPane']
   const NTabs: typeof import('naive-ui')['NTabs']
   const NTag: typeof import('naive-ui')['NTag']
   const NTooltip: typeof import('naive-ui')['NTooltip']

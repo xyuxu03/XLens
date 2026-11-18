@@ -5,6 +5,8 @@
 package api
 
 import (
+	"context"
+
 	"github.com/gin-gonic/gin"
 
 	xlai "github.com/xyuxu/xlens/internal/ai"
@@ -13,21 +15,46 @@ import (
 	"github.com/xyuxu/xlens/internal/service"
 )
 
-type Router struct {
-	svc       *service.Services
-	ai        *xlai.Service
-	authSvc   *auth.Service
-	mcpTokens *auth.MCPTokenService
-	mcpPolicy *xlmcp.Policy
-	token     string
+type backgroundRunner interface {
+	Go(name string, fn func(context.Context)) bool
 }
 
-func New(svc *service.Services, authSvc *auth.Service, token string) *Router {
-	return &Router{svc: svc, authSvc: authSvc, token: token}
+type Router struct {
+	svc        *service.Services
+	ai         *xlai.Service
+	targetJS   *service.TargetJSAnalyzer
+	authSvc    *auth.Service
+	mcpTokens  *auth.MCPTokenService
+	mcpPolicy  *xlmcp.Policy
+	background backgroundRunner
+}
+
+func New(svc *service.Services, authSvc *auth.Service) *Router {
+	return &Router{svc: svc, authSvc: authSvc}
+}
+
+func (r *Router) WithBackground(background backgroundRunner) *Router {
+	r.background = background
+	return r
+}
+
+func (r *Router) goBackground(name string, fn func(context.Context)) {
+	if r.background != nil {
+		r.background.Go(name, fn)
+		return
+	}
+	go fn(context.Background())
 }
 
 func (r *Router) WithAI(svc *xlai.Service) *Router {
 	r.ai = svc
+	return r
+}
+
+// WithTargetJS installs the on-demand AI JS->API analyzer used by
+// POST /ai/js/target (asset drawer "AI API discovery" button, MCP).
+func (r *Router) WithTargetJS(t *service.TargetJSAnalyzer) *Router {
+	r.targetJS = t
 	return r
 }
 
@@ -166,6 +193,7 @@ func (r *Router) Mount(e *gin.Engine) {
 	api.POST("/ai/assist/runs", r.createAIAssistRun)
 	api.POST("/ai/js/analyze", r.createAIJSAnalyze)
 	api.GET("/ai/endpoint-candidates", r.listAIEndpointCandidates)
+	api.POST("/ai/js/target", r.createAITargetJS)
 	api.POST("/ai/chat", r.createAIChat)
 	api.GET("/ai/chat/messages", r.listAIChatMessages)
 	api.DELETE("/ai/chat/messages", r.clearAIChatMessages)
@@ -258,8 +286,8 @@ func (r *Router) Mount(e *gin.Engine) {
 	// Session.
 	api.GET("/auth/getUserInfo", r.authUserInfo)
 
-	// User management: system_admin only (ADR 0007 §6); the master token
-	// (agent credential) deliberately cannot manage accounts.
+	// User management: system_admin only (ADR 0007 §6); agent identities
+	// (MCP tokens) deliberately cannot manage accounts.
 	userAdmin := e.Group("/api/v1")
 	userAdmin.Use(r.auth(), requireSystemAdmin())
 	userAdmin.GET("/users", r.listUsers)

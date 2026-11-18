@@ -149,11 +149,12 @@ type ScanProgress struct {
 	Running   int `json:"running"`
 	Done      int `json:"done"`
 	Failed    int `json:"failed"`
+	Dead      int `json:"dead"`
 	Cancelled int `json:"cancelled"`
 	Findings  int `json:"findings"`
 }
 
-func (p ScanProgress) Settled() int { return p.Done + p.Failed + p.Cancelled }
+func (p ScanProgress) Settled() int { return p.Done + p.Failed + p.Dead + p.Cancelled }
 
 type Scan struct {
 	ID string `json:"id"`
@@ -255,11 +256,17 @@ type Stage struct {
 // downstream stages via converters. Records are read with a seq cursor so
 // materialization is incremental and restart-safe.
 type StageOutput struct {
-	Seq       int64           `json:"seq"`
-	StageID   string          `json:"stage_id"`
-	ScanID    string          `json:"scan_id"`
-	Record    json.RawMessage `json:"record"`
-	CreatedAt time.Time       `json:"created_at"`
+	Seq         int64  `json:"seq"`
+	StageID     string `json:"stage_id"`
+	ScanID      string `json:"scan_id"`
+	JobID       string `json:"job_id,omitempty"`
+	Attempt     int    `json:"attempt,omitempty"`
+	ProducerSeq int64  `json:"producer_seq,omitempty"`
+	// LeaseToken is used only to reject writes from a stale producer; it is
+	// neither persisted nor exposed through the JSON read model.
+	LeaseToken string          `json:"-"`
+	Record     json.RawMessage `json:"record"`
+	CreatedAt  time.Time       `json:"created_at"`
 }
 
 // Job is the durable unit of work. Inputs is a JSON array of strongly typed
@@ -281,6 +288,7 @@ type Job struct {
 	Error       string          `json:"error,omitempty"`
 	// Lease fields are queue-internal and not part of the public JSON view.
 	LeaseOwner     string     `json:"-"`
+	LeaseToken     string     `json:"-"`
 	LeaseExpiresAt *time.Time `json:"-"`
 	HeartbeatAt    *time.Time `json:"-"`
 	CreatedAt      time.Time  `json:"created_at"`

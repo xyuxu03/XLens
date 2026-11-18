@@ -1,7 +1,6 @@
 package api
 
 import (
-	"crypto/subtle"
 	"net/http"
 	"strings"
 
@@ -13,27 +12,23 @@ import (
 
 func (r *Router) auth() gin.HandlerFunc {
 	return func(c *gin.Context) {
-		// No credentials configured at all (token empty, accounts off):
-		// permissive mode for local/dev runs.
-		if r.token == "" && r.authSvc == nil {
+		// No account system configured: permissive mode for local/dev runs.
+		if r.authSvc == nil {
 			c.Request = c.Request.WithContext(audit.WithActor(c.Request.Context(), "local", audit.KindSystem))
 			c.Next()
 			return
 		}
 		h := c.GetHeader("Authorization")
 		var principal *auth.Principal
-		switch {
-		case r.token != "" && subtle.ConstantTimeCompare([]byte(h), []byte("Bearer "+r.token)) == 1:
-			principal = &auth.Principal{Kind: user.RoleAdmin, IsAgent: true, Username: "agent"}
-		case r.authSvc != nil && strings.HasPrefix(h, "Bearer "):
-			p, err := r.authSvc.VerifyAccess(strings.TrimPrefix(h, "Bearer "))
+		if strings.HasPrefix(h, "Bearer ") {
+			p, err := r.authSvc.VerifyAccessContext(c.Request.Context(), strings.TrimPrefix(h, "Bearer "))
 			if err != nil {
 				c.Header("WWW-Authenticate", "Bearer")
 				c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
 				return
 			}
 			principal = p
-		default:
+		} else {
 			c.Header("WWW-Authenticate", "Bearer")
 			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
 			return

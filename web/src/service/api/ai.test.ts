@@ -1,42 +1,56 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const { requestMock } = vi.hoisted(() => ({ requestMock: vi.fn() }));
-vi.mock('../request', () => ({ request: requestMock }));
+vi.mock('../request', () => ({ request: requestMock, getAuthorization: vi.fn(), xlensBaseURL: '/api/v1' }));
 
-import { createAIChat, fetchAIConfig, testAIConfig, updateAIConfig } from './ai';
+import {
+  analyzeAIJS,
+  approveAIAction,
+  createAIAnalysis,
+  createAIAssist,
+  fetchAIEndpointCandidates,
+  rejectAIAction,
+  stopAIAction
+} from './ai';
 
-describe('AI API contracts', () => {
-  beforeEach(() => {
-    requestMock.mockReset();
-    requestMock.mockResolvedValue({ data: null, error: null });
+describe('AI workbench API contracts', () => {
+  beforeEach(() => requestMock.mockReset());
+
+  it('creates asset insight and bounded assist runs from the selected asset', async () => {
+    requestMock.mockResolvedValue({ data: {}, error: null });
+    await createAIAnalysis('asset-1');
+    await createAIAssist('asset-1');
+    expect(requestMock).toHaveBeenNthCalledWith(1, { url: '/ai/runs', method: 'post', data: { asset_id: 'asset-1' } });
+    expect(requestMock).toHaveBeenNthCalledWith(2, { url: '/ai/assist/runs', method: 'post', data: { asset_id: 'asset-1' } });
   });
 
-  it('keeps model configuration on the AI namespace', async () => {
-    const config: Api.AI.Config = {
-      enabled: true,
-      provider: 'openai',
-      base_url: 'http://127.0.0.1:11434/v1',
-      model: 'test-model',
-      timeout_seconds: 60,
-      max_output_tokens: 2048,
-      persona: '你叫小鲸，自称小鲸，句尾带波浪号～'
+  it('keeps JS evidence in the analyze request and never posts candidates as facts', async () => {
+    const payload: Api.AI.JSAnalyzeRequest = {
+      project_id: 'project-1',
+      base_origin: 'https://example.com',
+      sources: [{ url: 'https://example.com/app.js', content: 'fetch("/api/users")' }]
     };
-    await fetchAIConfig();
-    await updateAIConfig(config);
-    await testAIConfig();
-
-    expect(requestMock).toHaveBeenNthCalledWith(1, { url: '/ai/config' });
-    expect(requestMock).toHaveBeenNthCalledWith(2, { url: '/ai/config', method: 'put', data: config });
-    expect(requestMock).toHaveBeenNthCalledWith(3, { url: '/ai/config/test', method: 'post' });
+    requestMock.mockResolvedValue({ data: { written: 1 }, error: null });
+    await analyzeAIJS(payload);
+    expect(requestMock).toHaveBeenCalledWith({ url: '/ai/js/analyze', method: 'post', data: payload });
   });
 
-  it('posts chat messages with project binding and history', async () => {
-    const payload: Api.AI.ChatRequest = {
-      project_id: 'p1',
-      message: '扫一下 example.com',
-      history: [{ role: 'user', content: 'hi' }]
-    };
-    await createAIChat(payload);
-    expect(requestMock).toHaveBeenCalledWith({ url: '/ai/chat', method: 'post', data: payload });
+  it('uses explicit human decisions for assist actions', async () => {
+    requestMock.mockResolvedValue({ data: {}, error: null });
+    await approveAIAction('action/1');
+    await rejectAIAction('action/1');
+    await stopAIAction('action/1');
+    expect(requestMock).toHaveBeenNthCalledWith(1, { url: '/ai/actions/action%2F1/approve', method: 'post' });
+    expect(requestMock).toHaveBeenNthCalledWith(2, { url: '/ai/actions/action%2F1/reject', method: 'post' });
+    expect(requestMock).toHaveBeenNthCalledWith(3, { url: '/ai/actions/action%2F1/stop', method: 'post' });
+  });
+
+  it('reads the independent candidate page with filters', async () => {
+    requestMock.mockResolvedValue({ data: { items: [], total: 0 }, error: null });
+    await fetchAIEndpointCandidates({ project_id: 'project-1', promoted: false, limit: 50, offset: 50 });
+    expect(requestMock).toHaveBeenCalledWith({
+      url: '/ai/endpoint-candidates',
+      params: { project_id: 'project-1', promoted: false, limit: 50, offset: 50 }
+    });
   });
 });

@@ -1,0 +1,22 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  gate:
+    runs-on: self-hosted
+    steps:
+      - uses: actions/checkout@v4
+      - name: Enable pnpm
+        run: corepack enable
+      - name: Install console dependencies
+        working-directory: web
+        run: corepack pnpm@10.17.1 install --frozen-lockfile
+      - name: Backend and console gate
+        run: make ci XL_LINT=vet

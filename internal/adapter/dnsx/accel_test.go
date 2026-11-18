@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	dnsxlib "github.com/projectdiscovery/dnsx/libs/dnsx"
+	"github.com/projectdiscovery/retryabledns"
 	"github.com/stretchr/testify/require"
 
 	"github.com/xyuxu/xlens/internal/capability"
@@ -32,6 +34,9 @@ func resolveNames(t *testing.T, q capability.ResolveQuery, acc bulkAccelerator, 
 	t.Helper()
 	ad, err := New(Config{Timeout: 2 * time.Second}, nil)
 	require.NoError(t, err)
+	ad.queryMultiple = func(*dnsxlib.DNSX, string) (*retryabledns.DNSData, error) {
+		return &retryabledns.DNSData{StatusCode: "NXDOMAIN"}, nil
+	}
 	if acc != nil {
 		ad.WithAccelerator(acc, min)
 	}

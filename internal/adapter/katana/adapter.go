@@ -321,10 +321,13 @@ func (a *Adapter) Crawl(ctx context.Context, q capability.CrawlQuery, emit func(
 	}()
 	select {
 	case err := <-done:
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
 		if limitReached.Load() {
 			return emitErr
 		}
-		if err != nil && ctx.Err() == nil {
+		if err != nil {
 			return fmt.Errorf("katana crawl: %w", err)
 		}
 	case <-ctx.Done():

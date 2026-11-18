@@ -3,6 +3,7 @@ package storage
 import (
 	"context"
 	"database/sql"
+	"fmt"
 
 	"github.com/xyuxu/xlens/internal/core/asset"
 	"github.com/xyuxu/xlens/internal/scanner/model"
@@ -30,6 +31,9 @@ func (r *ProjectRepo) CreateProject(ctx context.Context, p *asset.Project) error
 INSERT INTO project (seq, id, name, scope_domains, scope_cidrs, egress_policy, config, created_at)
 SELECT COALESCE(MAX(seq), 0) + 1, ?, ?, ?, ?, ?, ?, ? FROM project`,
 		p.ID, p.Name, mustJSON(domains), mustJSON(cidrs), mustJSON(p.EgressPolicy), mustJSON(p.Config), formatTime(p.CreatedAt))
+	if isUniqueViolation(err) {
+		return model.ErrConflict
+	}
 	if err != nil {
 		return err
 	}
@@ -136,16 +140,44 @@ func (r *ProjectRepo) ListProjects(ctx context.Context) ([]*asset.Project, error
 	return collect(rows, scanProject)
 }
 
-// DeleteProject removes the project row; FK cascades wipe assets, edges,
-// endpoints, scans (and their records), schedules and policies. Notification
-// channels are detached by the service before this (no FK there).
+// DeleteProject removes a project atomically with its active-scan guard and
+// notification detachment. CreateScanAggregate also uses BEGIN IMMEDIATE, so
+// creation and deletion are serialized by the same SQLite write lock: a new
+// scan either makes this delete fail with 409, or its insert fails after the
+// project has been removed.
 func (r *ProjectRepo) DeleteProject(ctx context.Context, id string) error {
-	res, err := r.db.ExecContext(ctx, `DELETE FROM project WHERE id = ?`, id)
-	if err != nil {
-		return err
-	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		return model.ErrNotFound
-	}
-	return nil
+	return r.DeleteProjectAtomic(ctx, id)
+}
+
+// DeleteProjectAtomic is the service-facing name for the transactional delete.
+func (r *ProjectRepo) DeleteProjectAtomic(ctx context.Context, id string) error {
+	return immediateTx(ctx, r.db, func(conn *sql.Conn) error {
+		var active int
+		if err := conn.QueryRowContext(ctx, `SELECT count(*) FROM scan WHERE project_id = ? AND status IN ('pending','running','pausing','cancelling')`, id).Scan(&active); err != nil {
+			return err
+		}
+		if active > 0 {
+			return fmt.Errorf("%w: project has an active scan; cancel it first", model.ErrInvalidState)
+		}
+		if _, err := conn.ExecContext(ctx, `UPDATE notification_channel SET project_id = '' WHERE project_id = ?`, id); err != nil {
+			return err
+		}
+		if _, err := conn.ExecContext(ctx, `DELETE FROM ai_chat_message WHERE project_id = ?`, id); err != nil {
+			return err
+		}
+		res, err := conn.ExecContext(ctx, `
+DELETE FROM project
+WHERE id = ?
+  AND NOT EXISTS (
+      SELECT 1 FROM scan
+      WHERE project_id = ? AND status IN ('pending','running','pausing','cancelling')
+  )`, id, id)
+		if err != nil {
+			return err
+		}
+		if n, _ := res.RowsAffected(); n == 0 {
+			return model.ErrNotFound
+		}
+		return nil
+	})
 }

@@ -15,7 +15,7 @@ import (
 )
 
 // MCPTokenPrefix marks console-issued MCP agent tokens so the gate can route
-// them to the store lookup (the static master token has no prefix).
+// them to the store lookup.
 const MCPTokenPrefix = "xlens_"
 
 // MCPToken is a non-interactive agent credential for the /mcp endpoint. Only

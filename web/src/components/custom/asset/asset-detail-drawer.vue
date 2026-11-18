@@ -1,12 +1,16 @@
 <script setup lang="ts">
 import { computed, reactive, ref, watch } from 'vue';
 import { NTag, NCode, NCollapse, NCollapseItem, NDescriptions, NDescriptionsItem } from 'naive-ui';
+import AiJsPanel from './ai-js-panel.vue';
 import { formatFromNow } from '@/utils/format';
 import { copyToClipboard } from '@/utils/clipboard';
 import { SEVERITY_STYLE } from './catalog';
 import { DRAWER_WIDTH, MODAL_WIDTH } from '@/constants/ui';
 import { fetchICP, fetchAssetScreenshot, fetchCaptureScreenshot, fetchCreateFalsePositive, fetchUpdateAssetTags } from '@/service/api';
+import { safeHttpUrl } from '@/utils/url';
+import { useCapabilities } from '@/composables/useCapabilities';
 
+const { canWrite } = useCapabilities();
 const props = defineProps<{
   show: boolean;
   asset: Api.Asset.Asset | null;
@@ -14,6 +18,12 @@ const props = defineProps<{
 const emit = defineEmits<{ (e: 'update:show', v: boolean): void; (e: 'updated'): void }>();
 const screenshotURL = ref('');
 const capturingScreenshot = ref(false);
+
+/** url / webapp 资产才有 JS 可抓，才提供 AI API 发现。 */
+const isWebTarget = computed(() => {
+  const type = props.asset?.type;
+  return type === 'url' || type === 'webapp';
+});
 
 // ---------------------------------------------------------------------------
 // 标签治理（待测试 / 入口 / 自定义），对齐 ARL 的 add_tag/delete_tag
@@ -99,7 +109,6 @@ async function saveTags() {
     return;
   }
   window.$message?.success('标签已保存');
-  props.asset.tags = [...after];
   emit('updated');
 }
 
@@ -136,8 +145,11 @@ async function loadExistingScreenshot() {
 }
 const references = computed(() => {
   const r = props.asset?.attrs?.reference;
-  return Array.isArray(r) ? (r as string[]) : [];
+  return Array.isArray(r)
+    ? (r as string[]).map(label => ({ label, href: safeHttpUrl(label) }))
+    : [];
 });
+const templateUrl = computed(() => safeHttpUrl(props.asset?.attrs?.template_url));
 const tags = computed(() => {
   const t = props.asset?.attrs?.tags;
   return Array.isArray(t) ? (t as string[]) : [];
@@ -186,7 +198,7 @@ async function copyCurl() {
         <div class="flex-col gap-16px">
           <div class="flex-y-center justify-between gap-12px">
             <div class="text-lg font-600">{{ asset.attrs?.name ?? asset.value }}</div>
-            <NButton size="small" @click="openSuppress">标记误报</NButton>
+            <NButton v-if="canWrite" size="small" @click="openSuppress">标记误报</NButton>
           </div>
 
           <div class="flex items-center gap-8px flex-wrap">
@@ -237,16 +249,20 @@ async function copyCurl() {
           <div v-if="references.length">
             <div class="text-sm font-600 mb-6px">参考链接</div>
             <div class="flex-col gap-4px">
-              <a v-for="(ref, i) in references" :key="i" :href="ref" target="_blank" rel="noopener noreferrer" class="text-sm text-primary break-all hover:underline">
-                {{ ref }}
-              </a>
+              <template v-for="(reference, i) in references" :key="i">
+                <a v-if="reference.href" :href="reference.href" target="_blank" rel="noopener noreferrer" class="text-sm text-primary break-all hover:underline">
+                  {{ reference.label }}
+                </a>
+                <span v-else class="text-sm text-secondary break-all">{{ reference.label }}</span>
+              </template>
             </div>
           </div>
 
           <div v-if="asset.attrs?.template_url">
-            <a :href="String(asset.attrs.template_url)" target="_blank" rel="noopener noreferrer" class="text-sm text-primary hover:underline">
+            <a v-if="templateUrl" :href="templateUrl" target="_blank" rel="noopener noreferrer" class="text-sm text-primary hover:underline">
               查看模板源码 →
             </a>
+            <span v-else class="text-sm text-secondary break-all">{{ String(asset.attrs.template_url) }}</span>
           </div>
 
           <div v-if="tags.length">
@@ -263,7 +279,7 @@ async function copyCurl() {
           <div class="flex-y-center justify-between gap-12px">
             <div class="text-lg font-600 font-mono break-all">{{ asset.value }}</div>
             <NDropdown
-              v-if="canScreenshot"
+              v-if="canWrite && canScreenshot"
               trigger="click"
               :options="[{ label: '截取视口', key: 'viewport' }, { label: '完整页面', key: 'full' }]"
               @select="key => captureScreenshot(key === 'full')"
@@ -272,6 +288,7 @@ async function copyCurl() {
             </NDropdown>
           </div>
           <NImage v-if="screenshotURL" :src="screenshotURL" :img-props="{ style: 'width:100%;border-radius:6px;border:1px solid var(--n-border-color)' }" />
+          <AiJsPanel v-if="isWebTarget" :asset="asset" />
           <div v-if="canICP">
             <div class="flex-y-center justify-between mb-6px">
               <span class="text-sm font-600">ICP 备案</span>
@@ -314,15 +331,19 @@ async function copyCurl() {
           </div>
           <div>
             <div class="text-sm font-600 mb-6px">标签</div>
-            <div class="flex gap-8px items-start">
+            <div v-if="canWrite" class="flex gap-8px items-start">
               <NSelect v-model:value="editingTags" :options="tagOptions" multiple filterable tag size="small" placeholder="待测试 / 入口 / 自定义" class="flex-1" />
               <NButton size="small" type="primary" :loading="savingTags" @click="saveTags">保存</NButton>
+            </div>
+            <div v-else class="flex flex-wrap gap-4px">
+              <NTag v-for="tag in editingTags" :key="tag" size="small" :bordered="false">{{ tag }}</NTag>
+              <span v-if="!editingTags.length" class="text-sm text-secondary">—</span>
             </div>
           </div>
         </div>
       </template>
     </NDrawerContent>
-    <NModal v-model:show="suppressVisible" preset="card" title="加入误报黑名单" :style="{ width: `${MODAL_WIDTH.form}px`, maxWidth: 'calc(100vw - 40px)' }" :bordered="false">
+    <NModal v-if="canWrite" v-model:show="suppressVisible" preset="card" title="加入误报黑名单" :style="{ width: `${MODAL_WIDTH.form}px`, maxWidth: 'calc(100vw - 40px)' }" :bordered="false">
       <NForm label-placement="top" :show-feedback="false">
         <NFormItem label="目标匹配">
           <NInput v-model:value="suppressForm.target" class="font-mono" />

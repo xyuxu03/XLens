@@ -59,3 +59,27 @@ func TestDualWriter(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "hello", string(content))
 }
+
+func TestRotatorFailureIsReturnedAndRecoverable(t *testing.T) {
+	dir := t.TempDir()
+	r, err := NewRotator(dir, "x.log")
+	require.NoError(t, err)
+	r.MaxBytes = 1
+	_, err = r.Write([]byte("first"))
+	require.NoError(t, err)
+
+	r.dir = filepath.Join(dir, "missing")
+	n, err := r.Write([]byte("second"))
+	require.Error(t, err)
+	require.Zero(t, n, "a failed rotation must not claim a successful write")
+	require.Nil(t, r.f, "closed handles must not be reused")
+
+	r.dir = dir
+	n, err = r.Write([]byte("third"))
+	require.NoError(t, err)
+	require.Equal(t, len("third"), n)
+	require.NoError(t, r.Close())
+	content, err := os.ReadFile(filepath.Join(dir, "x.log"))
+	require.NoError(t, err)
+	require.Contains(t, string(content), "third")
+}

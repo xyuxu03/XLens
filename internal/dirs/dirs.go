@@ -8,8 +8,9 @@
 //
 // Resolution order for the root:
 //  1. explicit root: --data-dir flag > XLEN_DATA_DIR env > data_dir in config
-//  2. portable marker beside the executable (config/ or xlens.yaml) — kept
-//     for backward compatibility, identical result to the default below
+//  2. portable marker beside the executable (config/ or config.yaml /
+//     xlens.yaml) — kept for backward compatibility, identical result to
+//     the default below
 //  3. executable directory (the default)
 //
 // With an explicit/portable/default root, all four directories live under it:
@@ -111,7 +112,8 @@ func dirWritable(dir string) bool {
 }
 
 // IsPortableRoot reports whether dir carries a portable-distribution marker
-// (a config/ directory or an xlens.yaml beside the binary).
+// (a config/ directory or a config.yaml / legacy xlens.yaml beside the
+// binary).
 func IsPortableRoot(dir string) bool {
 	if dir == "" {
 		return false
@@ -119,8 +121,10 @@ func IsPortableRoot(dir string) bool {
 	if _, err := os.Stat(filepath.Join(dir, "config")); err == nil {
 		return true
 	}
-	if _, err := os.Stat(filepath.Join(dir, "xlens.yaml")); err == nil {
-		return true
+	for _, marker := range []string{"config.yaml", "xlens.yaml"} {
+		if _, err := os.Stat(filepath.Join(dir, marker)); err == nil {
+			return true
+		}
 	}
 	return false
 }
@@ -198,7 +202,7 @@ func (l *Layout) Ensure() error {
 }
 
 // ConfigPath is the default config file location for this layout.
-func (l *Layout) ConfigPath() string { return filepath.Join(l.Config, AppName+".yaml") }
+func (l *Layout) ConfigPath() string { return filepath.Join(l.Config, "config.yaml") }
 
 // ErrNoHome is returned when the user home directory cannot be determined.
 var ErrNoHome = errors.New("cannot determine home directory")

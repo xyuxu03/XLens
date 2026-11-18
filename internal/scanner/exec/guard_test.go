@@ -1,10 +1,13 @@
 package exec
 
 import (
+	"context"
+	"net/netip"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/xyuxu/xlens/internal/netx"
 	"github.com/xyuxu/xlens/internal/scanner/policy"
 )
 
@@ -80,6 +83,27 @@ func TestGuardCIDRRules(t *testing.T) {
 	require.False(t, g.hostAllowed("10.2.3.9")) // denied via deny-list
 	require.False(t, g.hostAllowed("10.3.0.9")) // private, not allow-listed
 	require.True(t, g.hostAllowed("203.0.113.4"))
+}
+
+func TestGuardResolvedIPRulesIncludeEgressScopeAndAllowList(t *testing.T) {
+	g := guardOf(&policy.Enforcement{
+		ScopeDomains: []string{"example.com"},
+		ScopeCIDRs:   []string{"10.2.0.0/16"},
+		Egress: &policy.EgressRules{
+			DenyPrivate: true,
+			AllowCIDRs:  []string{"10.2.0.0/16"},
+		},
+	})
+	rules := g.rules("")
+	require.True(t, rules.AllowHost("api.example.com:443"))
+	require.True(t, rules.AllowIP(netip.MustParseAddr("10.2.3.4")), "explicit private allow + scope CIDR")
+	require.False(t, rules.AllowIP(netip.MustParseAddr("10.3.3.4")), "outside allow-list and private")
+	require.False(t, rules.AllowIP(netip.MustParseAddr("203.0.113.4")), "outside scope CIDR")
+	ctx := ContextWithGuard(context.Background(), &policy.Enforcement{Egress: &policy.EgressRules{DenyPrivate: true}}, "http://user:pass@proxy.example")
+	fromContext, ok := netx.RulesFromContext(ctx)
+	require.True(t, ok)
+	require.False(t, fromContext.AllowIP(netip.MustParseAddr("127.0.0.1")))
+	require.Equal(t, "http://user:pass@proxy.example", fromContext.ProxyURL)
 }
 
 func TestGuardScanHost(t *testing.T) {

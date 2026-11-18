@@ -4,6 +4,7 @@ import (
 	"context"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -44,6 +45,19 @@ func TestSinkConcurrentJobsFlushIndependentTails(t *testing.T) {
 	jobs := []*model.Job{
 		{ID: "job-a", StageID: "stage-a", ScanID: "scan", Capability: "generate", Inputs: []byte(`[{"name":"example.com"}]`)},
 		{ID: "job-b", StageID: "stage-b", ScanID: "scan", Capability: "generate", Inputs: []byte(`[{"name":"example.com"}]`)},
+	}
+	for i, job := range jobs {
+		job.DedupKey = job.ID
+		job.MaxAttempts = 1
+		job.CreatedAt = time.Now().Add(time.Duration(i) * time.Millisecond)
+		created, err := store.EnqueueJob(context.Background(), job)
+		require.NoError(t, err)
+		require.True(t, created)
+		leased, err := store.LeaseJob(context.Background(), "generate", "test", time.Minute)
+		require.NoError(t, err)
+		require.Equal(t, job.ID, leased.ID)
+		job.Attempt = leased.Attempt
+		job.LeaseToken = leased.LeaseToken
 	}
 	var wg sync.WaitGroup
 	errs := make(chan error, len(jobs))

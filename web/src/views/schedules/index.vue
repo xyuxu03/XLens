@@ -22,8 +22,10 @@ import { useTablePage } from '@/composables/useTablePage';
 import { enumQuery, stringQuery, useRouteQueryState } from '@/composables/useRouteQueryState';
 import PageHero, { type HeroStat } from '@/components/custom/layout/page-hero.vue';
 import EmptyState from '@/components/custom/ui/empty-state.vue';
+import { useCapabilities } from '@/composables/useCapabilities';
 
 const router = useRouter();
+const { canWrite } = useCapabilities();
 
 /** Tab and asset-group scope are shareable; free-text filters stay local. */
 const query = useRouteQueryState({
@@ -192,7 +194,7 @@ async function batch(action: 'disable' | 'delete') {
 }
 
 const columns = computed<DataTableColumns<Api.Schedule.Schedule>>(() => [
-  { type: 'selection', width: 36 },
+  ...(canWrite.value ? [{ type: 'selection' as const, width: 36 }] : []),
   {
     title: '任务名称',
     key: 'name',
@@ -248,7 +250,9 @@ const columns = computed<DataTableColumns<Api.Schedule.Schedule>>(() => [
     title: '状态',
     key: 'enabled',
     width: 60,
-    render: row => h(NSwitch, { size: 'small', value: row.enabled, 'onUpdate:value': (v: boolean) => toggle(row, v) })
+    render: row => canWrite.value
+      ? h(NSwitch, { size: 'small', value: row.enabled, 'onUpdate:value': (v: boolean) => toggle(row, v) })
+      : h(NTag, { size: 'small', bordered: false, type: row.enabled ? 'success' : 'default' }, { default: () => (row.enabled ? '启用' : '停用') })
   },
   {
     title: '操作',
@@ -258,6 +262,7 @@ const columns = computed<DataTableColumns<Api.Schedule.Schedule>>(() => [
     render: row => {
       const rowBtn = (label: string, onClick: () => void, disabled = false) =>
         h(NButton, { size: 'tiny', quaternary: true, disabled, onClick }, { default: () => label });
+      if (!canWrite.value) return rowBtn('变更', () => openChanges(row));
       return h('div', { class: 'xl-row-actions' }, [
         rowBtn('执行', () => runNow(row)),
         rowBtn('编辑', () => openEdit(row), row.kind === 'once' && row.run_count > 0),
@@ -357,184 +362,184 @@ const changeColumns: DataTableColumns<Api.Schedule.AssetChange> = [
 <template>
   <div class="h-full">
     <NCard size="small" :bordered="false" class="xl-workbench" content-class="h-full flex flex-col">
-    <PageHero
-      title="计划与调度"
-      description="按 Cron 周期自动执行扫描，持续监控资产变化"
-      icon="mdi:calendar-clock-outline"
-      :stats="heroStats"
-    >
-      <template #actions>
-        <NButton v-if="activeTab === 'monitor'" size="small" @click="openMonitorAssets">
-          <template #icon><SvgIcon icon="mdi:database-plus-outline" /></template>
-          新增资产
-        </NButton>
-        <NButton type="primary" size="small" @click="openCreate">
-          <template #icon><SvgIcon icon="mdi:plus" /></template>
-          {{ activeTab === 'monitor' ? '新建监控' : '新建计划' }}
-        </NButton>
-      </template>
-    </PageHero>
-
-    <NTabs v-model:value="activeTab" type="card" size="small" class="xl-tabs">
-      <NTab name="planning">计划任务</NTab>
-      <NTab name="monitor">资产持续监控</NTab>
-    </NTabs>
-
-    <div class="xl-filter-bar xl-filter-bar--card">
-      <NSelect v-model:value="query.project_id" :options="projectOptions" size="small" class="xl-control-input" />
-      <NInput
-        v-model:value="filters.keyword"
-        size="small"
-        clearable
-        placeholder="任务名 / 策略"
-        class="xl-control-input"
-      />
-      <NInput
-        v-model:value="filters.target"
-        size="small"
-        clearable
-        placeholder="目标"
-        class="xl-control-input"
-      />
-      <NSelect
-        v-if="activeTab === 'planning'"
-        v-model:value="filters.kind"
-        size="small"
-        clearable
-        placeholder="计划类型"
-        :options="[{ label: '全部类型', value: '' }, { label: '周期任务', value: 'cron' }, { label: '单次任务', value: 'once' }]"
-        class="xl-control-select"
-      />
-      <NSelect
-        v-model:value="filters.status"
-        size="small"
-        clearable
-        placeholder="状态"
-        :options="[{ label: '全部状态', value: '' }, { label: '启用', value: 'true' }, { label: '停用', value: 'false' }]"
-        class="xl-control-select"
-      />
-      <NButton size="small" @click="load">刷新</NButton>
-    </div>
-
-    <div v-if="checkedRowKeys.length" class="xl-selection-bar">
-      <span class="text-xs text-secondary">已选 {{ checkedRowKeys.length }} 项</span>
-      <NButton size="small" :loading="batchRunning" @click="batch('disable')">批量停止</NButton>
-      <NPopconfirm @positive-click="batch('delete')">
-        <template #trigger><NButton size="small" type="error" :loading="batchRunning">批量删除</NButton></template>
-        删除选中的 {{ checkedRowKeys.length }} 项调度？
-      </NPopconfirm>
-      <NButton size="small" @click="checkedRowKeys = []">取消选择</NButton>
-    </div>
-
-    <div class="xl-data-region">
-      <NDataTable
-        v-model:checked-row-keys="checkedRowKeys"
-        :columns="columns"
-        :data="paged"
-        :loading="loading"
-        :bordered="false"
-        size="small"
-        :single-line="false"
-        :row-key="row => row.id"
-        :scroll-x="1166"
-        flex-height
-        class="h-full"
+      <PageHero
+        title="计划与调度"
+        description="按 Cron 周期自动执行扫描，持续监控资产变化"
+        icon="mdi:calendar-clock-outline"
+        :stats="heroStats"
       >
-        <template #empty>
-          <EmptyState
-            compact
-            :icon="activeTab === 'monitor' ? 'mdi:radar' : 'mdi:calendar-blank-outline'"
-            :title="activeTab === 'monitor' ? '暂无资产监控' : '暂无计划任务'"
-            :description="activeTab === 'monitor' ? '新建资产监控后，系统会按周期对比资产变化。' : '新建计划任务后，系统会按 Cron 周期自动执行扫描。'"
-          >
-            <NButton size="small" type="primary" @click="openCreate">
-              {{ activeTab === 'monitor' ? '新建监控' : '新建计划' }}
-            </NButton>
-          </EmptyState>
+        <template #actions>
+          <NButton v-if="activeTab === 'monitor'" size="small" @click="openMonitorAssets">
+            <template #icon><SvgIcon icon="mdi:database-plus-outline" /></template>
+            新增资产
+          </NButton>
+          <NButton v-if="canWrite" type="primary" size="small" @click="openCreate">
+            <template #icon><SvgIcon icon="mdi:plus" /></template>
+            {{ activeTab === 'monitor' ? '新建监控' : '新建计划' }}
+          </NButton>
         </template>
-      </NDataTable>
-    </div>
+      </PageHero>
 
-    <div class="xl-pagination">
-      <div class="flex-1" />
-      <NPagination v-model:page="page" v-model:page-size="pageSize" :item-count="total" :page-sizes="pageSizes" show-size-picker>
-        <template #prefix>共 {{ total }} 条</template>
-      </NPagination>
-    </div>
+      <NTabs v-model:value="activeTab" type="card" size="small" class="xl-tabs">
+        <NTab name="planning">计划任务</NTab>
+        <NTab name="monitor">资产持续监控</NTab>
+      </NTabs>
 
-    <NModal v-model:show="modal" preset="card" :title="editing ? '编辑调度' : form.kind === 'monitor' ? '新建资产监控' : '新建计划任务'" :style="{ width: `${MODAL_WIDTH.wide}px`, maxWidth: 'calc(100vw - 40px)' }">
-      <NForm label-placement="top" :show-feedback="false">
-        <NGrid :x-gap="16" :y-gap="16" cols="2">
-          <NGi><NFormItem label="项目"><NSelect v-model:value="form.project_id" :options="projects.map(p => ({ label: p.name, value: p.id }))" /></NFormItem></NGi>
-          <NGi><NFormItem label="任务名称"><NInput v-model:value="form.name" placeholder="任务名称" /></NFormItem></NGi>
-          <NGi><NFormItem label="发现策略"><NSelect v-model:value="form.strategy" :options="strategies.map(s => ({ label: s.title, value: s.name }))" /></NFormItem></NGi>
-          <NGi><NFormItem label="速度档位"><NSelect v-model:value="form.preset" :options="presetOptions" filterable /></NFormItem></NGi>
-        </NGrid>
-        <NFormItem label="目标">
-          <NInput
-            v-model:value="form.targets"
-            type="textarea"
-            :autosize="{ minRows: 3, maxRows: 6 }"
-            class="font-mono"
-            placeholder="每行一个目标：域名、IP 或 CIDR，例如 example.com"
-          />
-        </NFormItem>
-        <NGrid :x-gap="16" :y-gap="16" cols="2">
-          <NGi>
-            <NFormItem label="计划类型">
-              <NSelect
-                v-model:value="form.kind"
-                :disabled="form.kind === 'monitor'"
-                :options="[{ label: '周期任务', value: 'cron' }, { label: '单次任务', value: 'once' }, { label: '资产监控', value: 'monitor' }]"
-              />
-            </NFormItem>
-          </NGi>
-          <NGi v-if="form.kind === 'once'">
-            <NFormItem label="执行时间">
-              <NDatePicker v-model:value="form.run_at" type="datetime" class="w-full" :is-date-disabled="dateDisabled" />
-            </NFormItem>
-          </NGi>
-          <NGi v-else>
-            <NFormItem label="Cron 表达式">
-              <div class="w-full">
-                <NInput v-model:value="form.cron" class="font-mono" placeholder="0 3 * * *" />
-                <div class="mt-6px text-xs text-tertiary">分 时 日 月 周；示例：0 3 * * * 表示每天 03:00</div>
-              </div>
-            </NFormItem>
-          </NGi>
-        </NGrid>
-      </NForm>
-      <template #footer>
-        <div class="flex items-center justify-between">
-          <div class="flex items-center gap-8px">
-            <NSwitch v-model:value="form.enabled" />
-            <span class="text-xs text-secondary">启用</span>
+      <div class="xl-filter-bar xl-filter-bar--card">
+        <NSelect v-model:value="query.project_id" :options="projectOptions" size="small" class="xl-control-input" />
+        <NInput
+          v-model:value="filters.keyword"
+          size="small"
+          clearable
+          placeholder="任务名 / 策略"
+          class="xl-control-input"
+        />
+        <NInput
+          v-model:value="filters.target"
+          size="small"
+          clearable
+          placeholder="目标"
+          class="xl-control-input"
+        />
+        <NSelect
+          v-if="activeTab === 'planning'"
+          v-model:value="filters.kind"
+          size="small"
+          clearable
+          placeholder="计划类型"
+          :options="[{ label: '全部类型', value: '' }, { label: '周期任务', value: 'cron' }, { label: '单次任务', value: 'once' }]"
+          class="xl-control-select"
+        />
+        <NSelect
+          v-model:value="filters.status"
+          size="small"
+          clearable
+          placeholder="状态"
+          :options="[{ label: '全部状态', value: '' }, { label: '启用', value: 'true' }, { label: '停用', value: 'false' }]"
+          class="xl-control-select"
+        />
+        <NButton size="small" @click="load">刷新</NButton>
+      </div>
+
+      <div v-if="canWrite && checkedRowKeys.length" class="xl-selection-bar">
+        <span class="text-xs text-secondary">已选 {{ checkedRowKeys.length }} 项</span>
+        <NButton size="small" :loading="batchRunning" @click="batch('disable')">批量停止</NButton>
+        <NPopconfirm @positive-click="batch('delete')">
+          <template #trigger><NButton size="small" type="error" :loading="batchRunning">批量删除</NButton></template>
+          删除选中的 {{ checkedRowKeys.length }} 项调度？
+        </NPopconfirm>
+        <NButton size="small" @click="checkedRowKeys = []">取消选择</NButton>
+      </div>
+
+      <div class="xl-data-region">
+        <NDataTable
+          v-model:checked-row-keys="checkedRowKeys"
+          :columns="columns"
+          :data="paged"
+          :loading="loading"
+          :bordered="false"
+          size="small"
+          :single-line="false"
+          :row-key="row => row.id"
+          :scroll-x="1166"
+          flex-height
+          class="h-full"
+        >
+          <template #empty>
+            <EmptyState
+              compact
+              :icon="activeTab === 'monitor' ? 'mdi:radar' : 'mdi:calendar-blank-outline'"
+              :title="activeTab === 'monitor' ? '暂无资产监控' : '暂无计划任务'"
+              :description="activeTab === 'monitor' ? '新建资产监控后，系统会按周期对比资产变化。' : '新建计划任务后，系统会按 Cron 周期自动执行扫描。'"
+            >
+              <NButton v-if="canWrite" size="small" type="primary" @click="openCreate">
+                {{ activeTab === 'monitor' ? '新建监控' : '新建计划' }}
+              </NButton>
+            </EmptyState>
+          </template>
+        </NDataTable>
+      </div>
+
+      <div class="xl-pagination">
+        <div class="flex-1" />
+        <NPagination v-model:page="page" v-model:page-size="pageSize" :item-count="total" :page-sizes="pageSizes" show-size-picker>
+          <template #prefix>共 {{ total }} 条</template>
+        </NPagination>
+      </div>
+
+      <NModal v-if="canWrite" v-model:show="modal" preset="card" :title="editing ? '编辑调度' : form.kind === 'monitor' ? '新建资产监控' : '新建计划任务'" :style="{ width: `${MODAL_WIDTH.wide}px`, maxWidth: 'calc(100vw - 40px)' }">
+        <NForm label-placement="top" :show-feedback="false">
+          <NGrid :x-gap="16" :y-gap="16" cols="2">
+            <NGi><NFormItem label="项目"><NSelect v-model:value="form.project_id" :options="projects.map(p => ({ label: p.name, value: p.id }))" /></NFormItem></NGi>
+            <NGi><NFormItem label="任务名称"><NInput v-model:value="form.name" placeholder="任务名称" /></NFormItem></NGi>
+            <NGi><NFormItem label="发现策略"><NSelect v-model:value="form.strategy" :options="strategies.map(s => ({ label: s.title, value: s.name }))" /></NFormItem></NGi>
+            <NGi><NFormItem label="速度档位"><NSelect v-model:value="form.preset" :options="presetOptions" filterable /></NFormItem></NGi>
+          </NGrid>
+          <NFormItem label="目标">
+            <NInput
+              v-model:value="form.targets"
+              type="textarea"
+              :autosize="{ minRows: 3, maxRows: 6 }"
+              class="font-mono"
+              placeholder="每行一个目标：域名、IP 或 CIDR，例如 example.com"
+            />
+          </NFormItem>
+          <NGrid :x-gap="16" :y-gap="16" cols="2">
+            <NGi>
+              <NFormItem label="计划类型">
+                <NSelect
+                  v-model:value="form.kind"
+                  :disabled="form.kind === 'monitor'"
+                  :options="[{ label: '周期任务', value: 'cron' }, { label: '单次任务', value: 'once' }, { label: '资产监控', value: 'monitor' }]"
+                />
+              </NFormItem>
+            </NGi>
+            <NGi v-if="form.kind === 'once'">
+              <NFormItem label="执行时间">
+                <NDatePicker v-model:value="form.run_at" type="datetime" class="w-full" :is-date-disabled="dateDisabled" />
+              </NFormItem>
+            </NGi>
+            <NGi v-else>
+              <NFormItem label="Cron 表达式">
+                <div class="w-full">
+                  <NInput v-model:value="form.cron" class="font-mono" placeholder="0 3 * * *" />
+                  <div class="mt-6px text-xs text-tertiary">分 时 日 月 周；示例：0 3 * * * 表示每天 03:00</div>
+                </div>
+              </NFormItem>
+            </NGi>
+          </NGrid>
+        </NForm>
+        <template #footer>
+          <div class="flex items-center justify-between">
+            <div class="flex items-center gap-8px">
+              <NSwitch v-model:value="form.enabled" />
+              <span class="text-xs text-secondary">启用</span>
+            </div>
+            <div class="flex gap-8px">
+              <NButton @click="modal = false">取消</NButton>
+              <NButton type="primary" :loading="saving" @click="save">保存</NButton>
+            </div>
           </div>
-          <div class="flex gap-8px">
-            <NButton @click="modal = false">取消</NButton>
-            <NButton type="primary" :loading="saving" @click="save">保存</NButton>
+        </template>
+      </NModal>
+
+      <NDrawer v-model:show="assetDrawer" :width="DRAWER_WIDTH.wide" placement="right">
+        <NDrawerContent title="新增资产" closable>
+          <div class="mb-12px flex-y-center gap-8px">
+            <NSelect v-model:value="monitorSince" :options="[{ label: '近 24 小时', value: '24h' }, { label: '近 7 天', value: '7d' }, { label: '近 30 天', value: '30d' }]" size="small" style="width: 140px" />
+            <span class="text-xs opacity-60">{{ monitorTotal }} 条</span>
+            <div class="flex-1" />
+            <NButton size="small" @click="loadMonitorAssets">刷新</NButton>
           </div>
-        </div>
-      </template>
-    </NModal>
+          <NDataTable :columns="monitorColumns" :data="monitorRows" :loading="monitorLoading" :bordered="false" size="small" :max-height="640" />
+        </NDrawerContent>
+      </NDrawer>
 
-    <NDrawer v-model:show="assetDrawer" :width="DRAWER_WIDTH.wide" placement="right">
-      <NDrawerContent title="新增资产" closable>
-        <div class="mb-12px flex-y-center gap-8px">
-          <NSelect v-model:value="monitorSince" :options="[{ label: '近 24 小时', value: '24h' }, { label: '近 7 天', value: '7d' }, { label: '近 30 天', value: '30d' }]" size="small" style="width: 140px" />
-          <span class="text-xs opacity-60">{{ monitorTotal }} 条</span>
-          <div class="flex-1" />
-          <NButton size="small" @click="loadMonitorAssets">刷新</NButton>
-        </div>
-        <NDataTable :columns="monitorColumns" :data="monitorRows" :loading="monitorLoading" :bordered="false" size="small" :max-height="640" />
-      </NDrawerContent>
-    </NDrawer>
-
-    <NDrawer v-model:show="changesDrawer" :width="DRAWER_WIDTH.wide" placement="right">
-      <NDrawerContent :title="`资产变更 · ${changesTitle}`" closable>
-        <NDataTable :columns="changeColumns" :data="changesRows" :loading="changesLoading" :bordered="false" size="small" :max-height="640" />
-      </NDrawerContent>
-    </NDrawer>
+      <NDrawer v-model:show="changesDrawer" :width="DRAWER_WIDTH.wide" placement="right">
+        <NDrawerContent :title="`资产变更 · ${changesTitle}`" closable>
+          <NDataTable :columns="changeColumns" :data="changesRows" :loading="changesLoading" :bordered="false" size="small" :max-height="640" />
+        </NDrawerContent>
+      </NDrawer>
     </NCard>
   </div>
 </template>

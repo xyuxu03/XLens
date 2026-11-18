@@ -97,7 +97,7 @@ func TestAuditFixesSQLite(t *testing.T) {
 }
 
 // TestMCPTokenAndJWTAuthSQLite verifies the MCP gate accepts console JWTs
-// alongside the static master token (audit P1-3, "同一 Bearer").
+// and console-issued MCP tokens ("同一 Bearer").
 func TestMCPTokenAndJWTAuthSQLite(t *testing.T) {
 	dbPath := filepath.Join(t.TempDir(), "mcpauth.db")
 	ctx := t.Context()
@@ -115,10 +115,10 @@ func TestMCPTokenAndJWTAuthSQLite(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	router := gin.New()
 	router.Use(gin.Recovery())
-	api.New(svc, authSvc, "master-token").Mount(router)
+	api.New(svc, authSvc).Mount(router)
 	mcpHandler := xlmcp.HTTPHandler(svc, "test")
 	router.Any("/mcp", func(gc *gin.Context) {
-		if !auth.MCPAuthorized(gc.GetHeader("Authorization"), "master-token", authSvc, nil) {
+		if !auth.MCPAuthorized(gc.GetHeader("Authorization"), authSvc, nil) {
 			gc.Header("WWW-Authenticate", "Bearer")
 			gc.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
 			return
@@ -145,9 +145,6 @@ func TestMCPTokenAndJWTAuthSQLite(t *testing.T) {
 	// no credential / wrong token → 401
 	require.Equal(t, http.StatusUnauthorized, probe(""))
 	require.Equal(t, http.StatusUnauthorized, probe("wrong-token"))
-
-	// static master token passes
-	require.NotEqual(t, http.StatusUnauthorized, probe("master-token"))
 
 	// console JWT passes: register the first account and use its session token
 	sess, err := authSvc.Register(ctx, "admin", "Admin12345")

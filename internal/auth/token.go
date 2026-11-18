@@ -17,10 +17,11 @@ const (
 
 // Claims is the XLens session token payload.
 type Claims struct {
-	UserID   string    `json:"uid"`
-	Username string    `json:"name"`
-	Role     user.Role `json:"role"`
-	Type     string    `json:"typ"`
+	UserID         string    `json:"uid"`
+	Username       string    `json:"name"`
+	Role           user.Role `json:"role"`
+	SessionVersion int64     `json:"sv"`
+	Type           string    `json:"typ"`
 	jwt.RegisteredClaims
 }
 
@@ -62,10 +63,11 @@ func (t *TokenManager) Mint(u *user.User) (access, refresh string, err error) {
 
 func (t *TokenManager) sign(u *user.User, typ string, exp, nbf time.Time) (string, error) {
 	claims := Claims{
-		UserID:   u.ID,
-		Username: u.Username,
-		Role:     u.Role,
-		Type:     typ,
+		UserID:         u.ID,
+		Username:       u.Username,
+		Role:           u.Role,
+		SessionVersion: u.SessionVersion,
+		Type:           typ,
 		RegisteredClaims: jwt.RegisteredClaims{
 			Subject:   u.ID,
 			IssuedAt:  jwt.NewNumericDate(nbf),

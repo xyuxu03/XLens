@@ -2,6 +2,7 @@
 import { nextTick, onMounted, ref } from 'vue';
 import { clearAIChatMessages, fetchAIChatMessages, fetchAIConfig } from '@/service/api';
 import { useChatStream } from '@/composables/useChatStream';
+import AIWorkbench from '@/components/custom/ai/ai-workbench.vue';
 
 /**
  * AI 对话：DeepSeek 风格的单页聊天。
@@ -19,6 +20,7 @@ interface ChatItem {
 }
 
 const enabled = ref(false);
+const activeTab = ref('chat');
 
 const messages = ref<ChatItem[]>([]);
 const input = ref('');
@@ -83,8 +85,15 @@ async function send(text = input.value) {
       },
       onDone: response => {
         // done 事件里的 answer 是权威全文；增量被截断时以它为准。
-        assistant.content = response.answer || assistant.content || '没有返回内容';
+        assistant.content =
+          response.answer ||
+          (response.run.status === 'waiting_approval' ? '写操作已生成，等待人工审批；审批前不会执行。' : assistant.content) ||
+          '没有返回内容';
         assistant.toolCalls = response.tool_calls;
+        if (response.run.status === 'waiting_approval') {
+          window.$message?.warning('写操作已暂停，请到「分析、审批与候选」中人工审批');
+          window.dispatchEvent(new Event('xlens:ai-refresh'));
+        }
         scrollToBottom();
       },
       onError: error => {
@@ -137,121 +146,130 @@ onMounted(async () => {
 
 <template>
   <div class="ai-chat h-full flex flex-col">
-    <!-- 清空对话：浮于右上角，不再占用一条横幅的高度 -->
-    <div class="ai-chat__clear">
-      <NPopconfirm @positive-click="clearChat">
-        <template #trigger>
-          <NButton size="small" quaternary :disabled="!messages.length">
-            <template #icon><SvgIcon icon="mdi:delete-outline" /></template>
-            清空对话
-          </NButton>
-        </template>
-        清空全部对话记录？
-      </NPopconfirm>
-    </div>
-
-    <!-- 消息区 -->
-    <div ref="listRef" class="ai-chat__scroll min-h-0 flex-1 overflow-y-auto">
-      <!-- 空状态 -->
-      <div v-if="!messages.length" class="mx-auto flex h-full max-w-[780px] flex-col items-center justify-center gap-5 px-4">
-        <div class="h-14 w-14 flex items-center justify-center rounded-2xl bg-[rgb(var(--primary-color) / 0.08)]">
-          <SvgIcon icon="mdi:brain" class="text-32px text-primary" />
-        </div>
-        <div class="text-center">
-          <div class="text-lg font-semibold">你好，我是 XLens 操作助手</div>
-          <p class="mt-1 text-sm opacity-55">可以帮你发起侦察、查询资产与任务进度，对话覆盖全部项目。</p>
-        </div>
-        <NAlert v-if="!enabled" type="warning" :bordered="false" class="max-w-[560px]">
-          <div class="flex items-center gap-2">
-            <span>尚未启用 AI。请到 系统设置 → AI 配置 中配置模型端点并保存。</span>
-            <NButton size="tiny" type="warning" @click="$router.push('/system-settings/ai')">去配置</NButton>
-          </div>
-        </NAlert>
-        <div class="grid w-full max-w-[560px] grid-cols-1 gap-2 sm:grid-cols-2">
-          <button
-            v-for="item in suggestions"
-            :key="item.text"
-            class="flex items-center gap-2 rounded-xl border border-[var(--xl-border)] px-3 py-2.5 text-left text-sm transition-colors hover:border-primary hover:text-primary"
-            @click="send(item.text)"
-          >
-            <SvgIcon :icon="item.icon" class="shrink-0 text-16px opacity-60" />
-            {{ item.text }}
-          </button>
-        </div>
-      </div>
-
-      <!-- 消息流 -->
-      <div v-else class="mx-auto max-w-[780px] flex flex-col gap-6 px-4 py-6">
-        <div v-for="(msg, index) in messages" :key="index">
-          <div v-if="msg.role === 'user'" class="flex justify-end">
-            <div class="max-w-[75%] whitespace-pre-wrap break-words rounded-2xl rounded-br-sm bg-primary px-3.5 py-2.5 text-sm leading-6 text-white">
-              {{ msg.content }}
-            </div>
-          </div>
-          <div v-else class="flex gap-3">
-            <div class="h-8 w-8 shrink-0 flex items-center justify-center rounded-full bg-[rgb(var(--primary-color) / 0.08)]">
-              <SvgIcon icon="mdi:brain" class="text-18px text-primary" />
-            </div>
-            <div class="min-w-0 flex-1 pt-1">
-              <div
-                v-if="msg.error"
-                class="flex items-start gap-8px rounded-8px border border-[rgb(var(--error-color) / 0.3)] bg-[rgb(var(--error-color) / 0.05)] px-12px py-8px text-sm text-error"
-              >
-                <SvgIcon icon="mdi:alert-circle-outline" class="mt-2px shrink-0" />
-                <span class="whitespace-pre-wrap break-words">{{ msg.content }}</span>
-              </div>
-              <template v-else>
-                <MarkdownContent v-if="msg.content" :content="msg.content" />
-                <div v-else class="pt-1"><NSpin size="small" /></div>
+    <NTabs v-model:value="activeTab" type="line" class="ai-tabs" :animated="false">
+      <NTabPane name="chat" tab="AI 对话">
+        <div class="h-full flex flex-col">
+          <!-- 清空对话：浮于右上角，不再占用一条横幅的高度 -->
+          <div v-if="activeTab === 'chat'" class="ai-chat__clear">
+            <NPopconfirm @positive-click="clearChat">
+              <template #trigger>
+                <NButton size="small" quaternary :disabled="!messages.length">
+                  <template #icon><SvgIcon icon="mdi:delete-outline" /></template>
+                  清空对话
+                </NButton>
               </template>
-              <NCollapse v-if="msg.toolCalls?.length" class="mt-1.5">
-                <NCollapseItem
-                  v-for="(call, callIndex) in msg.toolCalls"
-                  :key="callIndex"
-                  :title="`工具调用 · ${call.name}`"
-                  :name="callIndex"
+              清空全部对话记录？
+            </NPopconfirm>
+          </div>
+
+          <!-- 消息区 -->
+          <div ref="listRef" class="ai-chat__scroll min-h-0 flex-1 overflow-y-auto">
+            <!-- 空状态 -->
+            <div v-if="!messages.length" class="mx-auto flex h-full max-w-[780px] flex-col items-center justify-center gap-5 px-4">
+              <div class="h-14 w-14 flex items-center justify-center rounded-2xl bg-[rgb(var(--primary-color) / 0.08)]">
+                <SvgIcon icon="mdi:brain" class="text-32px text-primary" />
+              </div>
+              <div class="text-center">
+                <div class="text-lg font-semibold">你好，我是 XLens 操作助手</div>
+                <p class="mt-1 text-sm opacity-55">可以帮你发起侦察、查询资产与任务进度，对话覆盖全部项目。</p>
+              </div>
+              <NAlert v-if="!enabled" type="warning" :bordered="false" class="max-w-[560px]">
+                <div class="flex items-center gap-2">
+                  <span>尚未启用 AI。请到 系统设置 → AI 配置 中配置模型端点并保存。</span>
+                  <NButton size="tiny" type="warning" @click="$router.push('/system-settings/ai')">去配置</NButton>
+                </div>
+              </NAlert>
+              <div class="grid w-full max-w-[560px] grid-cols-1 gap-2 sm:grid-cols-2">
+                <button
+                  v-for="item in suggestions"
+                  :key="item.text"
+                  class="flex items-center gap-2 rounded-xl border border-[var(--xl-border)] px-3 py-2.5 text-left text-sm transition-colors hover:border-primary hover:text-primary"
+                  @click="send(item.text)"
                 >
-                  <div class="flex flex-col gap-1 font-mono text-xs opacity-75">
-                    <div class="break-all">参数：{{ formatToolArgs(call) }}</div>
-                    <div class="whitespace-pre-wrap break-all">结果：{{ call.result.slice(0, 500) }}</div>
+                  <SvgIcon :icon="item.icon" class="shrink-0 text-16px opacity-60" />
+                  {{ item.text }}
+                </button>
+              </div>
+            </div>
+
+            <!-- 消息流 -->
+            <div v-else class="mx-auto max-w-[780px] flex flex-col gap-6 px-4 py-6">
+              <div v-for="(msg, index) in messages" :key="index">
+                <div v-if="msg.role === 'user'" class="flex justify-end">
+                  <div class="max-w-[75%] whitespace-pre-wrap break-words rounded-2xl rounded-br-sm bg-primary px-3.5 py-2.5 text-sm leading-6 text-white">
+                    {{ msg.content }}
                   </div>
-                </NCollapseItem>
-              </NCollapse>
+                </div>
+                <div v-else class="flex gap-3">
+                  <div class="h-8 w-8 shrink-0 flex items-center justify-center rounded-full bg-[rgb(var(--primary-color) / 0.08)]">
+                    <SvgIcon icon="mdi:brain" class="text-18px text-primary" />
+                  </div>
+                  <div class="min-w-0 flex-1 pt-1">
+                    <div
+                      v-if="msg.error"
+                      class="flex items-start gap-8px rounded-8px border border-[rgb(var(--error-color) / 0.3)] bg-[rgb(var(--error-color) / 0.05)] px-12px py-8px text-sm text-error"
+                    >
+                      <SvgIcon icon="mdi:alert-circle-outline" class="mt-2px shrink-0" />
+                      <span class="whitespace-pre-wrap break-words">{{ msg.content }}</span>
+                    </div>
+                    <template v-else>
+                      <MarkdownContent v-if="msg.content" :content="msg.content" />
+                      <div v-else class="pt-1"><NSpin size="small" /></div>
+                    </template>
+                    <NCollapse v-if="msg.toolCalls?.length" class="mt-1.5">
+                      <NCollapseItem
+                        v-for="(call, callIndex) in msg.toolCalls"
+                        :key="callIndex"
+                        :title="`工具调用 · ${call.name}`"
+                        :name="callIndex"
+                      >
+                        <div class="flex flex-col gap-1 font-mono text-xs opacity-75">
+                          <div class="break-all">参数：{{ formatToolArgs(call) }}</div>
+                          <div class="whitespace-pre-wrap break-all">结果：{{ call.result.slice(0, 500) }}</div>
+                        </div>
+                      </NCollapseItem>
+                    </NCollapse>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- 输入坞 -->
+          <div class="px-4 pb-3 pt-2">
+            <div class="mx-auto max-w-[780px]">
+              <div class="ai-composer flex items-end gap-2 px-3 py-2">
+                <NInput
+                  v-model:value="input"
+                  type="textarea"
+                  :autosize="{ minRows: 1, maxRows: 6 }"
+                  :disabled="streaming"
+                  placeholder="输入消息，Enter 发送，Shift+Enter 换行"
+                  class="flex-1"
+                  @keydown.enter.exact="onEnterKeydown"
+                />
+                <NButton v-if="streaming" circle size="small" type="error" title="停止生成" @click="stop">
+                  <template #icon><SvgIcon icon="mdi:stop" /></template>
+                </NButton>
+                <NButton
+                  v-else
+                  type="primary"
+                  circle
+                  size="small"
+                  :disabled="!input.trim() || !enabled"
+                  @click="send()"
+                >
+                  <template #icon><SvgIcon icon="mdi:send" /></template>
+                </NButton>
+              </div>
             </div>
           </div>
         </div>
-      </div>
-    </div>
-
-    <!-- 输入坞 -->
-    <div class="px-4 pb-3 pt-2">
-      <div class="mx-auto max-w-[780px]">
-        <div class="ai-composer flex items-end gap-2 px-3 py-2">
-          <NInput
-            v-model:value="input"
-            type="textarea"
-            :autosize="{ minRows: 1, maxRows: 6 }"
-            :disabled="streaming"
-            placeholder="输入消息，Enter 发送，Shift+Enter 换行"
-            class="flex-1"
-            @keydown.enter.exact="onEnterKeydown"
-          />
-          <NButton v-if="streaming" circle size="small" type="error" title="停止生成" @click="stop">
-            <template #icon><SvgIcon icon="mdi:stop" /></template>
-          </NButton>
-          <NButton
-            v-else
-            type="primary"
-            circle
-            size="small"
-            :disabled="!input.trim() || !enabled"
-            @click="send()"
-          >
-            <template #icon><SvgIcon icon="mdi:send" /></template>
-          </NButton>
-        </div>
-      </div>
-    </div>
+      </NTabPane>
+      <NTabPane name="workbench" tab="分析、审批与候选">
+        <AIWorkbench :enabled="enabled" />
+      </NTabPane>
+    </NTabs>
   </div>
 </template>
 
@@ -273,6 +291,25 @@ onMounted(async () => {
 
 .ai-chat__scroll {
   scrollbar-gutter: stable;
+}
+
+.ai-tabs {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+}
+
+.ai-tabs :deep(.n-tabs-nav) {
+  padding: 0 16px;
+}
+
+.ai-tabs :deep(.n-tabs-pane-wrapper) {
+  flex: 1;
+  min-height: 0;
+}
+
+.ai-tabs :deep(.n-tab-pane) {
+  height: 100%;
 }
 
 .ai-composer {

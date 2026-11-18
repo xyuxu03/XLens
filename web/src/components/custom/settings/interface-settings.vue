@@ -43,14 +43,14 @@ async function uploadBackground({ file, onFinish, onError }: UploadCustomRequest
 async function compressImage(file: File): Promise<string> {
   const source = await new Promise<string>((resolve, reject) => {
     const reader = new FileReader();
-    reader.onload = () => resolve(String(reader.result));
-    reader.onerror = reject;
+    reader.addEventListener('load', () => resolve(String(reader.result)), { once: true });
+    reader.addEventListener('error', reject, { once: true });
     reader.readAsDataURL(file);
   });
   const image = await new Promise<HTMLImageElement>((resolve, reject) => {
     const element = new Image();
-    element.onload = () => resolve(element);
-    element.onerror = reject;
+    element.addEventListener('load', () => resolve(element), { once: true });
+    element.addEventListener('error', reject, { once: true });
     element.src = source;
   });
   const scale = Math.min(1, 1920 / image.naturalWidth);

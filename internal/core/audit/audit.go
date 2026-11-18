@@ -6,7 +6,7 @@
 // Actor attribution: the REST auth middleware and the /mcp gate stash the
 // principal into the request context (WithActor); service-level records read
 // it back (ActorFrom), so the same service call is attributed correctly from
-// the console (JWT user), the agent (static token / MCP token), or falls
+// the console (JWT user), the agent (MCP token), or falls
 // back to "system" (stdio MCP, background jobs).
 package audit
 

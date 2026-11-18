@@ -8,7 +8,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"net/url"
+	"path"
 	"sort"
 	"strings"
 
@@ -17,7 +19,7 @@ import (
 
 // KindJSAPICandidates records endpoint/parameter candidates mined from
 // JavaScript by the model. AI candidates always land with confidence
-// "candidate" or "weak" and source "ai"; they can never overwrite
+// "candidate" or "weak" and source "agent"; they can never overwrite
 // authoritative evidence (openapi/graphql) — the endpoint merge ladder
 // enforces that at the storage layer.
 const (
@@ -157,83 +159,146 @@ func (s *Service) AnalyzeJSEndpoints(ctx context.Context, req JSAPIAnalyzeReques
 	if len(req.Sources) == 0 {
 		return nil, fmt.Errorf("%w: at least one js source is required", ErrInvalidInput)
 	}
-
 	evidence, refs, baseOrigin, err := jsAPIEvidence(req)
 	if err != nil {
 		return nil, err
 	}
-	sum := sha256.Sum256(evidence)
-	evidenceHash := hex.EncodeToString(sum[:])
-
-	now := s.now().UTC()
-	run := &Run{
-		ID: "air_" + uuid.NewString(), ProjectID: req.ProjectID, ScanID: req.ScanID,
-		Kind: KindJSAPICandidates, Mode: ModeAnalyze, Status: RunRunning,
-		Provider: cfg.Provider, Model: cfg.Model, PromptVersion: JSAPIPromptVersion,
-		CreatedAt: now, StartedAt: &now,
-	}
-
-	cached, err := s.store.FindCachedInsightKind(ctx, req.ProjectID, "", KindJSAPICandidates, evidenceHash, cfg.Provider, cfg.Model, JSAPIPromptVersion)
-	if err != nil {
-		return nil, err
-	}
-	if cached != nil {
-		run.Status, run.CacheHit = RunCompleted, true
-		run.FinishedAt = &now
+	evidenceHash := jsAPIOriginalHash(req)
+	flightKey := strings.Join([]string{req.ProjectID, evidenceHash, cfg.Provider, cfg.Model, JSAPIPromptVersion}, "\x00")
+	value, err, _ := s.jsFlight.Do(flightKey, func() (any, error) {
+		cached, err := s.store.FindCachedInsightKind(ctx, req.ProjectID, "", KindJSAPICandidates, evidenceHash, cfg.Provider, cfg.Model, JSAPIPromptVersion)
+		if err != nil {
+			return nil, err
+		}
+		now := s.now().UTC()
+		run := &Run{
+			ID: "air_" + uuid.NewString(), ProjectID: req.ProjectID, ScanID: req.ScanID,
+			Kind: KindJSAPICandidates, Mode: ModeAnalyze, Status: RunRunning,
+			Provider: cfg.Provider, Model: cfg.Model, PromptVersion: JSAPIPromptVersion,
+			CreatedAt: now, StartedAt: &now,
+		}
+		if cached != nil {
+			run.Status, run.CacheHit = RunCompleted, true
+			run.FinishedAt = &now
+			eps := decodeJSEndpoints(cached.Payload)
+			written, err := s.replayJSRun(ctx, run, eps)
+			if err != nil {
+				return nil, err
+			}
+			return &JSAPIAnalyzeResult{Run: run, Insight: cached, Endpoints: eps, Written: written}, nil
+		}
 		if err := s.store.CreateRun(ctx, run); err != nil {
 			return nil, err
 		}
-		eps := decodeJSEndpoints(cached.Payload)
-		return &JSAPIAnalyzeResult{Run: run, Insight: cached, Endpoints: eps, Written: s.writeJSEndpoints(ctx, req.ProjectID, run.ID, eps)}, nil
-	}
-	if err := s.store.CreateRun(ctx, run); err != nil {
-		return nil, err
-	}
-
-	model, err := s.factory(cfg)
-	if err == nil {
+		runCtx, unregister := s.registerRun(ctx, run.ID)
+		defer unregister()
+		if err := s.ensureRunActive(runCtx, run); err != nil {
+			return nil, err
+		}
+		model, err := s.factory(cfg)
+		if err != nil {
+			return nil, s.failRun(run, err)
+		}
+		request := CompletionRequest{System: jsAPIPrompt, Input: string(evidence), MaxOutputTokens: cfg.MaxOutputTokens}
 		run.ModelCalls = 1
-		callCtx, cancel := context.WithTimeout(ctx, cfg.Timeout())
-		var result CompletionResult
-		result, err = model.Complete(callCtx, CompletionRequest{
-			System: jsAPIPrompt, Input: string(evidence), MaxOutputTokens: cfg.MaxOutputTokens,
-		})
+		callCtx, cancel := context.WithTimeout(runCtx, cfg.Timeout())
+		result, err := model.Complete(callCtx, request)
 		cancel()
-		run.InputTokens, run.OutputTokens = result.InputTokens, result.OutputTokens
-		if err == nil {
-			eps, perr := parseJSAPIResponse(result.Content, baseOrigin, refs)
-			if perr == nil {
-				insight, ierr := s.persistJSInsight(ctx, run, eps, refs, evidenceHash)
-				if ierr == nil {
-					finished := s.now().UTC()
-					run.Status, run.FinishedAt = RunCompleted, &finished
-					if uerr := s.store.UpdateRun(ctx, run); uerr != nil {
-						return nil, uerr
-					}
-					return &JSAPIAnalyzeResult{Run: run, Insight: insight, Endpoints: eps, Written: s.writeJSEndpoints(ctx, req.ProjectID, run.ID, eps)}, nil
-				}
-				err = ierr
-			} else {
-				err = perr
+		estimated := false
+		accountCompletion(run, request, result, &estimated)
+		markEstimatedUsage(run, estimated)
+		if err != nil {
+			return nil, s.failRun(run, err)
+		}
+		if err := s.ensureRunActive(runCtx, run); err != nil {
+			return nil, err
+		}
+		eps, err := parseJSAPIResponse(result.Content, baseOrigin, refs)
+		if err != nil {
+			return nil, s.failRun(run, err)
+		}
+		insight, err := s.buildJSInsight(run, eps, refs, evidenceHash)
+		if err != nil {
+			return nil, s.failRun(run, err)
+		}
+		finished := s.now().UTC()
+		run.Status, run.FinishedAt = RunCompleted, &finished
+		written := 0
+		completionStore, atomicWrites := s.store.(RunCompletionStore)
+		atomicWrites = atomicWrites && s.atomicJSWrites()
+		if atomicWrites {
+			written, err = completionStore.CompleteJSRun(runCtx, run, insight, eps)
+		} else {
+			if err = s.store.CreateInsight(runCtx, insight); err == nil {
+				written, err = s.writeJSEndpoints(runCtx, req.ProjectID, run.ID, eps)
+			}
+			if err == nil {
+				err = s.store.UpdateRun(runCtx, run)
 			}
 		}
+		if err == nil {
+			return &JSAPIAnalyzeResult{Run: run, Insight: insight, Endpoints: eps, Written: written}, nil
+		}
+		if atomicWrites {
+			cached, cacheErr := s.store.FindCachedInsightKind(context.Background(), req.ProjectID, "", KindJSAPICandidates, evidenceHash, cfg.Provider, cfg.Model, JSAPIPromptVersion)
+			if cacheErr == nil && cached != nil {
+				eps = decodeJSEndpoints(cached.Payload)
+				run.CacheHit = true
+				written, err = completionStore.CompleteCachedJSRun(runCtx, run, eps)
+				if err == nil {
+					return &JSAPIAnalyzeResult{Run: run, Insight: cached, Endpoints: eps, Written: written}, nil
+				}
+			}
+		}
+		return nil, s.failRun(run, err)
+	})
+	if err != nil {
+		return nil, err
 	}
-	return nil, s.failRun(run, err)
+	return value.(*JSAPIAnalyzeResult), nil
 }
 
-func (s *Service) writeJSEndpoints(ctx context.Context, projectID, runID string, eps []JSEndpoint) int {
+func (s *Service) writeJSEndpoints(ctx context.Context, projectID, runID string, eps []JSEndpoint) (int, error) {
 	if s.jsSink == nil || len(eps) == 0 {
-		return 0
+		return 0, nil
 	}
-	// Persistence is best-effort: a write failure must not fail the run, the
-	// Insight still records what the model found.
-	if n, err := s.jsSink.WriteJSEndpoints(ctx, projectID, runID, eps); err == nil {
-		return n
+	n, err := s.jsSink.WriteJSEndpoints(ctx, projectID, runID, eps)
+	if err != nil {
+		return n, fmt.Errorf("persist endpoint candidates: %w", err)
 	}
-	return 0
+	return n, nil
 }
 
-func (s *Service) persistJSInsight(ctx context.Context, run *Run, eps []JSEndpoint, refs []string, evidenceHash string) (*Insight, error) {
+func (s *Service) atomicJSWrites() bool {
+	if s.jsSink == nil {
+		return false
+	}
+	_, ok := s.jsSink.(AtomicJSEndpointSink)
+	return ok
+}
+
+func (s *Service) replayJSRun(ctx context.Context, run *Run, eps []JSEndpoint) (int, error) {
+	if completionStore, ok := s.store.(RunCompletionStore); ok && s.atomicJSWrites() {
+		written, err := completionStore.ReplayJSRun(ctx, run, eps)
+		if err != nil {
+			return 0, fmt.Errorf("replay endpoint candidates: %w", err)
+		}
+		return written, nil
+	}
+	if err := s.store.CreateRun(ctx, run); err != nil {
+		return 0, err
+	}
+	written, err := s.writeJSEndpoints(ctx, run.ProjectID, run.ID, eps)
+	if err == nil {
+		return written, nil
+	}
+	run.Status = RunFailed
+	run.Error = err.Error()
+	_ = s.store.UpdateRun(context.Background(), run)
+	return written, err
+}
+
+func (s *Service) buildJSInsight(run *Run, eps []JSEndpoint, refs []string, evidenceHash string) (*Insight, error) {
 	payload, err := json.Marshal(struct {
 		Endpoints []JSEndpoint `json:"endpoints"`
 	}{Endpoints: eps})
@@ -243,13 +308,10 @@ func (s *Service) persistJSInsight(ctx context.Context, run *Run, eps []JSEndpoi
 	insight := &Insight{
 		ID: "aii_" + uuid.NewString(), RunID: run.ID, ProjectID: run.ProjectID,
 		Kind:    KindJSAPICandidates,
-		Summary: fmt.Sprintf("从 %d 个 JS 源提取 %d 个接口候选（confidence=candidate，source=ai）。", len(refs), len(eps)),
+		Summary: fmt.Sprintf("从 %d 个 JS 源提取 %d 个接口候选（confidence=candidate，source=agent）。", len(refs), len(eps)),
 		Labels:  []string{"js", "api"}, Confidence: "medium", Verification: VerificationInferred,
 		EvidenceRefs: refs, Payload: payload, Provider: run.Provider, Model: run.Model,
 		PromptVersion: run.PromptVersion, EvidenceHash: evidenceHash, CreatedAt: s.now().UTC(),
-	}
-	if err := s.store.CreateInsight(ctx, insight); err != nil {
-		return nil, err
 	}
 	return insight, nil
 }
@@ -267,9 +329,17 @@ func decodeJSEndpoints(payload json.RawMessage) []JSEndpoint {
 	return wrap.Endpoints
 }
 
-// jsAPIEvidence builds the bounded evidence payload and the set of valid
-// evidence refs. Content is truncated for token economy only (per product
-// decision evidence is not redacted).
+func jsAPIOriginalHash(req JSAPIAnalyzeRequest) string {
+	raw, _ := json.Marshal(struct {
+		BaseOrigin string     `json:"base_origin"`
+		Sources    []JSSource `json:"sources"`
+	}{BaseOrigin: req.BaseOrigin, Sources: req.Sources})
+	sum := sha256.Sum256(raw)
+	return hex.EncodeToString(sum[:])
+}
+
+// jsAPIEvidence builds the bounded, redacted evidence payload and valid refs.
+// Truncation affects only what is sent to the model, never the cache hash.
 func jsAPIEvidence(req JSAPIAnalyzeRequest) ([]byte, []string, string, error) {
 	baseOrigin := originOf(strings.TrimSpace(req.BaseOrigin))
 	sources := req.Sources
@@ -288,7 +358,7 @@ func jsAPIEvidence(req JSAPIAnalyzeRequest) ([]byte, []string, string, error) {
 	refs := make([]string, 0, len(sources))
 	total := 0
 	for _, src := range sources {
-		u := strings.TrimSpace(src.URL)
+		u := RedactURL(strings.TrimSpace(src.URL))
 		if u == "" {
 			continue
 		}
@@ -299,7 +369,7 @@ func jsAPIEvidence(req JSAPIAnalyzeRequest) ([]byte, []string, string, error) {
 		if remaining <= 0 {
 			break
 		}
-		content := src.Content
+		content := RedactText(src.Content)
 		if len(content) > jsAPIMaxSourceBytes {
 			content = content[:jsAPIMaxSourceBytes] + "…[truncated]"
 		}
@@ -376,7 +446,9 @@ func parseJSAPIResponse(content, baseOrigin string, validRefs []string) ([]JSEnd
 		}
 		method := strings.ToUpper(strings.TrimSpace(e.Method))
 		if !jsAPIMethods[method] {
-			method = "GET"
+			// Invalid model enums fail closed instead of silently becoming a
+			// stronger or more useful candidate.
+			continue
 		}
 		refs := make([]string, 0, len(e.EvidenceRefs))
 		for _, r := range e.EvidenceRefs {
@@ -390,11 +462,18 @@ func parseJSAPIResponse(content, baseOrigin string, validRefs []string) ([]JSEnd
 			continue
 		}
 		confidence := strings.ToLower(strings.TrimSpace(e.Confidence))
-		if confidence != ConfidenceWeak {
-			confidence = ConfidenceCandidate
+		if confidence != ConfidenceWeak && confidence != ConfidenceCandidate {
+			confidence = ConfidenceWeak
 		}
-		from := strings.TrimSpace(e.From)
-		if from == "" {
+		from := RedactText(strings.TrimSpace(e.From))
+		validFrom := false
+		for _, ref := range refs {
+			if from != "" && from == strings.TrimPrefix(ref, "js:") {
+				validFrom = true
+				break
+			}
+		}
+		if !validFrom {
 			from = strings.TrimPrefix(refs[0], "js:")
 		}
 		key := method + " " + resolved
@@ -430,14 +509,20 @@ func mergeJSParams(dst *JSEndpoint, in []jsAPIModelParam) {
 		}
 		in := strings.ToLower(strings.TrimSpace(p.In))
 		if !jsAPIParamIn[in] {
-			in = "query"
+			continue
+		}
+		paramType := strings.ToLower(strings.TrimSpace(p.Type))
+		switch paramType {
+		case "string", "int", "bool", "object", "unknown", "":
+		default:
+			paramType = "unknown"
 		}
 		key := strings.ToLower(name) + "|" + in
 		if seen[key] {
 			continue
 		}
 		seen[key] = true
-		dst.Params = append(dst.Params, Param{Name: name, In: in, Type: strings.TrimSpace(p.Type)})
+		dst.Params = append(dst.Params, Param{Name: name, In: in, Type: paramType})
 	}
 }
 
@@ -453,25 +538,60 @@ func resolveJSEndpointURL(raw, baseOrigin string) (string, bool) {
 		if baseOrigin == "" {
 			return "", false
 		}
-		return baseOrigin + raw, true
+		raw = baseOrigin + raw
 	}
-	u, err := url.Parse(raw)
-	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+	raw = RedactURL(raw)
+	normalized, ok := NormalizeEndpointURL(raw)
+	if !ok {
 		return "", false
 	}
-	if baseOrigin != "" && originOf(raw) != baseOrigin {
+	if baseOrigin != "" && originOf(normalized) != originOf(baseOrigin) {
 		return "", false
 	}
-	return raw, true
+	return normalized, true
+}
+
+// NormalizeEndpointURL defines the shared candidate/endpoint comparison key.
+func NormalizeEndpointURL(raw string) (string, bool) {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || u.Host == "" || u.User != nil || (u.Scheme != "http" && u.Scheme != "https") {
+		return "", false
+	}
+	u.Scheme = strings.ToLower(u.Scheme)
+	hostname := strings.ToLower(strings.TrimSuffix(u.Hostname(), "."))
+	if hostname == "" {
+		return "", false
+	}
+	port := u.Port()
+	if (u.Scheme == "http" && port == "80") || (u.Scheme == "https" && port == "443") {
+		port = ""
+	}
+	if port != "" {
+		u.Host = net.JoinHostPort(hostname, port)
+	} else if strings.Contains(hostname, ":") {
+		u.Host = "[" + hostname + "]"
+	} else {
+		u.Host = hostname
+	}
+	trailingSlash := strings.HasSuffix(u.Path, "/")
+	u.Path = path.Clean("/" + u.Path)
+	if trailingSlash && u.Path != "/" {
+		u.Path += "/"
+	}
+	u.RawPath = ""
+	u.Fragment = ""
+	u.RawFragment = ""
+	u.RawQuery = u.Query().Encode()
+	return u.String(), true
 }
 
 func originOf(raw string) string {
-	raw = strings.TrimSpace(raw)
-	if raw == "" {
+	normalized, ok := NormalizeEndpointURL(raw)
+	if !ok {
 		return ""
 	}
-	u, err := url.Parse(raw)
-	if err != nil || u.Host == "" {
+	u, err := url.Parse(normalized)
+	if err != nil {
 		return ""
 	}
 	return u.Scheme + "://" + u.Host

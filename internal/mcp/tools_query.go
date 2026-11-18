@@ -348,4 +348,39 @@ func registerQueryTools(s *mcp.Server, svc *service.Services) {
 			}
 			return toolOut(page, nil)
 		})
+
+	// On-demand AI JS->API discovery for one URL/asset (the write half of
+	// search_ai_candidates): server-side JS collection + one LLM pass,
+	// results persisted as ai_endpoint_candidate (source=agent).
+	type probeJSAPIIn struct {
+		ProjectID string `json:"project_id,omitempty" jsonschema:"optional project id; defaults to the token's project scope"`
+		URL       string `json:"url,omitempty" jsonschema:"http(s) target to analyze — a direct .js file or an HTML root whose <script src> is harvested (scheme auto-completed to https)"`
+		AssetID   string `json:"asset_id,omitempty" jsonschema:"alternative to url: analyze this asset's value (url/webapp asset)"`
+	}
+	mcp.AddTool(s, catalogTool("probe_js_api"),
+		func(ctx context.Context, req *mcp.CallToolRequest, in probeJSAPIIn) (*mcp.CallToolResult, any, error) {
+			if svc.TargetJS == nil {
+				return toolOut(nil, fmt.Errorf("ai service is not configured"))
+			}
+			pid, err := resolveProject(ctx, in.ProjectID)
+			if err != nil {
+				return toolOut(nil, err)
+			}
+			target := strings.TrimSpace(in.URL)
+			if target == "" {
+				if strings.TrimSpace(in.AssetID) == "" {
+					return toolOut(nil, fmt.Errorf("url or asset_id is required"))
+				}
+				a, aerr := svc.Queries.GetAsset(ctx, in.AssetID)
+				if aerr != nil || a == nil {
+					return toolOut(nil, fmt.Errorf("asset not found: %s", in.AssetID))
+				}
+				target = a.Value
+			}
+			res, err := svc.TargetJS.Analyze(ctx, pid, target)
+			if err != nil {
+				return toolOut(nil, err)
+			}
+			return toolOut(res, nil)
+		})
 }

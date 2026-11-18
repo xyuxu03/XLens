@@ -14,6 +14,14 @@ import (
 	"github.com/xyuxu/xlens/internal/service/project"
 )
 
+func withAIPrincipal(c *gin.Context) {
+	if principal := principalOf(c); principal != nil {
+		c.Request = c.Request.WithContext(xlai.WithPrincipal(c.Request.Context(), xlai.Principal{
+			UserID: principal.Username, Role: string(principal.Kind),
+		}))
+	}
+}
+
 func (r *Router) aiAvailable(c *gin.Context) bool {
 	if r.ai == nil {
 		c.JSON(http.StatusNotImplemented, gin.H{"error": "ai service not configured"})
@@ -136,6 +144,55 @@ func (r *Router) createAIJSAnalyze(c *gin.Context) {
 	respondAI(c, result, err, http.StatusOK)
 }
 
+// createAITargetJS runs AI JS->API discovery for a single explicit target:
+// the server fetches the site's same-origin JS itself and feeds the
+// analyzer. Callers pass either a raw url or an asset_id (its value is
+// resolved through the asset store). Results are recorded as
+// ai_endpoint_candidate rows with source=agent.
+func (r *Router) createAITargetJS(c *gin.Context) {
+	if !r.aiAvailable(c) {
+		return
+	}
+	if r.targetJS == nil {
+		c.JSON(http.StatusNotImplemented, gin.H{"error": "target js analyzer not configured"})
+		return
+	}
+	var req struct {
+		ProjectID string `json:"project_id"`
+		URL       string `json:"url"`
+		AssetID   string `json:"asset_id"`
+	}
+	if !bind(c, &req) {
+		return
+	}
+	if strings.TrimSpace(req.ProjectID) == "" {
+		c.JSON(http.StatusUnprocessableEntity, gin.H{"error": "project_id is required"})
+		return
+	}
+	target := strings.TrimSpace(req.URL)
+	if target == "" {
+		if strings.TrimSpace(req.AssetID) == "" {
+			c.JSON(http.StatusUnprocessableEntity, gin.H{"error": "url or asset_id is required"})
+			return
+		}
+		if r.svc == nil || r.svc.Queries == nil {
+			c.JSON(http.StatusServiceUnavailable, gin.H{"error": "query service is not configured"})
+			return
+		}
+		a, err := r.svc.Queries.GetAsset(c.Request.Context(), req.AssetID)
+		if err != nil || a == nil {
+			c.JSON(http.StatusNotFound, gin.H{"error": "asset not found"})
+			return
+		}
+		target = a.Value
+	}
+	result, err := r.targetJS.Analyze(c.Request.Context(), req.ProjectID, target)
+	if err == nil {
+		r.recordAudit(c, "ai_target_js_created", "ai_run", result.Run.ID, "target="+target)
+	}
+	respondAI(c, result, err, http.StatusOK)
+}
+
 // listAIEndpointCandidates returns AI-inferred endpoint candidates. They are
 // clearly marked as inferred and are separate from the canonical endpoint
 // table; a candidate is promoted only when a rule parser reproduces it.
@@ -168,6 +225,7 @@ func (r *Router) cancelAIRun(c *gin.Context) {
 	if !r.aiAvailable(c) {
 		return
 	}
+	withAIPrincipal(c)
 	run, err := r.ai.CancelRun(c.Request.Context(), c.Param("id"))
 	if err == nil {
 		r.recordAudit(c, "ai_run_cancelled", "ai_run", run.ID, "")
@@ -179,6 +237,7 @@ func (r *Router) getAIAction(c *gin.Context) {
 	if !r.aiAvailable(c) {
 		return
 	}
+	withAIPrincipal(c)
 	action, err := r.ai.GetAction(c.Request.Context(), c.Param("id"))
 	respondAI(c, action, err, http.StatusOK)
 }
@@ -187,6 +246,7 @@ func (r *Router) listAIActions(c *gin.Context) {
 	if !r.aiAvailable(c) {
 		return
 	}
+	withAIPrincipal(c)
 	actions, err := r.ai.ListActions(c.Request.Context(), xlai.ActionQuery{
 		RunID: c.Query("run_id"), ProjectID: c.Query("project_id"), Status: xlai.ActionStatus(c.Query("status")),
 		Limit: intQuery(c, "limit", 20), Offset: intQuery(c, "offset", 0),
@@ -198,6 +258,7 @@ func (r *Router) decideAIAction(c *gin.Context, approved bool) {
 	if !r.aiAvailable(c) {
 		return
 	}
+	withAIPrincipal(c)
 	result, err := r.ai.DecideAction(c.Request.Context(), c.Param("id"), approved)
 	if err == nil {
 		decision := "rejected"
@@ -227,6 +288,7 @@ func (r *Router) getAIRun(c *gin.Context) {
 	if !r.aiAvailable(c) {
 		return
 	}
+	withAIPrincipal(c)
 	run, err := r.ai.GetRun(c.Request.Context(), c.Param("id"))
 	respondAI(c, run, err, http.StatusOK)
 }
@@ -235,6 +297,7 @@ func (r *Router) listAIRuns(c *gin.Context) {
 	if !r.aiAvailable(c) {
 		return
 	}
+	withAIPrincipal(c)
 	runs, err := r.ai.ListRuns(c.Request.Context(), xlai.RunQuery{
 		ProjectID: c.Query("project_id"), AssetID: c.Query("asset_id"),
 		Limit: intQuery(c, "limit", 20), Offset: intQuery(c, "offset", 0),
@@ -271,6 +334,8 @@ func (r *Router) createAIChat(c *gin.Context) {
 	if !r.aiAvailable(c) {
 		return
 	}
+	withAIPrincipal(c)
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, xlai.MaxChatRequestBodyBytes)
 	var req xlai.ChatRequest
 	if !bind(c, &req) {
 		return
@@ -340,7 +405,8 @@ func (r *Router) listAIChatMessages(c *gin.Context) {
 	if !r.aiAvailable(c) {
 		return
 	}
-	msgs, err := r.ai.ChatHistory(c.Request.Context(), c.Query("conversation_id"), intQuery(c, "limit", 200))
+	withAIPrincipal(c)
+	msgs, err := r.ai.ChatHistoryForProject(c.Request.Context(), c.Query("project_id"), c.Query("conversation_id"), intQuery(c, "limit", 200))
 	respondAI(c, gin.H{"items": msgs}, err, http.StatusOK)
 }
 
@@ -350,7 +416,8 @@ func (r *Router) clearAIChatMessages(c *gin.Context) {
 	if !r.aiAvailable(c) {
 		return
 	}
-	n, err := r.ai.ClearChat(c.Request.Context(), c.Query("conversation_id"))
+	withAIPrincipal(c)
+	n, err := r.ai.ClearChatForProject(c.Request.Context(), c.Query("project_id"), c.Query("conversation_id"))
 	respondAI(c, gin.H{"deleted": n}, err, http.StatusOK)
 }
 
@@ -390,7 +457,7 @@ func respondAI(c *gin.Context, body any, err error, okStatus int) {
 		c.JSON(http.StatusConflict, gin.H{"error": err.Error()})
 	case errors.Is(err, xlai.ErrBudgetExceeded):
 		c.JSON(http.StatusTooManyRequests, gin.H{"error": err.Error()})
-	case errors.Is(err, xlai.ErrInvalidModel), errors.Is(err, xlai.ErrEvidenceNeeded):
+	case errors.Is(err, xlai.ErrInvalidModel), errors.Is(err, xlai.ErrEvidenceNeeded), errors.Is(err, xlai.ErrMaxTurns):
 		c.JSON(http.StatusBadGateway, gin.H{"error": err.Error()})
 	default:
 		response(c, body, err, okStatus)

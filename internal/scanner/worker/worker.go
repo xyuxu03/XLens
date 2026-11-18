@@ -126,20 +126,20 @@ func (p *Pool) loop(ctx context.Context, capName string) {
 func (p *Pool) runJob(ctx context.Context, capName string, job *model.Job) {
 	exec, ok := p.execs[capName]
 	if !ok {
-		_ = p.q.Fail(ctx, job.ID, p.cfg.Owner, "no executor for capability", false)
+		_ = p.q.Fail(ctx, job.ID, p.cfg.Owner, job.LeaseToken, "no executor for capability", false)
 		return
 	}
 	// Move leased → running now that we actually start executing: otherwise the
 	// lease window shows as `leased=N, running=0` for the whole job lifetime,
 	// which reads like a stalled stage.
-	if err := p.q.MarkRunning(ctx, job.ID, p.cfg.Owner); err != nil {
+	if err := p.q.MarkRunning(ctx, job.ID, p.cfg.Owner, job.LeaseToken); err != nil {
 		// Lease lost (reaped / taken over): the reclaim path owns this job.
 		p.log.Warn("mark running skipped (lease lost)", "job", job.ID, "capability", capName, "err", err)
 		return
 	}
 	emit, err := p.emit(ctx, job)
 	if err != nil {
-		_ = p.q.Fail(ctx, job.ID, p.cfg.Owner, "emit factory: "+err.Error(), false)
+		_ = p.q.Fail(ctx, job.ID, p.cfg.Owner, job.LeaseToken, "emit factory: "+err.Error(), false)
 		return
 	}
 
@@ -156,20 +156,20 @@ func (p *Pool) runJob(ctx context.Context, capName string, job *model.Job) {
 	if p.cancels != nil {
 		defer p.cancels.Add(job.ScanID, job.ID, cancel)()
 	}
-	stop := p.heartbeat(jobCtx, job)
+	stop := p.heartbeat(jobCtx, job, cancel)
 	defer close(stop)
 
 	err = p.execJob(jobCtx, exec, job, emit)
 	if err != nil {
 		if jobCtx.Err() != nil {
 			// Interrupted by pause/cancel: requeue with partial results kept.
-			_ = p.q.Fail(context.Background(), job.ID, p.cfg.Owner, "interrupted: "+err.Error(), true)
+			_ = p.q.Fail(context.Background(), job.ID, p.cfg.Owner, job.LeaseToken, "interrupted: "+err.Error(), true)
 			return
 		}
-		_ = p.q.Fail(context.Background(), job.ID, p.cfg.Owner, err.Error(), true)
+		_ = p.q.Fail(context.Background(), job.ID, p.cfg.Owner, job.LeaseToken, err.Error(), true)
 		return
 	}
-	if cerr := p.q.Complete(context.Background(), job.ID, p.cfg.Owner); cerr != nil {
+	if cerr := p.q.Complete(context.Background(), job.ID, p.cfg.Owner, job.LeaseToken); cerr != nil {
 		if errors.Is(cerr, model.ErrLeaseLost) {
 			p.log.Warn("lease lost before complete", "job", job.ID)
 			return
@@ -193,7 +193,7 @@ func (p *Pool) execJob(ctx context.Context, exec model.Executor, job *model.Job,
 
 // heartbeat renews the lease until stop is closed; it cancels the job context
 // when the lease is lost.
-func (p *Pool) heartbeat(ctx context.Context, job *model.Job) chan struct{} {
+func (p *Pool) heartbeat(ctx context.Context, job *model.Job, cancel context.CancelFunc) chan struct{} {
 	stop := make(chan struct{})
 	go func() {
 		t := time.NewTicker(p.cfg.HeartbeatEvery)
@@ -205,9 +205,16 @@ func (p *Pool) heartbeat(ctx context.Context, job *model.Job) chan struct{} {
 			case <-ctx.Done():
 				return
 			case <-t.C:
-				if err := p.q.Heartbeat(ctx, job.ID, p.cfg.Owner); err != nil {
+				if err := p.q.Heartbeat(ctx, job.ID, p.cfg.Owner, job.LeaseToken); err != nil {
+					// Any failed renewal makes execution unsafe to continue: the
+					// lease may already belong to another attempt. Cancellation is
+					// required even for transient store errors because the old
+					// producer must never acknowledge or keep emitting blindly.
+					cancel()
 					if errors.Is(err, model.ErrLeaseLost) {
 						p.log.Warn("lease lost during execution", "job", job.ID)
+					} else {
+						p.log.Warn("heartbeat failed; execution cancelled", "job", job.ID, "err", err)
 					}
 					return
 				}

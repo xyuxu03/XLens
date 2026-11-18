@@ -44,7 +44,7 @@ func TestViewerSecretMaskingSQLite(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	router := gin.New()
 	router.Use(gin.Recovery())
-	api.New(svc, authSvc, "master-token").Mount(router)
+	api.New(svc, authSvc).Mount(router)
 	srv := httptest.NewServer(router)
 	t.Cleanup(srv.Close)
 
@@ -98,15 +98,13 @@ func TestViewerSecretMaskingSQLite(t *testing.T) {
 		return out
 	}
 
-	// Agent token / admin JWT: cleartext + raw context.
-	for _, tok := range []string{"master-token", admin.Token} {
-		got := list(tok)[0]
-		require.Equal(t, secret, got.Value, "agent/admin see cleartext")
-		require.Contains(t, got.Attrs, "context")
-	}
+	// Admin JWT: cleartext + raw context.
+	got := list(admin.Token)[0]
+	require.Equal(t, secret, got.Value, "admin sees cleartext")
+	require.Contains(t, got.Attrs, "context")
 
 	// Viewer JWT: masked value, context scrubbed, kind survives.
-	got := list(viewer.Token)[0]
+	got = list(viewer.Token)[0]
 	require.Equal(t, "AKID…‹masked›…ab", got.Value)
 	require.NotContains(t, got.Attrs, "context")
 	require.Equal(t, "aws_access_key", got.Attrs["kind"])

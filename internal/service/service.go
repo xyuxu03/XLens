@@ -96,6 +96,10 @@ type Services struct {
 	// GitHub / CVE are free OSINT search clients (code leak + NVD).
 	GitHub *github.Client
 	CVE    *cve.Client
+	// TargetJS runs on-demand AI JS->API discovery for a single URL/asset
+	// (asset drawer button, POST /ai/js/target, MCP probe_js_api). Wired by
+	// main after the AI service is built; nil = AI disabled.
+	TargetJS *TargetJSAnalyzer
 	// IntelMonitors runs cron-scheduled GitHub/CVE monitors.
 	IntelMonitors *platform.IntelMonitorService
 	// Enrichment manages console-configured GitHub/CVE credentials.

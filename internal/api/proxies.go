@@ -15,6 +15,10 @@ func (r *Router) listProxies(c *gin.Context) {
 		return
 	}
 	ps, err := r.svc.Proxies.List(c.Request.Context())
+	if err == nil && secretHidden(c) {
+		response(c, gin.H{"proxies": viewerProxies(ps)}, nil, http.StatusOK)
+		return
+	}
 	response(c, gin.H{"proxies": ps}, err, http.StatusOK)
 }
 
@@ -25,6 +29,10 @@ func (r *Router) getProxy(c *gin.Context) {
 		return
 	}
 	p, err := r.svc.Proxies.Get(c.Request.Context(), c.Param("id"))
+	if err == nil && secretHidden(c) {
+		response(c, viewerProxy(p), nil, http.StatusOK)
+		return
+	}
 	response(c, p, err, http.StatusOK)
 }
 
@@ -77,6 +85,10 @@ func (r *Router) getDefaultProxy(c *gin.Context) {
 		return
 	}
 	v, err := r.svc.Proxies.Default(c.Request.Context())
+	if err == nil && secretHidden(c) {
+		response(c, viewerDefaultProxy(v), nil, http.StatusOK)
+		return
+	}
 	response(c, v, err, http.StatusOK)
 }
 

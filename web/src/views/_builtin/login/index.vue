@@ -87,7 +87,6 @@ onMounted(async () => {
         </Transition>
       </main>
     </NCard>
-
   </div>
 </template>
 

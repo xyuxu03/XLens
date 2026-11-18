@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"strings"
+	"time"
 
 	"github.com/xyuxu/xlens/internal/scanner/model"
 )
@@ -250,6 +251,58 @@ UPDATE scan SET status = ?, error = ?, finished_at = ? WHERE id = ?`,
 		return model.ErrNotFound
 	}
 	return nil
+}
+
+func (r *ScanRepo) UpdateScanStatusIfCurrent(ctx context.Context, id string, expected, status model.ScanStatus, errMsg string) (bool, error) {
+	now := formatTime(nowUTC())
+	var res sql.Result
+	var err error
+	switch {
+	case status == model.ScanRunning:
+		res, err = r.db.ExecContext(ctx, `
+UPDATE scan SET status = ?, error = ?, started_at = COALESCE(started_at, ?) WHERE id = ? AND status = ?`,
+			string(status), errMsg, now, id, string(expected))
+	case status.Terminal():
+		res, err = r.db.ExecContext(ctx, `
+UPDATE scan SET status = ?, error = ?, finished_at = ? WHERE id = ? AND status = ?`,
+			string(status), errMsg, now, id, string(expected))
+	default:
+		res, err = r.db.ExecContext(ctx, `UPDATE scan SET status = ?, error = ? WHERE id = ? AND status = ?`,
+			string(status), errMsg, id, string(expected))
+	}
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n == 1, err
+}
+
+// AcquireScheduler takes a short evaluation lease. Unlike the worker lease,
+// this lock is intentionally held for only one state-machine pass: lifecycle
+// calls and scheduler ticks therefore cannot interleave materialization and
+// settlement, including when two processes share the same database.
+func (r *ScanRepo) AcquireScheduler(ctx context.Context, scanID, owner, token string, ttl time.Duration) (bool, error) {
+	if ttl <= 0 {
+		ttl = 30 * time.Second
+	}
+	now := nowUTC()
+	res, err := r.db.ExecContext(ctx, `
+UPDATE scan SET scheduler_owner = ?, scheduler_token = ?, scheduler_expires_at = ?
+WHERE id = ? AND (
+    scheduler_expires_at IS NULL OR scheduler_expires_at < ? OR scheduler_token = ?
+)`, owner, token, formatTime(now.Add(ttl)), scanID, formatTime(now), token)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n == 1, err
+}
+
+func (r *ScanRepo) ReleaseScheduler(ctx context.Context, scanID, token string) error {
+	_, err := r.db.ExecContext(ctx, `
+UPDATE scan SET scheduler_owner = '', scheduler_token = '', scheduler_expires_at = NULL
+WHERE id = ? AND scheduler_token = ?`, scanID, token)
+	return err
 }
 
 func (r *ScanRepo) UpdateScanProgress(ctx context.Context, id string, p model.ScanProgress) error {

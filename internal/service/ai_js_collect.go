@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/xyuxu/xlens/internal/ai"
@@ -21,15 +22,16 @@ import (
 // Post-scan AI JS enrichment. After a scan completes it collects the run's
 // JavaScript (direct .js URLs, or <script src> harvested from live web roots),
 // fetches it bounded and same-origin, runs the AI JS->API analyzer per origin,
-// and writes validated endpoint candidates as assets (source=ai). It is a
+// and writes validated endpoint candidates as assets (source=agent). It is a
 // no-op when AI is disabled or the scan produced no JS — AI failure never
 // affects the scan itself.
 const (
-	aiJSMaxURLs        = 40
-	aiJSMaxSites       = 20
-	aiJSMaxBody        = 512 << 10
-	aiJSFetchTimeout   = 20 * time.Second
-	aiJSFetchUserAgent = "XLens-JS-Enrichment"
+	aiJSMaxURLs          = 40
+	aiJSMaxSites         = 20
+	aiJSMaxBody          = 512 << 10
+	aiJSFetchTimeout     = 20 * time.Second
+	aiJSFetchConcurrency = 8
+	aiJSFetchUserAgent   = "XLens-JS-Enrichment"
 )
 
 type AIScanJS struct {
@@ -247,25 +249,55 @@ func groupByOrigin(urls []string) map[string][]string {
 }
 
 func (c *AIScanJS) fetchSources(ctx context.Context, urls []string) []ai.JSSource {
-	var out []ai.JSSource
-	for _, u := range urls {
-		body, err := c.fetch(ctx, u)
-		if err != nil || strings.TrimSpace(body) == "" {
-			continue
-		}
-		out = append(out, ai.JSSource{URL: u, Content: body})
-	}
-	return out
+	return fetchJSSources(ctx, c.client, urls)
 }
 
 // fetch is a bounded GET: hard timeout via the client, capped body.
 func (c *AIScanJS) fetch(ctx context.Context, raw string) (string, error) {
+	return fetchBounded(ctx, c.client, raw)
+}
+
+// fetchJSSources downloads the given URLs concurrently (bounded by
+// aiJSFetchConcurrency) and returns the successfully fetched JS bodies.
+func fetchJSSources(ctx context.Context, client *http.Client, urls []string) []ai.JSSource {
+	sem := make(chan struct{}, aiJSFetchConcurrency)
+	results := make([]ai.JSSource, len(urls))
+	var wg sync.WaitGroup
+	for i, u := range urls {
+		wg.Add(1)
+		go func(i int, u string) {
+			defer wg.Done()
+			select {
+			case sem <- struct{}{}:
+				defer func() { <-sem }()
+			case <-ctx.Done():
+				return
+			}
+			body, err := fetchBounded(ctx, client, u)
+			if err != nil || strings.TrimSpace(body) == "" {
+				return
+			}
+			results[i] = ai.JSSource{URL: u, Content: body}
+		}(i, u)
+	}
+	wg.Wait()
+	out := make([]ai.JSSource, 0, len(results))
+	for _, s := range results {
+		if s.Content != "" {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+// fetchBounded is a bounded GET: hard timeout via the client, capped body.
+func fetchBounded(ctx context.Context, client *http.Client, raw string) (string, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, raw, nil)
 	if err != nil {
 		return "", err
 	}
 	req.Header.Set("User-Agent", aiJSFetchUserAgent)
-	resp, err := c.client.Do(req)
+	resp, err := client.Do(req)
 	if err != nil {
 		return "", err
 	}

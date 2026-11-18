@@ -62,7 +62,24 @@ func New(store Store, cfg Config, log *slog.Logger) *Merger {
 	if cfg.Enforcement == "" {
 		cfg.Enforcement = Strict
 	}
-	return &Merger{store: store, graph: asset.NewGraph(store, log), cfg: cfg, now: time.Now, log: log}
+	m := &Merger{store: store, graph: asset.NewGraph(store, log), cfg: cfg, now: time.Now, log: log}
+	m.graph.WithRelationFilter(m.relationAllowed)
+	return m
+}
+
+func (m *Merger) relationAllowed(rel asset.FindingRelation) (bool, error) {
+	f := rel.Target
+	inScope := m.cfg.Scope.InScope(f.Type, f.Value)
+	explicitlyScoped := !m.cfg.Scope.Empty() && inScope
+	if ip, ok := findingIP(asset.Finding{Type: f.Type, Value: f.Value}); ok && !m.cfg.Egress.Allowed(ip) && !explicitlyScoped {
+		m.log.Warn("relation target dropped by egress policy", "type", f.Type, "value", f.Value, "ip", ip)
+		return false, nil
+	}
+	if !inScope && m.cfg.Enforcement == Strict {
+		m.log.Debug("relation target dropped out of scope", "type", f.Type, "value", f.Value)
+		return false, nil
+	}
+	return true, nil
 }
 
 // WithClock injects a clock (tests).

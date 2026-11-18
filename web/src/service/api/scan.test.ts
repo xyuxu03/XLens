@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const { requestMock } = vi.hoisted(() => ({ requestMock: vi.fn() }));
 vi.mock('../request', () => ({ request: requestMock }));
 
-import { fetchBatchScans, fetchCreateScan } from './scan';
+import { fetchBatchScans, fetchCreateScan, fetchListScansPaged } from './scan';
 
 describe('scan API contracts', () => {
   beforeEach(() => {
@@ -30,6 +30,17 @@ describe('scan API contracts', () => {
     });
     expect(result.data).toEqual(response);
     expect(result.data?.items[1]?.error).toBe('invalid state');
+  });
+
+  it('passes task search and strategy filters to the backend', async () => {
+    requestMock.mockResolvedValue({ data: { items: [], total: 0, offset: 0, limit: 50 }, error: null });
+
+    await fetchListScansPaged({ search: 'api.example.com', strategy: 'web', limit: 50, offset: 100 });
+
+    expect(requestMock).toHaveBeenCalledWith({
+      url: '/scans',
+      params: { search: 'api.example.com', strategy: 'web', limit: 50, offset: 100, with_total: '1' }
+    });
   });
 
   it('sends an existing-asset query with vulnerability_scan', async () => {

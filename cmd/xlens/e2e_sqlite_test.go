@@ -92,7 +92,7 @@ func newRuntimeBuild(t *testing.T, token string, build func(*storage.Store) map[
 	gin.SetMode(gin.TestMode)
 	router := gin.New()
 	router.Use(gin.Recovery())
-	api.New(svc, nil, token).Mount(router)
+	api.New(svc, nil).Mount(router)
 	// MCP streamable HTTP on the same server + same auth (M5 parity with web).
 	mcpHandler := xlmcp.HTTPHandler(svc, "test")
 	coreHandler := xlmcp.CoreHTTPHandlerWithPolicy(svc, "test", nil)
@@ -338,13 +338,50 @@ func TestScanEstimateAndScopeSQLite(t *testing.T) {
 	require.Contains(t, string(body), "out of project scope")
 }
 
-// TestAPIAuthSQLite verifies Bearer enforcement when a token is configured.
+// TestAPIAuthSQLite verifies Bearer enforcement when the account system is
+// configured (REST accepts console JWTs only).
 func TestAPIAuthSQLite(t *testing.T) {
-	rt := newRuntime(t, "secret-token", fakeResolveExecs())
-	code, _ := rt.do(t, "GET", "/api/v1/scans", "", nil)
-	require.Equal(t, http.StatusUnauthorized, code)
-	code, _ = rt.do(t, "GET", "/api/v1/scans", "", map[string]string{"Authorization": "Bearer secret-token"})
-	require.Equal(t, http.StatusOK, code)
+	dbPath := filepath.Join(t.TempDir(), "apiauth.db")
+	ctx := context.Background()
+	require.NoError(t, storage.Migrate(ctx, dbPath))
+	db, err := storage.Connect(ctx, dbPath)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = db.Close() })
+	store := storage.NewStore(db)
+
+	tm, err := auth.NewTokenManager([]byte("apiauth-secret-0123456789abcdef01"), time.Hour, 24*time.Hour)
+	require.NoError(t, err)
+	authSvc := auth.NewService(store, tm, nil)
+	svc := service.New(store, store, store, planner.New(mapcidr.New()), nil, nil, nil)
+
+	gin.SetMode(gin.TestMode)
+	router := gin.New()
+	router.Use(gin.Recovery())
+	api.New(svc, authSvc).Mount(router)
+	srv := httptest.NewServer(router)
+	t.Cleanup(srv.Close)
+
+	do := func(auth string) int {
+		req, err := http.NewRequest(http.MethodGet, srv.URL+"/api/v1/scans", nil)
+		require.NoError(t, err)
+		if auth != "" {
+			req.Header.Set("Authorization", auth)
+		}
+		resp, err := srv.Client().Do(req)
+		require.NoError(t, err)
+		defer resp.Body.Close()
+		_, _ = io.Copy(io.Discard, resp.Body)
+		return resp.StatusCode
+	}
+
+	// No credential / garbage credential → 401.
+	require.Equal(t, http.StatusUnauthorized, do(""))
+	require.Equal(t, http.StatusUnauthorized, do("Bearer secret-token"))
+
+	// Console JWT passes: register the first account and use its session.
+	sess, err := authSvc.Register(ctx, "admin", "Admin12345")
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, do("Bearer "+sess.Token))
 }
 
 // TestAuthRegisterBootstrap drives the P5 first-boot flow (ADR 0007 §6):
@@ -368,7 +405,7 @@ func TestAuthRegisterBootstrap(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	router := gin.New()
 	router.Use(gin.Recovery())
-	api.New(svc, authSvc, "master-token").Mount(router)
+	api.New(svc, authSvc).Mount(router)
 	srv := httptest.NewServer(router)
 	t.Cleanup(srv.Close)
 
@@ -439,11 +476,8 @@ func TestAuthRegisterBootstrap(t *testing.T) {
 	_, body = do("GET", "/api/v1/auth/getUserInfo", "", aliceSess.Token)
 	require.Contains(t, body, "R_USER")
 
-	// User management is system_admin-only: viewer and the master token
-	// (agent credential) are both rejected.
+	// User management is system_admin-only: viewer is rejected.
 	code, _ = do("GET", "/api/v1/users", "", aliceSess.Token)
-	require.Equal(t, http.StatusForbidden, code)
-	code, _ = do("GET", "/api/v1/users", "", "master-token")
 	require.Equal(t, http.StatusForbidden, code)
 
 	// system_admin creates an admin; the admin can log in but not manage
@@ -503,14 +537,14 @@ func TestMCPTokenConsoleFlow(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	router := gin.New()
 	router.Use(gin.Recovery())
-	api.New(svc, authSvc, "master-token").WithMCPTokens(mcpTokens).Mount(router)
+	api.New(svc, authSvc).WithMCPTokens(mcpTokens).Mount(router)
 	mcpHandler := xlmcp.HTTPHandler(svc, "test")
 	router.Any("/mcp", func(gc *gin.Context) {
 		if !mcpTokens.Enabled() {
 			gc.AbortWithStatusJSON(http.StatusServiceUnavailable, gin.H{"error": "MCP service is disabled"})
 			return
 		}
-		if !auth.MCPAuthorized(gc.GetHeader("Authorization"), "master-token", authSvc, mcpTokens) {
+		if !auth.MCPAuthorized(gc.GetHeader("Authorization"), authSvc, mcpTokens) {
 			gc.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
 			return
 		}
@@ -592,10 +626,10 @@ func TestMCPTokenConsoleFlow(t *testing.T) {
 	code, _ = do("POST", "/mcp", `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}`, created.Token)
 	require.Equal(t, http.StatusUnauthorized, code)
 
-	// Disable the service entirely → even the master token is refused.
+	// Disable the service entirely → even a valid JWT is refused.
 	code, _ = do("POST", "/api/v1/mcp/config", `{"enabled":false}`, sess.Token)
 	require.Equal(t, http.StatusOK, code)
-	code, _ = do("POST", "/mcp", `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}`, "master-token")
+	code, _ = do("POST", "/mcp", `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}`, sess.Token)
 	require.Equal(t, http.StatusServiceUnavailable, code)
 
 	// Non-admin (viewer) cannot issue tokens.

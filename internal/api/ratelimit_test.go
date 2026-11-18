@@ -28,6 +28,22 @@ func TestAttemptLimiterBlocksAfterMaxFailures(t *testing.T) {
 	require.False(t, blocked)
 }
 
+func TestRateKeyUsesUserNameAcrossClientIPs(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	keyFor := func(body, ip string) string {
+		recorder := httptest.NewRecorder()
+		ctx, _ := gin.CreateTestContext(recorder)
+		ctx.Request = httptest.NewRequest(http.MethodPost, "/login", strings.NewReader(body))
+		ctx.Request.RemoteAddr = ip
+		return rateKey(ctx)
+	}
+	aliceA := keyFor(`{"userName":"Alice"}`, "203.0.113.1:1")
+	aliceB := keyFor(`{"userName":"alice"}`, "203.0.113.2:1")
+	bob := keyFor(`{"userName":"bob"}`, "203.0.113.1:1")
+	require.Equal(t, aliceA, aliceB, "account throttling must work across source IPs")
+	require.NotEqual(t, aliceA, bob, "accounts sharing an IP have independent counters")
+}
+
 func TestLoginRateLimitMiddleware(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	r := gin.New()
@@ -37,7 +53,7 @@ func TestLoginRateLimitMiddleware(t *testing.T) {
 
 	call := func() int {
 		w := httptest.NewRecorder()
-		req := httptest.NewRequest(http.MethodPost, "/login", strings.NewReader(`{"username":"alice","password":"x"}`))
+		req := httptest.NewRequest(http.MethodPost, "/login", strings.NewReader(`{"userName":"alice","password":"x"}`))
 		req.Header.Set("Content-Type", "application/json")
 		req.RemoteAddr = "203.0.113.7:1"
 		r.ServeHTTP(w, req)

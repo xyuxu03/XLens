@@ -4,8 +4,6 @@ import (
 	"regexp"
 	"sort"
 	"strings"
-
-	"github.com/cloudflare/ahocorasick"
 )
 
 // Matcher is an efficient snapshot matcher over the operator-managed rule
@@ -23,7 +21,7 @@ type Matcher struct {
 }
 
 type fieldWords struct {
-	ac     *ahocorasick.Matcher
+	ac     *byteMatcher
 	names  [][]string
 	strong []bool
 }
@@ -36,7 +34,7 @@ type regexRule struct {
 
 type fieldRegex struct {
 	rules    []regexRule
-	hintAC   *ahocorasick.Matcher
+	hintAC   *byteMatcher
 	hintRefs [][]int
 	noHint   []int
 }
@@ -83,7 +81,7 @@ func NewMatcher(rules []Rule) *Matcher {
 		}
 		sort.Strings(dict)
 		fw := &fieldWords{
-			ac:     ahocorasick.NewStringMatcher(dict),
+			ac:     newByteMatcher(dict),
 			names:  make([][]string, len(dict)),
 			strong: make([]bool, len(dict)),
 		}
@@ -114,7 +112,7 @@ func buildFieldRegex(rules []regexRule) *fieldRegex {
 		hints = append(hints, hint)
 	}
 	sort.Strings(hints)
-	fr.hintAC = ahocorasick.NewStringMatcher(hints)
+	fr.hintAC = newByteMatcher(hints)
 	fr.hintRefs = make([][]int, len(hints))
 	for i, hint := range hints {
 		fr.hintRefs[i] = byHint[hint]

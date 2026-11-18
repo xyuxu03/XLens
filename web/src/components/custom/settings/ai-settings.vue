@@ -14,6 +14,7 @@ const config = reactive<Api.AI.Config>({
   api_key: '',
   timeout_seconds: 60,
   max_output_tokens: 2048,
+  allow_private: false,
   persona: ''
 });
 const loading = ref(false);
@@ -59,7 +60,8 @@ async function discoverModels() {
   // 用表单当前值，含还没保存的 key，去问端点，而不是已保存的配置
   const { data, error } = await fetchAIModels({
     base_url: config.base_url.trim(),
-    api_key: (config.api_key || '').trim() || undefined
+    api_key: (config.api_key || '').trim() || undefined,
+    allow_private: config.allow_private
   });
   discovering.value = false;
   if (error || !data) {
@@ -83,6 +85,7 @@ async function loadConfig() {
     config.model = data.model;
     config.timeout_seconds = data.timeout_seconds;
     config.max_output_tokens = data.max_output_tokens;
+    config.allow_private = data.allow_private ?? false;
     config.persona = data.persona || '';
     apiKeySet.value = data.api_key_set;
   }
@@ -155,11 +158,11 @@ onMounted(() => void loadConfig());
             <NSelect
               :value="config.model || null"
               :options="modelOptions"
-              @update:value="config.model = $event ?? ''"
               filterable
               tag
               clearable
               :placeholder="discovered.length ? '从端点目录中选择，或直接输入模型 ID' : '模型 ID，可点「获取模型」从端点目录选择'"
+              @update:value="config.model = $event ?? ''"
             />
           </NFormItem>
           <NAlert v-if="discoverError" type="warning" :bordered="false">{{ discoverError }}</NAlert>
@@ -187,6 +190,12 @@ onMounted(() => void loadConfig());
             <NInputNumber v-model:value="config.max_output_tokens" :min="128" :max="32768" class="w-full" />
           </NFormItem>
         </div>
+        <NFormItem label="允许私网模型端点">
+          <div class="flex-y-center gap-8px">
+            <NSwitch v-model:value="config.allow_private" />
+            <span class="text-xs text-secondary">仅限受控本地模型。默认阻断回环、私网、link-local 和云元数据地址；更换端点 origin 后需重新输入 API Key。</span>
+          </div>
+        </NFormItem>
         <NFormItem label="人物设定 · 对话角色卡">
           <div class="flex w-full flex-col gap-8px">
             <NInput

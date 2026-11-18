@@ -8,19 +8,20 @@ package fingerprintx
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net"
 	"net/netip"
 	"strconv"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	fpx "github.com/praetorian-inc/fingerprintx/pkg/plugins"
 	fpxscan "github.com/praetorian-inc/fingerprintx/pkg/scan"
 
 	"github.com/xyuxu/xlens/internal/capability"
+	"github.com/xyuxu/xlens/internal/netx"
 )
 
 type Config struct {
@@ -60,7 +61,7 @@ func (a *Adapter) Fingerprint(ctx context.Context, q capability.FingerprintQuery
 		// injection. fingerprintx owns a package-level dialer with no hook:
 		// connections go direct (naabu non-socks5 precedent) and the scan-side
 		// egress guard still applies (exec layer).
-		a.log.Warn("fingerprintx engine has no proxy support; scanning directly", "proxy", q.Proxy)
+		a.log.Warn("fingerprintx engine has no proxy support; scanning directly", "proxy", netx.RedactURL(q.Proxy))
 	}
 
 	timeout := q.Timeout
@@ -74,9 +75,20 @@ func (a *Adapter) Fingerprint(ctx context.Context, q capability.FingerprintQuery
 		workers = a.cfg.Concurrency
 	}
 
+	workCtx, stopWork := context.WithCancel(ctx)
+	defer stopWork()
 	targets := make(chan string)
 	var wg sync.WaitGroup
-	var failure atomic.Bool
+	var errMu sync.Mutex
+	var runErr error
+	fail := func(err error) {
+		errMu.Lock()
+		if runErr == nil {
+			runErr = err
+		}
+		errMu.Unlock()
+		stopWork()
+	}
 	for range workers {
 		wg.Add(1)
 		go func() {
@@ -84,42 +96,67 @@ func (a *Adapter) Fingerprint(ctx context.Context, q capability.FingerprintQuery
 			defer func() {
 				if r := recover(); r != nil {
 					a.log.Error("fingerprintx worker panic", "panic", r)
-					failure.Store(true)
+					fail(fmt.Errorf("fingerprintx panic: %v", r))
 				}
 			}()
 			for t := range targets {
-				if ctx.Err() != nil {
-					failure.Store(true)
-					continue
+				if workCtx.Err() != nil {
+					return
 				}
-				if err := a.scanOne(ctx, cfg, t, emit); err != nil && ctx.Err() == nil {
-					// Per-target errors are expected (refused/reset/garbage
-					// banners); only cancellation bubbles out.
-					a.log.Debug("fingerprint target failed", "target", t, "err", err)
+				if err := a.scanOne(workCtx, cfg, t, emit); err != nil {
+					var emitErr *fingerprintEmitError
+					if errors.As(err, &emitErr) {
+						fail(emitErr.err)
+						return
+					}
+					if ctx.Err() == nil {
+						// Per-target errors are expected (refused/reset/garbage
+						// banners); only cancellation and output failures bubble out.
+						a.log.Debug("fingerprint target failed", "target", t, "err", err)
+					}
 				}
 			}
 		}()
 	}
 
+feed:
 	for _, t := range q.Targets {
 		select {
 		case targets <- t:
-		case <-ctx.Done():
-			close(targets)
-			wg.Wait()
-			return ctx.Err()
+		case <-workCtx.Done():
+			break feed
 		}
 	}
 	close(targets)
 	wg.Wait()
-	if failure.Load() {
+	if ctx.Err() != nil {
 		return ctx.Err()
 	}
-	return nil
+	errMu.Lock()
+	defer errMu.Unlock()
+	return runErr
 }
+
+type fingerprintEmitError struct{ err error }
+
+func (e *fingerprintEmitError) Error() string { return e.err.Error() }
+func (e *fingerprintEmitError) Unwrap() error { return e.err }
 
 // scanOne fingerprints a single host:port and emits the identified service.
 func (a *Adapter) scanOne(ctx context.Context, cfg fpxscan.Config, target string, emit func(capability.FingerprintResult) error) error {
+	if rules, guarded := netx.RulesFromContext(ctx); guarded {
+		records, err := netx.ResolveAllowed(ctx, target, rules)
+		if err != nil {
+			return err
+		}
+		_, port, err := net.SplitHostPort(target)
+		if err != nil {
+			return err
+		}
+		// fingerprintx has no dial hook. Pin the validated address so the
+		// engine cannot perform a second, unrestricted DNS resolution.
+		target = net.JoinHostPort(records[0].IP.String(), port)
+	}
 	ap, err := parseTarget(target)
 	if err != nil {
 		return err
@@ -153,7 +190,10 @@ func (a *Adapter) scanOne(ctx context.Context, cfg fpxscan.Config, target string
 	if out.IP == "" {
 		out.IP = ap.Addr().String()
 	}
-	return emit(out)
+	if err := emit(out); err != nil {
+		return &fingerprintEmitError{err: err}
+	}
+	return nil
 }
 
 func parseTarget(target string) (netip.AddrPort, error) {

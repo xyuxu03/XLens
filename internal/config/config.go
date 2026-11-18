@@ -14,7 +14,6 @@ import (
 
 type Config struct {
 	Listen   string         `koanf:"listen"`
-	Token    string         `koanf:"token"`
 	DataDir  string         `koanf:"data_dir"`
 	Log      LogConfig      `koanf:"log"`
 	Database DatabaseConfig `koanf:"database"`
@@ -81,8 +80,8 @@ type EventsConfig struct {
 	RetentionDays int `koanf:"retention_days"`
 }
 
-// AuthConfig holds the account-system settings. The static token always
-// stays valid as the master/agent credential.
+// AuthConfig holds the account-system settings. Agent access goes through
+// console-issued MCP tokens (settings → MCP).
 type AuthConfig struct {
 	// JWTSecret signs session tokens. When empty, a random secret is
 	// generated once and persisted to <data_dir>/auth-secret.
@@ -249,7 +248,6 @@ type CapabilityConfig struct {
 func defaults() map[string]any {
 	return map[string]any{
 		"listen":                              "127.0.0.1:8080",
-		"token":                               "",
 		"data_dir":                            "", // empty = executable-side ./{config,data,logs,cache}
 		"log.level":                           "info",
 		"log.format":                          "text",

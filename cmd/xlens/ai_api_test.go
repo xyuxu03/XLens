@@ -87,7 +87,7 @@ func TestAIConfigAndServiceInsightAPI(t *testing.T) {
 	assistFactory := &apiAssistFactory{}
 	aiSvc := xlai.NewService(store, store, store, func(xlai.Config) (xlai.Completer, error) { return model, nil }).
 		WithAssist(apiReconRunner{}, assistFactory.New, store)
-	router := api.New(&service.Services{}, nil, "test-token").WithAI(aiSvc)
+	router := api.New(&service.Services{}, nil).WithAI(aiSvc)
 	engine := gin.New()
 	router.Mount(engine)
 

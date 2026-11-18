@@ -9,10 +9,12 @@ import (
 	"fmt"
 	"io"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/xyuxu/xlens/internal/core/asset"
+	"golang.org/x/sync/singleflight"
 )
 
 const serviceInsightPrompt = `你是 XLens 公网暴露面分析助手。只做信息收集与资产理解，不做漏洞利用或自主渗透。
@@ -41,11 +43,17 @@ type Service struct {
 	factory  ModelFactory
 	now      func() time.Time
 	assist   *assistRuntime
-	// jsSink persists JS-derived endpoint candidates (source=ai). Optional:
+	// jsSink persists JS-derived endpoint candidates (source=agent). Optional:
 	// nil keeps analysis read-only.
 	jsSink JSEndpointSink
 	// chatExec bridges the conversational intent router to platform tools.
-	chatExec ChatExecutor
+	chatExec   ChatExecutor
+	background Background
+
+	runMu         sync.Mutex
+	runWorkers    map[string]context.CancelFunc
+	insightFlight singleflight.Group
+	jsFlight      singleflight.Group
 }
 
 func NewService(store Store, settings SettingsStore, assets AssetReader, factory ModelFactory) *Service {
@@ -86,57 +94,98 @@ func (s *Service) AnalyzeAsset(ctx context.Context, assetID string) (*AnalyzeRes
 	if err != nil {
 		return nil, err
 	}
-	cached, err := s.store.FindCachedInsight(ctx, a.ProjectID, a.ID, evidenceHash, cfg.Provider, cfg.Model, PromptVersion)
-	if err != nil {
-		return nil, err
-	}
-	now := s.now().UTC()
-	run := &Run{
-		ID: "air_" + uuid.NewString(), ProjectID: a.ProjectID, ScanID: a.SourceScanID,
-		AssetID: a.ID, Kind: KindServiceInsight, Mode: ModeAnalyze, Status: RunRunning, Provider: cfg.Provider,
-		Model: cfg.Model, PromptVersion: PromptVersion, CreatedAt: now, StartedAt: &now,
-	}
-	if cached != nil {
-		run.Status, run.CacheHit = RunCompleted, true
-		run.FinishedAt = &now
+	flightKey := strings.Join([]string{a.ProjectID, a.ID, evidenceHash, cfg.Provider, cfg.Model, PromptVersion}, "\x00")
+	value, err, _ := s.insightFlight.Do(flightKey, func() (any, error) {
+		cached, err := s.store.FindCachedInsight(ctx, a.ProjectID, a.ID, evidenceHash, cfg.Provider, cfg.Model, PromptVersion)
+		if err != nil {
+			return nil, err
+		}
+		now := s.now().UTC()
+		run := &Run{
+			ID: "air_" + uuid.NewString(), ProjectID: a.ProjectID, ScanID: a.SourceScanID,
+			AssetID: a.ID, Kind: KindServiceInsight, Mode: ModeAnalyze, Status: RunRunning, Provider: cfg.Provider,
+			Model: cfg.Model, PromptVersion: PromptVersion, CreatedAt: now, StartedAt: &now,
+		}
+		if cached != nil {
+			run.Status, run.CacheHit = RunCompleted, true
+			run.FinishedAt = &now
+			if err := s.store.CreateRun(ctx, run); err != nil {
+				return nil, err
+			}
+			return &AnalyzeResult{Run: run, Insight: cached}, nil
+		}
 		if err := s.store.CreateRun(ctx, run); err != nil {
 			return nil, err
 		}
-		return &AnalyzeResult{Run: run, Insight: cached}, nil
-	}
-	if err := s.store.CreateRun(ctx, run); err != nil {
-		return nil, err
-	}
-	model, err := s.factory(cfg)
-	if err == nil {
+		runCtx, unregister := s.registerRun(ctx, run.ID)
+		defer unregister()
+		if err := s.ensureRunActive(runCtx, run); err != nil {
+			return nil, err
+		}
+		model, err := s.factory(cfg)
+		if err != nil {
+			return nil, s.failRun(run, err)
+		}
+		request := CompletionRequest{System: serviceInsightPrompt, Input: string(evidence), MaxOutputTokens: cfg.MaxOutputTokens}
 		run.ModelCalls = 1
-		var result CompletionResult
-		callCtx, cancel := context.WithTimeout(ctx, cfg.Timeout())
-		result, err = model.Complete(callCtx, CompletionRequest{
-			System: serviceInsightPrompt, Input: string(evidence), MaxOutputTokens: cfg.MaxOutputTokens,
-		})
+		callCtx, cancel := context.WithTimeout(runCtx, cfg.Timeout())
+		result, err := model.Complete(callCtx, request)
 		cancel()
-		run.InputTokens, run.OutputTokens = result.InputTokens, result.OutputTokens
+		estimated := false
+		accountCompletion(run, request, result, &estimated)
+		markEstimatedUsage(run, estimated)
+		if err != nil {
+			return nil, s.failRun(run, err)
+		}
+		if err := s.ensureRunActive(runCtx, run); err != nil {
+			return nil, err
+		}
+		insight, err := s.buildInsight(run, result.Content, evidenceHash)
+		if err != nil {
+			return nil, s.failRun(run, err)
+		}
+		finished := s.now().UTC()
+		run.Status, run.FinishedAt = RunCompleted, &finished
+		if completionStore, ok := s.store.(RunCompletionStore); ok {
+			err = completionStore.CompleteInsightRun(runCtx, run, insight)
+		} else if err = s.store.CreateInsight(runCtx, insight); err == nil {
+			err = s.store.UpdateRun(runCtx, run)
+		}
 		if err == nil {
-			var insight *Insight
-			insight, err = s.persistInsight(ctx, run, result.Content, evidenceHash)
-			if err == nil {
-				finished := s.now().UTC()
-				run.Status = RunCompleted
-				run.FinishedAt = &finished
-				if updateErr := s.store.UpdateRun(ctx, run); updateErr != nil {
-					return nil, updateErr
-				}
-				return &AnalyzeResult{Run: run, Insight: insight}, nil
+			return &AnalyzeResult{Run: run, Insight: insight}, nil
+		}
+		// A different process may have won the unique cache insert. Re-read the
+		// complete cached value instead of reporting a false persistence failure.
+		cached, cacheErr := s.store.FindCachedInsight(context.Background(), a.ProjectID, a.ID, evidenceHash, cfg.Provider, cfg.Model, PromptVersion)
+		if cacheErr == nil && cached != nil {
+			run.CacheHit = true
+			if updateErr := s.store.UpdateRun(context.Background(), run); updateErr == nil {
+				return &AnalyzeResult{Run: run, Insight: cached}, nil
 			}
 		}
+		return nil, s.failRun(run, err)
+	})
+	if err != nil {
+		return nil, err
 	}
-	return nil, s.failRun(run, err)
+	return value.(*AnalyzeResult), nil
 }
 
 func (s *Service) failRun(run *Run, cause error) error {
 	if cause == nil {
 		cause = ErrInvalidModel
+	}
+	latest, err := s.store.GetRun(context.Background(), run.ID)
+	if err == nil {
+		switch latest.Status {
+		case RunCancelled, RunCompleted, RunFailed, RunInterrupted:
+			*run = *latest
+			return cause
+		default:
+			// Refresh the optimistic version if cancellation/status observation
+			// raced this failure path, but never overwrite a terminal state.
+			run.Version = latest.Version
+		}
 	}
 	run.Status = RunFailed
 	run.Error = cause.Error()
@@ -148,7 +197,7 @@ func (s *Service) failRun(run *Run, cause error) error {
 	return cause
 }
 
-func (s *Service) persistInsight(ctx context.Context, run *Run, content, evidenceHash string) (*Insight, error) {
+func (s *Service) buildInsight(run *Run, content, evidenceHash string) (*Insight, error) {
 	parsed, err := parseModelInsight(content, run.AssetID)
 	if err != nil {
 		return nil, err
@@ -165,14 +214,18 @@ func (s *Service) persistInsight(ctx context.Context, run *Run, content, evidenc
 		Model: run.Model, PromptVersion: run.PromptVersion, EvidenceHash: evidenceHash,
 		CreatedAt: s.now().UTC(),
 	}
-	if err := s.store.CreateInsight(ctx, insight); err != nil {
-		return nil, err
-	}
 	return insight, nil
 }
 
 func (s *Service) GetRun(ctx context.Context, id string) (*Run, error) {
-	return s.store.GetRun(ctx, id)
+	run, err := s.store.GetRun(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	if err := authorizeRun(ctx, run); err != nil {
+		return nil, err
+	}
+	return run, nil
 }
 
 func (s *Service) ListRuns(ctx context.Context, q RunQuery) ([]*Run, error) {
@@ -181,6 +234,16 @@ func (s *Service) ListRuns(ctx context.Context, q RunQuery) ([]*Run, error) {
 		q.Offset = 0
 	}
 	runs, err := s.store.ListRuns(ctx, q)
+	principal := principalFrom(ctx)
+	if principal.Authenticated {
+		filtered := make([]*Run, 0, len(runs))
+		for _, run := range runs {
+			if run.Kind != ChatKind || (run.UserID != "" && run.UserID == principal.UserID) {
+				filtered = append(filtered, run)
+			}
+		}
+		runs = filtered
+	}
 	if runs == nil {
 		runs = []*Run{}
 	}
@@ -252,6 +315,9 @@ func assetEvidence(a *asset.Asset) ([]byte, string, error) {
 		Asset       *asset.Asset `json:"asset"`
 	}{EvidenceRef: "asset:" + a.ID, Asset: a}
 	copyAsset := *a
+	copyAsset.Value = RedactText(a.Value)
+	copyAsset.Source = RedactText(a.Source)
+	copyAsset.Tags = RedactStrings(a.Tags)
 	copyAsset.Attrs = boundedMap(a.Attrs, 0)
 	evidence.Asset = &copyAsset
 	raw, err := json.Marshal(evidence)
@@ -261,7 +327,11 @@ func assetEvidence(a *asset.Asset) ([]byte, string, error) {
 	if len(raw) > 96<<10 {
 		return nil, "", fmt.Errorf("%w: asset evidence exceeds 96 KiB", ErrInvalidInput)
 	}
-	hash := sha256.Sum256(raw)
+	original, err := json.Marshal(a)
+	if err != nil {
+		return nil, "", err
+	}
+	hash := sha256.Sum256(original)
 	return raw, hex.EncodeToString(hash[:]), nil
 }
 
@@ -271,6 +341,10 @@ func boundedMap(in map[string]any, depth int) map[string]any {
 	}
 	out := make(map[string]any, len(in))
 	for k, v := range in {
+		if sensitiveField(k) {
+			out[k] = Redacted
+			continue
+		}
 		out[k] = boundedValue(v, depth)
 	}
 	return out
@@ -283,6 +357,7 @@ func boundedValue(v any, depth int) any {
 	switch x := v.(type) {
 	case string:
 		const max = 16 << 10
+		x = RedactText(x)
 		if len(x) > max {
 			return x[:max] + "…[truncated]"
 		}

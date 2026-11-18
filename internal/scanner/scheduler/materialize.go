@@ -7,6 +7,7 @@ import (
 
 	"github.com/xyuxu/xlens/internal/scanner/model"
 	"github.com/xyuxu/xlens/internal/scanner/pipeline"
+	"github.com/xyuxu/xlens/internal/scanner/policy"
 	"github.com/xyuxu/xlens/internal/scanner/queue"
 )
 
@@ -126,6 +127,16 @@ func (s *Scheduler) readSource(ctx context.Context, sc *model.Scan, source strin
 
 // enqueueBatches splits records into job-sized batches and enqueues them.
 func (s *Scheduler) enqueueBatches(ctx context.Context, sc *model.Scan, st *model.Stage, inputKind string, records []json.RawMessage, batch int) (int, error) {
+	maxAttempts := 0
+	if len(st.Policy) > 0 {
+		var execution policy.ExecutionPolicy
+		if err := json.Unmarshal(st.Policy, &execution); err != nil {
+			return 0, fmt.Errorf("decode stage execution policy: %w", err)
+		}
+		// Retry means additional attempts after the first execution. In
+		// particular retry=0 must still permit exactly one attempt.
+		maxAttempts = execution.Retry + 1
+	}
 	created := 0
 	for start := 0; start < len(records); start += batch {
 		end := start + batch
@@ -137,11 +148,12 @@ func (s *Scheduler) enqueueBatches(ctx context.Context, sc *model.Scan, st *mode
 			chunk = append(chunk, r)
 		}
 		ok, err := s.q.Enqueue(ctx, queue.JobSpec{
-			ScanID:     sc.ID,
-			StageID:    st.ID,
-			Capability: st.Capability,
-			InputKind:  inputKind,
-			Records:    chunk,
+			ScanID:      sc.ID,
+			StageID:     st.ID,
+			Capability:  st.Capability,
+			InputKind:   inputKind,
+			Records:     chunk,
+			MaxAttempts: maxAttempts,
 			// The stage policy (execution + proxy, ADR 0008) rides on the job
 			// so executors can wire engine options without a store lookup.
 			Policy: st.Policy,

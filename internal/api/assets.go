@@ -11,6 +11,22 @@ import (
 )
 
 func (r *Router) listAssets(c *gin.Context) {
+	limit, ok := boundedIntQuery(c, "limit", 200, 1, 1000)
+	if !ok {
+		return
+	}
+	offset, ok := boundedIntQuery(c, "offset", 0, 0, 1000000000)
+	if !ok {
+		return
+	}
+	since, ok := checkedTimeQuery(c, "since")
+	if !ok {
+		return
+	}
+	lastSeenSince, ok := checkedTimeQuery(c, "last_seen_since")
+	if !ok {
+		return
+	}
 	q := asset.AssetQuery{
 		ProjectID:         c.Query("project_id"),
 		Search:            c.Query("search"),
@@ -19,11 +35,11 @@ func (r *Router) listAssets(c *gin.Context) {
 		Source:            c.Query("source"),
 		Severity:          c.Query("severity"),
 		IncludeSuppressed: c.Query("include_suppressed") == "1" || c.Query("include_suppressed") == "true",
-		Since:             timeQuery(c, "since"),
-		LastSeenSince:     timeQuery(c, "last_seen_since"),
+		Since:             since,
+		LastSeenSince:     lastSeenSince,
 		Attrs:             map[string]string{},
-		Limit:             intQuery(c, "limit", 200),
-		Offset:            intQuery(c, "offset", 0),
+		Limit:             limit,
+		Offset:            offset,
 	}
 	for _, id := range strings.Split(c.Query("ids"), ",") {
 		if id = strings.TrimSpace(id); id != "" {
@@ -39,13 +55,22 @@ func (r *Router) listAssets(c *gin.Context) {
 			q.Attrs[name] = strings.TrimSpace(values[0])
 		}
 	}
-	for _, raw := range strings.Split(c.Query("status_code"), ",") {
-		if code, err := strconv.Atoi(strings.TrimSpace(raw)); err == nil && code >= 100 && code <= 599 {
+	if rawStatus := c.Query("status_code"); rawStatus != "" {
+		for _, raw := range strings.Split(rawStatus, ",") {
+			code, err := strconv.Atoi(strings.TrimSpace(raw))
+			if err != nil || code < 100 || code > 599 {
+				c.JSON(http.StatusBadRequest, gin.H{"error": "status_code must contain HTTP status codes between 100 and 599"})
+				return
+			}
 			q.StatusCodes = append(q.StatusCodes, code)
 		}
 	}
 	if raw := c.Query("auth_required"); raw != "" {
-		v := raw == "1" || strings.EqualFold(raw, "true")
+		v, valid := parseBoolQuery(raw)
+		if !valid {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "auth_required must be true/false or 1/0"})
+			return
+		}
 		q.AuthRequired = &v
 	}
 	// Resolve project_id: the frontend may pass a public seq number (e.g.
@@ -61,9 +86,12 @@ func (r *Router) listAssets(c *gin.Context) {
 	// detail tabs fetch one merged, paginated list per tab.
 	if t := c.Query("type"); t != "" {
 		for _, part := range strings.Split(t, ",") {
-			if part = strings.TrimSpace(part); part != "" && asset.Type(part).Valid() {
-				q.Types = append(q.Types, asset.Type(part))
+			part = strings.TrimSpace(part)
+			if part == "" || !asset.Type(part).Valid() {
+				c.JSON(http.StatusBadRequest, gin.H{"error": "unknown asset type " + part})
+				return
 			}
+			q.Types = append(q.Types, asset.Type(part))
 		}
 	}
 	// with_total=1: paginated envelope {items, total} for server-driven UI
@@ -143,6 +171,14 @@ func (r *Router) resolvePID(c *gin.Context) string {
 }
 
 func (r *Router) listEndpoints(c *gin.Context) {
+	limit, ok := boundedIntQuery(c, "limit", 200, 1, 1000)
+	if !ok {
+		return
+	}
+	offset, ok := boundedIntQuery(c, "offset", 0, 0, 1000000000)
+	if !ok {
+		return
+	}
 	q := model.EndpointQuery{
 		ProjectID: r.resolvePID(c),
 		Method:    c.Query("method"),
@@ -151,16 +187,23 @@ func (r *Router) listEndpoints(c *gin.Context) {
 		Host:      c.Query("host"),
 		Path:      c.Query("path"),
 		Param:     c.Query("param"),
-		Limit:     intQuery(c, "limit", 200),
-		Offset:    intQuery(c, "offset", 0),
+		Limit:     limit,
+		Offset:    offset,
 	}
 	if sc := c.Query("status"); sc != "" {
-		if n, err := strconv.Atoi(sc); err == nil {
-			q.StatusCode = n
+		n, err := strconv.Atoi(sc)
+		if err != nil || n < 100 || n > 599 {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "status must be an HTTP status code between 100 and 599"})
+			return
 		}
+		q.StatusCode = n
 	}
 	if ar := c.Query("auth_required"); ar != "" {
-		v := ar == "1" || ar == "true"
+		v, valid := parseBoolQuery(ar)
+		if !valid {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "auth_required must be true/false or 1/0"})
+			return
+		}
 		q.AuthRequired = &v
 	}
 	if c.Query("with_total") == "1" {
@@ -190,17 +233,29 @@ func (r *Router) getEndpoint(c *gin.Context) {
 }
 
 func (r *Router) listURLs(c *gin.Context) {
-	urls, err := r.svc.Queries.ListURLs(c.Request.Context(), r.resolvePID(c), intQuery(c, "limit", 500))
+	limit, ok := boundedIntQuery(c, "limit", 500, 1, 1000)
+	if !ok {
+		return
+	}
+	urls, err := r.svc.Queries.ListURLs(c.Request.Context(), r.resolvePID(c), limit)
 	response(c, urls, err, http.StatusOK)
 }
 
 func (r *Router) listAPIs(c *gin.Context) {
-	apis, err := r.svc.Queries.ListAPIs(c.Request.Context(), r.resolvePID(c), intQuery(c, "limit", 500))
+	limit, ok := boundedIntQuery(c, "limit", 500, 1, 1000)
+	if !ok {
+		return
+	}
+	apis, err := r.svc.Queries.ListAPIs(c.Request.Context(), r.resolvePID(c), limit)
 	response(c, apis, err, http.StatusOK)
 }
 
 func (r *Router) webappAPIs(c *gin.Context) {
-	apis, err := r.svc.Queries.WebAppAPIs(c.Request.Context(), r.resolvePID(c), c.Query("origin"), intQuery(c, "limit", 500))
+	limit, ok := boundedIntQuery(c, "limit", 500, 1, 1000)
+	if !ok {
+		return
+	}
+	apis, err := r.svc.Queries.WebAppAPIs(c.Request.Context(), r.resolvePID(c), c.Query("origin"), limit)
 	response(c, apis, err, http.StatusOK)
 }
 
