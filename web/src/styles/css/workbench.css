@@ -25,22 +25,22 @@
   --xl-text-secondary: #64748b;
   --xl-text-tertiary: #94a3b8;
 
-  /* ---- 圆角 ---- */
+  /* ---- 圆角：沿用 Soybean 初始体系，卡片 8px，小控件 6px ---- */
   --xl-radius-sm: 6px;
   --xl-radius-md: 8px;
-  --xl-radius-lg: 12px;
+  --xl-radius-lg: 8px;
 
-  /* ---- 间距 ---- */
-  --xl-space-page: 16px;
-  --xl-space-section: 12px;
-  --xl-space-control: 10px;
+  /* ---- 间距：20px 内容边距，16px 区块节奏 ---- */
+  --xl-space-page: 20px;
+  --xl-space-section: 16px;
+  --xl-space-control: 8px;
 
   /* ---- 控件 ---- */
   --xl-control-height: 32px;
 
-  /* ---- 阴影 ---- */
-  --xl-shadow: 0 1px 2px rgba(15, 23, 42, 0.04), 0 5px 18px rgba(15, 23, 42, 0.04);
-  --xl-shadow-hover: 0 2px 4px rgba(15, 23, 42, 0.06), 0 12px 28px rgba(15, 23, 42, 0.08);
+  /* ---- 阴影：静态克制，交互时保留 Soybean 的轻量浮起反馈 ---- */
+  --xl-shadow: 0 1px 2px rgba(15, 23, 42, 0.04), 0 4px 14px rgba(15, 23, 42, 0.04);
+  --xl-shadow-hover: 0 6px 12px rgba(15, 23, 42, 0.06), 0 16px 32px rgba(15, 23, 42, 0.09);
 
   /* ---- 语义浅底 ---- */
   --xl-primary-soft: rgb(var(--primary-color) / 0.08);
@@ -60,8 +60,8 @@
   --xl-border-strong: rgba(148, 163, 184, 0.28);
   --xl-text-secondary: #94a3b8;
   --xl-text-tertiary: #64748b;
-  --xl-shadow: 0 1px 2px rgba(0, 0, 0, 0.16), 0 5px 18px rgba(0, 0, 0, 0.1);
-  --xl-shadow-hover: 0 2px 4px rgba(0, 0, 0, 0.24), 0 12px 28px rgba(0, 0, 0, 0.18);
+  --xl-shadow: 0 1px 2px rgba(0, 0, 0, 0.16), 0 4px 14px rgba(0, 0, 0, 0.12);
+  --xl-shadow-hover: 0 6px 12px rgba(0, 0, 0, 0.2), 0 16px 32px rgba(0, 0, 0, 0.24);
   --xl-hover: rgb(var(--primary-color) / 0.12);
 }
 
@@ -326,6 +326,41 @@
 .xl-mono {
   font-family: ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace;
   font-size: 12px;
+}
+
+/* 列表页主表面：Tabs、表格和分页共用一张白卡，不再层层嵌套。 */
+.xl-list-card {
+  display: flex;
+  min-height: 0;
+  flex: 1;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--xl-surface);
+  border: 1px solid var(--xl-border);
+  border-radius: var(--xl-radius-md);
+}
+
+.xl-list-card .xl-data-region {
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+
+.xl-list-card__tabs {
+  flex-shrink: 0;
+  padding: 0 14px;
+  border-bottom: 1px solid var(--xl-border);
+}
+
+.xl-list-card > .xl-selection-bar {
+  margin: 10px 14px 0;
+}
+
+.xl-list-card > .xl-pagination {
+  min-height: 48px;
+  padding: 8px 14px;
+  border-top: 1px solid var(--xl-border);
 }
 
 /* ==========================================================================

@@ -10,13 +10,13 @@ import {
   fetchUpdateProjectGroup,
   fetchListProxies,
   fetchGetDefaultProxy,
-  fetchAssetTypeCounts,
   fetchListScansPaged
 } from '@/service/api';
 import { formatFromNow } from '@/utils/format';
 import { splitScopeText as splitScope, projectScopeList as scopeList } from '@/utils/scope';
 import { MODAL_WIDTH } from '@/constants/ui';
-import PageHero, { type HeroStat } from '@/components/custom/layout/page-hero.vue';
+import PageHero from '@/components/custom/layout/page-hero.vue';
+import SvgIcon from '@/components/custom/svg-icon.vue';
 import { useTablePage } from '@/composables/useTablePage';
 import { useCapabilities } from '@/composables/useCapabilities';
 
@@ -34,17 +34,18 @@ const moveGroup = ref('');
 const proxies = ref<Api.Proxy.ProxyItem[]>([]);
 const defaultProxy = ref<Api.Proxy.DefaultProxy>({ id: '', name: '', url: '' });
 
-/** per-group asset totals for the scale column (best effort, non-blocking) */
-const assetTotals = ref<Record<string, number>>({});
 /** per-project scan counts (关联任务数) */
 const scanTotals = ref<Record<string, number>>({});
 
 async function load() {
   loading.value = true;
-  const [projRes, listRes, defRes] = await Promise.all([fetchListProjects(), fetchListProxies(), fetchGetDefaultProxy()]);
+  const [projRes, listRes, defRes] = await Promise.all([
+    fetchListProjects(),
+    fetchListProxies(),
+    fetchGetDefaultProxy()
+  ]);
   if (!projRes.error && projRes.data) {
     projects.value = projRes.data;
-    void loadAssetTotals(projRes.data);
     void loadScanTotals(projRes.data);
   }
   if (!listRes.error && listRes.data) proxies.value = listRes.data.proxies ?? [];
@@ -66,36 +67,16 @@ async function loadScanTotals(list: Api.Project.Project[]) {
   scanTotals.value = totals;
 }
 
-async function loadAssetTotals(list: Api.Project.Project[]) {
-  const results = await Promise.allSettled(list.map(p => fetchAssetTypeCounts(p.id)));
-  const totals: Record<string, number> = {};
-  results.forEach((r, i) => {
-    if (r.status === 'fulfilled' && !r.value.error && r.value.data) {
-      totals[list[i]!.id] = Object.values(r.value.data).reduce((a, b) => a + b, 0);
-    }
-  });
-  assetTotals.value = totals;
-}
-
 onMounted(load);
 
 const groupOptions = computed(() => {
-  const groups = [...new Set(projects.value.map(project => project.group).filter((value): value is string => !!value))].sort();
+  const groups = [
+    ...new Set(projects.value.map(project => project.group).filter((value): value is string => !!value))
+  ].sort();
   return [
     { label: '全部项目', value: '' },
     { label: '未分组', value: '__ungrouped__' },
     ...groups.map(value => ({ label: value, value }))
-  ];
-});
-
-/** 页头指标：全部走真实数据，不造环比。 */
-const heroStats = computed<HeroStat[]>(() => {
-  const assetTotal = Object.values(assetTotals.value).reduce((sum, value) => sum + value, 0);
-  const groups = new Set(projects.value.map(project => project.group).filter(Boolean));
-  return [
-    { icon: 'mdi:folder-multiple-outline', label: '项目总数', value: projects.value.length, tone: 'primary' },
-    { icon: 'mdi:database-outline', label: '资产总数', value: assetTotal.toLocaleString(), tone: 'info' },
-    { icon: 'mdi:account-group-outline', label: '集团分组', value: groups.size, tone: 'success' }
   ];
 });
 
@@ -105,7 +86,10 @@ const filtered = computed(() => {
     if (groupFilter.value === '__ungrouped__' && project.group) return false;
     if (groupFilter.value && groupFilter.value !== '__ungrouped__' && project.group !== groupFilter.value) return false;
     if (!kw) return true;
-    return `${project.name} ${project.group ?? ''}`.toLowerCase().includes(kw) || scopeList(project).some(s => s.toLowerCase().includes(kw));
+    return (
+      `${project.name} ${project.group ?? ''}`.toLowerCase().includes(kw) ||
+      scopeList(project).some(s => s.toLowerCase().includes(kw))
+    );
   });
 });
 const { page, pageSize, paged, total, pageSizes } = useTablePage(() => filtered.value);
@@ -206,14 +190,52 @@ function exportGroups() {
   const selected = checkedRowKeys.value.length
     ? projects.value.filter(project => checkedRowKeys.value.includes(project.id))
     : filtered.value;
-  const rows = selected.map(project => [project.seq, project.group ?? '', project.name, scopeList(project).join(' '), assetTotals.value[project.id] ?? 0]);
-  const csv = ['id,group,name,scope,assets', ...rows.map(row => row.map(value => `"${String(value).replace(/"/g, '""')}"`).join(','))].join('\n');
+  const rows = selected.map(project => [
+    project.seq,
+    project.group ?? '',
+    project.name,
+    scopeList(project).join(' '),
+    scanTotals.value[project.id] ?? 0
+  ]);
+  const csv = [
+    'id,group,name,scope,scans',
+    ...rows.map(row => row.map(value => `"${String(value).replace(/"/g, '""')}"`).join(','))
+  ].join('\n');
   const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
   const anchor = document.createElement('a');
   anchor.href = url;
   anchor.download = `xlens-groups-${Date.now()}.csv`;
   anchor.click();
   URL.revokeObjectURL(url);
+}
+
+function handleProjectAction(row: Api.Project.Project, action: string) {
+  switch (action) {
+    case 'detail':
+      router.push(`/group-detail/${row.seq}`);
+      break;
+    case 'scan':
+      router.push({ path: '/task-new', query: { project_id: row.id } });
+      break;
+    case 'scope':
+      openScope(row);
+      break;
+    case 'settings':
+      router.push({ path: `/group-detail/${row.seq}`, query: { settings: '1' } });
+      break;
+    case 'monitor':
+      router.push({ path: '/schedules', query: { tab: 'monitor', project_id: row.id } });
+      break;
+    case 'delete':
+      window.$dialog?.warning({
+        title: '删除项目',
+        content: `删除项目「${row.name}」及其全部资产、扫描与调度？该操作不可恢复。`,
+        positiveText: '删除',
+        negativeText: '取消',
+        onPositiveClick: () => removeProject(row)
+      });
+      break;
+  }
 }
 
 const columns = computed(() => [
@@ -225,7 +247,11 @@ const columns = computed(() => [
     ellipsis: { tooltip: true },
     render: (row: Api.Project.Project) =>
       h('div', { class: 'flex flex-col gap-1px' }, [
-        h('a', { class: 'font-medium text-primary hover:underline', onClick: () => router.push(`/group-detail/${row.seq}`) }, row.name),
+        h(
+          'a',
+          { class: 'font-medium text-primary hover:underline', onClick: () => router.push(`/group-detail/${row.seq}`) },
+          row.name
+        ),
         h('span', { class: 'xl-mono opacity-50' }, `#${row.seq} · ${row.group || '未分组'}`)
       ])
   },
@@ -240,15 +266,11 @@ const columns = computed(() => [
       const shown = scope.slice(0, 2);
       return h('div', { class: 'flex items-center gap-4px flex-wrap' }, [
         ...shown.map(s => h(NTag, { size: 'small', bordered: false }, { default: () => s })),
-        scope.length > 2 ? h('span', { class: 'text-xs opacity-60', title: scope.join('\n') }, `+${scope.length - 2}`) : null
+        scope.length > 2
+          ? h('span', { class: 'text-xs opacity-60', title: scope.join('\n') }, `+${scope.length - 2}`)
+          : null
       ]);
     }
-  },
-  {
-    title: '资产规模',
-    key: 'assets',
-    width: 100,
-    render: (row: Api.Project.Project) => h('span', { class: 'xl-num' }, assetTotals.value[row.id]?.toLocaleString() ?? '—')
   },
   {
     title: '任务数',
@@ -256,112 +278,131 @@ const columns = computed(() => [
     width: 90,
     render: (row: Api.Project.Project) => h('span', { class: 'xl-num' }, scanTotals.value[row.id] ?? 0)
   },
-  { title: '出站代理', key: 'egress', width: 140, ellipsis: { tooltip: true }, render: (row: Api.Project.Project) => proxyLabel(row.egress_policy) },
+  {
+    title: '出站代理',
+    key: 'egress',
+    width: 140,
+    ellipsis: { tooltip: true },
+    render: (row: Api.Project.Project) => proxyLabel(row.egress_policy)
+  },
   { title: '创建', key: 'created_at', width: 110, render: (row: Api.Project.Project) => formatFromNow(row.created_at) },
   {
     title: '操作',
     key: 'actions',
-    width: 210,
+    width: 116,
     fixed: 'right' as const,
     render: (row: Api.Project.Project) => {
-      const rowBtn = (label: string, onClick: () => void) =>
-        h(NButton, { size: 'tiny', quaternary: true, onClick }, { default: () => label });
-      const buttons = [rowBtn('详情', () => router.push(`/group-detail/${row.seq}`))];
-      if (canWrite.value) {
-        buttons.push(
-          rowBtn('扫描', () => router.push({ path: '/task-new', query: { project_id: row.id } })),
-          rowBtn('范围约束', () => openScope(row))
-        );
-      }
-      buttons.push(
+      const options = [
+        { label: '查看详情', key: 'detail' },
+        ...(canWrite.value
+          ? [
+              { label: '发起扫描', key: 'scan' },
+              { label: '范围约束', key: 'scope' },
+              { label: '项目设置', key: 'settings' }
+            ]
+          : []),
+        { label: '持续监控', key: 'monitor' },
+        ...(canWrite.value ? [{ label: '删除项目', key: 'delete', type: 'error' as const }] : [])
+      ];
+      return h('div', { class: 'xl-row-actions' }, [
+        h(
+          NButton,
+          { size: 'small', text: true, type: 'primary', onClick: () => handleProjectAction(row, 'detail') },
+          { default: () => '详情' }
+        ),
         h(
           NDropdown,
+          { trigger: 'click', options, onSelect: (key: string) => handleProjectAction(row, key) },
           {
-            trigger: 'click',
-            options: [
-              ...(canWrite.value ? [{ label: '项目设置', key: 'settings' }] : []),
-              { label: '监控', key: 'monitor' },
-              ...(canWrite.value
-                ? [{ label: () => h('span', { class: 'text-error' }, '删除'), key: 'delete' }]
-                : [])
-            ],
-            onSelect: key => {
-              if (key === 'settings') {
-                router.push({ path: `/group-detail/${row.seq}`, query: { settings: '1' } });
-              } else if (key === 'monitor') {
-                router.push({ path: '/schedules', query: { tab: 'monitor', project_id: row.id } });
-              } else if (key === 'delete') {
-                window.$dialog?.warning({
-                  title: '删除项目',
-                  content: `删除项目「${row.name}」及其全部资产、扫描与调度？该操作不可恢复。`,
-                  positiveText: '删除',
-                  negativeText: '取消',
-                  onPositiveClick: () => removeProject(row)
-                });
-              }
-            }
-          },
-          { default: () => h(NButton, { size: 'tiny', quaternary: true }, { default: () => '更多' }) }
+            default: () =>
+              h(
+                NButton,
+                { size: 'small', quaternary: true, circle: true, 'aria-label': '更多项目操作' },
+                { icon: () => h(SvgIcon, { icon: 'mdi:dots-horizontal' }) }
+              )
+          }
         )
-      );
-      return h('div', { class: 'xl-row-actions' }, buttons);
+      ]);
     }
   }
 ]);
 </script>
 
 <template>
-  <div class="h-full">
-    <NCard size="small" :bordered="false" class="xl-workbench" content-class="xl-workbench__content">
-      <PageHero
-        title="项目管理"
-        description="按业务边界组织资产，统一维护范围约束与出站策略"
-        icon="mdi:folder-multiple-outline"
-        :stats="heroStats"
-      />
+  <div class="groups-page h-full">
+    <PageHero title="项目管理" description="统一维护项目范围、扫描任务与出站策略" icon="mdi:folder-multiple-outline" />
 
-      <div class="xl-filter-bar xl-filter-bar--card">
-        <NSelect v-model:value="groupFilter" :options="groupOptions" size="small" class="xl-control-select" />
-        <NInput
-          v-model:value="nameFilter"
-          size="small"
-          placeholder="搜索名称 / 范围"
-          clearable
-          class="xl-control-search"
-        >
-          <template #prefix><SvgIcon icon="mdi:magnify" class="text-16px opacity-60" /></template>
-        </NInput>
+    <NCard size="small" class="card-wrapper groups-filter-card">
+      <NFlex :wrap="true" align="center" :size="8">
+        <NSelect
+          v-model:value="groupFilter"
+          :options="groupOptions"
+          class="groups-select"
+          :input-props="{ 'aria-label': '按集团筛选' }"
+        />
+        <NInputGroup class="groups-search">
+          <NInput
+            v-model:value="nameFilter"
+            placeholder="搜索名称 / 范围"
+            clearable
+            :input-props="{ 'aria-label': '搜索项目' }"
+            @keyup.enter="load"
+          >
+            <template #prefix><SvgIcon icon="mdi:magnify" class="text-16px text-tertiary" /></template>
+          </NInput>
+          <NButton @click="load">搜索</NButton>
+        </NInputGroup>
         <div class="flex-1" />
-        <NButton size="small" :disabled="!groupFilter && !nameFilter" @click="() => { groupFilter = ''; nameFilter = ''; }">
+        <NButton
+          quaternary
+          :disabled="!groupFilter && !nameFilter"
+          @click="
+            () => {
+              groupFilter = '';
+              nameFilter = '';
+            }
+          "
+        >
           <template #icon><SvgIcon icon="mdi:filter-off-outline" /></template>
           重置
         </NButton>
-        <NButton size="small" @click="exportGroups">
+        <NButton secondary @click="exportGroups">
           <template #icon><SvgIcon icon="mdi:download-outline" /></template>
           导出
         </NButton>
-        <NButton size="small" :loading="loading" @click="load">
+        <NButton quaternary :loading="loading" @click="load">
           <template #icon><SvgIcon icon="mdi:refresh" /></template>
           刷新
         </NButton>
-        <NButton v-if="canWrite" size="small" type="primary" @click="showCreate = true">
+        <NButton v-if="canWrite" type="primary" @click="showCreate = true">
           <template #icon><SvgIcon icon="mdi:plus" /></template>
           新建项目
         </NButton>
-      </div>
+      </NFlex>
+    </NCard>
 
-      <div v-if="canWrite && checkedRowKeys.length" class="xl-selection-bar">
-        <span class="text-xs text-secondary">已选 {{ checkedRowKeys.length }} 个项目</span>
-        <NInput v-model:value="moveGroup" size="small" placeholder="目标集团" class="w-180px" />
-        <NButton size="small" @click="assignGroup">移动到集团</NButton>
-        <NPopconfirm @positive-click="removeSelected">
-          <template #trigger><NButton size="small" type="error">批量删除</NButton></template>
-          删除选中的 {{ checkedRowKeys.length }} 个项目及其资产、扫描与调度？
-        </NPopconfirm>
-        <NButton size="small" @click="checkedRowKeys = []">取消选择</NButton>
-      </div>
+    <NCard
+      size="small"
+      class="card-wrapper groups-list-card"
+      :class="{ 'is-empty': !loading && !paged.length }"
+      content-class="groups-list-card__content"
+    >
+      <NAlert v-if="canWrite && checkedRowKeys.length" type="info" size="small" class="groups-selection">
+        <NFlex align="center" justify="space-between" :wrap="true" :size="8" class="w-full">
+          <span>已选 {{ checkedRowKeys.length }} 个项目</span>
+          <NFlex :size="8" :wrap="true">
+            <NInput v-model:value="moveGroup" size="small" placeholder="目标集团" class="w-180px" />
+            <NButton size="small" @click="assignGroup">移动到集团</NButton>
+            <NPopconfirm @positive-click="removeSelected">
+              <template #trigger><NButton size="small" type="error">批量删除</NButton></template>
+              删除选中的 {{ checkedRowKeys.length }} 个项目及其资产、扫描与调度？
+            </NPopconfirm>
+            <NButton size="small" @click="checkedRowKeys = []">取消选择</NButton>
+          </NFlex>
+        </NFlex>
+      </NAlert>
 
-      <div class="xl-data-region">
+      <div class="groups-data-region" role="region" aria-label="项目列表" tabindex="0">
         <NDataTable
           v-model:checked-row-keys="checkedRowKeys"
           :columns="columns"
@@ -372,74 +413,167 @@ const columns = computed(() => [
           :single-line="false"
           flex-height
           class="h-full"
-          :scroll-x="1180"
+          :scroll-x="1080"
           :row-key="(row: Api.Project.Project) => row.id"
         >
           <template #empty>
-            <EmptyState
-              compact
-              icon="mdi:folder-multiple-outline"
-              title="暂无项目"
-              description="新建项目后即可按业务边界组织资产与扫描任务。"
-            >
-              <NButton v-if="canWrite" size="small" type="primary" @click="showCreate = true">新建项目</NButton>
-            </EmptyState>
+            <NEmpty size="small" description="新建项目后即可按业务边界组织扫描任务">
+              <template v-if="canWrite" #extra>
+                <NButton size="small" type="primary" @click="showCreate = true">新建项目</NButton>
+              </template>
+            </NEmpty>
           </template>
         </NDataTable>
       </div>
 
-      <div class="xl-pagination">
-        <NPagination v-model:page="page" v-model:page-size="pageSize" :item-count="total" :page-sizes="pageSizes" show-size-picker>
-          <template #prefix>共 {{ total }} 条</template>
-        </NPagination>
-      </div>
-
-      <NModal v-if="canWrite" v-model:show="showCreate" preset="card" title="新建项目" :style="{ width: `${MODAL_WIDTH.rich}px`, maxWidth: 'calc(100vw - 40px)' }" :bordered="false">
-        <NForm label-placement="top" :show-feedback="false" class="flex flex-col gap-16px">
-          <NFormItem label="项目名称">
-            <NInput v-model:value="createForm.name" placeholder="例如：某集团外部暴露面" @keyup.enter="submitCreate" />
-          </NFormItem>
-          <NFormItem label="所属集团">
-            <NInput v-model:value="createForm.group" placeholder="集团名称" />
-          </NFormItem>
-          <NFormItem label="出站代理">
-            <NSelect v-model:value="createForm.proxyId" :options="proxyOptions()" placeholder="扫描流量经哪个代理出站" />
-          </NFormItem>
-          <NCollapse>
-            <NCollapseItem title="扫描范围约束（可选）" name="scope">
-              <div class="flex-col gap-8px">
-                <div class="text-xs text-tertiary">
-                  留空表示不限制目标；设置后，新建任务的目标必须落在该范围内。
-                </div>
-                <NInput
-                  v-model:value="createForm.scope"
-                  type="textarea"
-                  :rows="4"
-                  class="font-mono"
-                  placeholder="example.com&#10;1.2.3.0/24"
-                />
-              </div>
-            </NCollapseItem>
-          </NCollapse>
-          <div class="flex justify-end gap-2">
-            <NButton @click="showCreate = false">取消</NButton>
-            <NButton type="primary" :disabled="!createForm.name.trim()" @click="submitCreate">创建</NButton>
-          </div>
-        </NForm>
-      </NModal>
-
-      <NModal v-if="canWrite" v-model:show="scopeVisible" preset="card" title="编辑范围约束" :style="{ width: `${MODAL_WIDTH.rich}px`, maxWidth: 'calc(100vw - 40px)' }" :bordered="false">
-        <NForm label-placement="top" :show-feedback="false" class="flex flex-col gap-16px">
-          <NFormItem label="所属集团"><NInput v-model:value="scopeForm.group" placeholder="留空表示未分组" /></NFormItem>
-          <NFormItem :label="`项目：${scopeForm.name}`">
-            <NInput v-model:value="scopeForm.scopeText" type="textarea" :rows="8" placeholder="每行一个域名、IP 或 CIDR" />
-          </NFormItem>
-          <div class="flex justify-end gap-2">
-            <NButton @click="scopeVisible = false">取消</NButton>
-            <NButton type="primary" :loading="scopeForm.saving" @click="saveScope">保存</NButton>
-          </div>
-        </NForm>
-      </NModal>
+      <template #footer>
+        <NFlex justify="end" class="groups-pagination">
+          <NPagination
+            v-model:page="page"
+            v-model:page-size="pageSize"
+            :item-count="total"
+            :page-sizes="pageSizes"
+            show-size-picker
+          >
+            <template #prefix>共 {{ total }} 条</template>
+          </NPagination>
+        </NFlex>
+      </template>
     </NCard>
+
+    <NModal
+      v-if="canWrite"
+      v-model:show="showCreate"
+      preset="card"
+      title="新建项目"
+      :style="{ width: `${MODAL_WIDTH.rich}px`, maxWidth: 'calc(100vw - 40px)' }"
+      :bordered="false"
+    >
+      <NForm label-placement="top" :show-feedback="false" class="flex flex-col gap-16px">
+        <NFormItem label="项目名称">
+          <NInput v-model:value="createForm.name" placeholder="例如：某集团外部暴露面" @keyup.enter="submitCreate" />
+        </NFormItem>
+        <NFormItem label="所属集团">
+          <NInput v-model:value="createForm.group" placeholder="集团名称" />
+        </NFormItem>
+        <NFormItem label="出站代理">
+          <NSelect v-model:value="createForm.proxyId" :options="proxyOptions()" placeholder="扫描流量经哪个代理出站" />
+        </NFormItem>
+        <NCollapse>
+          <NCollapseItem title="扫描范围约束（可选）" name="scope">
+            <div class="flex-col gap-8px">
+              <div class="text-xs text-tertiary">留空表示不限制目标；设置后，新建任务的目标必须落在该范围内。</div>
+              <NInput
+                v-model:value="createForm.scope"
+                type="textarea"
+                :rows="4"
+                class="font-mono"
+                placeholder="example.com&#10;1.2.3.0/24"
+              />
+            </div>
+          </NCollapseItem>
+        </NCollapse>
+        <div class="flex justify-end gap-2">
+          <NButton @click="showCreate = false">取消</NButton>
+          <NButton type="primary" :disabled="!createForm.name.trim()" @click="submitCreate">创建</NButton>
+        </div>
+      </NForm>
+    </NModal>
+
+    <NModal
+      v-if="canWrite"
+      v-model:show="scopeVisible"
+      preset="card"
+      title="编辑范围约束"
+      :style="{ width: `${MODAL_WIDTH.rich}px`, maxWidth: 'calc(100vw - 40px)' }"
+      :bordered="false"
+    >
+      <NForm label-placement="top" :show-feedback="false" class="flex flex-col gap-16px">
+        <NFormItem label="所属集团"><NInput v-model:value="scopeForm.group" placeholder="留空表示未分组" /></NFormItem>
+        <NFormItem :label="`项目：${scopeForm.name}`">
+          <NInput
+            v-model:value="scopeForm.scopeText"
+            type="textarea"
+            :rows="8"
+            placeholder="每行一个域名、IP 或 CIDR"
+          />
+        </NFormItem>
+        <div class="flex justify-end gap-2">
+          <NButton @click="scopeVisible = false">取消</NButton>
+          <NButton type="primary" :loading="scopeForm.saving" @click="saveScope">保存</NButton>
+        </div>
+      </NForm>
+    </NModal>
   </div>
 </template>
+
+<style scoped>
+.groups-page {
+  display: flex;
+  min-height: 0;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.groups-filter-card {
+  flex-shrink: 0;
+  container: groups-filter / inline-size;
+}
+
+.groups-select {
+  width: 150px;
+  flex-shrink: 0;
+}
+
+.groups-search {
+  min-width: 240px;
+  max-width: 520px;
+  flex: 1 1 300px;
+}
+
+.groups-list-card {
+  min-height: 0;
+  flex: 1;
+}
+
+.groups-list-card.is-empty {
+  flex: 0 0 auto;
+}
+
+:deep(.groups-list-card__content) {
+  display: flex;
+  height: 100%;
+  min-height: 0;
+  flex-direction: column;
+  padding: 0;
+}
+
+.groups-selection {
+  flex-shrink: 0;
+  margin: 12px 16px 0;
+}
+
+.groups-data-region {
+  min-height: 0;
+  flex: 1;
+  overflow: hidden;
+}
+
+.groups-list-card.is-empty .groups-data-region {
+  min-height: 260px;
+  flex: 0 0 auto;
+}
+
+.groups-pagination {
+  overflow-x: auto;
+}
+
+@container groups-filter (width < 680px) {
+  .groups-select,
+  .groups-search {
+    width: 100%;
+    max-width: none;
+    flex-basis: 100%;
+  }
+}
+</style>

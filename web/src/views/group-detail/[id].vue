@@ -2,10 +2,8 @@
 import { computed, h, onMounted, ref } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { NButton, NProgress, NTag } from 'naive-ui';
-import AssetExplorer from '@/components/custom/asset/asset-explorer.vue';
 import PageHero, { type HeroStat } from '@/components/custom/layout/page-hero.vue';
 import SectionCard from '@/components/custom/ui/section-card.vue';
-import EmptyState from '@/components/custom/ui/empty-state.vue';
 import StatusTag from '@/components/custom/ui/status-tag.vue';
 import {
   fetchGetProject,
@@ -14,12 +12,12 @@ import {
   fetchUpdateProjectScope,
   fetchListProxies,
   fetchListScansPaged,
-  fetchGetDefaultProxy,
-  fetchAssetTypeCounts
+  fetchGetDefaultProxy
 } from '@/service/api';
 import { scanStatusMeta, formatFromNow, formatDateTime } from '@/utils/format';
 import { splitScopeText } from '@/utils/scope';
 import { useCapabilities } from '@/composables/useCapabilities';
+import { enumQuery, useRouteQueryState } from '@/composables/useRouteQueryState';
 
 const { canWrite } = useCapabilities();
 const route = useRoute();
@@ -36,11 +34,19 @@ const scopeDomains = computed(() => project.value?.scope_domains ?? []);
 const scopeCidrs = computed(() => project.value?.scope_cidrs ?? []);
 const scopeAll = computed(() => [...scopeDomains.value, ...scopeCidrs.value]);
 
-/** 项目详情：默认「概览」，扫描任务 / 资产 / 配置 分别承接原有能力。 */
-const activeTab = ref<'overview' | 'scans' | 'assets' | 'config'>('overview');
+/** 项目聚焦任务与配置；资产统一在任务详情或资产搜索中按项目查看。 */
+const query = useRouteQueryState(
+  { tab: enumQuery(['overview', 'scans', 'config'] as const, 'overview') },
+  { mode: 'push' }
+);
+const activeTab = computed<'overview' | 'scans' | 'config'>({
+  get: () => query.tab,
+  set: value => {
+    query.tab = value;
+  }
+});
 const scans = ref<Api.Scan.Scan[]>([]);
 const scansLoading = ref(false);
-const assetCounts = ref<Record<string, number>>({});
 
 async function loadScans() {
   scansLoading.value = true;
@@ -48,20 +54,6 @@ async function loadScans() {
   scansLoading.value = false;
   if (!error && data) scans.value = data.items ?? [];
 }
-
-async function loadAssetCounts() {
-  const { data, error } = await fetchAssetTypeCounts(projectId);
-  if (!error && data) assetCounts.value = data;
-}
-
-const totalAssets = computed(() => Object.values(assetCounts.value).reduce((sum, value) => sum + value, 0));
-
-const assetBreakdown = computed(() =>
-  Object.entries(assetCounts.value)
-    .map(([type, count]) => ({ type, count }))
-    .sort((a, b) => b.count - a.count)
-    .slice(0, 10)
-);
 
 const runningScans = computed(() => scans.value.filter(s => s.status === 'running' || s.status === 'pending').length);
 const doneScans = computed(() => scans.value.filter(s => s.status === 'completed').length);
@@ -78,6 +70,10 @@ const heroStats = computed<HeroStat[]>(() => [
   { icon: 'mdi:radar', label: '累计发现', value: totalFindings.value.toLocaleString(), tone: 'warning' }
 ]);
 
+function toneColor(tone: HeroStat['tone']) {
+  return tone && tone !== 'default' ? `rgb(var(--${tone}-color))` : 'var(--xl-text-tertiary)';
+}
+
 const heroDescription = computed(() => {
   const parts = [`所属集团：${project.value?.group || '未分组'}`, `范围约束 ${scopeAll.value.length} 条`];
   if (project.value?.created_at) parts.push(`创建于 ${formatDateTime(project.value.created_at)}`);
@@ -85,16 +81,31 @@ const heroDescription = computed(() => {
 });
 
 const scanColumns = computed(() => [
-  { title: '任务 ID', key: 'seq', width: 80, render: (row: Api.Scan.Scan) => h('span', { class: 'xl-mono' }, `#${row.seq ?? row.id.slice(0, 6)}`) },
+  {
+    title: '任务 ID',
+    key: 'seq',
+    width: 80,
+    render: (row: Api.Scan.Scan) => h('span', { class: 'xl-mono' }, `#${row.seq ?? row.id.slice(0, 6)}`)
+  },
   {
     title: '任务名称',
     key: 'name',
     minWidth: 180,
     ellipsis: { tooltip: true },
     render: (row: Api.Scan.Scan) =>
-      h('a', { class: 'font-medium text-primary hover:underline', onClick: () => router.push(`/scan-detail/${row.id}`) }, row.name || '未命名任务')
+      h(
+        'a',
+        { class: 'font-medium text-primary hover:underline', onClick: () => router.push(`/scan-detail/${row.id}`) },
+        row.name || '未命名任务'
+      )
   },
-  { title: '目标范围', key: 'targets', minWidth: 160, ellipsis: { tooltip: true }, render: (row: Api.Scan.Scan) => (row.targets ?? []).join(', ') || '—' },
+  {
+    title: '目标范围',
+    key: 'targets',
+    minWidth: 160,
+    ellipsis: { tooltip: true },
+    render: (row: Api.Scan.Scan) => (row.targets ?? []).join(', ') || '—'
+  },
   {
     title: '状态',
     key: 'status',
@@ -117,7 +128,12 @@ const scanColumns = computed(() => [
       ]);
     }
   },
-  { title: '发现', key: 'findings', width: 80, render: (row: Api.Scan.Scan) => h('span', { class: 'xl-num' }, String(row.progress?.findings ?? 0)) },
+  {
+    title: '发现',
+    key: 'findings',
+    width: 80,
+    render: (row: Api.Scan.Scan) => h('span', { class: 'xl-num' }, String(row.progress?.findings ?? 0))
+  },
   { title: '创建', key: 'created_at', width: 110, render: (row: Api.Scan.Scan) => formatFromNow(row.created_at) },
   {
     title: '操作',
@@ -126,11 +142,23 @@ const scanColumns = computed(() => [
     fixed: 'right' as const,
     render: (row: Api.Scan.Scan) => {
       const buttons = [
-        h(NButton, { size: 'tiny', quaternary: true, onClick: () => router.push(`/scan-detail/${row.id}`) }, { default: () => '详情' })
+        h(
+          NButton,
+          { size: 'tiny', quaternary: true, onClick: () => router.push(`/scan-detail/${row.id}`) },
+          { default: () => '详情' }
+        )
       ];
       if (canWrite.value) {
         buttons.push(
-          h(NButton, { size: 'tiny', quaternary: true, onClick: () => router.push({ path: '/task-new', query: { project_id: projectId } }) }, { default: () => '再扫描' })
+          h(
+            NButton,
+            {
+              size: 'tiny',
+              quaternary: true,
+              onClick: () => router.push({ path: '/task-new', query: { project_id: projectId } })
+            },
+            { default: () => '再扫描' }
+          )
         );
       }
       return h('div', { class: 'xl-row-actions' }, buttons);
@@ -145,7 +173,11 @@ const recentScanColumns = [
     minWidth: 160,
     ellipsis: { tooltip: true },
     render: (row: Api.Scan.Scan) =>
-      h('a', { class: 'font-medium text-primary hover:underline', onClick: () => router.push(`/scan-detail/${row.id}`) }, row.name || `#${row.seq}`)
+      h(
+        'a',
+        { class: 'font-medium text-primary hover:underline', onClick: () => router.push(`/scan-detail/${row.id}`) },
+        row.name || `#${row.seq}`
+      )
   },
   {
     title: '状态',
@@ -156,7 +188,12 @@ const recentScanColumns = [
       return h(StatusTag, { label: meta.label, tone: meta.color });
     }
   },
-  { title: '发现', key: 'findings', width: 70, render: (row: Api.Scan.Scan) => h('span', { class: 'xl-num' }, String(row.progress?.findings ?? 0)) },
+  {
+    title: '发现',
+    key: 'findings',
+    width: 70,
+    render: (row: Api.Scan.Scan) => h('span', { class: 'xl-num' }, String(row.progress?.findings ?? 0))
+  },
   { title: '创建', key: 'created_at', width: 100, render: (row: Api.Scan.Scan) => formatFromNow(row.created_at) }
 ];
 
@@ -166,8 +203,7 @@ async function load() {
     fetchGetProject(projectId),
     fetchListProxies(),
     fetchGetDefaultProxy(),
-    loadScans(),
-    loadAssetCounts()
+    loadScans()
   ]);
   if (!error && data) {
     project.value = data;
@@ -271,201 +307,321 @@ async function saveAuth() {
 
 <template>
   <div class="xl-page">
-    <PageHero
-      :title="project?.name || '项目详情'"
-      :description="heroDescription"
-      icon="mdi:folder-outline"
-      :stats="heroStats"
-    >
+    <PageHero :title="project?.name || '项目详情'" :description="heroDescription" icon="mdi:folder-outline">
       <template #actions>
         <NButton circle size="small" title="返回项目管理" aria-label="返回项目管理" @click="router.push('/groups')">
           <template #icon><SvgIcon icon="mdi:arrow-left" /></template>
         </NButton>
-        <NButton v-if="canWrite" size="small" @click="router.push({ path: '/task-new', query: { project_id: projectId } })">
+        <NButton
+          v-if="canWrite && activeTab === 'scans'"
+          size="small"
+          type="primary"
+          @click="router.push({ path: '/task-new', query: { project_id: projectId } })"
+        >
           <template #icon><SvgIcon icon="mdi:radar" /></template>
           发起扫描
-        </NButton>
-        <NButton v-if="canWrite" circle size="small" title="项目配置" aria-label="项目配置" @click="activeTab = 'config'">
-          <template #icon><SvgIcon icon="mdi:tune" /></template>
         </NButton>
       </template>
     </PageHero>
 
-    <NTabs v-model:value="activeTab" type="card" size="small" class="xl-tabs w-full">
-      <NTab name="overview">概览</NTab>
-      <NTab name="scans">
-        <span class="xl-tab-label">扫描任务<span class="xl-tab-count">{{ scans.length }}</span></span>
-      </NTab>
-      <NTab name="assets">资产</NTab>
-      <NTab v-if="canWrite" name="config">项目配置</NTab>
-    </NTabs>
+    <div class="console-head">
+      <NTabs v-model:value="activeTab" type="line" class="grow" aria-label="项目详情导航">
+        <NTab name="overview">概览</NTab>
+        <NTab name="scans">
+          <span class="project-tab-label">
+            扫描任务
+            <span>({{ scans.length }})</span>
+          </span>
+        </NTab>
+        <NTab v-if="canWrite" name="config">项目配置</NTab>
+      </NTabs>
+    </div>
 
-    <!-- 概览 -->
-    <div v-if="activeTab === 'overview'" class="project-overview">
-      <div class="project-overview__col project-overview__col--main">
-        <SectionCard title="资产构成" icon="mdi:chart-donut" description="按资产类型统计当前项目关联的资产">
-          <template #extra>
-            <span class="project-total xl-num">{{ totalAssets.toLocaleString() }}</span>
-          </template>
-          <div v-if="assetBreakdown.length" class="asset-breakdown">
-            <button
-              v-for="item in assetBreakdown"
-              :key="item.type"
-              type="button"
-              class="asset-breakdown__row"
-              @click="router.push({ path: '/asset-search', query: { tab: item.type, project_id: projectId } })"
-            >
-              <span class="asset-breakdown__name xl-mono">{{ item.type }}</span>
-              <NProgress
-                type="line"
-                :percentage="totalAssets ? Math.round((item.count / totalAssets) * 100) : 0"
-                :show-indicator="false"
-                :height="6"
-                class="flex-1"
-              />
-              <span class="asset-breakdown__value xl-num">{{ item.count.toLocaleString() }}</span>
-            </button>
-          </div>
-          <EmptyState
-            v-else
-            compact
-            icon="mdi:database-off-outline"
-            title="还没有关联资产"
-            description="发起一次扫描后，该项目的资产会自动汇总到这里。"
-          >
-            <NButton v-if="canWrite" size="small" type="primary" @click="router.push({ path: '/task-new', query: { project_id: projectId } })">发起扫描</NButton>
-          </EmptyState>
-        </SectionCard>
-
-        <SectionCard title="最近任务" icon="mdi:history" description="该项目最近创建的扫描任务">
-          <template #extra>
-            <NButton size="tiny" quaternary @click="activeTab = 'scans'">全部任务</NButton>
-          </template>
-          <NDataTable
-            v-if="recentScans.length"
-            :columns="recentScanColumns"
-            :data="recentScans"
-            :bordered="false"
+    <div class="project-panel-area">
+      <!-- 概览：KPI 仅在该面板展示，不占用其他 Tab 的空间 -->
+      <div v-show="activeTab === 'overview'" class="project-overview-panel">
+        <div class="project-metrics">
+          <NCard
+            v-for="stat in heroStats"
+            :key="stat.label"
             size="small"
-            :row-key="(row: Api.Scan.Scan) => row.id"
-          />
-          <EmptyState
-            v-else
-            compact
-            icon="mdi:radar"
-            title="还没有扫描任务"
-            description="创建第一个任务，开始发现这个项目的资产。"
-          />
-        </SectionCard>
-      </div>
+            class="card-wrapper project-metric"
+            content-class="project-metric__content"
+          >
+            <span class="project-metric__icon" :style="{ color: toneColor(stat.tone) }">
+              <SvgIcon :icon="stat.icon" />
+            </span>
+            <div>
+              <div class="project-metric__label">{{ stat.label }}</div>
+              <div class="project-metric__value">{{ stat.value }}</div>
+            </div>
+          </NCard>
+        </div>
 
-      <div class="project-overview__col">
-        <SectionCard title="项目信息" icon="mdi:information-outline">
-          <dl class="project-detail-list">
-            <div><dt>项目 ID</dt><dd class="font-mono">#{{ project?.seq ?? '—' }}</dd></div>
-            <div><dt>所属集团</dt><dd>{{ project?.group || '未分组' }}</dd></div>
-            <div><dt>范围约束</dt><dd class="xl-num">{{ scopeAll.length }} 条</dd></div>
-            <div><dt>出站代理</dt><dd class="truncate" :title="defaultProxy.name">{{ defaultProxy.url ? `默认 · ${defaultProxy.name}` : '直连' }}</dd></div>
-            <div><dt>认证配置</dt><dd>{{ hasAuth ? '已配置' : '未配置' }}</dd></div>
-            <div><dt>创建时间</dt><dd class="xl-num">{{ project ? formatDateTime(project.created_at) : '—' }}</dd></div>
-          </dl>
-        </SectionCard>
-
-        <SectionCard title="范围约束" icon="mdi:crosshairs-gps" description="可选白名单：设置后，新建任务的目标必须落在范围内">
-          <div v-if="scopeAll.length" class="flex flex-wrap gap-6px">
-            <NTag v-for="item in scopeAll.slice(0, 40)" :key="item" size="small" :bordered="false" round class="xl-mono">{{ item }}</NTag>
-            <NTag v-if="scopeAll.length > 40" size="small" :bordered="false" round>+{{ scopeAll.length - 40 }}</NTag>
+        <div class="project-overview">
+          <div class="project-overview__col project-overview__col--main">
+            <SectionCard title="最近任务" icon="mdi:history" description="该项目最近创建的扫描任务">
+              <template #extra>
+                <NButton size="tiny" quaternary @click="activeTab = 'scans'">全部任务</NButton>
+              </template>
+              <NDataTable
+                v-if="recentScans.length"
+                :columns="recentScanColumns"
+                :data="recentScans"
+                :bordered="false"
+                size="small"
+                :row-key="(row: Api.Scan.Scan) => row.id"
+              />
+              <NEmpty v-else size="small" description="创建第一个任务，开始发现这个项目的资产。" />
+            </SectionCard>
           </div>
-          <p v-else class="project-muted">未设置范围约束，扫描目标不受限制；可在「项目配置」中补充。</p>
-        </SectionCard>
-      </div>
-    </div>
 
-    <!-- 扫描任务 -->
-    <div v-else-if="activeTab === 'scans'" class="xl-data-region">
-      <NDataTable
-        :columns="scanColumns"
-        :data="scans"
-        :loading="scansLoading"
-        :bordered="false"
+          <div class="project-overview__col">
+            <SectionCard title="项目信息" icon="mdi:information-outline">
+              <dl class="project-detail-list">
+                <div>
+                  <dt>项目 ID</dt>
+                  <dd class="font-mono">#{{ project?.seq ?? '—' }}</dd>
+                </div>
+                <div>
+                  <dt>所属集团</dt>
+                  <dd>{{ project?.group || '未分组' }}</dd>
+                </div>
+                <div>
+                  <dt>范围约束</dt>
+                  <dd class="xl-num">{{ scopeAll.length }} 条</dd>
+                </div>
+                <div>
+                  <dt>出站代理</dt>
+                  <dd class="truncate" :title="defaultProxy.name">
+                    {{ defaultProxy.url ? `默认 · ${defaultProxy.name}` : '直连' }}
+                  </dd>
+                </div>
+                <div>
+                  <dt>认证配置</dt>
+                  <dd>{{ hasAuth ? '已配置' : '未配置' }}</dd>
+                </div>
+                <div>
+                  <dt>创建时间</dt>
+                  <dd class="xl-num">{{ project ? formatDateTime(project.created_at) : '—' }}</dd>
+                </div>
+              </dl>
+            </SectionCard>
+
+            <SectionCard
+              title="范围约束"
+              icon="mdi:crosshairs-gps"
+              description="可选白名单：设置后，新建任务的目标必须落在范围内"
+            >
+              <div v-if="scopeAll.length" class="flex flex-wrap gap-6px">
+                <NTag
+                  v-for="item in scopeAll.slice(0, 40)"
+                  :key="item"
+                  size="small"
+                  :bordered="false"
+                  round
+                  class="xl-mono"
+                >
+                  {{ item }}
+                </NTag>
+                <NTag v-if="scopeAll.length > 40" size="small" :bordered="false" round>
+                  +{{ scopeAll.length - 40 }}
+                </NTag>
+              </div>
+              <p v-else class="project-muted">未设置范围约束，扫描目标不受限制；可在「项目配置」中补充。</p>
+            </SectionCard>
+          </div>
+        </div>
+      </div>
+
+      <!-- 扫描任务：结果数据进入独立任务详情查看 -->
+      <NCard
+        v-show="activeTab === 'scans'"
         size="small"
-        flex-height
-        class="h-full"
-        :scroll-x="1050"
-        :row-key="(row: Api.Scan.Scan) => row.id"
+        class="card-wrapper project-scans-card"
+        :class="{ 'is-empty': !scansLoading && !scans.length }"
+        content-class="project-scans-card__content"
       >
-        <template #empty>
-          <EmptyState compact icon="mdi:radar" title="该项目还没有扫描任务" description="发起扫描后，任务会按创建时间倒序显示在这里。">
-            <NButton v-if="canWrite" size="small" type="primary" @click="router.push({ path: '/task-new', query: { project_id: projectId } })">发起扫描</NButton>
-          </EmptyState>
-        </template>
-      </NDataTable>
-    </div>
+        <NDataTable
+          :columns="scanColumns"
+          :data="scans"
+          :loading="scansLoading"
+          :bordered="false"
+          size="small"
+          flex-height
+          class="h-full"
+          :scroll-x="1050"
+          :row-key="(row: Api.Scan.Scan) => row.id"
+        >
+          <template #empty>
+            <NEmpty size="small" description="该项目还没有扫描任务">
+              <template v-if="canWrite" #extra>
+                <NButton
+                  size="small"
+                  type="primary"
+                  @click="router.push({ path: '/task-new', query: { project_id: projectId } })"
+                >
+                  发起扫描
+                </NButton>
+              </template>
+            </NEmpty>
+          </template>
+        </NDataTable>
+      </NCard>
 
-    <!-- 资产 -->
-    <div v-else-if="activeTab === 'assets'" class="flex-1 min-h-0">
-      <AssetExplorer scope="project" :project-id="projectId" :title="project?.name || '项目详情'" sync-url />
-    </div>
-
-    <!-- 项目配置 -->
-    <div v-else class="project-config">
-      <SectionCard title="扫描范围约束" icon="mdi:crosshairs-gps" description="留空表示不限制目标；设置后，新建任务的目标必须落在该范围内">
-        <div class="flex flex-col gap-12px">
-          <NInput v-model:value="scopeText" type="textarea" :autosize="{ minRows: 8, maxRows: 16 }" class="font-mono" placeholder="example.com&#10;1.2.3.0/24" />
-          <div class="flex justify-end">
-            <NButton type="primary" :loading="scopeSaving" @click="saveScope">保存范围约束</NButton>
+      <!-- 项目配置 -->
+      <div v-show="activeTab === 'config'" class="project-config">
+        <SectionCard
+          title="扫描范围约束"
+          icon="mdi:crosshairs-gps"
+          description="留空表示不限制目标；设置后，新建任务的目标必须落在该范围内"
+        >
+          <div class="flex flex-col gap-12px">
+            <NInput
+              v-model:value="scopeText"
+              type="textarea"
+              :autosize="{ minRows: 8, maxRows: 16 }"
+              class="font-mono"
+              placeholder="example.com&#10;1.2.3.0/24"
+            />
+            <div class="flex justify-end">
+              <NButton type="primary" :loading="scopeSaving" @click="saveScope">保存范围约束</NButton>
+            </div>
           </div>
-        </div>
-      </SectionCard>
+        </SectionCard>
 
-      <SectionCard title="出网策略" icon="mdi:transit-connection-variant" description="扫描流量的出口与内网访问限制">
-        <div class="flex flex-col gap-16px">
-          <NFormItem label="出站代理" :show-feedback="false">
-            <NSelect v-model:value="egressForm.proxyId" :options="proxyOptions()" />
-          </NFormItem>
-          <div class="flex flex-wrap items-center gap-24px">
-            <NFormItem label="禁内网地址" :show-feedback="false" class="!mb-0">
-              <NSwitch v-model:value="egressForm.denyPrivate" size="small" />
+        <SectionCard title="出网策略" icon="mdi:transit-connection-variant" description="扫描流量的出口与内网访问限制">
+          <div class="flex flex-col gap-16px">
+            <NFormItem label="出站代理" :show-feedback="false">
+              <NSelect v-model:value="egressForm.proxyId" :options="proxyOptions()" />
             </NFormItem>
-            <NFormItem label="禁云元数据" :show-feedback="false" class="!mb-0">
-              <NSwitch v-model:value="egressForm.denyMetadata" size="small" />
-            </NFormItem>
+            <div class="flex flex-wrap items-center gap-24px">
+              <NFormItem label="禁内网地址" :show-feedback="false" class="!mb-0">
+                <NSwitch v-model:value="egressForm.denyPrivate" size="small" />
+              </NFormItem>
+              <NFormItem label="禁云元数据" :show-feedback="false" class="!mb-0">
+                <NSwitch v-model:value="egressForm.denyMetadata" size="small" />
+              </NFormItem>
+            </div>
+            <div class="flex justify-end">
+              <NButton type="primary" :loading="egressSaving" @click="saveEgress">保存出网策略</NButton>
+            </div>
           </div>
-          <div class="flex justify-end">
-            <NButton type="primary" :loading="egressSaving" @click="saveEgress">保存出网策略</NButton>
-          </div>
-        </div>
-      </SectionCard>
+        </SectionCard>
 
-      <SectionCard title="认证配置" icon="mdi:shield-key-outline" description="需要登录的站点会自动携带这些认证信息">
-        <div class="flex flex-col gap-16px">
-          <NFormItem label="状态" :show-feedback="false">
-            <NTag size="small" :bordered="false" round :type="hasAuth ? 'success' : 'default'">
-              {{ hasAuth ? '已启用' : '未配置' }}
-            </NTag>
-          </NFormItem>
-          <NFormItem label="Cookie" :show-feedback="false">
-            <NInput v-model:value="authCookies" type="textarea" :rows="3" placeholder="session=abc; token=xyz" />
-          </NFormItem>
-          <NFormItem label="请求头" :show-feedback="false">
-            <NInput v-model:value="authHeadersText" type="textarea" :rows="3" placeholder="Authorization: Bearer xxx" />
-          </NFormItem>
-          <div class="flex justify-end">
-            <NButton type="primary" :loading="authSaving" @click="saveAuth">保存认证配置</NButton>
+        <SectionCard title="认证配置" icon="mdi:shield-key-outline" description="需要登录的站点会自动携带这些认证信息">
+          <div class="flex flex-col gap-16px">
+            <NFormItem label="状态" :show-feedback="false">
+              <NTag size="small" :bordered="false" round :type="hasAuth ? 'success' : 'default'">
+                {{ hasAuth ? '已启用' : '未配置' }}
+              </NTag>
+            </NFormItem>
+            <NFormItem label="Cookie" :show-feedback="false">
+              <NInput v-model:value="authCookies" type="textarea" :rows="3" placeholder="session=abc; token=xyz" />
+            </NFormItem>
+            <NFormItem label="请求头" :show-feedback="false">
+              <NInput
+                v-model:value="authHeadersText"
+                type="textarea"
+                :rows="3"
+                placeholder="Authorization: Bearer xxx"
+              />
+            </NFormItem>
+            <div class="flex justify-end">
+              <NButton type="primary" :loading="authSaving" @click="saveAuth">保存认证配置</NButton>
+            </div>
           </div>
-        </div>
-      </SectionCard>
+        </SectionCard>
+      </div>
     </div>
   </div>
 </template>
 
 <style scoped>
+.console-head {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 12px;
+  padding: 0 12px;
+  background: var(--xl-surface);
+  border-bottom: 1px solid var(--xl-border);
+}
+
+.console-head :deep(.n-tabs-nav-scroll-content) {
+  border-bottom: 0;
+}
+
+.console-head :deep(.n-tabs-tab) {
+  padding: 10px 4px;
+}
+
+.project-tab-label > span {
+  margin-left: 4px;
+  color: var(--xl-text-tertiary);
+  font-size: 12px;
+}
+
+.project-panel-area {
+  display: flex;
+  min-height: 0;
+  flex: 1;
+  flex-direction: column;
+}
+
+.project-overview-panel {
+  display: flex;
+  min-height: 0;
+  flex: 1;
+  flex-direction: column;
+  gap: 16px;
+  overflow-y: auto;
+}
+
+.project-metrics {
+  display: grid;
+  flex-shrink: 0;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 16px;
+}
+
+:deep(.project-metric__content) {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.project-metric__icon {
+  display: flex;
+  width: 36px;
+  height: 36px;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  font-size: 22px;
+  background: var(--xl-primary-soft);
+  border-radius: var(--xl-radius-md);
+}
+
+.project-metric__label {
+  color: var(--xl-text-secondary);
+  font-size: 12px;
+}
+
+.project-metric__value {
+  margin-top: 2px;
+  color: var(--xl-text);
+  font-size: 20px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
 .project-overview {
   display: grid;
   min-height: 0;
   flex: 1;
   grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
-  gap: 12px;
+  gap: 16px;
   overflow-y: auto;
   align-items: start;
 }
@@ -474,73 +630,41 @@ async function saveAuth() {
   display: flex;
   min-width: 0;
   flex-direction: column;
-  gap: 12px;
+  gap: 16px;
+}
+
+.project-scans-card {
+  min-height: 0;
+  flex: 1;
+}
+
+.project-scans-card.is-empty {
+  flex: 0 0 auto;
+}
+
+:deep(.project-scans-card__content) {
+  height: 100%;
+  min-height: 0;
+  padding: 0;
+}
+
+.project-scans-card.is-empty :deep(.n-data-table) {
+  min-height: 260px;
 }
 
 .project-config {
-  display: grid;
+  display: flex;
   min-height: 0;
   flex: 1;
-  grid-template-columns: repeat(auto-fit, minmax(340px, 1fr));
-  gap: 12px;
-  overflow-y: auto;
-  align-items: start;
-}
-
-@media (max-width: 1024px) {
-  .project-overview {
-    grid-template-columns: minmax(0, 1fr);
-  }
-}
-
-.project-total {
-  padding: 1px 10px;
-  color: rgb(var(--primary-color));
-  font-size: 13px;
-  font-weight: 600;
-  background: var(--xl-primary-soft);
-  border-radius: 999px;
-}
-
-.asset-breakdown {
-  display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 16px;
+  overflow-y: auto;
 }
 
-.asset-breakdown__row {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 3px 4px;
-  background: transparent;
-  border: 0;
-  border-radius: var(--xl-radius-sm);
-  cursor: pointer;
-  transition: background-color 0.18s ease;
-}
-
-.asset-breakdown__row:hover {
-  background: var(--xl-hover);
-}
-
-.asset-breakdown__name {
-  width: 96px;
-  flex-shrink: 0;
-  overflow: hidden;
-  color: var(--xl-text-secondary);
-  text-align: left;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.asset-breakdown__value {
-  width: 72px;
-  flex-shrink: 0;
-  color: var(--xl-text);
-  font-size: 12px;
-  font-weight: 500;
-  text-align: right;
+.project-config :deep(.n-input),
+.project-config :deep(.n-select),
+.project-config :deep(.n-form-item-content) {
+  width: 100%;
 }
 
 .project-detail-list {
@@ -573,5 +697,18 @@ async function saveAuth() {
   color: var(--xl-text-secondary);
   font-size: 12px;
   line-height: 1.6;
+}
+
+@media (max-width: 1024px) {
+  .project-overview {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 768px) {
+  .project-metrics {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+  }
 }
 </style>

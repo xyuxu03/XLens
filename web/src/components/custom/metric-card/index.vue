@@ -56,7 +56,9 @@ function onClick() {
   align-items: center;
   gap: 12px;
   padding: 14px 16px;
-  transition: border-color 0.2s ease, background-color 0.2s ease;
+  transition:
+    border-color 0.2s ease,
+    background-color 0.2s ease;
 }
 
 .stat-card.is-clickable {
@@ -92,7 +94,7 @@ function onClick() {
 
 .stat-card__label {
   overflow: hidden;
-  color: var(--xl-muted);
+  color: var(--xl-text-secondary);
   font-size: 12px;
   text-overflow: ellipsis;
   white-space: nowrap;

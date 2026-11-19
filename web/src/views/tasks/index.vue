@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, h, onMounted, reactive, ref, watch } from 'vue';
-import { NTag, NProgress, NButton, NPopconfirm, NTooltip } from 'naive-ui';
+import { NTag, NProgress, NButton, NPopconfirm, NTooltip, NDropdown } from 'naive-ui';
 import SvgIcon from '@/components/custom/svg-icon.vue';
 import { useRouter } from 'vue-router';
 import {
@@ -17,7 +17,6 @@ import {
 } from '@/service/api';
 import { scanStatusMeta, formatDuration, formatFromNow } from '@/utils/format';
 import { strategyMetaOf } from '@/constants/scan';
-import type { HeroStat } from '@/components/custom/layout/page-hero.vue';
 import PageHero from '@/components/custom/layout/page-hero.vue';
 import StatusTag from '@/components/custom/ui/status-tag.vue';
 import { usePagedQuery } from '@/composables/usePagedQuery';
@@ -59,16 +58,18 @@ function clearBatchFilter() {
   filters.batch_id = '';
 }
 
-/** 各状态的全局任务数：hero 指标用，与当前分页无关。 */
-const statusCounts = reactive({ running: 0, pending: 0, completed: 0, failed: 0 });
+/** 各状态的全局任务数：状态 Tabs 使用，与当前分页和搜索条件无关。 */
+const statusCounts = reactive({ all: 0, running: 0, pending: 0, completed: 0, failed: 0 });
 
 async function loadStatusCounts() {
   const statuses = ['running', 'pending', 'completed', 'failed'] as const;
-  const results = await Promise.all(
-    statuses.map(status =>
+  const [allResult, ...results] = await Promise.all([
+    fetchListScansPaged({ limit: 1, offset: 0, project_id: filters.project_id || undefined }),
+    ...statuses.map(status =>
       fetchListScansPaged({ status, limit: 1, offset: 0, project_id: filters.project_id || undefined })
     )
-  );
+  ]);
+  if (!allResult.error && allResult.data) statusCounts.all = allResult.data.total;
   statuses.forEach((status, index) => {
     const res = results[index];
     if (!res.error && res.data) statusCounts[status] = res.data.total;
@@ -147,59 +148,24 @@ onMounted(async () => {
   }
 });
 
-const heroStats = computed<HeroStat[]>(() => [
-  {
-    icon: 'mdi:clipboard-list-outline',
-    label: '全部任务',
-    value: total.value,
-    tone: 'primary',
-    clickable: true,
-    active: !filters.status
-  },
-  {
-    icon: 'mdi:progress-clock',
-    label: '运行中',
-    value: statusCounts.running,
-    tone: 'info',
-    clickable: true,
-    active: filters.status === 'running'
-  },
-  {
-    icon: 'mdi:timer-sand',
-    label: '等待执行',
-    value: statusCounts.pending,
-    tone: 'warning',
-    clickable: true,
-    active: filters.status === 'pending'
-  },
-  {
-    icon: 'mdi:check-circle-outline',
-    label: '已完成',
-    value: statusCounts.completed,
-    tone: 'success',
-    clickable: true,
-    active: filters.status === 'completed'
-  },
-  {
-    icon: 'mdi:alert-circle-outline',
-    label: '执行失败',
-    value: statusCounts.failed,
-    tone: 'error',
-    clickable: true,
-    active: filters.status === 'failed'
-  }
-]);
+watch(
+  () => filters.project_id,
+  () => void loadStatusCounts()
+);
 
-const statStatus: Record<string, string> = {
-  全部任务: '',
-  运行中: 'running',
-  等待执行: 'pending',
-  已完成: 'completed',
-  执行失败: 'failed'
-};
+const statusTabs = computed(() => {
+  const counts: Record<string, number | undefined> = {
+    '': statusCounts.all,
+    running: statusCounts.running,
+    pending: statusCounts.pending,
+    completed: statusCounts.completed,
+    failed: statusCounts.failed
+  };
+  return statusOptions.map(item => ({ ...item, count: counts[item.value] }));
+});
 
-function onStatClick(stat: HeroStat) {
-  filters.status = (statStatus[stat.label] ?? '') as (typeof SCAN_STATUSES)[number];
+function onStatusChange(value: string | number) {
+  filters.status = String(value) as (typeof SCAN_STATUSES)[number];
   void reload();
 }
 
@@ -237,6 +203,32 @@ async function removeScan(scan: Api.Scan.Scan) {
   }
   window.$message?.success('扫描记录已删除');
   await load();
+}
+
+function confirmRemoveScan(scan: Api.Scan.Scan) {
+  window.$dialog?.warning({
+    title: '删除扫描记录',
+    content: `确认删除「${scan.name || `扫描 #${scan.seq}`}」？已发现的资产保留，扫描记录不可恢复。`,
+    positiveText: '删除',
+    negativeText: '取消',
+    onPositiveClick: () => removeScan(scan)
+  });
+}
+
+function handleRowAction(scan: Api.Scan.Scan, action: string) {
+  if (action === 'detail') {
+    router.push(`/scan-detail/${scan.seq}`);
+    return;
+  }
+  if (action === 'restart') {
+    void restartScan(scan);
+    return;
+  }
+  if (action === 'delete') {
+    confirmRemoveScan(scan);
+    return;
+  }
+  void doAction(scan, action as LifecycleAction);
 }
 
 // Selection keys and row snapshots are independent of the current server page.
@@ -322,11 +314,15 @@ const columns = computed(() => [
     ellipsis: { tooltip: true },
     render: (row: Api.Scan.Scan) => {
       const title = row.name || strategyTitles.value[row.pipeline] || row.pipeline;
-      return h('a', {
-        class: 'block truncate font-medium text-primary',
-        title,
-        onClick: () => router.push(`/scan-detail/${row.seq}`)
-      }, title);
+      return h(
+        'a',
+        {
+          class: 'block truncate font-medium text-primary',
+          title,
+          onClick: () => router.push(`/scan-detail/${row.seq}`)
+        },
+        title
+      );
     }
   },
   {
@@ -354,7 +350,12 @@ const columns = computed(() => [
         { trigger: 'hover', style: { maxWidth: '520px' } },
         {
           trigger: () => h('span', { class: 'block max-w-220px truncate font-mono text-xs' }, label),
-          default: () => h('div', { class: 'max-h-240px overflow-y-auto whitespace-pre-wrap break-all font-mono text-xs' }, targets.join('\n'))
+          default: () =>
+            h(
+              'div',
+              { class: 'max-h-240px overflow-y-auto whitespace-pre-wrap break-all font-mono text-xs' },
+              targets.join('\n')
+            )
         }
       );
     }
@@ -388,11 +389,7 @@ const columns = computed(() => [
           showIndicator: false,
           class: 'flex-1'
         }),
-        h(
-          'span',
-          { class: 'xl-mono opacity-70 tabular-nums' },
-          `${row.progress.done}/${row.progress.total_jobs}`
-        )
+        h('span', { class: 'xl-mono opacity-70 tabular-nums' }, `${row.progress.done}/${row.progress.total_jobs}`)
       ])
   },
   { title: '发现', key: 'findings', width: 60, render: (row: Api.Scan.Scan) => row.progress.findings },
@@ -409,88 +406,79 @@ const columns = computed(() => [
   {
     title: '操作',
     key: 'actions',
-    width: 160,
+    width: 116,
     fixed: 'right' as const,
     render: (row: Api.Scan.Scan) => {
-      const rowBtn = (label: string, onClick: () => void, danger = false) =>
-        h(NButton, { size: 'tiny', quaternary: true, ...(danger ? { type: 'error' as const } : {}), onClick }, { default: () => label });
-      const btns = [rowBtn('详情', () => router.push(`/scan-detail/${row.seq}`))];
+      const options: { label: string; key: string; type?: 'error' }[] = [{ label: '查看详情', key: 'detail' }];
       if (canWrite.value) {
-        if (['running', 'pending'].includes(row.status)) btns.push(rowBtn('暂停', () => doAction(row, 'pause')));
-        if (row.status === 'paused') btns.push(rowBtn('恢复', () => doAction(row, 'resume')));
-        if (row.status === 'failed') btns.push(rowBtn('重试', () => doAction(row, 'retry')));
-        if (['running', 'paused', 'pending'].includes(row.status)) btns.push(rowBtn('停止', () => doAction(row, 'cancel')));
+        if (['running', 'pending'].includes(row.status)) options.push({ label: '暂停任务', key: 'pause' });
+        if (row.status === 'paused') options.push({ label: '恢复任务', key: 'resume' });
+        if (row.status === 'failed') options.push({ label: '重试任务', key: 'retry' });
+        if (['running', 'paused', 'pending'].includes(row.status)) {
+          options.push({ label: '停止任务', key: 'cancel', type: 'error' });
+        }
         if (['completed', 'failed', 'cancelled'].includes(row.status)) {
-          btns.push(rowBtn('重跑', () => restartScan(row)));
-          btns.push(
-            h(
-              NPopconfirm,
-              { onPositiveClick: () => removeScan(row) },
-              {
-                trigger: () =>
-                  h(NButton, { size: 'tiny', quaternary: true, type: 'error' }, { default: () => '删除' }),
-                default: () => h('span', {}, `删除扫描 #${row.seq} 的记录？`)
-              }
-            )
-          );
+          options.push({ label: '重新扫描', key: 'restart' });
+          options.push({ label: '删除记录', key: 'delete', type: 'error' });
         }
       }
-      return h('div', { class: 'xl-row-actions' }, btns);
+      return h('div', { class: 'xl-row-actions' }, [
+        h(
+          NButton,
+          { size: 'small', text: true, type: 'primary', onClick: () => router.push(`/scan-detail/${row.seq}`) },
+          { default: () => '详情' }
+        ),
+        h(
+          NDropdown,
+          { trigger: 'click', options, onSelect: (key: string) => handleRowAction(row, key) },
+          {
+            default: () =>
+              h(
+                NButton,
+                { size: 'small', quaternary: true, circle: true, 'aria-label': '更多任务操作' },
+                { icon: () => h(SvgIcon, { icon: 'mdi:dots-horizontal' }) }
+              )
+          }
+        )
+      ]);
     }
   }
 ]);
 </script>
 
 <template>
-  <div class="h-full">
-    <NCard size="small" :bordered="false" class="xl-workbench" content-class="xl-workbench__content">
-      <PageHero
-        title="任务管理"
-        description="统一管理扫描任务，实时掌握任务状态与进度"
-        icon="mdi:clipboard-text-clock-outline"
-        :stats="heroStats"
-        @stat-click="onStatClick"
-      />
+  <div class="tasks-page h-full">
+    <PageHero title="任务管理" description="统一管理扫描任务与执行进度" icon="mdi:clipboard-text-clock-outline" />
 
-      <div class="xl-filter-bar xl-filter-bar--card">
+    <NCard size="small" class="card-wrapper tasks-filter-card">
+      <NFlex :wrap="true" align="center" :size="8">
         <NSelect
           v-model:value="filters.project_id"
           :options="projectOptions"
-          size="small"
-          placeholder="项目"
-          class="xl-control-input"
-        />
-        <NSelect
-          v-model:value="filters.status"
-          :options="statusOptions"
-          size="small"
-          placeholder="状态"
-          class="xl-control-select"
+          placeholder="全部项目"
+          class="tasks-control-select"
+          :input-props="{ 'aria-label': '按项目筛选' }"
         />
         <NSelect
           v-model:value="filters.strategy"
           :options="strategyOptions"
-          size="small"
-          placeholder="扫描策略"
-          class="xl-control-select"
+          placeholder="全部策略"
+          class="tasks-control-select"
+          :input-props="{ 'aria-label': '按策略筛选' }"
         />
-        <NInput
-          v-model:value="filters.search"
-          size="small"
-          clearable
-          placeholder="搜索任务名 / 目标 / Pipeline"
-          class="xl-control-search"
-        >
-          <template #prefix><SvgIcon icon="mdi:magnify" class="text-16px opacity-60" /></template>
-        </NInput>
-        <NTag
-          v-if="filters.batch_id"
-          size="small"
-          type="info"
-          :bordered="false"
-          closable
-          @close="clearBatchFilter"
-        >
+        <NInputGroup class="tasks-search">
+          <NInput
+            v-model:value="filters.search"
+            clearable
+            placeholder="搜索任务名 / 目标 / Pipeline"
+            :input-props="{ 'aria-label': '搜索扫描任务' }"
+            @keyup.enter="reload"
+          >
+            <template #prefix><SvgIcon icon="mdi:magnify" class="text-16px text-tertiary" /></template>
+          </NInput>
+          <NButton @click="reload">搜索</NButton>
+        </NInputGroup>
+        <NTag v-if="filters.batch_id" size="small" type="info" :bordered="false" closable @close="clearBatchFilter">
           批次 {{ filters.batch_id }}
         </NTag>
         <div class="flex-1" />
@@ -498,36 +486,53 @@ const columns = computed(() => [
           <NSwitch v-model:value="autoRefresh" size="small" />
           自动刷新
         </div>
-        <NButton size="small" @click="resetFilters">
+        <NButton quaternary @click="resetFilters">
           <template #icon><SvgIcon icon="mdi:filter-off-outline" /></template>
           重置
         </NButton>
-        <NButton v-if="canWrite" size="small" type="primary" @click="router.push('/task-new')">
+        <NButton v-if="canWrite" type="primary" @click="router.push('/task-new')">
           <template #icon><SvgIcon icon="mdi:plus" /></template>
           新建任务
         </NButton>
-      </div>
+      </NFlex>
+    </NCard>
 
-      <div
-        v-if="canWrite && checkedRowKeys.length"
-        class="xl-selection-bar"
-      >
-        <span class="text-sm">跨页已选 {{ checkedRowKeys.length }} 项</span>
-        <NButton size="small" :disabled="batchBusy" @click="runBatchAction('pause')">暂停</NButton>
-        <NButton size="small" :disabled="batchBusy" @click="runBatchAction('resume')">恢复</NButton>
-        <NButton size="small" :disabled="batchBusy" @click="runBatchAction('cancel')">停止</NButton>
-        <NButton size="small" :disabled="batchBusy" @click="runBatchAction('retry')">重试</NButton>
-        <NPopconfirm @positive-click="runBatchAction('delete')">
-          <template #trigger>
-            <NButton size="small" type="error" :disabled="batchBusy">删除</NButton>
-          </template>
-          删除选中的 {{ checkedRowKeys.length }} 项扫描记录？
-        </NPopconfirm>
-        <NButton size="small" :disabled="batchBusy" @click="checkedRowKeys = []">清空</NButton>
-        <NTag v-if="batchRunning" size="small" type="info" :bordered="false">{{ batchLabels[batchRunning] }}中…</NTag>
-      </div>
+    <NCard
+      size="small"
+      class="card-wrapper tasks-list-card"
+      :class="{ 'is-empty': !loading && !scans.length }"
+      content-class="tasks-list-card__content"
+    >
+      <NTabs :value="filters.status" type="line" size="small" class="tasks-tabs" @update:value="onStatusChange">
+        <NTab v-for="item in statusTabs" :key="item.value" :name="item.value">
+          {{ item.label }}
+          <span v-if="item.count !== undefined" class="ml-4px text-xs text-tertiary">{{ item.count }}</span>
+        </NTab>
+      </NTabs>
 
-      <div class="xl-data-region">
+      <NAlert v-if="canWrite && checkedRowKeys.length" type="info" size="small" class="tasks-selection">
+        <NFlex align="center" justify="space-between" :wrap="true" :size="8" class="w-full">
+          <span>跨页已选 {{ checkedRowKeys.length }} 项</span>
+          <NFlex :size="8">
+            <NButton size="small" :disabled="batchBusy" @click="runBatchAction('pause')">暂停</NButton>
+            <NButton size="small" :disabled="batchBusy" @click="runBatchAction('resume')">恢复</NButton>
+            <NButton size="small" :disabled="batchBusy" @click="runBatchAction('cancel')">停止</NButton>
+            <NButton size="small" :disabled="batchBusy" @click="runBatchAction('retry')">重试</NButton>
+            <NPopconfirm @positive-click="runBatchAction('delete')">
+              <template #trigger>
+                <NButton size="small" type="error" :disabled="batchBusy">删除</NButton>
+              </template>
+              删除选中的 {{ checkedRowKeys.length }} 项扫描记录？
+            </NPopconfirm>
+            <NButton size="small" :disabled="batchBusy" @click="checkedRowKeys = []">清空</NButton>
+            <NTag v-if="batchRunning" size="small" type="info" :bordered="false">
+              {{ batchLabels[batchRunning] }}中…
+            </NTag>
+          </NFlex>
+        </NFlex>
+      </NAlert>
+
+      <div class="tasks-data-region" role="region" aria-label="扫描任务列表" tabindex="0">
         <NDataTable
           v-model:checked-row-keys="checkedRowKeys"
           :columns="columns"
@@ -538,48 +543,123 @@ const columns = computed(() => [
           :single-line="false"
           flex-height
           class="h-full"
-          :scroll-x="1196"
+          :scroll-x="1092"
           :row-key="(row: Api.Scan.Scan) => row.id"
         >
           <template #empty>
-            <EmptyState
-              compact
-              icon="mdi:clipboard-text-clock-outline"
-              title="暂无任务"
-              description="调整筛选条件，或新建一个资产发现任务。"
-            >
-              <NButton v-if="canWrite" size="small" type="primary" @click="router.push('/task-new')">新建任务</NButton>
-            </EmptyState>
+            <NEmpty size="small" description="暂无任务，可调整筛选条件或新建资产发现任务">
+              <template v-if="canWrite" #extra>
+                <NButton size="small" type="primary" @click="router.push('/task-new')">新建任务</NButton>
+              </template>
+            </NEmpty>
           </template>
         </NDataTable>
       </div>
 
-      <div class="xl-pagination">
-        <div class="flex-1" />
-        <NPagination
-          v-model:page="page"
-          v-model:page-size="pageSize"
-          :item-count="total"
-          :page-sizes="pageSizes"
-          show-size-picker
-        >
-          <template #prefix>共 {{ total }} 条</template>
-        </NPagination>
-      </div>
-
-      <NModal
-        v-model:show="failureVisible"
-        preset="card"
-        title="批量操作失败项"
-        style="width: 680px; max-width: calc(100vw - 32px)"
-      >
-        <div class="max-h-300px overflow-y-auto flex-col gap-8px">
-          <div v-for="item in batchFailures" :key="item.id" class="text-sm">
-            <span class="font-mono text-xs opacity-60">#{{ selectedScanMap[item.id]?.seq ?? item.id }}</span>
-            <span class="ml-8px">{{ item.error || '操作失败' }}</span>
-          </div>
-        </div>
-      </NModal>
+      <template #footer>
+        <NFlex justify="end" class="tasks-pagination">
+          <NPagination
+            v-model:page="page"
+            v-model:page-size="pageSize"
+            :item-count="total"
+            :page-sizes="pageSizes"
+            show-size-picker
+          >
+            <template #prefix>共 {{ total }} 条</template>
+          </NPagination>
+        </NFlex>
+      </template>
     </NCard>
+
+    <NModal
+      v-model:show="failureVisible"
+      preset="card"
+      title="批量操作失败项"
+      style="width: 680px; max-width: calc(100vw - 32px)"
+    >
+      <div class="max-h-300px overflow-y-auto flex-col gap-8px">
+        <div v-for="item in batchFailures" :key="item.id" class="text-sm">
+          <span class="font-mono text-xs opacity-60">#{{ selectedScanMap[item.id]?.seq ?? item.id }}</span>
+          <span class="ml-8px">{{ item.error || '操作失败' }}</span>
+        </div>
+      </div>
+    </NModal>
   </div>
 </template>
+
+<style scoped>
+.tasks-page {
+  display: flex;
+  min-height: 0;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.tasks-filter-card {
+  flex-shrink: 0;
+  container: tasks-filter / inline-size;
+}
+
+.tasks-control-select {
+  width: 150px;
+  flex-shrink: 0;
+}
+
+.tasks-search {
+  min-width: 260px;
+  max-width: 520px;
+  flex: 1 1 300px;
+}
+
+.tasks-list-card {
+  min-height: 0;
+  flex: 1;
+}
+
+.tasks-list-card.is-empty {
+  flex: 0 0 auto;
+}
+
+:deep(.tasks-list-card__content) {
+  display: flex;
+  height: 100%;
+  min-height: 0;
+  flex-direction: column;
+  padding: 0;
+}
+
+.tasks-tabs {
+  flex-shrink: 0;
+  padding: 0 16px;
+  border-bottom: 1px solid var(--xl-border);
+}
+
+.tasks-selection {
+  flex-shrink: 0;
+  margin: 12px 16px 0;
+}
+
+.tasks-data-region {
+  min-height: 0;
+  flex: 1;
+  overflow: hidden;
+}
+
+.tasks-list-card.is-empty .tasks-data-region {
+  min-height: 260px;
+  flex: 0 0 auto;
+}
+
+.tasks-pagination {
+  overflow-x: auto;
+}
+
+@container tasks-filter (width < 680px) {
+  .tasks-control-select,
+  .tasks-search {
+    width: 100%;
+    max-width: none;
+    flex-basis: 100%;
+  }
+}
+</style>

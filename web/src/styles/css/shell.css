@@ -49,17 +49,7 @@
   background: var(--xl-primary-soft) !important;
 }
 
-/* 选中态左侧 3px 主色条 */
-.xl-sider .n-menu .n-menu-item-content--selected::after {
-  position: absolute;
-  top: 9px;
-  bottom: 9px;
-  left: 0;
-  width: 3px;
-  background: rgb(var(--primary-color));
-  border-radius: 0 3px 3px 0;
-  content: '';
-}
+/* 选中态仅使用浅主色底与文字，不叠加额外装饰条。 */
 
 .xl-sider .n-menu .n-menu-item-group-title {
   padding: 14px 14px 6px;

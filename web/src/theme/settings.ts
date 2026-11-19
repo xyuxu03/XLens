@@ -22,7 +22,7 @@ export const themeSettings: App.Theme.ThemeSetting = {
     animateMode: 'fade-slide'
   },
   header: {
-    height: 56,
+    height: 50,
     breadcrumb: {
       visible: true,
       showIcon: true
@@ -37,14 +37,14 @@ export const themeSettings: App.Theme.ThemeSetting = {
   tab: {
     visible: true,
     cache: true,
-    height: 44,
+    height: 36,
     mode: 'chrome',
     closeTabByMiddleClick: false
   },
   fixedHeaderAndTab: true,
   sider: {
     inverted: false,
-    width: 208,
+    width: 200,
     collapsedWidth: 64,
     mixWidth: 90,
     mixCollapsedWidth: 64,
@@ -68,7 +68,7 @@ export const themeSettings: App.Theme.ThemeSetting = {
     light: {
       colors: {
         container: 'rgb(255, 255, 255)',
-        layout: 'rgb(246, 248, 251)',
+        layout: 'rgb(245, 247, 249)',
         inverted: 'rgb(255, 255, 255)',
         'base-text': 'rgb(24, 32, 48)'
       },
@@ -94,18 +94,31 @@ export const themeSettings: App.Theme.ThemeSetting = {
  * If publish new version, use `overrideThemeSettings` to override certain theme settings
  */
 export const overrideThemeSettings: Partial<App.Theme.ThemeSetting> = {
-  // 桌面工作区与 XShell 保持一致：完整导航、持久多页签和足够的内容密度。
-  // 同步覆盖生产环境旧缓存，避免升级后仍停留在无页签的窄侧栏布局。
+  // 桌面工作区保持 ScopeSentry 式的紧凑浅色骨架；覆盖旧缓存中的大尺寸设置。
+  themeRadius: 8,
+  header: {
+    height: 50,
+    breadcrumb: {
+      visible: true,
+      showIcon: true
+    },
+    multilingual: {
+      visible: true
+    },
+    globalSearch: {
+      visible: true
+    }
+  },
   tab: {
     visible: true,
     cache: true,
-    height: 44,
+    height: 36,
     mode: 'chrome',
     closeTabByMiddleClick: false
   },
   sider: {
     inverted: false,
-    width: 208,
+    width: 200,
     collapsedWidth: 64,
     mixWidth: 90,
     mixCollapsedWidth: 64,

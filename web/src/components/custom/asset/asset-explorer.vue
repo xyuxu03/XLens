@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, h, nextTick, onMounted, reactive, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
-import { NButton, NTag } from 'naive-ui';
+import { NButton, NDropdown, NTag } from 'naive-ui';
 import {
   fetchAllAssets,
   fetchListAssetsPaged,
@@ -11,7 +11,7 @@ import {
 } from '@/service/api';
 import { formatFromNow, profileKindForAssetType } from '@/utils/format';
 import AssetGraphDrawer from '@/components/custom/asset-graph-drawer/index.vue';
-import EmptyState from '@/components/custom/ui/empty-state.vue';
+import SvgIcon from '@/components/custom/svg-icon.vue';
 import AssetDetailDrawer from './asset-detail-drawer.vue';
 import RiskCruiseModal from './risk-cruise-modal.vue';
 import {
@@ -92,8 +92,7 @@ const severityCodec = csvQuery(
   [],
   SEVERITY_OPTIONS.map(option => option.value)
 );
-const initialSeverity =
-  route.query.severity === undefined ? null : severityCodec.parse(route.query.severity);
+const initialSeverity = route.query.severity === undefined ? null : severityCodec.parse(route.query.severity);
 
 /**
  * The active dimension, asset group and severity are shareable view state.
@@ -162,14 +161,18 @@ async function loadCounts() {
   };
   const requests = [
     fetchAssetTypeCountsFiltered(params),
-    ...dimensions.value.filter(dim => dim.source).map(dim => fetchAssetTypeCountsFiltered({ ...params, source: dim.source }))
+    ...dimensions.value
+      .filter(dim => dim.source)
+      .map(dim => fetchAssetTypeCountsFiltered({ ...params, source: dim.source }))
   ];
   const responses = await Promise.all(requests);
   const next: Record<string, number> = { ...responses[0]?.data };
-  dimensions.value.filter(dim => dim.source).forEach((dim, index) => {
-    const scoped = responses[index + 1]?.data ?? {};
-    next[`dimension:${dim.key}`] = dim.types.reduce((sum, type) => sum + (scoped[type] ?? 0), 0);
-  });
+  dimensions.value
+    .filter(dim => dim.source)
+    .forEach((dim, index) => {
+      const scoped = responses[index + 1]?.data ?? {};
+      next[`dimension:${dim.key}`] = dim.types.reduce((sum, type) => sum + (scoped[type] ?? 0), 0);
+    });
   counts.value = next;
 }
 function dimensionCount(dim: AssetDimension) {
@@ -278,12 +281,12 @@ const hasFilters = computed(() => {
   const state = filterState.value;
   return Boolean(
     state.search.trim() ||
-      state.source.trim() ||
-      state.since ||
-      state.severity.length ||
-      state.statusCodes.length ||
-      state.authRequired ||
-      Object.values(state.attrs).some(value => value.trim())
+    state.source.trim() ||
+    state.since ||
+    state.severity.length ||
+    state.statusCodes.length ||
+    state.authRequired ||
+    Object.values(state.attrs).some(value => value.trim())
   );
 });
 
@@ -418,7 +421,7 @@ function attrChips(row: Api.Asset.Asset, keys: string[]) {
     );
 }
 
-function actionsColumn(width = 160) {
+function actionsColumn(width = 116) {
   return {
     title: '操作',
     key: 'actions',
@@ -426,9 +429,30 @@ function actionsColumn(width = 160) {
     fixed: 'right' as const,
     render: (row: Api.Asset.Asset) =>
       h('div', { class: 'xl-row-actions' }, [
-        h(NButton, { size: 'tiny', quaternary: true, onClick: () => openDetail(row) }, { default: () => '详情' }),
-        h(NButton, { size: 'tiny', quaternary: true, onClick: () => goProfile(row) }, { default: () => '画像' }),
-        h(NButton, { size: 'tiny', quaternary: true, onClick: () => openGraph(row) }, { default: () => '关联' })
+        h(
+          NButton,
+          { size: 'small', text: true, type: 'primary', onClick: () => openDetail(row) },
+          { default: () => '详情' }
+        ),
+        h(
+          NDropdown,
+          {
+            trigger: 'click',
+            options: [
+              { label: '资产画像', key: 'profile' },
+              { label: '关联图谱', key: 'graph' }
+            ],
+            onSelect: (key: string) => (key === 'profile' ? goProfile(row) : openGraph(row))
+          },
+          {
+            default: () =>
+              h(
+                NButton,
+                { size: 'small', quaternary: true, circle: true, 'aria-label': '更多资产操作' },
+                { icon: () => h(SvgIcon, { icon: 'mdi:dots-horizontal' }) }
+              )
+          }
+        )
       ])
   };
 }
@@ -456,7 +480,8 @@ const columns = computed(() => {
       {
         title: '漏洞名称',
         key: 'name',
-        minWidth: 240, ellipsis: { tooltip: true },
+        minWidth: 240,
+        ellipsis: { tooltip: true },
         render: (row: Api.Asset.Asset) => {
           const name = String(row.attrs?.name ?? row.value);
           const tid = row.attrs?.template_id ? String(row.attrs.template_id) : '';
@@ -487,7 +512,8 @@ const columns = computed(() => {
       {
         title: '目标',
         key: 'target',
-        minWidth: 200, ellipsis: { tooltip: true },
+        minWidth: 200,
+        ellipsis: { tooltip: true },
         render: (row: Api.Asset.Asset) =>
           h(
             'span',
@@ -522,14 +548,24 @@ const columns = computed(() => {
       {
         title: '站点',
         key: 'value',
-        minWidth: 200, ellipsis: { tooltip: true },
+        minWidth: 200,
+        ellipsis: { tooltip: true },
         render: (row: Api.Asset.Asset) =>
-          h('a', { class: 'block truncate font-mono text-sm text-primary', title: row.value, onClick: () => openDetail(row) }, row.value)
+          h(
+            'a',
+            {
+              class: 'block truncate font-mono text-sm text-primary',
+              title: row.value,
+              onClick: () => openDetail(row)
+            },
+            row.value
+          )
       },
       {
         title: '标题 / 状态',
         key: 'title',
-        minWidth: 180, ellipsis: { tooltip: true },
+        minWidth: 180,
+        ellipsis: { tooltip: true },
         render: (row: Api.Asset.Asset) => {
           const title = row.attrs?.title ? String(row.attrs.title) : '';
           const status = row.attrs?.status_code ?? row.attrs?.status;
@@ -542,7 +578,8 @@ const columns = computed(() => {
       {
         title: '指纹',
         key: 'tech',
-        minWidth: 160, ellipsis: { tooltip: true },
+        minWidth: 160,
+        ellipsis: { tooltip: true },
         render: (row: Api.Asset.Asset) => {
           const tech = row.attrs?.technologies ?? row.attrs?.tech ?? row.attrs?.webserver;
           const list = Array.isArray(tech) ? tech : tech ? [tech] : [];
@@ -568,15 +605,25 @@ const columns = computed(() => {
       {
         title: '域名',
         key: 'value',
-        minWidth: 220, ellipsis: { tooltip: true },
+        minWidth: 220,
+        ellipsis: { tooltip: true },
         render: (row: Api.Asset.Asset) =>
-          h('a', { class: 'block truncate font-mono text-sm text-primary', title: row.value, onClick: () => openDetail(row) }, row.value)
+          h(
+            'a',
+            {
+              class: 'block truncate font-mono text-sm text-primary',
+              title: row.value,
+              onClick: () => openDetail(row)
+            },
+            row.value
+          )
       },
       { title: '类型', key: 'type', width: 100, render: (row: Api.Asset.Asset) => row.type },
       {
         title: '解析 / 属性',
         key: 'attrs',
-        minWidth: 200, ellipsis: { tooltip: true },
+        minWidth: 200,
+        ellipsis: { tooltip: true },
         render: (row: Api.Asset.Asset) => {
           const keys = ['ips', 'ip', 'cname', 'record_type'];
           const titleText = keys
@@ -584,7 +631,11 @@ const columns = computed(() => {
             .map(k => `${k}: ${String(row.attrs![k])}`)
             .join(', ');
           // chips 是 VNode 不能直接 join 成 title，会显示 [object Object]
-          return h('div', { class: 'flex flex-nowrap gap-1 overflow-hidden', title: titleText }, attrChips(row, keys).slice(0, 4));
+          return h(
+            'div',
+            { class: 'flex flex-nowrap gap-1 overflow-hidden', title: titleText },
+            attrChips(row, keys).slice(0, 4)
+          );
         }
       },
       {
@@ -601,14 +652,24 @@ const columns = computed(() => {
       {
         title: '端点',
         key: 'value',
-        minWidth: 240, ellipsis: { tooltip: true },
+        minWidth: 240,
+        ellipsis: { tooltip: true },
         render: (row: Api.Asset.Asset) =>
-          h('a', { class: 'block truncate font-mono text-sm text-primary', title: row.value, onClick: () => openDetail(row) }, row.value)
+          h(
+            'a',
+            {
+              class: 'block truncate font-mono text-sm text-primary',
+              title: row.value,
+              onClick: () => openDetail(row)
+            },
+            row.value
+          )
       },
       {
         title: '属性',
         key: 'attrs',
-        minWidth: 200, ellipsis: { tooltip: true },
+        minWidth: 200,
+        ellipsis: { tooltip: true },
         render: (row: Api.Asset.Asset) =>
           h(
             'div',
@@ -629,14 +690,20 @@ const columns = computed(() => {
     {
       title: '值',
       key: 'value',
-      minWidth: 220, ellipsis: { tooltip: true },
+      minWidth: 220,
+      ellipsis: { tooltip: true },
       render: (row: Api.Asset.Asset) =>
-        h('a', { class: 'block truncate font-mono text-sm text-primary', title: row.value, onClick: () => openDetail(row) }, row.value)
+        h(
+          'a',
+          { class: 'block truncate font-mono text-sm text-primary', title: row.value, onClick: () => openDetail(row) },
+          row.value
+        )
     },
     {
       title: '属性',
       key: 'attrs',
-      minWidth: 240, ellipsis: { tooltip: true },
+      minWidth: 240,
+      ellipsis: { tooltip: true },
       render: (row: Api.Asset.Asset) => {
         const keys = row.attrs ? Object.keys(row.attrs).slice(0, 4) : [];
         if (!keys.length) return '—';
@@ -657,9 +724,9 @@ defineExpose({ counts, switchDimension, dimensions: primaryDims });
 </script>
 
 <template>
-  <div class="h-full">
-    <NCard size="small" :bordered="false" class="xl-workbench" content-class="h-full flex flex-col">
-      <div class="xl-filter-bar xl-filter-bar--card">
+  <div class="asset-explorer h-full">
+    <NCard size="small" class="card-wrapper asset-filter-card">
+      <NFlex :wrap="true" align="center" :size="8">
         <span v-if="title && !hideTitle" class="xl-page-title min-w-0 truncate">
           <SvgIcon icon="mdi:folder-outline" class="shrink-0 text-20px" />
           {{ title }}
@@ -672,62 +739,67 @@ defineExpose({ counts, switchDimension, dimensions: primaryDims });
           v-if="!compact && showProjectFilter"
           v-model:value="projectFilter"
           :options="projectOptions"
-          size="small"
           placeholder="全部项目"
           clearable
           filterable
-          class="xl-control-input"
+          class="asset-project-filter"
+          :input-props="{ 'aria-label': '按项目筛选' }"
         />
-        <NInput
-          v-model:value="filterState.search"
-          size="small"
-          clearable
-          placeholder="搜索 URL / 标题 / 指纹 / 来源"
-          class="xl-control-search"
-        >
-          <template #prefix><SvgIcon icon="mdi:magnify" class="text-16px opacity-60" /></template>
-        </NInput>
+        <NInputGroup class="asset-query-input">
+          <NInput
+            v-model:value="filterState.search"
+            clearable
+            placeholder="搜索 URL / 标题 / 指纹 / 来源"
+            :input-props="{ 'aria-label': '搜索资产' }"
+            @keyup.enter="reload()"
+          >
+            <template #prefix><SvgIcon icon="mdi:magnify" class="text-16px text-tertiary" /></template>
+          </NInput>
+          <NButton type="primary" :loading="loading" @click="reload()">搜索</NButton>
+        </NInputGroup>
         <NBadge :value="advancedCount" :show="advancedCount > 0" :offset="[-2, 2]">
-          <NButton size="small" @click="openAdvanced">
+          <NButton secondary @click="openAdvanced">
             <template #icon><SvgIcon icon="mdi:filter-variant" /></template>
             高级筛选
           </NButton>
         </NBadge>
-        <NButton size="small" type="primary" :loading="loading" @click="reload()">
-          <template #icon><SvgIcon icon="mdi:magnify" /></template>
-          搜索
-        </NButton>
-        <NButton size="small" :disabled="!hasFilters" @click="resetFilters">
+        <NButton quaternary :disabled="!hasFilters" @click="resetFilters">
           <template #icon><SvgIcon icon="mdi:filter-off-outline" /></template>
           重置
         </NButton>
         <div class="flex-1" />
         <slot name="actions" />
-        <NButton size="small" :loading="exporting" @click="exportCsv">
+        <NButton secondary :loading="exporting" @click="exportCsv">
           <template #icon><SvgIcon icon="mdi:download-outline" /></template>
           导出
         </NButton>
-      </div>
+      </NFlex>
+    </NCard>
 
-      <div class="flex items-end gap-8px">
+    <NCard
+      size="small"
+      class="card-wrapper asset-list-card"
+      :class="{ 'is-empty': !loading && !items.length }"
+      content-class="asset-list-card__content"
+    >
+      <NFlex align="center" :wrap="false" class="asset-tabs-row">
         <NTabs
           :value="activeMinorDim ? undefined : active"
-          type="card"
-          size="small"
-          class="xl-tabs asset-dimension-tabs min-w-0 flex-1"
+          type="line"
+          class="asset-dimension-tabs min-w-0 flex-1"
           :tabs-padding="0"
           @update:value="switchDimension"
         >
           <NTab v-for="dim in primaryDims" :key="dim.key" :name="dim.key">
-            <span class="xl-tab-label">
-              <SvgIcon :icon="dim.icon" class="text-14px" />
+            <span class="asset-tab-label">
+              <SvgIcon :icon="dim.icon" />
               {{ dim.label }}
-              <span class="xl-tab-count">{{ dimensionCount(dim) }}</span>
+              <span class="asset-tab-count">({{ dimensionCount(dim) }})</span>
             </span>
           </NTab>
         </NTabs>
         <NDropdown v-if="minorDims.length" trigger="click" :options="minorOptions" @select="switchDimension">
-          <NButton size="small" :secondary="Boolean(activeMinorDim)" :type="activeMinorDim ? 'primary' : 'default'">
+          <NButton quaternary :type="activeMinorDim ? 'primary' : 'default'" aria-label="更多资产维度">
             <span class="flex-y-center gap-4px">
               <SvgIcon :icon="activeMinorDim?.icon ?? 'mdi:dots-horizontal'" />
               {{ activeMinorDim?.label ?? '更多' }}
@@ -735,24 +807,31 @@ defineExpose({ counts, switchDimension, dimensions: primaryDims });
             </span>
           </NButton>
         </NDropdown>
-      </div>
+      </NFlex>
+
+      <NAlert v-if="checkedRowKeys.length" type="info" size="small" class="asset-selection">
+        <NFlex align="center" justify="space-between" :wrap="true" :size="8" class="w-full">
+          <span>已选 {{ checkedRowKeys.length }} 条资产</span>
+          <NFlex :size="8">
+            <NButton v-if="canCruise" size="small" type="primary" @click="riskVisible = true">风险巡航</NButton>
+            <NPopconfirm v-if="showBulkDelete" @positive-click="bulkDelete">
+              <template #trigger>
+                <NButton size="small" :loading="deleting">批量删除</NButton>
+              </template>
+              删除选中的 {{ checkedRowKeys.length }} 条资产及其关系边？
+            </NPopconfirm>
+            <NButton size="small" @click="checkedRowKeys = []">取消选择</NButton>
+          </NFlex>
+        </NFlex>
+      </NAlert>
 
       <div
-        v-if="checkedRowKeys.length"
-        class="xl-selection-bar"
+        class="asset-data-region"
+        :class="{ 'is-empty': !loading && !items.length }"
+        role="region"
+        :aria-label="`${dimension.label}列表`"
+        tabindex="0"
       >
-        <span class="text-sm">已选 {{ checkedRowKeys.length }} 条</span>
-        <NButton v-if="canCruise" size="small" type="primary" @click="riskVisible = true">风险巡航</NButton>
-        <NPopconfirm v-if="showBulkDelete" @positive-click="bulkDelete">
-          <template #trigger>
-            <NButton size="small" :loading="deleting">批量删除</NButton>
-          </template>
-          删除选中的 {{ checkedRowKeys.length }} 条资产及其关系边？
-        </NPopconfirm>
-        <NButton size="small" @click="checkedRowKeys = []">取消选择</NButton>
-      </div>
-
-      <div class="xl-data-region">
         <NDataTable
           v-model:checked-row-keys="checkedRowKeys"
           :columns="tableColumns"
@@ -767,27 +846,28 @@ defineExpose({ counts, switchDimension, dimensions: primaryDims });
           :row-key="(row: Api.Asset.Asset) => row.id"
         >
           <template #empty>
-            <EmptyState
-              compact
-              icon="mdi:database-off-outline"
-              :title="`暂无${dimension.label}`"
-              description="当前筛选条件下没有匹配资产，可清空搜索或切换维度查看。"
-            />
+            <NEmpty size="small" :description="`暂无${dimension.label}，可清空搜索或切换维度查看`">
+              <template v-if="hasFilters" #extra>
+                <NButton size="small" @click="resetFilters">清空筛选</NButton>
+              </template>
+            </NEmpty>
           </template>
         </NDataTable>
       </div>
 
-      <div class="xl-pagination">
-        <NPagination
-          v-model:page="page"
-          v-model:page-size="pageSize"
-          :item-count="total"
-          :page-sizes="pageSizes"
-          show-size-picker
-        >
-          <template #prefix>共 {{ total }} 条</template>
-        </NPagination>
-      </div>
+      <template #footer>
+        <NFlex justify="end" class="asset-pagination">
+          <NPagination
+            v-model:page="page"
+            v-model:page-size="pageSize"
+            :item-count="total"
+            :page-sizes="pageSizes"
+            show-size-picker
+          >
+            <template #prefix>共 {{ total }} 条</template>
+          </NPagination>
+        </NFlex>
+      </template>
     </NCard>
 
     <AssetDetailDrawer v-model:show="detailVisible" :asset="detailAsset" @updated="refresh" />
@@ -806,7 +886,12 @@ defineExpose({ counts, switchDimension, dimensions: primaryDims });
     <NDrawer v-model:show="advancedVisible" :width="DRAWER_WIDTH.detail" placement="right">
       <NDrawerContent :title="`高级筛选 · ${dimension.label}`" closable>
         <NForm label-placement="top" class="flex flex-col gap-16px">
-          <NFormItem v-for="field in dimension.filters ?? []" :key="field.key" :label="field.label" :show-feedback="false">
+          <NFormItem
+            v-for="field in dimension.filters ?? []"
+            :key="field.key"
+            :label="field.label"
+            :show-feedback="false"
+          >
             <NSelect
               v-if="field.kind === 'auth'"
               v-model:value="advancedDraft.authRequired"
@@ -824,11 +909,22 @@ defineExpose({ counts, switchDimension, dimensions: primaryDims });
               placeholder="200, 302, 403"
               @update:value="setStatusCodes"
             />
-            <NInput v-else v-model:value="advancedDraft.attrs[field.key]" clearable :placeholder="field.placeholder || field.label" />
+            <NInput
+              v-else
+              v-model:value="advancedDraft.attrs[field.key]"
+              clearable
+              :placeholder="field.placeholder || field.label"
+            />
           </NFormItem>
 
           <NFormItem v-if="dimension.severity" label="风险等级" :show-feedback="false">
-            <NSelect v-model:value="advancedDraft.severity" :options="severityOptions" multiple clearable placeholder="全部等级" />
+            <NSelect
+              v-model:value="advancedDraft.severity"
+              :options="severityOptions"
+              multiple
+              clearable
+              placeholder="全部等级"
+            />
           </NFormItem>
 
           <NFormItem label="发现时间" :show-feedback="false">
@@ -855,13 +951,86 @@ defineExpose({ counts, switchDimension, dimensions: primaryDims });
 </template>
 
 <style scoped>
-.asset-dimension-tabs :deep(.n-tabs-nav) {
-  padding: 0 2px;
-  overflow: visible;
+.asset-explorer {
+  display: flex;
+  min-height: 0;
+  flex-direction: column;
+  gap: 16px;
 }
 
-/* 主显维度在窄屏/任务详情 compact 布局下仍可能超宽；让页签横向滚动，
-   而不是被裁掉。 */
+.asset-filter-card {
+  flex-shrink: 0;
+  container: asset-filter / inline-size;
+}
+
+.asset-project-filter {
+  width: 180px;
+  flex-shrink: 0;
+}
+
+.asset-query-input {
+  min-width: 240px;
+  max-width: 680px;
+  flex: 1 1 360px;
+}
+
+.asset-list-card {
+  min-height: 0;
+  flex: 1;
+}
+
+.asset-list-card.is-empty {
+  flex: 0 0 auto;
+}
+
+:deep(.asset-list-card__content) {
+  display: flex;
+  height: 100%;
+  min-height: 0;
+  flex-direction: column;
+  padding: 0;
+}
+
+.asset-tabs-row {
+  flex-shrink: 0;
+  padding: 0 12px;
+  border-bottom: 1px solid var(--xl-border);
+}
+
+.asset-tab-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+
+.asset-tab-count {
+  color: var(--xl-text-tertiary);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.asset-selection {
+  flex-shrink: 0;
+  margin: 12px 12px 0;
+}
+
+.asset-data-region {
+  min-height: 0;
+  flex: 1;
+  overflow: hidden;
+}
+
+.asset-data-region.is-empty {
+  min-height: 260px;
+  flex: 0 0 auto;
+}
+
+.asset-pagination {
+  overflow-x: auto;
+}
+
+/* 页签保持单行，空间不足时在组件内部横向滚动。 */
 .asset-dimension-tabs :deep(.n-tabs-nav-scroll-wrapper) {
   overflow-x: auto;
   overflow-y: hidden;
@@ -870,5 +1039,14 @@ defineExpose({ counts, switchDimension, dimensions: primaryDims });
 
 .asset-dimension-tabs :deep(.n-tabs-nav-scroll-content) {
   min-width: max-content;
+}
+
+@container asset-filter (width < 640px) {
+  .asset-project-filter,
+  .asset-query-input {
+    width: 100%;
+    max-width: none;
+    flex-basis: 100%;
+  }
 }
 </style>
