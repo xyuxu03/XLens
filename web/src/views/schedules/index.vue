@@ -332,8 +332,8 @@ const columns = computed<DataTableColumns<Api.Schedule.Schedule>>(() => [
     width: 160,
     fixed: 'right',
     render: row => {
-      const rowBtn = (label: string, onClick: () => void, disabled = false, loading = false) =>
-        h(NButton, { size: 'tiny', quaternary: true, disabled, loading, onClick }, { default: () => label });
+      const rowBtn = (label: string, onClick: () => void, disabled = false, isLoading = false) =>
+        h(NButton, { size: 'tiny', quaternary: true, disabled, loading: isLoading, onClick }, { default: () => label });
       if (!canWrite.value) return rowBtn('变更', () => openChanges(row));
       return h('div', { class: 'xl-row-actions' }, [
         rowBtn('执行', () => runNow(row), Boolean(runningId.value), runningId.value === row.id),

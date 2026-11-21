@@ -311,8 +311,7 @@ const stageProgress = computed(() => {
   const stages = detail.value?.stages ?? [];
   return { done: stages.filter(s => s.status === 'done').length, total: stages.length };
 });
-/** 已运行时长：运行中按当前时间算，结束的按 finished_at 算 */
-const runDuration = computed(() => formatDuration(detail.value?.started_at, detail.value?.finished_at));
+/** 已运行时长由阶段表格的 formatDuration 列展示；这里不再单独计算。 */
 
 /** 「新增资产」空状态要区分：未开始 / 执行中 / 已完成无新增 / 失败 */
 const diffEmptyDescription = computed(() => {
