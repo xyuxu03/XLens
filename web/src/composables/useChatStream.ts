@@ -17,20 +17,32 @@ export interface ChatTurnHandlers {
  *
  * 负责：并发保护（同一时刻只允许一轮）、取消（切页面/点停止时中断连接）、
  * 把 SSE 事件分发给视图层。视图只关心"往消息列表里追加什么"。
+ *
+ * 每轮捕获自己的 controller 和递增 runId，只允许当前轮次修改共享状态。
+ * 这防止"停止后立即重发"竞态：旧轮的 catch/finally 不再覆盖新轮的
+ * streaming/controller 状态。
  */
 export function useChatStream() {
   const streaming = ref(false);
-  let controller: AbortController | null = null;
+  // currentController is the controller of the most recent send. Each send
+  // captures its own controller; only the latest run may clear streaming.
+  let currentController: AbortController | null = null;
+  let runId = 0;
 
   async function send(request: Api.AI.ChatRequest, handlers: ChatTurnHandlers) {
     if (streaming.value) return;
     streaming.value = true;
-    controller = new AbortController();
+    const myRunId = ++runId;
+    const controller = new AbortController();
+    currentController = controller;
 
     try {
       await streamAIChat(request, {
         signal: controller.signal,
         onEvent: event => {
+          // Only the current run dispatches events; a stale run whose
+          // promise settled after a new send started is ignored.
+          if (myRunId !== runId) return;
           switch (event.type) {
             case 'delta':
               if (event.text) handlers.onDelta(event.text);
@@ -48,19 +60,31 @@ export function useChatStream() {
         }
       });
     } catch (error) {
-      // 主动取消不算错误，也不弹提示。
-      if (controller?.signal.aborted) return;
+      // Stale run: do not touch shared state.
+      if (myRunId !== runId) return;
+      // Active cancellation (stop() or unmount) is not an error.
+      if (controller.signal.aborted) return;
       handlers.onError(error instanceof Error ? error.message : String(error));
     } finally {
-      streaming.value = false;
-      controller = null;
+      // Only the current run clears the streaming flag. A stale run that
+      // settled after a new send started must not reset streaming (the new
+      // run owns it now).
+      if (myRunId === runId) {
+        streaming.value = false;
+        if (currentController === controller) {
+          currentController = null;
+        }
+      }
     }
   }
 
   /** 中断当前轮次：后端随请求上下文取消模型调用。 */
   function stop() {
-    controller?.abort();
-    controller = null;
+    if (currentController) {
+      currentController.abort();
+      // Do not null currentController here: the running send's finally
+      // checks `currentController === controller` to decide cleanup.
+    }
     streaming.value = false;
   }
 

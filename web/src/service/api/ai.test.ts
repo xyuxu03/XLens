@@ -1,7 +1,15 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const { requestMock } = vi.hoisted(() => ({ requestMock: vi.fn() }));
-vi.mock('../request', () => ({ request: requestMock, getAuthorization: vi.fn(), xlensBaseURL: '/api/v1' }));
+const { requestMock, authFetchMock } = vi.hoisted(() => ({
+  requestMock: vi.fn(),
+  authFetchMock: vi.fn()
+}));
+vi.mock('../request', () => ({
+  request: requestMock,
+  getAuthorization: vi.fn(),
+  authFetch: authFetchMock,
+  xlensBaseURL: '/api/v1'
+}));
 
 import {
   analyzeAIJS,

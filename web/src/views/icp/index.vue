@@ -4,6 +4,7 @@ import { NAlert, NButton, NDataTable, NInput, NInputGroup, NSpin, NTag } from 'n
 import type { DataTableColumns } from 'naive-ui';
 import { fetchICP } from '@/service/api';
 import { formatDateTime } from '@/utils/format';
+import { csvCell } from '@/utils/csv';
 import PageHero, { type HeroStat } from '@/components/custom/layout/page-hero.vue';
 import EmptyState from '@/components/custom/ui/empty-state.vue';
 
@@ -133,7 +134,7 @@ function exportRecords() {
     record.main_licence ?? '',
     record.update_record_time ?? ''
   ]);
-  const csv = [header, ...rows].map(row => row.map(value => `"${String(value).replace(/"/g, '""')}"`).join(',')).join('\n');
+  const csv = [header, ...rows].map(row => row.map(value => csvCell(value)).join(',')).join('\n');
   const url = URL.createObjectURL(new Blob([`﻿${csv}`], { type: 'text/csv;charset=utf-8' }));
   const anchor = document.createElement('a');
   anchor.href = url;

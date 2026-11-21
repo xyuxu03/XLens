@@ -42,6 +42,12 @@ function createCommonRequest<
       const abortController = new AbortController();
       config.signal = abortController.signal;
       abortControllerMap.set(requestId, abortController);
+      // Clean up the controller when the request settles so long-running
+      // console sessions do not accumulate dead controllers (the old code
+      // only cleared on cancelAllRequest, so every completed request left
+      // a controller + its references in the map forever).
+      const cleanup = () => abortControllerMap.delete(requestId);
+      abortController.signal.addEventListener('abort', cleanup, { once: true });
     }
 
     // handle config by hook
@@ -78,6 +84,18 @@ function createCommonRequest<
       return Promise.reject(backendError);
     },
     async (error: AxiosError<ResponseData>) => {
+      // 401 and other non-2xx responses with a response object are routed
+      // through onBackendFail too, so the 401 refresh-and-retry logic in
+      // the app's onBackendFail actually runs. The old validateStatus
+      // (isHttpSuccess = 2xx|304) sent 401 directly to this rejected
+      // branch, bypassing onBackendFail entirely — the refresh token was
+      // never used and the user was never logged out.
+      if (error.response) {
+        const fail = await opts.onBackendFail(error.response, instance);
+        if (fail) {
+          return fail;
+        }
+      }
       await opts.onError(error);
 
       return Promise.reject(error);

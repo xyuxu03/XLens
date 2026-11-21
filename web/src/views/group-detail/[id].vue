@@ -40,19 +40,30 @@ const query = useRouteQueryState(
   { mode: 'push' }
 );
 const activeTab = computed<'overview' | 'scans' | 'config'>({
-  get: () => query.tab,
+  get: () => {
+    // Viewer deep-linking to ?tab=config is redirected to overview: the
+    // config tab is hidden from viewers (v-if="canWrite"), but the URL
+    // could still carry tab=config from a shared link. Without this guard
+    // the config panel renders for a viewer even though the tab is hidden.
+    if (query.tab === 'config' && !canWrite.value) return 'overview';
+    return query.tab;
+  },
   set: value => {
     query.tab = value;
   }
 });
 const scans = ref<Api.Scan.Scan[]>([]);
 const scansLoading = ref(false);
+const scanTotal = ref(0);
 
 async function loadScans() {
   scansLoading.value = true;
-  const { data, error } = await fetchListScansPaged({ project_id: projectId, limit: 100, offset: 0 });
+  const { data, error } = await fetchListScansPaged({ project_id: projectId, limit: 100, offset: 0, with_total: true });
   scansLoading.value = false;
-  if (!error && data) scans.value = data.items ?? [];
+  if (!error && data) {
+    scans.value = data.items ?? [];
+    scanTotal.value = data.total ?? scans.value.length;
+  }
 }
 
 const runningScans = computed(() => scans.value.filter(s => s.status === 'running' || s.status === 'pending').length);
@@ -64,7 +75,7 @@ const recentScans = computed(() =>
 );
 
 const heroStats = computed<HeroStat[]>(() => [
-  { icon: 'mdi:clipboard-list-outline', label: '扫描任务', value: scans.value.length, tone: 'primary' },
+  { icon: 'mdi:clipboard-list-outline', label: '扫描任务', value: scanTotal.value, tone: 'primary' },
   { icon: 'mdi:progress-clock', label: '进行中', value: runningScans.value, tone: 'info' },
   { icon: 'mdi:check-circle-outline', label: '已完成', value: doneScans.value, tone: 'success' },
   { icon: 'mdi:radar', label: '累计发现', value: totalFindings.value.toLocaleString(), tone: 'warning' }

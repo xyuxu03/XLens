@@ -1,10 +1,9 @@
-import { getAuthorization } from '../request/shared';
-import { request, xlensBaseURL } from '../request';
+import { getAuthorization, request, xlensBaseURL, authFetch } from '../request';
 
 async function ruleFileRequest(path: string, init?: RequestInit): Promise<Blob> {
   const headers = new Headers(init?.headers);
   headers.set('Authorization', getAuthorization() ?? '');
-  const res = await fetch(`${xlensBaseURL}${path}`, { ...init, headers });
+  const res = await authFetch(`${xlensBaseURL}${path}`, { ...init, headers });
   if (!res.ok) {
     const text = await res.text();
     let message = text;
@@ -94,12 +93,12 @@ export function fetchNucleiStats() {
 export async function uploadNucleiTemplates(file: File): Promise<{ extracted: number; total: number }> {
   const form = new FormData();
   form.append('file', file);
-  const res = await fetch(`${xlensBaseURL}/rules/nuclei/upload`, {
+  const res = await authFetch(`${xlensBaseURL}/rules/nuclei/upload`, {
     method: 'POST',
     headers: { Authorization: getAuthorization() ?? '' },
     body: form
   });
-  const data = await res.json();
+  const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(data?.error || `上传失败：HTTP ${res.status}`);
   return data;
 }
@@ -136,12 +135,12 @@ export async function uploadDictionary(name: string, file: File) {
   const form = new FormData();
   form.append('name', name);
   form.append('file', file);
-  const res = await fetch(`${xlensBaseURL}/rules/dictionaries/upload`, {
+  const res = await authFetch(`${xlensBaseURL}/rules/dictionaries/upload`, {
     method: 'POST',
     headers: { Authorization: getAuthorization() ?? '' },
     body: form
   });
-  const data = await res.json();
+  const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(data?.error || `字典上传失败：HTTP ${res.status}`);
   return data as { name: string; uploaded: boolean; custom: boolean; count: number; size: number };
 }

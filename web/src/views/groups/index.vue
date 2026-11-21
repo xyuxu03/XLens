@@ -13,6 +13,7 @@ import {
   fetchListScansPaged
 } from '@/service/api';
 import { formatFromNow } from '@/utils/format';
+import { csvCell } from '@/utils/csv';
 import { splitScopeText as splitScope, projectScopeList as scopeList } from '@/utils/scope';
 import { MODAL_WIDTH } from '@/constants/ui';
 import PageHero from '@/components/custom/layout/page-hero.vue';
@@ -199,7 +200,7 @@ function exportGroups() {
   ]);
   const csv = [
     'id,group,name,scope,scans',
-    ...rows.map(row => row.map(value => `"${String(value).replace(/"/g, '""')}"`).join(','))
+    ...rows.map(row => row.map(value => csvCell(value)).join(','))
   ].join('\n');
   const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
   const anchor = document.createElement('a');

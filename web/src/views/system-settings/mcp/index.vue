@@ -14,6 +14,7 @@ import {
   fetchUpdateMCPTokenPolicy
 } from '@/service/api';
 import { formatFromNow } from '@/utils/format';
+import { csvCell } from '@/utils/csv';
 import { copyToClipboard } from '@/utils/clipboard';
 import { useTablePage } from '@/composables/useTablePage';
 import { usePagedQuery } from '@/composables/usePagedQuery';
@@ -243,13 +244,25 @@ const callColumns: DataTableColumns<Api.Audit.LogEntry> = [
   }
 ];
 async function exportCalls() {
-  const { data, error } = await fetchAuditLogs({ ...callQuery.value, limit: 500, offset: 0 });
-  if (error || !data) return;
-  const rows = data.items.map(row => {
+  // Page through the full result set instead of capping at 500. A cap
+  // silently truncated larger audit histories; the export looked complete
+  // but was missing every record past 500.
+  const allItems: Api.Audit.LogEntry[] = [];
+  let offset = 0;
+  const exportPageSize = 200;
+  // Safety ceiling: 10000 records keeps a runaway export bounded.
+  for (let i = 0; i < 50; i++) {
+    const { data, error } = await fetchAuditLogs({ ...callQuery.value, limit: exportPageSize, offset });
+    if (error || !data) return;
+    allItems.push(...data.items);
+    if (data.items.length < exportPageSize) break;
+    offset += exportPageSize;
+  }
+  const rows = allItems.map(row => {
     const detail = callDetail(row);
     return [row.created_at, row.actor, row.object_id ?? '', detail.outcome ?? '', detail.duration_ms ?? 0, detail.transport ?? '', detail.project_id ?? '', detail.params_sha256 ?? ''];
   });
-  const csv = ['created_at,actor,tool,outcome,duration_ms,transport,project_id,params_sha256', ...rows.map(row => row.map(value => `"${String(value).replace(/"/g, '""')}"`).join(','))].join('\n');
+  const csv = ['created_at,actor,tool,outcome,duration_ms,transport,project_id,params_sha256', ...rows.map(row => row.map(value => csvCell(value)).join(','))].join('\n');
   const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
   const anchor = document.createElement('a');
   anchor.href = url;

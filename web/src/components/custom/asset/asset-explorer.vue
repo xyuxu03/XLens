@@ -10,6 +10,7 @@ import {
   fetchBulkDeleteAssets
 } from '@/service/api';
 import { formatFromNow, profileKindForAssetType } from '@/utils/format';
+import { csvCell } from '@/utils/csv';
 import AssetGraphDrawer from '@/components/custom/asset-graph-drawer/index.vue';
 import SvgIcon from '@/components/custom/svg-icon.vue';
 import AssetDetailDrawer from './asset-detail-drawer.vue';
@@ -388,7 +389,7 @@ async function exportCsv() {
   const rows = data.map(a => [a.type, a.value, a.source ?? '', a.last_seen, JSON.stringify(a.attrs ?? {})]);
   const csv = [
     'type,value,source,last_seen,attrs',
-    ...rows.map(r => r.map(v => `"${String(v).replace(/"/g, '""')}"`).join(','))
+    ...rows.map(r => r.map(v => csvCell(v)).join(','))
   ].join('\n');
   const blob = new Blob([`﻿${csv}`], { type: 'text/csv;charset=utf-8' });
   const url = URL.createObjectURL(blob);

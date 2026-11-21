@@ -239,6 +239,8 @@ declare namespace Api {
       strategy?: string;
       /** only scans fanned out from this batch */
       batch_id?: string;
+      /** with_total=1 makes the backend return {items,total} instead of a bare array */
+      with_total?: boolean;
     }
 
     type BatchStatus = 'pending' | 'running' | 'partial' | 'completed' | 'failed' | 'cancelled';

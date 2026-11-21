@@ -162,6 +162,13 @@ const loginError = ref('');
       return true;
     }
 
+    // getUserInfo failed (network/500, not 401): clear the tokens we just
+    // stored so the router guard does not treat the user as logged in with
+    // a token whose session is incomplete. Without this, a login that
+    // succeeded at the API but failed to load user info left the user in a
+    // half-logged-in state (localStorage has a token, store does not).
+    clearAuthStorage();
+
     return false;
   }
 

@@ -1,4 +1,4 @@
-import { getAuthorization, request, xlensBaseURL } from '../request';
+import { getAuthorization, request, xlensBaseURL, authFetch } from '../request';
 
 export function fetchAIConfig() {
   return request<Api.AI.PublicConfig>({ url: '/ai/config' });
@@ -95,7 +95,7 @@ export async function streamAIChat(data: Api.AI.ChatRequest, options: ChatStream
   const authorization = getAuthorization();
   if (authorization) headers.Authorization = authorization;
 
-  const resp = await fetch(`${xlensBaseURL}/ai/chat`, {
+  const resp = await authFetch(`${xlensBaseURL}/ai/chat`, {
     method: 'POST',
     headers,
     body: JSON.stringify(data),
@@ -129,6 +129,12 @@ export async function streamAIChat(data: Api.AI.ChatRequest, options: ChatStream
     if (!event.type && eventName) event.type = eventName as Api.AI.ChatEventType;
     options.onEvent(event);
     if (event.type === 'done' && event.response) result = event.response;
+    // error events are surfaced via onEvent (the caller's onError fires
+    // there). Record streamError so the stream ends with a throw only when
+    // no done event followed; the throw lets the outer catch distinguish
+    // a failed stream from an aborted one. Do NOT double-report: the outer
+    // catch suppresses AbortError and re-thrown streamError is the
+    // non-abort signal for useChatStream's single onError call.
     if (event.type === 'error') streamError = event.error || '对话失败';
   };
 
@@ -151,8 +157,6 @@ export async function streamAIChat(data: Api.AI.ChatRequest, options: ChatStream
   if (!result) throw new Error('对话流意外结束，请重试');
   return result;
 }
-
-/** 读取已持久化的对话记录（刷新后恢复上下文）。 */
 export function fetchAIChatMessages(conversationId = 'default', projectId?: string) {
   return request<Api.AI.ChatMessageList>({ url: '/ai/chat/messages', params: { conversation_id: conversationId, project_id: projectId } });
 }
