@@ -10,14 +10,13 @@ import (
 	"regexp"
 	"strings"
 	"sync"
-	"unicode/utf8"
 
 	"github.com/cloudflare/ahocorasick"
-	"github.com/xyuxu/xlens/internal/seeds"
-	"golang.org/x/text/encoding/simplifiedchinese"
+	"github.com/xyuxu/xlens/internal/rulesdata"
 )
 
-// arlWebappJSONPath is the seed-relative path to the ARL webapp corpus.
+// arlWebappJSONPath is the rule-data-relative path to the unified fingerprint
+// corpus (ARL+fscan merged into one webapp.json).
 const arlWebappJSONPath = "webapp.json"
 
 type arlRule struct {
@@ -45,13 +44,13 @@ var (
 	builtinErr  error
 )
 
-// builtinLoader is the seed loader used to read webapp.json. Set once via
-// SetSeedLoader; nil degrades to an empty built-in matcher.
-var builtinLoader *seeds.Loader
+// builtinLoader is the rule-data loader used to read webapp.json. Set once
+// via SetRuleLoader; nil degrades to an empty built-in matcher.
+var builtinLoader *rulesdata.Loader
 
-// SetSeedLoader installs the seed loader for the fingerprint package.
+// SetRuleLoader installs the rule-data loader for the fingerprint package.
 // Called once from cmd/xlens after the data directory is resolved.
-func SetSeedLoader(loader *seeds.Loader) {
+func SetRuleLoader(loader *rulesdata.Loader) {
 	builtinLoader = loader
 	// Reset the once so a re-init (tests) re-reads with the new loader.
 	builtinOnce = sync.Once{}
@@ -190,61 +189,17 @@ func matchSet(m *ahocorasick.Matcher, metas []patternMeta, text string, fieldStr
 	}
 }
 
-// MatchBuiltinAttrs matches the ported ARL rules plus the fscan dataset
-// against http_probe attrs.
+// MatchBuiltinAttrs matches the unified fingerprint corpus (ARL+fscan merged
+// into one webapp.json) against http_probe attrs.
 func MatchBuiltinAttrs(attrs map[string]any) []string {
-	arl := matchARLAttrs(attrs)
-	return dedupe(append(arl, matchFscan(attrs)...))
-}
-
-func matchARLAttrs(attrs map[string]any) []string {
-	m := loadBuiltin()
-	if m == nil {
-		return nil
-	}
-	ev := map[string]*evidence{}
-	body := attrText(attrs, "body")
-	if !utf8.ValidString(body) {
-		if decoded, err := simplifiedchinese.GBK.NewDecoder().String(body); err == nil {
-			body = decoded
-		}
-	}
-	matchSet(m.body, m.bodyMeta, body, false, ev)
-	matchSet(m.title, m.titleMeta, attrText(attrs, "title"), true, ev)
-	headers := attrText(attrs, "raw_headers")
-	if headers == "" {
-		headers = attrText(attrs, "headers")
-	}
-	matchSet(m.headers, m.headMeta, headers, true, ev)
-	if hash := attrText(attrs, "favicon_hash"); hash != "" {
-		if name, ok := m.favicon[hash]; ok {
-			ev[name] = &evidence{count: 1, strong: true}
-		}
-	}
-	return collect(ev)
+	return matchFscan(attrs)
 }
 
 var titleRE = regexp.MustCompile(`(?is)<title[^>]*>(.*?)</title>`)
 
-// MatchBuiltinHTML matches body/title rules (ARL + fscan) against
-// browser-rendered HTML.
+// MatchBuiltinHTML matches body/title rules against browser-rendered HTML.
 func MatchBuiltinHTML(html string) []string {
-	return dedupe(append(matchARLHTML(html), matchFscanHTML(html)...))
-}
-
-func matchARLHTML(html string) []string {
-	m := loadBuiltin()
-	if m == nil {
-		return nil
-	}
-	title := ""
-	if mm := titleRE.FindStringSubmatch(html); len(mm) > 1 {
-		title = mm[1]
-	}
-	ev := map[string]*evidence{}
-	matchSet(m.body, m.bodyMeta, html, false, ev)
-	matchSet(m.title, m.titleMeta, title, true, ev)
-	return collect(ev)
+	return matchFscanHTML(html)
 }
 
 func collect(ev map[string]*evidence) []string {

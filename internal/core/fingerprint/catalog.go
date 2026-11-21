@@ -1,13 +1,16 @@
-// Package fingerprint exposes the embedded rule corpora (ARL webapp.json and
-// the normalized fscan dataset) as a browsable catalog. Matching stays in
-// builtin.go/fscan.go; this file only flattens the corpora for the read-only
+// Package fingerprint exposes the rule-data fingerprint corpus (unified
+// webapp.json, ARL+fscan merged) as a browsable catalog. Matching stays in
+// builtin.go/fscan.go; this file only flattens the corpus for the read-only
 // "fingerprint library" view in the console.
+//
+// The corpus is loaded from <data>/rules/webapp.json at runtime via the
+// rule-data loader; Catalog returns an empty slice when the data bundle is
+// not installed.
 package fingerprint
 
 import (
 	"encoding/json"
 	"sort"
-	"strconv"
 	"strings"
 	"sync"
 )
@@ -51,31 +54,13 @@ func buildCatalog() {
 		catalogRules = append(catalogRules, rule)
 	}
 
+	// The unified webapp.json (fscan format) carries the merged ARL+fscan
+	// fingerprint corpus. A single read replaces the old two-file load.
 	if builtinLoader != nil {
 		if data, _ := builtinLoader.ReadFile(arlWebappJSONPath); data != nil {
-			var arl map[string]arlRule
-			if err := json.Unmarshal(data, &arl); err == nil {
-				for name, rule := range arl {
-					for _, p := range rule.HTML {
-						add(CatalogRule{Name: name, Field: FieldBody, Pattern: p})
-					}
-					for _, p := range rule.Title {
-						add(CatalogRule{Name: name, Field: FieldTitle, Pattern: p})
-					}
-					for _, p := range rule.Headers {
-						add(CatalogRule{Name: name, Field: FieldHeaders, Pattern: p})
-					}
-					for _, h := range rule.FaviconHash {
-						add(CatalogRule{Name: name, Field: "favicon", Pattern: strconv.Itoa(h)})
-					}
-				}
-			}
-		}
-
-		if data, _ := builtinLoader.ReadFile(fscanJSONPath); data != nil {
-			var fscan fscanFile
-			if err := json.Unmarshal(data, &fscan); err == nil {
-				for _, rule := range fscan.Rules {
+			var file fscanFile
+			if err := json.Unmarshal(data, &file); err == nil {
+				for _, rule := range file.Rules {
 					for _, matcher := range rule.Matchers {
 						switch matcher.Type {
 						case "word":

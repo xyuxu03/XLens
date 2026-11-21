@@ -8,7 +8,7 @@ xlens-vX.Y.Z-linux-amd64.tar.gz
     ├── xlens                    # 二进制（内嵌 Vue 控制台 + DB 迁移）
     ├── config.yaml              # 预置配置（监听地址、端口、模板路径等）
     ├── data/
-    │   ├── seeds/               # 指纹语料、字典、Nuclei 种子模板、暴力词表
+    │   ├── rules/               # 指纹语料、字典、Nuclei 种子模板、暴力词表
     │   └── nuclei-templates/    # 固定版本官方 Nuclei 模板（离线可用）
     ├── xlens.service             # systemd 单元
     ├── install.sh               # 可选：安装到 /opt/xlens + 权限收紧
@@ -17,7 +17,7 @@ xlens-vX.Y.Z-linux-amd64.tar.gz
 
 **二进制内嵌**：Vue 控制台（`go:embed`）、SQLite 迁移 SQL。这些是程序自管理的一部分，不适合外置。
 
-**外置数据**：指纹/字典/Nuclei 种子/词表在 `data/seeds/`；官方 Nuclei 模板在 `data/nuclei-templates/`。程序启动时从 `<data>/seeds/` 加载种子并灌入数据库；缺失时降级为空数据集（程序照常启动，内置规则为空）。
+**外置数据**：指纹/字典/Nuclei 种子/词表在 `data/rules/`；官方 Nuclei 模板在 `data/nuclei-templates/`。程序启动时从 `<data>/rules/` 加载规则数据并灌入数据库；缺失时降级为空数据集（程序照常启动，内置规则为空）。
 
 ## 安装
 
@@ -56,7 +56,7 @@ sudo systemctl start xlens
 
 1. 程序读取 `/var/lib/xlens/config/config.yaml`，初始化 SQLite 数据库（`/var/lib/xlens/xlens.db`）。
 2. 自动运行数据库迁移。
-3. 从 `/var/lib/xlens/data/seeds/` 加载种子数据（指纹、字典、Nuclei 种子）灌入数据库。
+3. 从 `/var/lib/xlens/data/rules/` 加载规则数据（指纹、字典、Nuclei 种子）灌入数据库。
 4. 加载 `/var/lib/xlens/data/nuclei-templates/` 下的官方 Nuclei 模板。
 5. 启动 Web 控制台，监听 `config.yaml` 中 `listen` 指定的地址。
 
@@ -71,7 +71,7 @@ sudo systemctl start xlens
 ```yaml
 listen: "127.0.0.1:8080"        # 监听地址；公网部署必须用 HTTPS 反代
 
-# 种子数据目录：<data>/seeds/（指纹、字典、Nuclei 种子）
+# 种子数据目录：<data>/rules/（指纹、字典、Nuclei 种子）
 # 缺失时程序照常启动但内置规则为空
 
 adapters:

@@ -8,7 +8,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/xyuxu/xlens/internal/scanner/pipeline"
-	"github.com/xyuxu/xlens/internal/seeds"
+	"github.com/xyuxu/xlens/internal/rulesdata"
 )
 
 // TestAllStrategiesValidate: every strategy template must pass the pipeline
@@ -187,14 +187,14 @@ func TestNoBruteDropsStage(t *testing.T) {
 // a custom file replaces it. The seed dictionary must be large enough for
 // real-world subdomain bruteforcing (ARL-class ~19k entries).
 func TestLoadBruteWords(t *testing.T) {
-	// Install a seed loader pointing at the repo's words.txt so the runtime
-	// seed-loading path works in tests without a full data directory.
+	// Install a rule-data loader pointing at the repo's brute-words.txt so
+	// the runtime rule-loading path works in tests without a full data dir.
 	dataDir := t.TempDir()
-	require.NoError(t, os.MkdirAll(filepath.Join(dataDir, "seeds"), 0o755))
-	wordsSrc, err := os.ReadFile("words.txt")
+	require.NoError(t, os.MkdirAll(filepath.Join(dataDir, "rules", "dicts"), 0o755))
+	wordsSrc, err := os.ReadFile("../rules-data/dicts/brute-words.txt")
 	require.NoError(t, err)
-	require.NoError(t, os.WriteFile(filepath.Join(dataDir, "seeds", "words.txt"), wordsSrc, 0o644))
-	SetSeedLoader(seeds.New(dataDir, nil))
+	require.NoError(t, os.WriteFile(filepath.Join(dataDir, "rules", "dicts", "brute-words.txt"), wordsSrc, 0o644))
+	SetRuleLoader(rulesdata.New(dataDir, nil))
 
 	embedded, err := LoadBruteWords("")
 	require.NoError(t, err)

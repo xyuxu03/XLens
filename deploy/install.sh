@@ -27,7 +27,7 @@ install -m 0755 "$PKG_ROOT/xlens" "$INSTALL_BIN"
 
 echo "→ installing data bundle to $DATA_DIR/data"
 mkdir -p "$DATA_DIR"
-# Copy seeds and nuclei-templates; preserve directory structure.
+# Copy rule data and nuclei-templates; preserve directory structure.
 if [[ -d "$PKG_ROOT/data" ]]; then
   rm -rf "$DATA_DIR/data.new"
   cp -r "$PKG_ROOT/data" "$DATA_DIR/data.new"
@@ -56,7 +56,7 @@ echo "→ tightening permissions"
 # Database, WAL, SHM, auth-secret and config must be 0600.
 chmod 0600 "$CONFIG_DIR/config.yaml" 2>/dev/null || true
 find "$DATA_DIR" -maxdepth 1 -type f \( -name 'xlens.db' -o -name 'xlens.db-wal' -o -name 'xlens.db-shm' -o -name 'auth-secret' \) -exec chmod 0600 {} + 2>/dev/null || true
-# Seeds and templates are data, not secrets: 0644 is fine, but the
+# Rule data and templates are data, not secrets: 0644 is fine, but the
 # directory tree should not be world-writable.
 find "$DATA_DIR/data" -type d -exec chmod 0755 {} + 2>/dev/null || true
 find "$DATA_DIR/data" -type f -exec chmod 0644 {} + 2>/dev/null || true

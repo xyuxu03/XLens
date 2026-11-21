@@ -13,18 +13,18 @@ import (
 
 	"github.com/xyuxu/xlens/internal/core/cdn"
 	"github.com/xyuxu/xlens/internal/core/fingerprint"
-	"github.com/xyuxu/xlens/internal/seeds"
+	"github.com/xyuxu/xlens/internal/rulesdata"
 )
 
 // seedAssets loads bundled rule-data assets (dictionaries, Nuclei seed
-// templates, fingerprint/CDN JSON) from <data>/seeds/ instead of embedding
-// them in the binary. A fresh binary without the seed bundle boots with
+// templates, fingerprint/CDN JSON) from <data>/rules/ instead of embedding
+// them in the binary. A fresh binary without the rule bundle boots with
 // empty data sets (logged once) rather than crashing.
-var seedAssets *seeds.Loader
+var seedAssets *rulesdata.Loader
 
-// UseSeedAssets installs the runtime seed loader. Called once from
+// UseSeedAssets installs the runtime rule-data loader. Called once from
 // cmd/xlens after the data directory is resolved.
-func UseSeedAssets(loader *seeds.Loader) { seedAssets = loader }
+func UseSeedAssets(loader *rulesdata.Loader) { seedAssets = loader }
 
 // SeedBuiltinRuleAssets syncs the bundled wordlists, Nuclei templates and
 // fingerprint rules on every boot. Product-owned namespaces are refreshed on
@@ -35,13 +35,13 @@ func UseSeedAssets(loader *seeds.Loader) { seedAssets = loader }
 // the embedded Nuclei engine, so only constrained passive checks are ported:
 // single-rule pure-GET probes without writes, payloads or interactsh.
 // Original authors and source links are credited in each template's metadata.
-func SeedBuiltinRuleAssets(ctx context.Context, loader *seeds.Loader, dataDir, templateRoot string, cdns *CDNService, fps *FingerprintService) (map[string]int, error) {
+func SeedBuiltinRuleAssets(ctx context.Context, loader *rulesdata.Loader, dataDir, templateRoot string, cdns *CDNService, fps *FingerprintService) (map[string]int, error) {
 	if loader != nil {
 		UseSeedAssets(loader)
 		// The fingerprint package reads webapp.json/fscan.json from the
 		// same seed loader; install it so CatalogRules/MatchBuiltin find
 		// the corpora without a separate wiring step.
-		fingerprint.SetSeedLoader(loader)
+		fingerprint.SetRuleLoader(loader)
 	}
 	counts := map[string]int{}
 	var errs []error
@@ -94,7 +94,7 @@ func seedDictionaries(dataDir string) (int, error) {
 		return 0, nil
 	}
 	root := filepath.Join(dataDir, "dictionaries")
-	entries, err := seedAssets.ReadDir("dictionaries")
+	entries, err := seedAssets.ReadDir("dicts", "dictionaries")
 	if err != nil || entries == nil {
 		return 0, err
 	}
@@ -111,7 +111,7 @@ func seedDictionaries(dataDir string) (int, error) {
 		if err != nil {
 			return seeded, err
 		}
-		data, err := seedAssets.ReadFile("dictionaries", e.Name())
+		data, err := seedAssets.ReadFile("dicts", "dictionaries", e.Name())
 		if err != nil {
 			return seeded, err
 		}

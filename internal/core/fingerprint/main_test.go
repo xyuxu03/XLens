@@ -5,38 +5,35 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/xyuxu/xlens/internal/seeds"
+	"github.com/xyuxu/xlens/internal/rulesdata"
 )
 
-// TestMain installs a seed loader pointing at the repository's bundled
-// webapp.json and fscan.json so the builtin/fscan matchers have data to
-// load during tests. The seed files live under data/ relative to the
-// package directory (they are no longer embedded in the binary).
+// TestMain installs a rule-data loader pointing at the repository's bundled
+// webapp.json (the unified ARL+fscan fingerprint corpus) so the builtin
+// matcher has data to load during tests. The merged webapp.json lives under
+// internal/rules-data/ relative to the repository root.
 func TestMain(m *testing.M) {
-	dataDir, err := os.MkdirTemp("", "xlens-fp-seeds-")
+	dataDir, err := os.MkdirTemp("", "xlens-fp-rules-")
 	if err != nil {
 		panic(err)
 	}
 	defer os.RemoveAll(dataDir)
 
-	seedDir := filepath.Join(dataDir, "seeds")
-	if err := os.MkdirAll(seedDir, 0o755); err != nil {
+	rulesDir := filepath.Join(dataDir, "rules")
+	if err := os.MkdirAll(rulesDir, 0o755); err != nil {
 		panic(err)
 	}
-	// Copy the seed files from the package's data/ directory into the
-	// temporary seed directory the loader expects.
-	for _, name := range []string{"webapp.json", "fscan.json"} {
-		src := filepath.Join("data", name)
-		data, err := os.ReadFile(src)
-		if err != nil {
-			// Seed files may be absent in some checkouts; tests that
-			// depend on them will fail with a clear assertion.
-			continue
-		}
-		if err := os.WriteFile(filepath.Join(seedDir, name), data, 0o644); err != nil {
+	// Copy the unified webapp.json from the repository's rules-data directory.
+	src := filepath.Join("..", "..", "rules-data", "webapp.json")
+	data, err := os.ReadFile(src)
+	if err != nil {
+		// Rule data may be absent in some checkouts; tests that depend on
+		// them will fail with a clear assertion.
+	} else {
+		if err := os.WriteFile(filepath.Join(rulesDir, "webapp.json"), data, 0o644); err != nil {
 			panic(err)
 		}
 	}
-	SetSeedLoader(seeds.New(dataDir, nil))
+	SetRuleLoader(rulesdata.New(dataDir, nil))
 	os.Exit(m.Run())
 }

@@ -12,7 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/xyuxu/xlens/internal/capability"
-	"github.com/xyuxu/xlens/internal/seeds"
+	"github.com/xyuxu/xlens/internal/rulesdata"
 )
 
 func TestFuzzFindsPathsAndSkipsBaseline(t *testing.T) {
@@ -72,14 +72,14 @@ func TestFuzzSkipsWildcardResponses(t *testing.T) {
 }
 
 func TestLoadWordlistInlineAndExtensions(t *testing.T) {
-	// Install a seed loader pointing at the repo's wordlist.txt so the
-	// runtime seed-loading path works in tests.
+	// Install a rule-data loader pointing at the repo's fuzz-paths.txt so
+	// the runtime rule-loading path works in tests.
 	dataDir := t.TempDir()
-	require.NoError(t, os.MkdirAll(filepath.Join(dataDir, "seeds"), 0o755))
-	wl, err := os.ReadFile("wordlist.txt")
+	require.NoError(t, os.MkdirAll(filepath.Join(dataDir, "rules", "dicts"), 0o755))
+	wl, err := os.ReadFile("../../rules-data/dicts/fuzz-paths.txt")
 	require.NoError(t, err)
-	require.NoError(t, os.WriteFile(filepath.Join(dataDir, "seeds", "wordlist.txt"), wl, 0o644))
-	SetSeedLoader(seeds.New(dataDir, nil))
+	require.NoError(t, os.WriteFile(filepath.Join(dataDir, "rules", "dicts", "fuzz-paths.txt"), wl, 0o644))
+	SetRuleLoader(rulesdata.New(dataDir, nil))
 
 	require.Equal(t, []string{"a", "b", "c"}, LoadWordlist("a,b,c"))
 	require.NotEmpty(t, LoadWordlist(""))

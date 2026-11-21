@@ -13,7 +13,7 @@ import (
 
 func TestAttemptLimiterBlocksAfterMaxFailures(t *testing.T) {
 	l := &attemptLimiter{entries: map[string]*attemptEntry{}, max: 3, window: time.Minute, lockout: 5 * time.Minute}
-	key := "u:alice"
+	key := "203.0.113.1|alice"
 	for i := 0; i < 2; i++ {
 		l.fail(key)
 		_, blocked := l.blocked(key)
@@ -28,7 +28,7 @@ func TestAttemptLimiterBlocksAfterMaxFailures(t *testing.T) {
 	require.False(t, blocked)
 }
 
-func TestRateKeyUsesUserNameAcrossClientIPs(t *testing.T) {
+func TestRateKeyCompositeIPAndUserName(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	keyFor := func(body, ip string) string {
 		recorder := httptest.NewRecorder()
@@ -37,11 +37,16 @@ func TestRateKeyUsesUserNameAcrossClientIPs(t *testing.T) {
 		ctx.Request.RemoteAddr = ip
 		return rateKey(ctx)
 	}
+	// Same IP + same username (case-insensitive) → same key.
 	aliceA := keyFor(`{"userName":"Alice"}`, "203.0.113.1:1")
-	aliceB := keyFor(`{"userName":"alice"}`, "203.0.113.2:1")
+	aliceB := keyFor(`{"userName":"alice"}`, "203.0.113.1:1")
+	require.Equal(t, aliceA, aliceB, "same IP + same username (case-insensitive) → same key")
+	// Different IP + same username → different key (prevents cross-IP lockout).
+	aliceC := keyFor(`{"userName":"alice"}`, "203.0.113.2:1")
+	require.NotEqual(t, aliceA, aliceC, "different IP + same username → different key (no cross-IP lockout)")
+	// Same IP + different username → different key (per-user isolation).
 	bob := keyFor(`{"userName":"bob"}`, "203.0.113.1:1")
-	require.Equal(t, aliceA, aliceB, "account throttling must work across source IPs")
-	require.NotEqual(t, aliceA, bob, "accounts sharing an IP have independent counters")
+	require.NotEqual(t, aliceA, bob, "same IP + different username → different key")
 }
 
 func TestLoginRateLimitMiddleware(t *testing.T) {

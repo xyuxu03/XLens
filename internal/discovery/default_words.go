@@ -5,7 +5,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/xyuxu/xlens/internal/seeds"
+	"github.com/xyuxu/xlens/internal/rulesdata"
 )
 
 // words.txt is the subdomain bruteforce wordlist (~19.7k entries, sourced
@@ -13,16 +13,16 @@ import (
 // <data>/seeds/words.txt at runtime; it is no longer embedded. A missing
 // file degrades to an empty wordlist (subdomain brute is skipped).
 
-const wordsSeedPath = "words.txt"
+const wordsSeedPath = "dicts/brute-words.txt"
 
 var (
-	wordsLoader    *seeds.Loader
+	wordsLoader    *rulesdata.Loader
 	defaultWordsMu = &sync.Mutex{}
 	defaultWords   []string
 )
 
-// SetSeedLoader installs the seed loader for the discovery package.
-func SetSeedLoader(loader *seeds.Loader) {
+// SetRuleLoader installs the rule-data loader for the discovery package.
+func SetRuleLoader(loader *rulesdata.Loader) {
 	wordsLoader = loader
 	defaultWordsMu.Lock()
 	defaultWords = nil // reparse on next use

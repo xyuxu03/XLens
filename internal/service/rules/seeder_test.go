@@ -10,7 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/xyuxu/xlens/internal/core/fingerprint"
-	"github.com/xyuxu/xlens/internal/seeds"
+	"github.com/xyuxu/xlens/internal/rulesdata"
 )
 
 // seedSourceDir is the repository-relative path to the seed assets. Tests
@@ -20,26 +20,14 @@ const seedSourceDir = "seeds"
 
 // seedTestLoader copies the repository's seed assets into a temporary
 // <dataDir>/seeds/ directory and returns a seeds.Loader rooted there.
-func seedTestLoader(t *testing.T, dataDir string) *seeds.Loader {
+func seedTestLoader(t *testing.T, dataDir string) *rulesdata.Loader {
 	t.Helper()
-	dst := filepath.Join(dataDir, "seeds")
+	dst := filepath.Join(dataDir, "rules")
 	require.NoError(t, os.MkdirAll(dst, 0o755))
-	// The seed assets live under the package directory in the repo.
-	// Resolve relative to the test working directory (package root).
-	copySeedTree(t, seedSourceDir, dst)
-	// The fingerprint corpora (webapp.json, fscan.json) live under the
-	// fingerprint package's data/ directory; copy them into the seeds
-	// root so fingerprint.SetSeedLoader finds them at runtime.
-	fpDataDir := filepath.Join("..", "..", "core", "fingerprint", "data")
-	for _, name := range []string{"webapp.json", "fscan.json"} {
-		src := filepath.Join(fpDataDir, name)
-		data, err := os.ReadFile(src)
-		if err != nil {
-			continue
-		}
-		require.NoError(t, os.WriteFile(filepath.Join(dst, name), data, 0o644))
-	}
-	return seeds.New(dataDir, nil)
+	// The rule-data assets live under internal/rules-data/ in the repo.
+	// Copy the entire tree into the temporary rules directory.
+	copySeedTree(t, "../../rules-data", dst)
+	return rulesdata.New(dataDir, nil)
 }
 
 func copySeedTree(t *testing.T, src, dst string) {

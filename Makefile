@@ -44,27 +44,26 @@ release-web:
 	cp -r web/dist internal/webui/dist
 	@printf 'not-built\n' > internal/webui/dist/.placeholder
 
-## stage-seeds: collect seed data (fingerprints, dictionaries, nuclei seeds,
-## brute wordlists) into <staging>/seeds/ for the release package. The binary
-## loads these from <data>/seeds/ at runtime; they are no longer embedded.
-stage-seeds:
-	@mkdir -p $(STAGING)/seeds/dictionaries $(STAGING)/seeds/nuclei
-	cp internal/core/fingerprint/data/webapp.json $(STAGING)/seeds/
-	cp internal/core/fingerprint/data/fscan.json $(STAGING)/seeds/
-	cp internal/service/rules/seeds/fingerprints.json $(STAGING)/seeds/
-	cp internal/service/rules/seeds/cdn.json $(STAGING)/seeds/
-	cp internal/discovery/words.txt $(STAGING)/seeds/
-	cp internal/adapter/httpfuzz/wordlist.txt $(STAGING)/seeds/
-	cp -r internal/service/rules/seeds/dictionaries/. $(STAGING)/seeds/dictionaries/
-	cp -r internal/service/rules/seeds/nuclei/. $(STAGING)/seeds/nuclei/
+## stage-rules: collect rule data (fingerprints, dictionaries, nuclei seeds,
+## brute/fuzz wordlists) into <staging>/rules/ for the release package. The
+## binary loads these from <data>/rules/ at runtime; they are not embedded.
+stage-rules:
+	@mkdir -p $(STAGING)/rules/dicts/dictionaries $(STAGING)/rules/nuclei
+	cp internal/rules-data/webapp.json $(STAGING)/rules/
+	cp internal/rules-data/fingerprints.json $(STAGING)/rules/
+	cp internal/rules-data/cdn.json $(STAGING)/rules/
+	cp -r internal/rules-data/nuclei/. $(STAGING)/rules/nuclei/
+	cp -r internal/rules-data/dicts/dictionaries/. $(STAGING)/rules/dicts/dictionaries/
+	cp internal/rules-data/dicts/brute-words.txt $(STAGING)/rules/dicts/
+	cp internal/rules-data/dicts/fuzz-paths.txt $(STAGING)/rules/dicts/
 
 ## release-pkg: build the distributable tar.gz: binary + prebuilt config.yaml +
-## seed bundle + nuclei-templates + systemd unit + install script + docs.
+## rule bundle + nuclei-templates + systemd unit + install script + docs.
 ## This is the production deliverable; the bare `release` binary is for dev.
 release-pkg: release
 	@rm -rf dist/$(PKG_NAME) dist/$(PKG_NAME).tar.gz
 	@mkdir -p dist/$(PKG_NAME)/data
-	$(MAKE) STAGING=dist/$(PKG_NAME)/data stage-seeds
+	$(MAKE) STAGING=dist/$(PKG_NAME)/data stage-rules
 	@cp $(BIN) dist/$(PKG_NAME)/
 	@cp config.example.yaml dist/$(PKG_NAME)/config.yaml
 	@cp deploy/xlens.service dist/$(PKG_NAME)/
@@ -104,20 +103,23 @@ run:
 bench:
 	$(GO) run ./cmd/xlens-bench --targets bench/targets.txt --out bench/report.md
 
-## fingerprints: regenerate the embedded fscan web-fingerprint dataset (dev-only).
-## Override FP_SOURCE to point at a different web_fingerprint_v4.json checkout.
-FP_SOURCE ?= ../参考项目/扫描工具/fscan-main/webscan/fingerprint/web_fingerprint_v4.json
+## fingerprints: regenerate the unified fingerprint corpus by merging the ARL
+## webapp.json and the existing fscan rules into one webapp.json (fscan format).
+## Override ARL_SOURCE to point at a different ARL webapp.json checkout.
+ARL_SOURCE ?= ../参考项目/扫描器/ARL-Next-main/backend/app/dicts/webapp.json
 fingerprints:
-	$(GO) run ./cmd/xlens-fpimport -fscan "$(FP_SOURCE)" \
-		-out internal/core/fingerprint/data/fscan.json \
-		-report bench/results/fingerprint-import.md
+	$(GO) run ./cmd/xlens-mergefp \
+		-arl "$(ARL_SOURCE)" \
+		-fscan internal/rules-data/webapp.json \
+		-out internal/rules-data/webapp.json
+	@echo "unified fingerprint corpus written to internal/rules-data/webapp.json"
 
 ## pocs: translate the passive subset of xray/fscan YAML PoCs into Nuclei seeds (dev-only).
 ## POC_SOURCE is the xray (or fscan webscan/pocs) checkout; see cmd/xlens-pocimport.
 POC_SOURCE ?= /tmp/xray-repo/pocs
 pocs:
 	$(GO) run ./cmd/xlens-pocimport -xray "$(POC_SOURCE)" \
-		-out internal/service/rules/seeds/nuclei \
+		-out internal/rules-data/nuclei \
 		-report bench/results/xray-poc-import.md
 
 migrate:

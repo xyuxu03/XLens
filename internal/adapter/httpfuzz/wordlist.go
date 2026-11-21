@@ -5,7 +5,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/xyuxu/xlens/internal/seeds"
+	"github.com/xyuxu/xlens/internal/rulesdata"
 )
 
 // wordlist.txt is the directory/content fuzzing wordlist (~1.3k entries,
@@ -13,16 +13,16 @@ import (
 // <data>/seeds/wordlist.txt at runtime; it is no longer embedded. A missing
 // file degrades to an empty wordlist (fuzz is skipped).
 
-const wordlistSeedPath = "wordlist.txt"
+const wordlistSeedPath = "dicts/fuzz-paths.txt"
 
 var (
-	wordlistLoader *seeds.Loader
+	wordlistLoader *rulesdata.Loader
 	wordlistMu     sync.Mutex
 	cachedWordlist []string
 )
 
-// SetSeedLoader installs the seed loader for the httpfuzz package.
-func SetSeedLoader(loader *seeds.Loader) {
+// SetRuleLoader installs the rule-data loader for the httpfuzz package.
+func SetRuleLoader(loader *rulesdata.Loader) {
 	wordlistLoader = loader
 	wordlistMu.Lock()
 	cachedWordlist = nil

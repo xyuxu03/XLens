@@ -63,7 +63,7 @@ import (
 	"github.com/xyuxu/xlens/internal/scanner/reduce"
 	"github.com/xyuxu/xlens/internal/scanner/scheduler"
 	"github.com/xyuxu/xlens/internal/scanner/worker"
-	"github.com/xyuxu/xlens/internal/seeds"
+	"github.com/xyuxu/xlens/internal/rulesdata"
 	"github.com/xyuxu/xlens/internal/service"
 	"github.com/xyuxu/xlens/internal/service/contract"
 	"github.com/xyuxu/xlens/internal/service/notify"
@@ -515,13 +515,13 @@ func buildRuntime(ctx context.Context, c *config.Config, layout *dirs.Layout, lo
 	svc.Fingerprints = rules.NewFingerprintService(store)
 	reduce.SetTechnologyMatcher(svc.Fingerprints.Match)
 	// Prime fresh deployments with starter wordlists, Nuclei templates and
-	// fingerprints; custom namespaces are preserved. Seeds are loaded from
-	// <data>/seeds/ (installed by the seed bundle or the release package).
-	seedLoader := seeds.New(layout.Data, log)
-	fingerprint.SetSeedLoader(seedLoader)
-	discovery.SetSeedLoader(seedLoader)
-	httpfuzz.SetSeedLoader(seedLoader)
-	if counts, seedErr := rules.SeedBuiltinRuleAssets(backgroundCtx, seedLoader, layout.Data, svc.VulnTemplateRoot, svc.CDNs, svc.Fingerprints); seedErr != nil {
+	// fingerprints; custom namespaces are preserved. Rule data is loaded
+	// from <data>/rules/ (installed by the release package or install.sh).
+	ruleLoader := rulesdata.New(layout.Data, log)
+	fingerprint.SetRuleLoader(ruleLoader)
+	discovery.SetRuleLoader(ruleLoader)
+	httpfuzz.SetRuleLoader(ruleLoader)
+	if counts, seedErr := rules.SeedBuiltinRuleAssets(backgroundCtx, ruleLoader, layout.Data, svc.VulnTemplateRoot, svc.CDNs, svc.Fingerprints); seedErr != nil {
 		log.Warn("seed builtin rule assets", "counts", counts, "err", seedErr)
 	} else if total := counts["dictionaries"] + counts["nuclei"] + counts["fingerprints"] + counts["cdn"]; total > 0 {
 		log.Info("synced builtin rule assets", "counts", counts)
