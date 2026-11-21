@@ -83,8 +83,17 @@ func preflightAuth(ctx context.Context, store model.EventStore, scanID string, t
 		log.Warn("auth preflight: build guarded client failed", "err", err)
 		return
 	}
-	for _, scheme := range []string{"https", "http"} {
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, scheme+"://"+target+"/", nil)
+	// A URL target (https://host/path) is used as-is; a bare host/domain is
+	// probed under https then http. The old code always prepended scheme://,
+	// which double-schemed URL targets into https://https://example.com/.
+	var probeURLs []string
+	if strings.HasPrefix(target, "http://") || strings.HasPrefix(target, "https://") {
+		probeURLs = []string{strings.TrimSuffix(target, "/") + "/"}
+	} else {
+		probeURLs = []string{"https://" + target + "/", "http://" + target + "/"}
+	}
+	for _, raw := range probeURLs {
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, raw, nil)
 		if err != nil {
 			continue
 		}
@@ -96,6 +105,10 @@ func preflightAuth(ctx context.Context, store model.EventStore, scanID string, t
 			continue // not serving this scheme — try the other
 		}
 		_ = resp.Body.Close()
+		scheme := "https"
+		if strings.HasPrefix(raw, "http://") {
+			scheme = "http"
+		}
 		switch resp.StatusCode {
 		case http.StatusUnauthorized, http.StatusForbidden:
 			ev := &model.ScanEvent{
