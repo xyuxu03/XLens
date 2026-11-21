@@ -104,3 +104,71 @@ func TestMCPPrincipalRejectsViewerJWT(t *testing.T) {
 	require.NotNil(t, adminPrincipal)
 	require.Equal(t, user.RoleSystemAdmin, adminPrincipal.Kind)
 }
+
+// TestMCPTokenPatchPolicyPreservesUntouchedFields is the regression for the
+// PATCH privilege-expansion bug: a PATCH that only sets allowed_tools used
+// to also clear the token's expiry and re-enable a disabled token, because
+// UpdatePolicy wrote every field unconditionally. PatchPolicy must touch
+// only the fields present in the request.
+func TestMCPTokenPatchPolicyPreservesUntouchedFields(t *testing.T) {
+	store := storagetest.Open(t)
+	svc := NewMCPTokenService(store)
+	ctx := context.Background()
+
+	// Issue a token that is restricted, has an expiry, and is disabled.
+	restricted := []string{"recon_start", "asset_profile"}
+	expires := time.Now().Add(24 * time.Hour)
+	issued, err := svc.IssueWithOptions(ctx, "agent", IssueOptions{
+		AllowedTools: restricted,
+		ExpiresAt:    &expires,
+	})
+	require.NoError(t, err)
+
+	// Disable it and verify the stored state.
+	disabled := true
+	require.NoError(t, svc.PatchPolicy(ctx, issued.ID, MCPTokenPolicyPatch{Disabled: &disabled}))
+	token := mustGetToken(t, svc, issued.ID)
+	require.Equal(t, restricted, token.AllowedTools, "allowed_tools must survive a disabled-only patch")
+	require.True(t, token.Disabled, "token must be disabled")
+	require.WithinDuration(t, expires, *token.ExpiresAt, time.Second, "expires_at must survive a disabled-only patch")
+
+	// Now patch only allowed_tools to a narrower set; disabled and
+	// expires_at must be preserved.
+	narrower := []string{"recon_start"}
+	require.NoError(t, svc.PatchPolicy(ctx, issued.ID, MCPTokenPolicyPatch{AllowedTools: &narrower}))
+	token = mustGetToken(t, svc, issued.ID)
+	require.Equal(t, narrower, token.AllowedTools, "allowed_tools must be updated")
+	require.True(t, token.Disabled, "disabled must survive an allowed_tools-only patch")
+	require.WithinDuration(t, expires, *token.ExpiresAt, time.Second, "expires_at must survive an allowed_tools-only patch")
+
+	// Patch only expires_at; allowed_tools and disabled must be preserved.
+	later := time.Now().Add(72 * time.Hour)
+	require.NoError(t, svc.PatchPolicy(ctx, issued.ID, MCPTokenPolicyPatch{ExpiresAt: &later}))
+	token = mustGetToken(t, svc, issued.ID)
+	require.Equal(t, narrower, token.AllowedTools, "allowed_tools must survive an expires_at-only patch")
+	require.True(t, token.Disabled, "disabled must survive an expires_at-only patch")
+	require.WithinDuration(t, later, *token.ExpiresAt, time.Second, "expires_at must be updated")
+
+	// Empty patch must not error and must not change anything.
+	require.NoError(t, svc.PatchPolicy(ctx, issued.ID, MCPTokenPolicyPatch{}))
+	token = mustGetToken(t, svc, issued.ID)
+	require.Equal(t, narrower, token.AllowedTools)
+	require.True(t, token.Disabled)
+	require.WithinDuration(t, later, *token.ExpiresAt, time.Second)
+
+	// Patching a missing token fails.
+	require.ErrorIs(t, svc.PatchPolicy(ctx, "mcptok_missing", MCPTokenPolicyPatch{Disabled: &disabled}), user.ErrMCPTokenNotFound)
+}
+
+func mustGetToken(t *testing.T, svc *MCPTokenService, id string) *user.MCPToken {
+	t.Helper()
+	list, err := svc.List(context.Background())
+	require.NoError(t, err)
+	for _, tk := range list {
+		if tk.ID == id {
+			return tk
+		}
+	}
+	t.Fatalf("token %s not found", id)
+	return nil
+}

@@ -139,22 +139,40 @@ func (r *Router) mcpCreateToken(c *gin.Context) {
 }
 
 func (r *Router) mcpUpdateToken(c *gin.Context) {
+	// Pointer fields distinguish "field absent from the request" (preserve
+	// the stored value) from "field present and null/empty" (clear it).
+	// Without this distinction, a PATCH that only sets allowed_tools would
+	// silently re-enable a disabled token, clear its expiry, or drop its
+	// tool allowlist — a privilege expansion (XL-P1 audit finding).
 	var req struct {
-		AllowedTools []string   `json:"allowed_tools"`
+		AllowedTools *[]string  `json:"allowed_tools"`
 		ExpiresAt    *time.Time `json:"expires_at"`
-		Disabled     bool       `json:"disabled"`
+		Disabled     *bool      `json:"disabled"`
 	}
 	if !bind(c, &req) {
 		return
 	}
-	if err := r.mcpTokens.UpdatePolicy(c.Request.Context(), c.Param("id"), auth.IssueOptions{
-		AllowedTools: req.AllowedTools,
-		ExpiresAt:    req.ExpiresAt,
-	}, req.Disabled); err != nil {
+	patch := auth.MCPTokenPolicyPatch{}
+	if req.AllowedTools != nil {
+		v := *req.AllowedTools
+		patch.AllowedTools = &v
+	}
+	if req.ExpiresAt != nil {
+		patch.ExpiresAt = req.ExpiresAt
+	}
+	if req.Disabled != nil {
+		v := *req.Disabled
+		patch.Disabled = &v
+	}
+	if err := r.mcpTokens.PatchPolicy(c.Request.Context(), c.Param("id"), patch); err != nil {
 		mapError(c, err)
 		return
 	}
-	r.recordAudit(c, "mcp_token_policy_updated", "mcp_token", c.Param("id"), fmt.Sprintf("disabled=%v", req.Disabled))
+	detail := "policy_patched"
+	if req.Disabled != nil {
+		detail = fmt.Sprintf("disabled=%v", *req.Disabled)
+	}
+	r.recordAudit(c, "mcp_token_policy_updated", "mcp_token", c.Param("id"), detail)
 	c.JSON(http.StatusOK, gin.H{"success": true})
 }
 

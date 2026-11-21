@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"strings"
 	"time"
 
 	"github.com/xyuxu/xlens/internal/core/user"
@@ -110,6 +111,52 @@ func (r *MCPTokenRepo) UpdateMCPTokenPolicy(ctx context.Context, id string, allo
 		allowed = string(raw)
 	}
 	res, err := r.db.ExecContext(ctx, `UPDATE xlens_mcp_token SET allowed_tools = ?, expires_at = ?, disabled = ? WHERE id = ?`, allowed, nullableTime(expiresAt), disabled, id)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return user.ErrMCPTokenNotFound
+	}
+	return nil
+}
+
+// PatchMCPTokenPolicy applies a partial update: only non-nil fields are
+// written. This is the storage-side counterpart to MCPTokenService.PatchPolicy
+// — a PATCH that only sets allowed_tools no longer wipes the token's expiry
+// or re-enables it. A nil allowedTools pointer preserves the stored list; a
+// non-nil pointer (including &[]string{}) replaces it.
+func (r *MCPTokenRepo) PatchMCPTokenPolicy(ctx context.Context, id string, allowedTools *[]string, expiresAt *time.Time, disabled *bool) error {
+	set := make([]string, 0, 3)
+	args := make([]any, 0, 4)
+	if allowedTools != nil {
+		raw, err := json.Marshal(*allowedTools)
+		if err != nil {
+			return err
+		}
+		set = append(set, "allowed_tools = ?")
+		args = append(args, string(raw))
+	}
+	if expiresAt != nil {
+		set = append(set, "expires_at = ?")
+		args = append(args, nullableTime(expiresAt))
+	}
+	if disabled != nil {
+		set = append(set, "disabled = ?")
+		args = append(args, *disabled)
+	}
+	if len(set) == 0 {
+		// Nothing to update; verify the token exists so the caller gets
+		// the right error rather than a silent 200.
+		var dummy string
+		err := r.db.QueryRowContext(ctx, `SELECT id FROM xlens_mcp_token WHERE id = ?`, id).Scan(&dummy)
+		if err != nil {
+			return user.ErrMCPTokenNotFound
+		}
+		return nil
+	}
+	args = append(args, id)
+	q := `UPDATE xlens_mcp_token SET ` + strings.Join(set, ", ") + ` WHERE id = ?`
+	res, err := r.db.ExecContext(ctx, q, args...)
 	if err != nil {
 		return err
 	}

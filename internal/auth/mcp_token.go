@@ -128,6 +128,21 @@ type IssueOptions struct {
 	ExpiresAt    *time.Time
 }
 
+// MCPTokenPolicyPatch carries the optional fields a PATCH may update. A nil
+// field means "leave the stored value untouched"; a non-nil field means
+// "update to this value" (including clearing it: AllowedTools = &[]string{}
+// narrows the token to zero tools, ExpiresAt = nil-pointer is not
+// representable here — use a far-future zero to clear expiry explicitly).
+//
+// This distinguishes "field absent from the request" from "field present and
+// empty/null" — the distinction UpdatePolicy could not make, which let a
+// partial PATCH silently re-enable a token or wipe its tool allowlist.
+type MCPTokenPolicyPatch struct {
+	AllowedTools *[]string
+	ExpiresAt    *time.Time
+	Disabled     *bool
+}
+
 func (s *MCPTokenService) IssueWithOptions(ctx context.Context, name string, options IssueOptions) (*IssuedToken, error) {
 	if options.ExpiresAt != nil && !options.ExpiresAt.After(s.now()) {
 		return nil, errors.New("token expiry must be in the future")
@@ -154,6 +169,59 @@ func (s *MCPTokenService) UpdatePolicy(ctx context.Context, id string, options I
 		return errors.New("mcp token policy store not configured")
 	}
 	return store.UpdateMCPTokenPolicy(ctx, id, options.AllowedTools, options.ExpiresAt, disabled)
+}
+
+// PatchPolicy applies a partial update: only fields present in the patch are
+// written, so a PATCH that sets allowed_tools does not also clear the
+// token's expiry or re-enable it. See MCPTokenPolicyPatch for the semantics.
+func (s *MCPTokenService) PatchPolicy(ctx context.Context, id string, patch MCPTokenPolicyPatch) error {
+	if patch.ExpiresAt != nil && !patch.ExpiresAt.After(s.now()) {
+		return errors.New("token expiry must be in the future")
+	}
+	patchStore, ok := s.store.(MCPTokenPolicyPatchStore)
+	if ok {
+		return patchStore.PatchMCPTokenPolicy(ctx, id, patch.AllowedTools, patch.ExpiresAt, patch.Disabled)
+	}
+	// Compatibility fallback: read the current row, apply the patch in
+	// memory, then write the full row back via UpdateMCPTokenPolicy.
+	current, err := s.store.ListMCPTokens(ctx)
+	if err != nil {
+		return err
+	}
+	var token *user.MCPToken
+	for _, t := range current {
+		if t.ID == id {
+			token = t
+			break
+		}
+	}
+	if token == nil {
+		return user.ErrMCPTokenNotFound
+	}
+	allowed := token.AllowedTools
+	if patch.AllowedTools != nil {
+		allowed = *patch.AllowedTools
+	}
+	expires := token.ExpiresAt
+	if patch.ExpiresAt != nil {
+		expires = patch.ExpiresAt
+	}
+	disabled := token.Disabled
+	if patch.Disabled != nil {
+		disabled = *patch.Disabled
+	}
+	store, ok := s.store.(user.MCPTokenPolicyStore)
+	if !ok {
+		return errors.New("mcp token policy store not configured")
+	}
+	return store.UpdateMCPTokenPolicy(ctx, id, allowed, expires, disabled)
+}
+
+// MCPTokenPolicyPatchStore is implemented by stores that can apply a partial
+// policy update in one statement. Stores that do not implement it fall back
+// to the read-merge-write path in PatchPolicy.
+type MCPTokenPolicyPatchStore interface {
+	PatchMCPTokenPolicy(ctx context.Context, id string, allowedTools *[]string, expiresAt *time.Time, disabled *bool) error
 }
 
 // List returns issued tokens (never the hash).
