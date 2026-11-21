@@ -47,9 +47,15 @@ func LoginRateLimit() gin.HandlerFunc {
 	}
 }
 
-// rateKey prefers the submitted account name (parsed without consuming the
-// body), falling back to the client IP for anonymous/malformed attempts.
+// rateKey returns a composite key of client IP + submitted account name.
+// Keying on the account name alone let an attacker lock out a known admin
+// from any IP by submitting wrong passwords; keying on IP alone is spoofable
+// via X-Forwarded-For. The composite key bounds the attacker to one lockout
+// per IP+username pair, so they cannot lock out a user from other IPs and a
+// single IP cannot lock out every user.
 func rateKey(c *gin.Context) string {
+	ip := c.ClientIP()
+	user := ""
 	if c.Request.Body != nil {
 		b, _ := io.ReadAll(io.LimitReader(c.Request.Body, 64<<10))
 		c.Request.Body = io.NopCloser(bytes.NewReader(b))
@@ -60,17 +66,18 @@ func rateKey(c *gin.Context) string {
 		}
 		if err := json.Unmarshal(b, &body); err == nil {
 			if u := strings.ToLower(strings.TrimSpace(body.UserName)); u != "" {
-				return "u:" + u
-			}
-			if u := strings.ToLower(strings.TrimSpace(body.Username)); u != "" {
-				return "u:" + u
-			}
-			if e := strings.ToLower(strings.TrimSpace(body.Email)); e != "" {
-				return "u:" + e
+				user = u
+			} else if u := strings.ToLower(strings.TrimSpace(body.Username)); u != "" {
+				user = u
+			} else if e := strings.ToLower(strings.TrimSpace(body.Email)); e != "" {
+				user = e
 			}
 		}
 	}
-	return "ip:" + c.ClientIP()
+	if user != "" {
+		return ip + "|" + user
+	}
+	return ip
 }
 
 type attemptEntry struct {
