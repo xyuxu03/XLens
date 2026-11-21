@@ -15,6 +15,7 @@ import (
 
 	"github.com/xyuxu/xlens/internal/ai"
 	"github.com/xyuxu/xlens/internal/core/asset"
+	"github.com/xyuxu/xlens/internal/netx"
 	"github.com/xyuxu/xlens/internal/service/intel"
 	"github.com/xyuxu/xlens/internal/service/scan"
 )
@@ -46,15 +47,25 @@ func NewAIScanJS(q *intel.QueryService, sc *scan.ScanService, a *ai.Service, log
 	if log == nil {
 		log = slog.Default()
 	}
+	// The post-scan JS enrichment fetches URLs discovered during the scan.
+	// Those URLs are scan output, not operator-trusted input, so they must
+	// go through the same SSRF boundary as every first-party HTTP client:
+	// a compromised page could otherwise point the fetcher at the metadata
+	// service or an internal address. GuardedClient validates every
+	// resolved IP and every redirect against PublicOnlyRules.
+	guarded, err := netx.GuardedClient(&http.Client{Timeout: aiJSFetchTimeout}, "", netx.PublicOnlyRules())
+	if err != nil {
+		log.Warn("ai scan js: guarded client failed; enrichment disabled", "err", err)
+	}
 	return &AIScanJS{
 		queries: q, scans: sc, ai: a, log: log,
-		client: &http.Client{Timeout: aiJSFetchTimeout},
+		client: guarded,
 	}
 }
 
 // Run performs one best-effort AI JS enrichment for a completed scan.
 func (c *AIScanJS) Run(ctx context.Context, scanID string) {
-	if c.ai == nil || c.queries == nil || c.scans == nil {
+	if c.ai == nil || c.queries == nil || c.scans == nil || c.client == nil {
 		return
 	}
 	cfg, err := c.ai.Config(ctx)

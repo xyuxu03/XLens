@@ -340,35 +340,72 @@ func (s *Scheduler) settleScan(ctx context.Context, sc *model.Scan) error {
 		status = model.ScanFailed
 		errMsg = "one or more stages failed"
 	}
-	updated, err := s.store.UpdateScanStatusIfCurrent(ctx, sc.ID, model.ScanRunning, status, errMsg)
-	if err != nil || !updated {
+	// Compute the final progress snapshot before settling, then finalize
+	// scan status + target set state + progress in one atomic transaction.
+	// The old code did these as three independent writes: a transient DB
+	// error between them left the scan terminal (so ListActiveScans no
+	// longer returned it) but target/progress stale and the completion
+	// event missing, with no recovery path (XL-P1 finding).
+	progress, err := s.finalProgress(ctx, sc.ID)
+	if err != nil {
 		return err
 	}
-	if err := s.store.UpdateTargetSetState(ctx, sc.TargetSetID, model.TargetStateDone); err != nil {
+	settled, finalProgress, err := s.store.SettleScan(ctx, sc.ID, sc.TargetSetID, model.ScanRunning, status, errMsg, progress)
+	if err != nil {
 		return err
 	}
-	// Publish the final aggregate before emitting completion. Consumers must
-	// never receive the previous tick's progress in a terminal event.
-	if err := s.reportProgress(ctx, sc.ID); err != nil {
-		return err
+	if !settled {
+		// Another pass already settled this scan; nothing more to do.
+		return nil
 	}
 	finalScan, err := s.store.GetScan(ctx, sc.ID)
 	if err != nil {
 		return err
 	}
+	_ = finalScan.Progress // finalProgress is the authoritative snapshot
 	_ = s.event(ctx, sc.ID, EvScanCompleted, map[string]any{
 		"status":   string(status),
-		"findings": finalScan.Progress.Findings,
-		"done":     finalScan.Progress.Done,
-		"failed":   finalScan.Progress.Failed,
-		"dead":     finalScan.Progress.Dead,
-		"total":    finalScan.Progress.TotalJobs,
+		"findings": finalProgress.Findings,
+		"done":     finalProgress.Done,
+		"failed":   finalProgress.Failed,
+		"dead":     finalProgress.Dead,
+		"total":    finalProgress.TotalJobs,
 	})
 	if status == model.ScanFailed {
 		_ = s.event(ctx, sc.ID, EvScanFailed, map[string]any{"error": errMsg})
 	}
 	s.fireComplete(sc.ID, status)
 	return nil
+}
+
+// finalProgress computes the terminal progress snapshot for a scan from
+// job counts and stage findings. It mirrors reportProgress but returns the
+// value instead of writing it, so SettleScan can write it inside the
+// settlement transaction.
+func (s *Scheduler) finalProgress(ctx context.Context, scanID string) (model.ScanProgress, error) {
+	counts, err := s.store.CountJobStatusByScan(ctx, scanID)
+	if err != nil {
+		return model.ScanProgress{}, err
+	}
+	stages, err := s.store.ListStages(ctx, scanID)
+	if err != nil {
+		return model.ScanProgress{}, err
+	}
+	findings := 0
+	for _, st := range stages {
+		findings += st.Findings
+	}
+	return model.ScanProgress{
+		TotalJobs: counts.Total,
+		Queued:    counts.Queued,
+		Leased:    counts.Leased,
+		Running:   counts.Running,
+		Done:      counts.Done,
+		Failed:    counts.Failed,
+		Dead:      counts.Dead,
+		Cancelled: counts.Cancelled,
+		Findings:  findings,
+	}, nil
 }
 
 // fireComplete runs the optional post-scan hook detached from the control

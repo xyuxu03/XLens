@@ -129,10 +129,18 @@ func (a *Adapter) fuzzRoot(ctx context.Context, client *http.Client, root string
 	}
 
 	var (
-		next atomic.Int64
-		wg   sync.WaitGroup
-		mu   sync.Mutex
+		next     atomic.Int64
+		wg       sync.WaitGroup
+		mu       sync.Mutex
+		firstErr error
+		once     sync.Once
 	)
+	// cancelRoot stops every remaining worker as soon as one worker hits an
+	// emit error (e.g. SQLite write failure or lease fencing rejection).
+	// Swallowing emit errors and returning ctx.Err() left the job marked
+	// done with silently incomplete output (XL-P1 finding).
+	fuzzCtx, cancelRoot := context.WithCancel(ctx)
+	defer cancelRoot()
 	workers := threads
 	if workers > len(candidates) {
 		workers = len(candidates)
@@ -142,15 +150,15 @@ func (a *Adapter) fuzzRoot(ctx context.Context, client *http.Client, root string
 		go func() {
 			defer wg.Done()
 			for {
+				if fuzzCtx.Err() != nil {
+					return
+				}
 				idx := int(next.Add(1)) - 1
 				if idx >= len(candidates) {
 					return
 				}
-				if ctx.Err() != nil {
-					return
-				}
 				word := candidates[idx]
-				res, ok := probe(ctx, client, root, word, q)
+				res, ok := probe(fuzzCtx, client, root, word, q)
 				if !ok {
 					continue
 				}
@@ -165,13 +173,23 @@ func (a *Adapter) fuzzRoot(ctx context.Context, client *http.Client, root string
 				err := emit(res)
 				mu.Unlock()
 				if err != nil {
+					once.Do(func() {
+						firstErr = err
+						cancelRoot()
+					})
 					return
 				}
 			}
 		}()
 	}
 	wg.Wait()
-	return ctx.Err()
+	if firstErr != nil {
+		return firstErr
+	}
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	return fuzzCtx.Err()
 }
 
 // baseline sends two random paths. A stable response (same status+length) is

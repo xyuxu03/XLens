@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/xyuxu/xlens/internal/ai"
+	"github.com/xyuxu/xlens/internal/netx"
 )
 
 // TargetJSAnalyzer runs AI JS->API discovery for a single explicit target:
@@ -33,10 +34,22 @@ func NewTargetJSAnalyzer(a *ai.Service, log *slog.Logger) *TargetJSAnalyzer {
 	if log == nil {
 		log = slog.Default()
 	}
+	// The analyzer fetches arbitrary operator-supplied URLs, so it must
+	// go through the same SSRF boundary as every other first-party HTTP
+	// client. PublicOnlyRules denies loopback/private/link-local/metadata
+	// destinations; GuardedClient validates every resolved IP and every
+	// redirect, so a public URL that redirects to 169.254.169.254 is
+	// rejected. The plain http.Client previously used here bypassed all
+	// of netx and could reach the metadata service (XL-P1 SSRF finding).
+	guarded, err := netx.GuardedClient(&http.Client{Timeout: aiJSFetchTimeout}, "", netx.PublicOnlyRules())
+	if err != nil {
+		log.Warn("target js analyzer: guarded client failed, refusing to build an unguarded client", "err", err)
+		return &TargetJSAnalyzer{aiSvc: a, log: log, client: nil}
+	}
 	return &TargetJSAnalyzer{
 		aiSvc:  a,
 		log:    log,
-		client: &http.Client{Timeout: aiJSFetchTimeout},
+		client: guarded,
 	}
 }
 
@@ -48,6 +61,9 @@ func NewTargetJSAnalyzer(a *ai.Service, log *slog.Logger) *TargetJSAnalyzer {
 func (t *TargetJSAnalyzer) Analyze(ctx context.Context, projectID, targetURL string) (*ai.JSAPIAnalyzeResult, error) {
 	if t == nil || t.aiSvc == nil {
 		return nil, fmt.Errorf("%w: ai service is not configured", ai.ErrDisabled)
+	}
+	if t.client == nil {
+		return nil, fmt.Errorf("%w: js fetch client is not available (guarded client init failed)", ai.ErrInvalidInput)
 	}
 	if strings.TrimSpace(projectID) == "" {
 		return nil, fmt.Errorf("%w: project_id is required", ai.ErrInvalidInput)

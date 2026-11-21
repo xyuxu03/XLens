@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -122,8 +123,15 @@ func (r *Router) wpsCallback(c *gin.Context) {
 		c.JSON(http.StatusOK, gin.H{"result": "ok"})
 		return
 	}
-	dedupKey := strings.Join([]string{ch.ID, payload.RobotKey, clean, string(rune(payload.CTime))}, "|")
-	if payload.CTime == 0 {
+	// Dedup on channel + robot key + content + the message timestamp.
+	// string(rune(CTime)) was wrong: Unix seconds far exceed the Unicode
+	// max code point and collapse to U+FFFD, so distinct timestamps were
+	// indistinguishable (XL audit finding). Use strconv.FormatInt so the
+	// dedup key carries the real timestamp.
+	var dedupKey string
+	if payload.CTime > 0 {
+		dedupKey = strings.Join([]string{ch.ID, payload.RobotKey, clean, strconv.FormatInt(payload.CTime, 10)}, "|")
+	} else {
 		dedupKey = ch.ID + "|" + payload.RobotKey + "|" + clean
 	}
 	if !wpsSeen.claim(dedupKey) {

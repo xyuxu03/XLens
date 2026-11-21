@@ -141,6 +141,13 @@ type ScanStore interface {
 	// overwriting a newer lifecycle transition such as cancel or retry.
 	UpdateScanStatusIfCurrent(ctx context.Context, id string, expected, status ScanStatus, errMsg string) (bool, error)
 	UpdateScanProgress(ctx context.Context, id string, p ScanProgress) error
+	// SettleScan atomically finalizes a scan: CAS scan to terminal status,
+	// marks the target set done, and writes the final progress snapshot in
+	// one transaction. Returns whether this call settled the scan and the
+	// final progress snapshot. The old per-step settle left the scan
+	// terminal but target/progress stale on a mid-sequence DB error, with
+	// no recovery (ListActiveScans no longer returned it).
+	SettleScan(ctx context.Context, scanID, targetSetID string, expected, status ScanStatus, errMsg string, progress ScanProgress) (bool, ScanProgress, error)
 	// AcquireScheduler serializes one evaluation pass across processes. The
 	// token is unique per pass; ReleaseScheduler is a no-op for stale owners.
 	AcquireScheduler(ctx context.Context, scanID, owner, token string, ttl time.Duration) (bool, error)

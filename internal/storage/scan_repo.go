@@ -287,6 +287,80 @@ UPDATE scan SET status = ?, error = ?, finished_at = ? WHERE id = ? AND status =
 	return n == 1, err
 }
 
+// SettleScan atomically finalizes a scan in one BEGIN IMMEDIATE
+// transaction: it CAS-updates the scan to a terminal status, marks the
+// target set done, and writes the final progress snapshot. The old
+// settleScan did these as three independent writes — a transient DB error
+// between them left the scan terminal (so ListActiveScans stopped
+// returning it) but the target set/progress stale and the completion
+// event missing, with no recovery path (XL-P1 finding).
+//
+// Returns (settled, progress, err): settled is false if the CAS did not
+// match (another pass already settled it), true when this call finalized
+// the scan; progress is the final snapshot written by this call (or the
+// pre-existing one when settled is false), for the caller to emit in the
+// completion event.
+func (r *ScanRepo) SettleScan(ctx context.Context, scanID, targetSetID string, expected model.ScanStatus, status model.ScanStatus, errMsg string, progress model.ScanProgress) (bool, model.ScanProgress, error) {
+	settled := false
+	err := immediateTx(ctx, r.db, func(conn *sql.Conn) error {
+		// 1. CAS scan to terminal. Only the holder of the current status
+		//    settles, so two scheduler passes cannot both finalize.
+		var res sql.Result
+		var e error
+		now := formatTime(nowUTC())
+		if status.Terminal() {
+			res, e = conn.ExecContext(ctx, `
+UPDATE scan SET status = ?, error = ?, finished_at = ? WHERE id = ? AND status = ?`,
+				string(status), errMsg, now, scanID, string(expected))
+		} else {
+			res, e = conn.ExecContext(ctx, `UPDATE scan SET status = ?, error = ? WHERE id = ? AND status = ?`,
+				string(status), errMsg, scanID, string(expected))
+		}
+		if e != nil {
+			return e
+		}
+		n, _ := res.RowsAffected()
+		if n == 0 {
+			// Already settled by another pass; read the stored progress.
+			p, rerr := readScanProgress(ctx, conn, scanID)
+			if rerr != nil {
+				return rerr
+			}
+			progress = p
+			return nil
+		}
+		settled = true
+
+		// 2. Mark the target set's targets done in the same transaction.
+		//    UpdateTargetSetState updates the target table's state column
+		//    (keyed by target_set_id), not target_set itself.
+		if _, e := conn.ExecContext(ctx, `UPDATE target SET state = ? WHERE target_set_id = ?`, model.TargetStateDone, targetSetID); e != nil {
+			return e
+		}
+
+		// 3. Write the final progress snapshot in the same transaction.
+		if _, e := conn.ExecContext(ctx, `UPDATE scan SET progress = ? WHERE id = ?`, mustJSON(progress), scanID); e != nil {
+			return e
+		}
+		return nil
+	})
+	return settled, progress, err
+}
+
+// readScanProgress reads the progress blob for a scan inside a transaction.
+func readScanProgress(ctx context.Context, conn *sql.Conn, scanID string) (model.ScanProgress, error) {
+	var raw []byte
+	err := conn.QueryRowContext(ctx, `SELECT progress FROM scan WHERE id = ?`, scanID).Scan(&raw)
+	if err != nil {
+		return model.ScanProgress{}, err
+	}
+	var p model.ScanProgress
+	if len(raw) > 0 {
+		_ = json.Unmarshal(raw, &p)
+	}
+	return p, nil
+}
+
 // AcquireScheduler takes a short evaluation lease. Unlike the worker lease,
 // this lock is intentionally held for only one state-machine pass: lifecycle
 // calls and scheduler ticks therefore cannot interleave materialization and

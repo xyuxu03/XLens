@@ -1253,6 +1253,13 @@ func runSchedules(ctx context.Context, sched *orchestration.ScheduleService, log
 			log.Error("schedule runner panic", "panic", r, "stack", string(debug.Stack()))
 		}
 	}()
+	// Recover schedules that claimed a run but never completed it (crash
+	// between ClaimScheduleRun and CompleteScheduleRun) before the regular
+	// due-tick loop starts. Without this, a crash in that window permanently
+	// lost the fired run (XL-P1 finding).
+	if err := sched.Recover(ctx); err != nil {
+		log.Warn("schedule recovery failed", "err", err)
+	}
 	tick := func() {
 		now := time.Now()
 		due, err := sched.ListDue(ctx, now)

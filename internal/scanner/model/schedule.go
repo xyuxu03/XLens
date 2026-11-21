@@ -44,6 +44,12 @@ type ScheduleStore interface {
 	ListSchedules(ctx context.Context, projectID string) ([]*Schedule, error)
 	// ListDueSchedules returns enabled schedules whose next_run_at <= now.
 	ListDueSchedules(ctx context.Context, now time.Time) ([]*Schedule, error)
+	// ListIncompleteSchedules returns schedules whose last fire claimed a
+	// run (run_count advanced, next_run_at moved) but never completed
+	// (last_scan_id is empty). The runner recovers these on startup so a
+	// crash between ClaimScheduleRun and CompleteScheduleRun does not
+	// permanently lose the fired run.
+	ListIncompleteSchedules(ctx context.Context) ([]*Schedule, error)
 	UpdateSchedule(ctx context.Context, s *Schedule) error
 	// RecordRun stamps last/next run, scan id, run count and last error.
 	RecordRun(ctx context.Context, id string, lastRun time.Time, nextRun *time.Time, scanID, errMsg string) error

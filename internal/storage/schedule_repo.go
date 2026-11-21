@@ -97,6 +97,18 @@ func (r *ScheduleRepo) ListDueSchedules(ctx context.Context, now time.Time) ([]*
 	return collect(rows, scanSchedule)
 }
 
+// ListIncompleteSchedules returns schedules whose last fire claimed a run
+// (run_count advanced) but never completed (last_scan_id is empty). The
+// runner recovers these on startup so a crash between ClaimScheduleRun and
+// CompleteScheduleRun does not permanently lose the fired run.
+func (r *ScheduleRepo) ListIncompleteSchedules(ctx context.Context) ([]*model.Schedule, error) {
+	rows, err := r.db.QueryContext(ctx, scheduleSelect+` WHERE run_count > 0 AND (last_scan_id IS NULL OR last_scan_id = '') ORDER BY last_run_at`)
+	if err != nil {
+		return nil, err
+	}
+	return collect(rows, scanSchedule)
+}
+
 func (r *ScheduleRepo) UpdateSchedule(ctx context.Context, s *model.Schedule) error {
 	targets, _ := json.Marshal(s.Targets)
 	res, err := r.db.ExecContext(ctx, `

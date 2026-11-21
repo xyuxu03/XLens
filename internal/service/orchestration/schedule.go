@@ -122,6 +122,59 @@ func (s *ScheduleService) ListDue(ctx context.Context, now time.Time) ([]*model.
 	return s.store.ListDueSchedules(ctx, now)
 }
 
+// Recover resumes schedules that claimed a run but never completed it —
+// the window left open by a crash or request cancellation between
+// ClaimScheduleRun and CompleteScheduleRun. Each incomplete schedule gets
+// a fresh scan-creation attempt; success completes the run, failure
+// records the error so the schedule is not silently lost (XL-P1 finding).
+// Call Recover once at startup before the regular due-tick loop.
+func (s *ScheduleService) Recover(ctx context.Context) error {
+	if s.scans == nil {
+		return nil
+	}
+	incomplete, err := s.store.ListIncompleteSchedules(ctx)
+	if err != nil {
+		return err
+	}
+	for _, sc := range incomplete {
+		s.log.Warn("recovering incomplete schedule run", "schedule", sc.ID, "name", sc.Name, "run_count", sc.RunCount)
+		if err := s.completeIncompleteRun(ctx, sc); err != nil {
+			s.log.Error("schedule recovery failed", "schedule", sc.ID, "err", err)
+		}
+	}
+	return nil
+}
+
+// completeIncompleteRun re-attempts scan creation for a schedule whose last
+// fire claimed a run but never recorded a scan ID. It does not re-claim
+// (the claim already advanced run_count); it creates the scan and completes
+// the pending run.
+func (s *ScheduleService) completeIncompleteRun(ctx context.Context, sc *model.Schedule) error {
+	res, err := s.scans.Create(ctx, scan.CreateScanRequest{
+		ProjectID:  sc.ProjectID,
+		Name:       sc.Name,
+		Targets:    sc.Targets,
+		Preset:     sc.Preset,
+		Strategy:   sc.Strategy,
+		Pipeline:   sc.Pipeline,
+		ScheduleID: sc.ID,
+		Confirm:    true,
+	})
+	scanID := ""
+	errMsg := ""
+	if res != nil && res.Scan != nil {
+		scanID = res.Scan.ID
+	}
+	if err != nil {
+		errMsg = err.Error()
+	}
+	if store, ok := s.store.(scheduleFireStore); ok {
+		_, cerr := store.CompleteScheduleRun(ctx, sc.ID, sc.RunCount, scanID, errMsg)
+		return cerr
+	}
+	return s.store.RecordRun(ctx, sc.ID, s.now(), nil, scanID, errMsg)
+}
+
 // SetEnabled toggles a schedule, recomputing the next run when enabling.
 func (s *ScheduleService) SetEnabled(ctx context.Context, ref string, enabled bool) (*model.Schedule, error) {
 	sc, err := s.Resolve(ctx, ref)
