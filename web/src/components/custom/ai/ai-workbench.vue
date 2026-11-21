@@ -14,14 +14,13 @@ import {
   rejectAIAction,
   stopAIAction
 } from '@/service/api';
-import { useAuthStore } from '@/store/modules/auth';
+import { useCapabilities } from '@/composables/useCapabilities';
 import { formatDateTime } from '@/utils/format';
 import SectionCard from '@/components/custom/ui/section-card.vue';
 import EmptyState from '@/components/custom/ui/empty-state.vue';
 
 const props = defineProps<{ enabled: boolean }>();
-const authStore = useAuthStore();
-const canWrite = computed(() => !authStore.userInfo.roles.includes('viewer'));
+const { canWrite } = useCapabilities();
 
 const projectId = ref('');
 const assetId = ref('');

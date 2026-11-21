@@ -222,8 +222,9 @@ func (s *Service) sessionUser(ctx context.Context, claims *Claims) (*user.User, 
 	return u, nil
 }
 
-// UserInfo is the frontend Api.Auth.UserInfo shape. Roles map to the soybean
-// route roles (R_SUPER grants the full static route tree).
+// UserInfo is the frontend Api.Auth.UserInfo shape. Roles carry the real
+// backend role names (system_admin / admin / viewer); the frontend maps
+// system_admin to the static-route super role and derives capabilities.
 type UserInfo struct {
 	UserID   string   `json:"userId"`
 	UserName string   `json:"userName"`
@@ -232,15 +233,19 @@ type UserInfo struct {
 }
 
 // UserInfoFor returns the frontend user info for a principal.
+//
+// Roles carry the real backend role names (system_admin / admin / viewer).
+// The frontend's isStaticSuper maps system_admin to the static-route super
+// role (VITE_STATIC_SUPER_ROLE), and useCapabilities derives canWrite /
+// canManageSystem from the real names. Returning R_SUPER for every non-viewer
+// role used to make a plain admin see system-management menus and buttons
+// (the UI rendered them; the backend still rejected the calls with 403).
 func (s *Service) UserInfoFor(p *Principal) UserInfo {
 	name := p.Username
 	if name == "" {
 		name = "agent"
 	}
-	roles := []string{"R_SUPER"}
-	if p.Kind == user.RoleViewer {
-		roles = []string{"R_USER"}
-	}
+	roles := []string{string(p.Kind)}
 	return UserInfo{UserID: p.UserID, UserName: name, Roles: roles, Buttons: []string{}}
 }
 

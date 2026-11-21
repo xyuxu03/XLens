@@ -453,7 +453,7 @@ func TestAuthRegisterBootstrap(t *testing.T) {
 	}
 	require.NoError(t, json.Unmarshal([]byte(body), &rootInfo))
 	require.NotEmpty(t, rootInfo.UserID)
-	require.Contains(t, rootInfo.Roles, "R_SUPER")
+	require.Contains(t, rootInfo.Roles, "system_admin")
 
 	_, body = do("GET", "/api/v1/auth/setup-status", "", "")
 	require.Contains(t, body, `"initialized":true`)
@@ -474,7 +474,7 @@ func TestAuthRegisterBootstrap(t *testing.T) {
 	}
 	require.NoError(t, json.Unmarshal([]byte(body), &aliceSess))
 	_, body = do("GET", "/api/v1/auth/getUserInfo", "", aliceSess.Token)
-	require.Contains(t, body, "R_USER")
+	require.Contains(t, body, "viewer")
 
 	// User management is system_admin-only: viewer is rejected.
 	code, _ = do("GET", "/api/v1/users", "", aliceSess.Token)

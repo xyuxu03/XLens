@@ -59,10 +59,12 @@ func TestLoginFlow(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "alice", p2.Username)
 
-	// UserInfo shape.
+	// UserInfo shape: the backend now returns the real role name instead
+	// of the legacy R_SUPER alias. The frontend maps system_admin to the
+	// static-route super role via VITE_STATIC_SUPER_ROLE.
 	info := s.UserInfoFor(p)
 	require.Equal(t, "alice", info.UserName)
-	require.Contains(t, info.Roles, "R_SUPER")
+	require.Contains(t, info.Roles, "admin")
 
 	// last_login touched.
 	users, err := s.List(ctx)
