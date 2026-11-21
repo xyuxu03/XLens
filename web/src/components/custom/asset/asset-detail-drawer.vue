@@ -138,8 +138,14 @@ async function captureScreenshot(fullPage: boolean) {
 /** Show a previously captured screenshot without triggering a new capture. */
 async function loadExistingScreenshot() {
   if (!props.asset || !canScreenshot.value) return;
-  const { data, error } = await fetchAssetScreenshot(props.asset.id);
-  if (error || !data || !props.asset) return;
+  // Capture the asset id at request time so a slow response does not
+  // overwrite the screenshot of a different asset after the drawer
+  // switches (A/B race).
+  const requestedId = props.asset.id;
+  const { data, error } = await fetchAssetScreenshot(requestedId);
+  if (error || !data) return;
+  // Stale response: the drawer has moved to a different asset.
+  if (props.asset?.id !== requestedId) return;
   if (screenshotURL.value) URL.revokeObjectURL(screenshotURL.value);
   screenshotURL.value = URL.createObjectURL(data);
 }

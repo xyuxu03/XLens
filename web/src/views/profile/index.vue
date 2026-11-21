@@ -23,10 +23,18 @@ const KIND_LABELS: Record<Api.Meta.ProfileKind, string> = {
 };
 
 async function load() {
-  if (!subject.value) return;
+  if (!subject.value) {
+    profile.value = null;
+    return;
+  }
   loading.value = true;
+  // Capture the request key so a slow response does not overwrite the
+  // profile of a newer subject/kind query (A/B race).
+  const requestedKey = `${kind.value}|${subject.value}|${projectId.value ?? ''}`;
   const { data, error } = await fetchGetProfile(kind.value, subject.value, projectId.value);
-  if (!error && data) profile.value = data;
+  const currentKey = `${kind.value}|${subject.value}|${projectId.value ?? ''}`;
+  if (requestedKey !== currentKey) return; // stale response
+  profile.value = !error && data ? data : null;
   loading.value = false;
 }
 

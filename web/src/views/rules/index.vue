@@ -471,11 +471,16 @@ let fpSearchTimer: ReturnType<typeof setTimeout> | undefined;
 
 async function loadFingerprints() {
   fpLoading.value = true;
+  // Capture the query key so a slow response does not overwrite a newer
+  // search/page result (A/B race).
+  const requestedKey = `${fpSearch.value.trim()}|${fpPage.value}|${fpPageSize.value}`;
   const { data, error } = await fetchFingerprints({
     q: fpSearch.value.trim() || undefined,
     limit: fpPageSize.value,
     offset: (fpPage.value - 1) * fpPageSize.value
   });
+  const currentKey = `${fpSearch.value.trim()}|${fpPage.value}|${fpPageSize.value}`;
+  if (requestedKey !== currentKey) return; // stale response
   if (!error && data) {
     fpRules.value = data.items ?? [];
     fpTotal.value = data.total ?? 0;

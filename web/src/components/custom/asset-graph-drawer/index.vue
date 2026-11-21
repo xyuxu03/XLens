@@ -19,7 +19,11 @@ watch(
   ([visible, id]) => {
     if (!visible || !id) return;
     loading.value = true;
+    // Capture the requested id so a slow response does not overwrite the
+    // graph of a different asset after the drawer switches targets.
+    const requestedId = id;
     void fetchGetAssetGraph(id).then(({ data, error }) => {
+      if (props.assetId !== requestedId) return; // stale response
       graph.value = !error && data ? data : null;
       loading.value = false;
     });
