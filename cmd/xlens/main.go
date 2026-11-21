@@ -43,6 +43,7 @@ import (
 	"github.com/xyuxu/xlens/internal/capability"
 	"github.com/xyuxu/xlens/internal/config"
 	"github.com/xyuxu/xlens/internal/core/audit"
+	"github.com/xyuxu/xlens/internal/core/fingerprint"
 	"github.com/xyuxu/xlens/internal/dirs"
 	"github.com/xyuxu/xlens/internal/discovery"
 	"github.com/xyuxu/xlens/internal/enrich/cve"
@@ -62,6 +63,7 @@ import (
 	"github.com/xyuxu/xlens/internal/scanner/reduce"
 	"github.com/xyuxu/xlens/internal/scanner/scheduler"
 	"github.com/xyuxu/xlens/internal/scanner/worker"
+	"github.com/xyuxu/xlens/internal/seeds"
 	"github.com/xyuxu/xlens/internal/service"
 	"github.com/xyuxu/xlens/internal/service/contract"
 	"github.com/xyuxu/xlens/internal/service/notify"
@@ -513,8 +515,13 @@ func buildRuntime(ctx context.Context, c *config.Config, layout *dirs.Layout, lo
 	svc.Fingerprints = rules.NewFingerprintService(store)
 	reduce.SetTechnologyMatcher(svc.Fingerprints.Match)
 	// Prime fresh deployments with starter wordlists, Nuclei templates and
-	// fingerprints; custom namespaces are preserved.
-	if counts, seedErr := rules.SeedBuiltinRuleAssets(backgroundCtx, layout.Data, svc.VulnTemplateRoot, svc.CDNs, svc.Fingerprints); seedErr != nil {
+	// fingerprints; custom namespaces are preserved. Seeds are loaded from
+	// <data>/seeds/ (installed by the seed bundle or the release package).
+	seedLoader := seeds.New(layout.Data, log)
+	fingerprint.SetSeedLoader(seedLoader)
+	discovery.SetSeedLoader(seedLoader)
+	httpfuzz.SetSeedLoader(seedLoader)
+	if counts, seedErr := rules.SeedBuiltinRuleAssets(backgroundCtx, seedLoader, layout.Data, svc.VulnTemplateRoot, svc.CDNs, svc.Fingerprints); seedErr != nil {
 		log.Warn("seed builtin rule assets", "counts", counts, "err", seedErr)
 	} else if total := counts["dictionaries"] + counts["nuclei"] + counts["fingerprints"] + counts["cdn"]; total > 0 {
 		log.Info("synced builtin rule assets", "counts", counts)
@@ -738,6 +745,15 @@ func runServe(args []string) (retErr error) {
 	}()
 	if !loopbackListen(c.Listen) && rt.authSvc == nil {
 		return fmt.Errorf("refusing non-loopback listen without available account authentication")
+	}
+	if rt.authSvc == nil {
+		// Loopback but no account system: the API would enter anonymous
+		// permissive mode, but the embedded console cannot log in (login
+		// returns 404, getUserInfo returns 401). Rather than leave the
+		// console locked at the login page with no way in, fail fast so
+		// the operator fixes the secret instead of debugging a half-broken
+		// UI.
+		return fmt.Errorf("account system unavailable (auth secret load failed); the console cannot log in without it — check the auth.jwt_secret config or the data directory permissions")
 	}
 
 	router := gin.New()

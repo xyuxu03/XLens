@@ -1,19 +1,50 @@
 package httpfuzz
 
 import (
-	_ "embed"
 	"os"
 	"strings"
+	"sync"
+
+	"github.com/xyuxu/xlens/internal/seeds"
 )
 
-// wordlist.txt is the embedded directory/content fuzzing wordlist (~1.3k
-// entries, sourced from ARL's file_top_2000 dictionary). Keeping it embedded
-// preserves the single-binary deployment form.
-//
-//go:embed wordlist.txt
-var embeddedWordlistRaw []byte
+// wordlist.txt is the directory/content fuzzing wordlist (~1.3k entries,
+// sourced from ARL's file_top_2000 dictionary). It is loaded from
+// <data>/seeds/wordlist.txt at runtime; it is no longer embedded. A missing
+// file degrades to an empty wordlist (fuzz is skipped).
 
-var embeddedWordlist = parseWordlist(string(embeddedWordlistRaw))
+const wordlistSeedPath = "wordlist.txt"
+
+var (
+	wordlistLoader *seeds.Loader
+	wordlistMu     sync.Mutex
+	cachedWordlist []string
+)
+
+// SetSeedLoader installs the seed loader for the httpfuzz package.
+func SetSeedLoader(loader *seeds.Loader) {
+	wordlistLoader = loader
+	wordlistMu.Lock()
+	cachedWordlist = nil
+	wordlistMu.Unlock()
+}
+
+func loadWordlist() []string {
+	wordlistMu.Lock()
+	defer wordlistMu.Unlock()
+	if cachedWordlist != nil {
+		return cachedWordlist
+	}
+	if wordlistLoader == nil {
+		return nil
+	}
+	data, err := wordlistLoader.ReadFile(wordlistSeedPath)
+	if err != nil || data == nil {
+		return nil
+	}
+	cachedWordlist = parseWordlist(string(data))
+	return cachedWordlist
+}
 
 func parseWordlist(raw string) []string {
 	var out []string
@@ -27,16 +58,17 @@ func parseWordlist(raw string) []string {
 	return out
 }
 
-// DefaultWordlist returns a copy of the embedded common-paths wordlist.
+// DefaultWordlist returns a copy of the common-paths wordlist.
 func DefaultWordlist() []string {
-	out := make([]string, len(embeddedWordlist))
-	copy(out, embeddedWordlist)
+	words := loadWordlist()
+	out := make([]string, len(words))
+	copy(out, words)
 	return out
 }
 
 // LoadWordlist resolves the query wordlist. The value may be a file path
 // (operator-managed dictionary) or an inline comma/whitespace separated list;
-// empty or unreadable input falls back to the embedded list.
+// empty or unreadable input falls back to the seed wordlist.
 func LoadWordlist(spec string) []string {
 	spec = strings.TrimSpace(spec)
 	if spec == "" {

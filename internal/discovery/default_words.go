@@ -1,28 +1,58 @@
 package discovery
 
 import (
-	_ "embed"
 	"os"
 	"strings"
+	"sync"
+
+	"github.com/xyuxu/xlens/internal/seeds"
 )
 
-// words.txt is the embedded subdomain bruteforce wordlist (~19.7k entries,
-// sourced from the public ARL/domain_2w dictionary). This replaces the prior
-// ~245-word curated set that left XLens collecting 80× fewer subdomains than
-// ARL. Using //go:embed keeps the single-binary deployment form intact.
-//
-//go:embed words.txt
-var embeddedWordsRaw []byte
+// words.txt is the subdomain bruteforce wordlist (~19.7k entries, sourced
+// from the public ARL/domain_2w dictionary). It is loaded from
+// <data>/seeds/words.txt at runtime; it is no longer embedded. A missing
+// file degrades to an empty wordlist (subdomain brute is skipped).
 
-// defaultBruteWords is parsed once from the embedded file on first use.
-var defaultBruteWords = parseEmbeddedWords()
+const wordsSeedPath = "words.txt"
 
-// parseEmbeddedWords splits the embedded wordlist into lowercased, deduped
+var (
+	wordsLoader    *seeds.Loader
+	defaultWordsMu = &sync.Mutex{}
+	defaultWords   []string
+)
+
+// SetSeedLoader installs the seed loader for the discovery package.
+func SetSeedLoader(loader *seeds.Loader) {
+	wordsLoader = loader
+	defaultWordsMu.Lock()
+	defaultWords = nil // reparse on next use
+	defaultWordsMu.Unlock()
+}
+
+// loadWords reads and parses the wordlist from the seed loader.
+func loadWords() []string {
+	defaultWordsMu.Lock()
+	defer defaultWordsMu.Unlock()
+	if defaultWords != nil {
+		return defaultWords
+	}
+	if wordsLoader == nil {
+		return nil
+	}
+	data, err := wordsLoader.ReadFile(wordsSeedPath)
+	if err != nil || data == nil {
+		return nil
+	}
+	defaultWords = parseEmbeddedWords(string(data))
+	return defaultWords
+}
+
+// parseEmbeddedWords splits the wordlist into lowercased, deduped
 // entries (one per line, comments/blank lines skipped).
-func parseEmbeddedWords() []string {
+func parseEmbeddedWords(raw string) []string {
 	seen := make(map[string]struct{})
 	var out []string
-	for _, line := range strings.Split(string(embeddedWordsRaw), "\n") {
+	for _, line := range strings.Split(raw, "\n") {
 		w := strings.ToLower(strings.TrimSpace(line))
 		if w == "" || strings.HasPrefix(w, "#") {
 			continue
@@ -36,15 +66,16 @@ func parseEmbeddedWords() []string {
 	return out
 }
 
-// DefaultBruteWords returns the embedded bruteforce wordlist (a copy).
+// DefaultBruteWords returns the bruteforce wordlist (a copy).
 func DefaultBruteWords() []string {
-	out := make([]string, len(defaultBruteWords))
-	copy(out, defaultBruteWords)
+	words := loadWords()
+	out := make([]string, len(words))
+	copy(out, words)
 	return out
 }
 
 // LoadBruteWords loads the bruteforce wordlist: a custom file (one word per
-// line) when path is set, the embedded ~19.7k dictionary otherwise.
+// line) when path is set, the seed dictionary otherwise.
 func LoadBruteWords(path string) ([]string, error) {
 	if path == "" {
 		return DefaultBruteWords(), nil

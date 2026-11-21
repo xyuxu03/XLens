@@ -1,8 +1,11 @@
 // Package fingerprint built-in rules ported from ARL-Next's webapp.json.
+//
+// The webapp.json corpus is loaded from <data>/seeds/webapp.json at runtime
+// (installed by the seed bundle); it is no longer embedded in the binary. A
+// missing file degrades to an empty built-in matcher.
 package fingerprint
 
 import (
-	_ "embed"
 	"encoding/json"
 	"regexp"
 	"strings"
@@ -10,11 +13,12 @@ import (
 	"unicode/utf8"
 
 	"github.com/cloudflare/ahocorasick"
+	"github.com/xyuxu/xlens/internal/seeds"
 	"golang.org/x/text/encoding/simplifiedchinese"
 )
 
-//go:embed data/webapp.json
-var arlWebappJSON []byte
+// arlWebappJSONPath is the seed-relative path to the ARL webapp corpus.
+const arlWebappJSONPath = "webapp.json"
 
 type arlRule struct {
 	HTML        []string `json:"html"`
@@ -38,12 +42,35 @@ type builtinMatcher struct {
 var (
 	builtinOnce sync.Once
 	builtin     *builtinMatcher
+	builtinErr  error
 )
+
+// builtinLoader is the seed loader used to read webapp.json. Set once via
+// SetSeedLoader; nil degrades to an empty built-in matcher.
+var builtinLoader *seeds.Loader
+
+// SetSeedLoader installs the seed loader for the fingerprint package.
+// Called once from cmd/xlens after the data directory is resolved.
+func SetSeedLoader(loader *seeds.Loader) {
+	builtinLoader = loader
+	// Reset the once so a re-init (tests) re-reads with the new loader.
+	builtinOnce = sync.Once{}
+}
 
 func loadBuiltin() *builtinMatcher {
 	builtinOnce.Do(func() {
+		if builtinLoader == nil {
+			return
+		}
+		data, err := builtinLoader.ReadFile(arlWebappJSONPath)
+		if err != nil || data == nil {
+			if err != nil {
+				builtinErr = err
+			}
+			return
+		}
 		var raw map[string]arlRule
-		if err := json.Unmarshal(arlWebappJSON, &raw); err != nil {
+		if err := json.Unmarshal(data, &raw); err != nil {
 			return
 		}
 		bodySet := map[string][]string{}

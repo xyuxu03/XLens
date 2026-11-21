@@ -68,10 +68,11 @@ func findProvider(t *testing.T, svc *CDNService, provider string) *cdn.Rule {
 	return nil
 }
 
-// TestBundledCDNSeedIsValid guards the embedded JSON: every preset must pass
+// TestBundledCDNSeedIsValid guards the seed JSON: every preset must pass
 // the same validation the REST create path applies.
 func TestBundledCDNSeedIsValid(t *testing.T) {
-	data, err := seedAssets.ReadFile("seeds/cdn.json")
+	// seedAssets is installed by TestMain; it points at the repo's seeds.
+	data, err := seedAssets.ReadFile("cdn.json")
 	require.NoError(t, err)
 
 	var presets []cdn.Rule

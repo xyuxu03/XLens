@@ -2,6 +2,8 @@ GO ?= go
 BIN := xlens
 PKG := ./...
 PNPM := corepack pnpm@10.17.1
+PKG_NAME := $(BIN)-$(VERSION)-linux-amd64
+NUCLEI_TEMPLATES_SRC ?= ../参考项目/扫描器/nuclei-templates-main
 
 # Version baked into internal/version.Version: git tag when available, else
 # the short SHA. The plain `go build` default stays "dev" (no git context).
@@ -13,7 +15,7 @@ LDFLAGS := -s -w -X github.com/xyuxu/xlens/internal/version.Version=$(VERSION)
 
 export PATH := $(HOME)/tools/go/bin:$(HOME)/go/bin:$(PATH)
 
-.PHONY: all build release release-web lint vet test run clean tidy build-syn ci bench fingerprints pocs
+.PHONY: all build release release-web release-pkg stage-seeds lint vet test run clean tidy build-syn ci bench fingerprints pocs
 
 all: lint test build
 
@@ -41,6 +43,43 @@ release-web:
 	rm -rf internal/webui/dist
 	cp -r web/dist internal/webui/dist
 	@printf 'not-built\n' > internal/webui/dist/.placeholder
+
+## stage-seeds: collect seed data (fingerprints, dictionaries, nuclei seeds,
+## brute wordlists) into <staging>/seeds/ for the release package. The binary
+## loads these from <data>/seeds/ at runtime; they are no longer embedded.
+stage-seeds:
+	@mkdir -p $(STAGING)/seeds/dictionaries $(STAGING)/seeds/nuclei
+	cp internal/core/fingerprint/data/webapp.json $(STAGING)/seeds/
+	cp internal/core/fingerprint/data/fscan.json $(STAGING)/seeds/
+	cp internal/service/rules/seeds/fingerprints.json $(STAGING)/seeds/
+	cp internal/service/rules/seeds/cdn.json $(STAGING)/seeds/
+	cp internal/discovery/words.txt $(STAGING)/seeds/
+	cp internal/adapter/httpfuzz/wordlist.txt $(STAGING)/seeds/
+	cp -r internal/service/rules/seeds/dictionaries/. $(STAGING)/seeds/dictionaries/
+	cp -r internal/service/rules/seeds/nuclei/. $(STAGING)/seeds/nuclei/
+
+## release-pkg: build the distributable tar.gz: binary + prebuilt config.yaml +
+## seed bundle + nuclei-templates + systemd unit + install script + docs.
+## This is the production deliverable; the bare `release` binary is for dev.
+release-pkg: release
+	@rm -rf dist/$(PKG_NAME) dist/$(PKG_NAME).tar.gz
+	@mkdir -p dist/$(PKG_NAME)/data
+	$(MAKE) STAGING=dist/$(PKG_NAME)/data stage-seeds
+	@cp $(BIN) dist/$(PKG_NAME)/
+	@cp config.example.yaml dist/$(PKG_NAME)/config.yaml
+	@cp deploy/xlens.service dist/$(PKG_NAME)/
+	@cp deploy/install.sh dist/$(PKG_NAME)/ 2>/dev/null || true
+	@cp deploy/README.md dist/$(PKG_NAME)/INSTALL.md
+	@# Bundle a fixed nuclei-templates release when the source is available.
+	@if [ -d "$(NUCLEI_TEMPLATES_SRC)" ]; then \
+		cp -r "$(NUCLEI_TEMPLATES_SRC)" dist/$(PKG_NAME)/data/nuclei-templates; \
+	else \
+		mkdir -p dist/$(PKG_NAME)/data/nuclei-templates; \
+		echo 'Drop a nuclei-templates release here (or set adapters.nuclei.template_dirs in config.yaml)' \
+			> dist/$(PKG_NAME)/data/nuclei-templates/README.txt; \
+	fi
+	@cd dist && tar czf $(PKG_NAME).tar.gz $(PKG_NAME)
+	@ls -lh dist/$(PKG_NAME).tar.gz | awk '{printf "%s  %s\n", $$5, $$9}'
 
 vet:
 	$(GO) vet $(PKG)

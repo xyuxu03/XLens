@@ -2,11 +2,13 @@ package discovery
 
 import (
 	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 
 	"github.com/xyuxu/xlens/internal/scanner/pipeline"
+	"github.com/xyuxu/xlens/internal/seeds"
 )
 
 // TestAllStrategiesValidate: every strategy template must pass the pipeline
@@ -181,15 +183,24 @@ func TestNoBruteDropsStage(t *testing.T) {
 	}
 }
 
-// TestLoadBruteWords: the embedded default wordlist loads without a path and
-// a custom file replaces it. The embedded dictionary must be large enough for
+// TestLoadBruteWords: the default wordlist loads without a path and
+// a custom file replaces it. The seed dictionary must be large enough for
 // real-world subdomain bruteforcing (ARL-class ~19k entries).
 func TestLoadBruteWords(t *testing.T) {
+	// Install a seed loader pointing at the repo's words.txt so the runtime
+	// seed-loading path works in tests without a full data directory.
+	dataDir := t.TempDir()
+	require.NoError(t, os.MkdirAll(filepath.Join(dataDir, "seeds"), 0o755))
+	wordsSrc, err := os.ReadFile("words.txt")
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(filepath.Join(dataDir, "seeds", "words.txt"), wordsSrc, 0o644))
+	SetSeedLoader(seeds.New(dataDir, nil))
+
 	embedded, err := LoadBruteWords("")
 	require.NoError(t, err)
 	require.NotEmpty(t, embedded)
 	require.Contains(t, embedded, "api")
-	require.Greater(t, len(embedded), 10000, "embedded wordlist must be >10k for adequate coverage")
+	require.Greater(t, len(embedded), 10000, "seed wordlist must be >10k for adequate coverage")
 
 	path := t.TempDir() + "/words.txt"
 	require.NoError(t, os.WriteFile(path, []byte("# comment\n\ncustom1\nCustom2  \n"), 0o600))

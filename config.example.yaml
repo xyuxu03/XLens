@@ -17,6 +17,11 @@ http_auth:
 # 填写则收拢到该路径，例如 "./data" 或 "/opt/xlens"
 # data_dir: "./data"
 
+# 种子数据目录：<data>/seeds/ 存放指纹语料、字典、Nuclei 种子模板、
+# 暴力子域/fuzz 词表。生产交付包已预置（见 INSTALL.md）。
+# 缺失时程序照常启动，但内置规则为空（需从控制台手动同步或导入）。
+# 程序启动时按 <data>/seeds/ → 加载，自动灌入数据库并刷新运行时索引。
+
 log:
   level: "info"
   format: "json"

@@ -51,40 +51,46 @@ func buildCatalog() {
 		catalogRules = append(catalogRules, rule)
 	}
 
-	var arl map[string]arlRule
-	if err := json.Unmarshal(arlWebappJSON, &arl); err == nil {
-		for name, rule := range arl {
-			for _, p := range rule.HTML {
-				add(CatalogRule{Name: name, Field: FieldBody, Pattern: p})
-			}
-			for _, p := range rule.Title {
-				add(CatalogRule{Name: name, Field: FieldTitle, Pattern: p})
-			}
-			for _, p := range rule.Headers {
-				add(CatalogRule{Name: name, Field: FieldHeaders, Pattern: p})
-			}
-			for _, h := range rule.FaviconHash {
-				add(CatalogRule{Name: name, Field: "favicon", Pattern: strconv.Itoa(h)})
+	if builtinLoader != nil {
+		if data, _ := builtinLoader.ReadFile(arlWebappJSONPath); data != nil {
+			var arl map[string]arlRule
+			if err := json.Unmarshal(data, &arl); err == nil {
+				for name, rule := range arl {
+					for _, p := range rule.HTML {
+						add(CatalogRule{Name: name, Field: FieldBody, Pattern: p})
+					}
+					for _, p := range rule.Title {
+						add(CatalogRule{Name: name, Field: FieldTitle, Pattern: p})
+					}
+					for _, p := range rule.Headers {
+						add(CatalogRule{Name: name, Field: FieldHeaders, Pattern: p})
+					}
+					for _, h := range rule.FaviconHash {
+						add(CatalogRule{Name: name, Field: "favicon", Pattern: strconv.Itoa(h)})
+					}
+				}
 			}
 		}
-	}
 
-	var fscan fscanFile
-	if err := json.Unmarshal(fscanJSON, &fscan); err == nil {
-		for _, rule := range fscan.Rules {
-			for _, matcher := range rule.Matchers {
-				switch matcher.Type {
-				case "word":
-					for _, w := range matcher.Words {
-						add(CatalogRule{Name: rule.Name, Field: catalogField(matcher.Part), Pattern: w})
-					}
-				case "regex":
-					for _, p := range matcher.Patterns {
-						add(CatalogRule{Name: rule.Name, Field: catalogField(matcher.Part), Pattern: p, Regex: true})
-					}
-				case "favicon":
-					for _, h := range matcher.Hashes {
-						add(CatalogRule{Name: rule.Name, Field: "favicon", Pattern: h})
+		if data, _ := builtinLoader.ReadFile(fscanJSONPath); data != nil {
+			var fscan fscanFile
+			if err := json.Unmarshal(data, &fscan); err == nil {
+				for _, rule := range fscan.Rules {
+					for _, matcher := range rule.Matchers {
+						switch matcher.Type {
+						case "word":
+							for _, w := range matcher.Words {
+								add(CatalogRule{Name: rule.Name, Field: catalogField(matcher.Part), Pattern: w})
+							}
+						case "regex":
+							for _, p := range matcher.Patterns {
+								add(CatalogRule{Name: rule.Name, Field: catalogField(matcher.Part), Pattern: p, Regex: true})
+							}
+						case "favicon":
+							for _, h := range matcher.Hashes {
+								add(CatalogRule{Name: rule.Name, Field: "favicon", Pattern: h})
+							}
+						}
 					}
 				}
 			}

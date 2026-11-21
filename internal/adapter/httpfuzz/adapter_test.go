@@ -4,12 +4,15 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/require"
 
 	"github.com/xyuxu/xlens/internal/capability"
+	"github.com/xyuxu/xlens/internal/seeds"
 )
 
 func TestFuzzFindsPathsAndSkipsBaseline(t *testing.T) {
@@ -69,6 +72,15 @@ func TestFuzzSkipsWildcardResponses(t *testing.T) {
 }
 
 func TestLoadWordlistInlineAndExtensions(t *testing.T) {
+	// Install a seed loader pointing at the repo's wordlist.txt so the
+	// runtime seed-loading path works in tests.
+	dataDir := t.TempDir()
+	require.NoError(t, os.MkdirAll(filepath.Join(dataDir, "seeds"), 0o755))
+	wl, err := os.ReadFile("wordlist.txt")
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(filepath.Join(dataDir, "seeds", "wordlist.txt"), wl, 0o644))
+	SetSeedLoader(seeds.New(dataDir, nil))
+
 	require.Equal(t, []string{"a", "b", "c"}, LoadWordlist("a,b,c"))
 	require.NotEmpty(t, LoadWordlist(""))
 	require.Equal(t, []string{".php", ".bak"}, splitList("php,bak"))

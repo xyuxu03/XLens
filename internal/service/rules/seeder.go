@@ -3,22 +3,28 @@ package rules
 import (
 	"context"
 	"crypto/sha1"
-	"embed"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
 
 	"github.com/xyuxu/xlens/internal/core/cdn"
 	"github.com/xyuxu/xlens/internal/core/fingerprint"
+	"github.com/xyuxu/xlens/internal/seeds"
 )
 
-//go:embed seeds/dictionaries seeds/nuclei seeds/fingerprints.json seeds/cdn.json
-var seedAssets embed.FS
+// seedAssets loads bundled rule-data assets (dictionaries, Nuclei seed
+// templates, fingerprint/CDN JSON) from <data>/seeds/ instead of embedding
+// them in the binary. A fresh binary without the seed bundle boots with
+// empty data sets (logged once) rather than crashing.
+var seedAssets *seeds.Loader
+
+// UseSeedAssets installs the runtime seed loader. Called once from
+// cmd/xlens after the data directory is resolved.
+func UseSeedAssets(loader *seeds.Loader) { seedAssets = loader }
 
 // SeedBuiltinRuleAssets syncs the bundled wordlists, Nuclei templates and
 // fingerprint rules on every boot. Product-owned namespaces are refreshed on
@@ -29,7 +35,14 @@ var seedAssets embed.FS
 // the embedded Nuclei engine, so only constrained passive checks are ported:
 // single-rule pure-GET probes without writes, payloads or interactsh.
 // Original authors and source links are credited in each template's metadata.
-func SeedBuiltinRuleAssets(ctx context.Context, dataDir, templateRoot string, cdns *CDNService, fps *FingerprintService) (map[string]int, error) {
+func SeedBuiltinRuleAssets(ctx context.Context, loader *seeds.Loader, dataDir, templateRoot string, cdns *CDNService, fps *FingerprintService) (map[string]int, error) {
+	if loader != nil {
+		UseSeedAssets(loader)
+		// The fingerprint package reads webapp.json/fscan.json from the
+		// same seed loader; install it so CatalogRules/MatchBuiltin find
+		// the corpora without a separate wiring step.
+		fingerprint.SetSeedLoader(loader)
+	}
 	counts := map[string]int{}
 	var errs []error
 
@@ -59,11 +72,11 @@ func SeedBuiltinRuleAssets(ctx context.Context, dataDir, templateRoot string, cd
 // seedCDNRules imports the bundled CDN provider suffixes. Provider names that
 // already exist (operator-created or hand-edited) are left untouched.
 func seedCDNRules(ctx context.Context, svc *CDNService) (int, error) {
-	if svc == nil {
+	if svc == nil || seedAssets == nil {
 		return 0, nil
 	}
-	data, err := seedAssets.ReadFile("seeds/cdn.json")
-	if err != nil {
+	data, err := seedAssets.ReadFile("cdn.json")
+	if err != nil || data == nil {
 		return 0, err
 	}
 	var rules []cdn.Rule
@@ -77,9 +90,12 @@ func seedCDNRules(ctx context.Context, svc *CDNService) (int, error) {
 // binaries push refreshed lists. A same-named operator edit is overwritten —
 // custom lists belong under other filenames.
 func seedDictionaries(dataDir string) (int, error) {
+	if seedAssets == nil {
+		return 0, nil
+	}
 	root := filepath.Join(dataDir, "dictionaries")
-	entries, err := fs.ReadDir(seedAssets, "seeds/dictionaries")
-	if err != nil {
+	entries, err := seedAssets.ReadDir("dictionaries")
+	if err != nil || entries == nil {
 		return 0, err
 	}
 	if err := os.MkdirAll(root, 0o755); err != nil {
@@ -95,7 +111,7 @@ func seedDictionaries(dataDir string) (int, error) {
 		if err != nil {
 			return seeded, err
 		}
-		data, err := seedAssets.ReadFile("seeds/dictionaries/" + e.Name())
+		data, err := seedAssets.ReadFile("dictionaries", e.Name())
 		if err != nil {
 			return seeded, err
 		}
@@ -111,12 +127,12 @@ func seedDictionaries(dataDir string) (int, error) {
 // namespace on every boot, so an upgraded binary pushes refreshed signatures.
 // Operator content under custom/ and synced community templates is untouched.
 func seedNucleiTemplates(templateRoot string) (int, error) {
-	if strings.TrimSpace(templateRoot) == "" {
+	if strings.TrimSpace(templateRoot) == "" || seedAssets == nil {
 		return 0, nil
 	}
 	store := NewTemplateStore(templateRoot)
-	entries, err := fs.ReadDir(seedAssets, "seeds/nuclei")
-	if err != nil {
+	entries, err := seedAssets.ReadDir("nuclei")
+	if err != nil || entries == nil {
 		return 0, err
 	}
 	seeded := 0
@@ -126,7 +142,7 @@ func seedNucleiTemplates(templateRoot string) (int, error) {
 			continue
 		}
 		wanted[e.Name()] = struct{}{}
-		data, err := seedAssets.ReadFile("seeds/nuclei/" + e.Name())
+		data, err := seedAssets.ReadFile("nuclei", e.Name())
 		if err != nil {
 			return seeded, err
 		}
@@ -161,7 +177,7 @@ func seedNucleiTemplates(templateRoot string) (int, error) {
 // that the console owns the library: operator edits and deletions must survive
 // restarts, so once any seeded rule exists the catalog is never re-applied.
 func seedFingerprints(ctx context.Context, svc *FingerprintService) (int, error) {
-	if svc == nil {
+	if svc == nil || seedAssets == nil {
 		return 0, nil
 	}
 	existing, err := svc.List(ctx)
@@ -173,17 +189,17 @@ func seedFingerprints(ctx context.Context, svc *FingerprintService) (int, error)
 			return 0, nil
 		}
 	}
-	data, err := seedAssets.ReadFile("seeds/fingerprints.json")
-	if err != nil {
+	data, err := seedAssets.ReadFile("fingerprints.json")
+	if err != nil || data == nil {
 		return 0, err
 	}
-	var seeds []fingerprint.Rule
-	if err := json.Unmarshal(data, &seeds); err != nil {
+	var seedsList []fingerprint.Rule
+	if err := json.Unmarshal(data, &seedsList); err != nil {
 		return 0, fmt.Errorf("invalid fingerprint seeds: %w", err)
 	}
 	// Hand-picked rules first so they win the name+pattern dedupe over the
 	// larger ARL/fscan catalog.
-	rules := append(seeds, fingerprint.CatalogRules()...)
+	rules := append(seedsList, fingerprint.CatalogRules()...)
 	for i := range rules {
 		rules[i].ID = builtinFingerprintID(rules[i])
 	}
