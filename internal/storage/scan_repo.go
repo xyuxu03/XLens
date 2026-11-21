@@ -170,6 +170,16 @@ func scanWhere(q model.ScanQuery) (string, []any) {
 		}
 		where = append(where, "pipeline IN ("+strings.Join(ph, ",")+")")
 	}
+	if q.Search != "" {
+		// Match the scan's pipeline or the linked target_set name (the UI
+		// shows #seq · name). The LIKE pattern is case-insensitive under
+		// SQLite's default ICU-free collation for ASCII; for CJK names the
+		// substring match still works because LIKE compares raw bytes and
+		// the target_set.name column is TEXT.
+		pattern := "%" + q.Search + "%"
+		where = append(where, "(pipeline LIKE ? OR EXISTS (SELECT 1 FROM target_set WHERE target_set.id = scan.target_set_id AND target_set.name LIKE ?))")
+		args = append(args, pattern, pattern)
+	}
 	if len(where) > 0 {
 		return " WHERE " + strings.Join(where, " AND "), args
 	}

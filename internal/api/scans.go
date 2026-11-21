@@ -3,6 +3,7 @@ package api
 import (
 	"errors"
 	"net/http"
+	"strings"
 
 	"github.com/gin-gonic/gin"
 	"github.com/xyuxu/xlens/internal/core/asset"
@@ -57,6 +58,12 @@ func (r *Router) listScans(c *gin.Context) {
 			return
 		}
 		q.Statuses = []model.ScanStatus{model.ScanStatus(st)}
+	}
+	if s := strings.TrimSpace(c.Query("strategy")); s != "" {
+		q.Pipelines = []string{s}
+	}
+	if s := strings.TrimSpace(c.Query("search")); s != "" {
+		q.Search = s
 	}
 	if c.Query("with_total") == "1" {
 		total, err := r.svc.Scans.Count(c.Request.Context(), q)

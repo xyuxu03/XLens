@@ -42,6 +42,10 @@ type ScanQuery struct {
 	// Pipelines filters by the scan's pipeline/strategy name (discovery
 	// runs carry the strategy name there, ADR 0009).
 	Pipelines []string
+	// Search is a free-text filter matched against the scan's pipeline and
+	// the linked target_set name (the UI shows #seq · name). The match is
+	// case-insensitive substring.
+	Search string
 	// BatchID filters scans belonging to a batch (multi-target run).
 	BatchID string
 	// ScheduleID filters scans fired by a schedule (monitor diff history).
