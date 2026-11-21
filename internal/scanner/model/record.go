@@ -125,6 +125,31 @@ type DomainRecord struct {
 	From string `json:"from,omitempty"`
 }
 
+// EndpointRecord is one API/endpoint candidate mined by the api_extract
+// stage (openapi/graphql/js/form/response). These typed outputs let
+// downstream stages and materialization consume endpoint candidates without
+// re-parsing the extractor's raw results; the secret_extract and
+// domain_extract sinks carry their own record kinds.
+type EndpointRecord struct {
+	Method     string `json:"method"`
+	URL        string `json:"url"`
+	Source     string `json:"source,omitempty"`
+	Confidence string `json:"confidence,omitempty"`
+	From       string `json:"from,omitempty"`
+}
+
+// SecretRecord is one mined secret candidate (api_extract secret sink). The
+// record mirrors capability.SecretResult so the typed output carries the
+// same evidence fields downstream stages and the asset graph consume.
+type SecretRecord struct {
+	Kind       string `json:"kind"`
+	Value      string `json:"value"`
+	From       string `json:"from,omitempty"`
+	Context    string `json:"context,omitempty"`
+	Confidence string `json:"confidence,omitempty"`
+	Risk       string `json:"risk,omitempty"`
+}
+
 // VulnTarget is a url/host to vulnerability-scan.
 type VulnTarget struct {
 	Target string `json:"target"`

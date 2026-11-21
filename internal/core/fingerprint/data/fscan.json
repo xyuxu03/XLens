@@ -1,0 +1,165 @@
+{
+  "rules": [
+    {
+      "id": "1",
+      "name": "appspace",
+      "tags": ["app"],
+      "condition": "or",
+      "matchers": [
+        {
+          "type": "regex",
+          "part": "body",
+          "patterns": ["(?mi)<title[^>]*>appspace.*?</title>"]
+        }
+      ]
+    },
+    {
+      "id": "2",
+      "name": "360-安全路由",
+      "tags": ["router"],
+      "condition": "or",
+      "matchers": [
+        {
+          "type": "word",
+          "part": "body",
+          "condition": "and",
+          "words": ["__360loginflag", "360安全路由"]
+        }
+      ]
+    },
+    {
+      "id": "3",
+      "name": "a2b-webserver",
+      "tags": ["server"],
+      "condition": "or",
+      "matchers": [
+        {
+          "type": "word",
+          "part": "header",
+          "words": ["A2B WebServer"]
+        }
+      ]
+    },
+    {
+      "id": "4",
+      "name": "1panel",
+      "tags": ["panel"],
+      "condition": "or",
+      "matchers": [
+        {
+          "type": "favicon",
+          "hashes": ["1300107149"]
+        }
+      ]
+    },
+    {
+      "id": "5",
+      "name": "123solar",
+      "tags": ["monitor"],
+      "condition": "or",
+      "matchers": [
+        {
+          "type": "word",
+          "part": "body",
+          "words": ["123solar"]
+        }
+      ]
+    },
+    {
+      "id": "6",
+      "name": "jquery-bbq",
+      "tags": ["library"],
+      "condition": "or",
+      "matchers": [
+        {
+          "type": "word",
+          "part": "body",
+          "words": ["jquery.bbq"]
+        }
+      ]
+    },
+    {
+      "id": "7",
+      "name": "wordpress",
+      "tags": ["cms"],
+      "condition": "or",
+      "matchers": [
+        {
+          "type": "word",
+          "part": "header",
+          "words": ["X-Pingback"]
+        },
+        {
+          "type": "word",
+          "part": "body",
+          "words": ["wp-content", "wp-includes"]
+        }
+      ]
+    },
+    {
+      "id": "8",
+      "name": "nginx",
+      "tags": ["server"],
+      "condition": "or",
+      "matchers": [
+        {
+          "type": "word",
+          "part": "header",
+          "words": ["nginx"]
+        }
+      ]
+    },
+    {
+      "id": "9",
+      "name": "apache",
+      "tags": ["server"],
+      "condition": "or",
+      "matchers": [
+        {
+          "type": "word",
+          "part": "header",
+          "words": ["apache"]
+        }
+      ]
+    },
+    {
+      "id": "10",
+      "name": "tomcat",
+      "tags": ["server"],
+      "condition": "or",
+      "matchers": [
+        {
+          "type": "word",
+          "part": "header",
+          "words": ["Apache-Coyote"]
+        }
+      ]
+    },
+    {
+      "id": "11",
+      "name": "iis",
+      "tags": ["server"],
+      "condition": "or",
+      "matchers": [
+        {
+          "type": "word",
+          "part": "header",
+          "words": ["Microsoft-IIS"]
+        }
+      ]
+    },
+    {
+      "id": "12",
+      "name": "phpmyadmin",
+      "tags": ["admin"],
+      "condition": "or",
+      "matchers": [
+        {
+          "type": "word",
+          "part": "body",
+          "words": ["phpMyAdmin"]
+        }
+      ]
+    }
+  ]
+}

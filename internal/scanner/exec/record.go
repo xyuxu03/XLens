@@ -39,6 +39,17 @@ func toRecords(capName string, result any) []json.RawMessage {
 			})
 		}
 		return marshal1(model.CrawlRecord{URL: r.URL, Method: r.Method, StatusCode: r.StatusCode, Forms: forms})
+	case "api_extract":
+		r := result.(capability.ExtractCandidate)
+		return marshal1(model.EndpointRecord{
+			Method: r.Method, URL: r.URL, Source: r.Source, Confidence: r.Confidence,
+		})
+	case "secret_extract":
+		r := result.(capability.SecretResult)
+		return marshal1(model.SecretRecord{
+			Kind: r.Kind, Value: r.Value, From: r.From, Context: r.Context,
+			Confidence: r.Confidence, Risk: r.Risk,
+		})
 	case "domain_extract":
 		r := result.(capability.DomainResult)
 		return marshal1(model.DomainRecord{Host: r.Host, From: r.From})

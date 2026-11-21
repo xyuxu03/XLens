@@ -36,11 +36,13 @@ type OutputStore interface {
 type Executor struct {
 	capability string
 	outputs    OutputStore
-	// pendingFlush is keyed by job ID: one Executor serves concurrent jobs,
-	// so a single shared flusher would let one job overwrite another's tail
-	// batch and silently drop stage outputs.
+	// pendingFlush collects tail-batch flushers for every sink registered
+	// by a job. A job can register multiple sinks (api_extract,
+	// secret_extract, domain_extract) — each must be flushed independently
+	// or its tail batch is silently dropped. Keyed by job ID; the value is
+	// the ordered list of flushers for that job.
 	flushMu      sync.Mutex
-	pendingFlush map[string]func() error
+	pendingFlush map[string][]func() error
 	run          Runner
 	rateCtl      *rate.Controller
 	rateClass    rate.Class
@@ -62,10 +64,15 @@ func (e *Executor) Execute(ctx context.Context, job *model.Job, emit model.EmitF
 	}
 	err := e.run(ctx, job, records, emit)
 	e.flushMu.Lock()
-	flush := e.pendingFlush[job.ID]
+	flushes := e.pendingFlush[job.ID]
 	delete(e.pendingFlush, job.ID)
 	e.flushMu.Unlock()
-	if flush != nil {
+	// Flush every sink registered for this job in registration order. The
+	// per-sink tail batch was held back by the sink callback; flushing only
+	// the last-registered sink (the old single-flush bug) lost the other
+	// sinks' final <256 records, including the common case where each sink
+	// produced fewer than flushAt records.
+	for _, flush := range flushes {
 		if ferr := flush(); err == nil {
 			err = ferr
 		}
@@ -80,12 +87,22 @@ func (e *Executor) Execute(ctx context.Context, job *model.Job, emit model.EmitF
 // (generate emits tens of thousands of brute candidates) previously paid one
 // SQLite auto-commit INSERT per record, turning a sub-second generation into
 // an hour-long job and starving the scan tail.
-func (e *Executor) sink(ctx context.Context, job *model.Job, capName string, emit model.EmitFunc) (func(result any) error, error) {
+//
+// sinkIndex partitions the per-job producer sequence space so multiple sinks
+// registered by one job (api_extract + secret_extract + domain_extract) never
+// collide on the (job_id, producer_seq) idempotency key: each sink owns a
+// 1<<40-wide window starting at sinkIndex<<40.
+func (e *Executor) sink(ctx context.Context, job *model.Job, capName string, sinkIndex int, emit model.EmitFunc) (func(result any) error, error) {
 	red, ok := reduce.For(capName)
 	if !ok {
 		return nil, fmt.Errorf("no reducer registered for capability %q", capName)
 	}
 	const flushAt = 256
+	// Offset this sink's producer sequence into a non-overlapping window.
+	// A job with <2^40 records per sink is unrealistic; the offset keeps
+	// (job_id, producer_seq) globally unique across sinks of the same job,
+	// matching the DB unique index added in 0031_scan_integrity.sql.
+	producerBase := int64(sinkIndex) << 40
 	var (
 		buf         = make([]*model.StageOutput, 0, flushAt)
 		flush       func() error
@@ -99,7 +116,7 @@ func (e *Executor) sink(ctx context.Context, job *model.Job, capName string, emi
 					ScanID:      job.ScanID,
 					JobID:       job.ID,
 					Attempt:     job.Attempt,
-					ProducerSeq: producerSeq,
+					ProducerSeq: producerBase + producerSeq,
 					LeaseToken:  job.LeaseToken,
 					Record:      rec,
 					CreatedAt:   time.Now(),
@@ -123,12 +140,14 @@ func (e *Executor) sink(ctx context.Context, job *model.Job, capName string, emi
 		return nil
 	}
 	// Execute flushes the tail batch after run() returns. The flusher is
-	// stored per job ID because concurrent jobs share this Executor.
+	// stored per job ID as an ordered list because one job may register
+	// multiple sinks (api_extract, secret_extract, domain_extract) — each
+	// carries its own tail batch and must be flushed independently.
 	e.flushMu.Lock()
 	if e.pendingFlush == nil {
-		e.pendingFlush = make(map[string]func() error)
+		e.pendingFlush = make(map[string][]func() error)
 	}
-	e.pendingFlush[job.ID] = flush
+	e.pendingFlush[job.ID] = append(e.pendingFlush[job.ID], flush)
 	e.flushMu.Unlock()
 	return func(result any) error {
 		if e.outputs != nil {
@@ -260,7 +279,7 @@ func Resolve(r capability.DomainResolver, base capability.ResolveQuery) *Executo
 		if err := e.throttle(ctx, job, hosts); err != nil {
 			return err
 		}
-		em, err := e.sink(ctx, job, "resolve", emit)
+		em, err := e.sink(ctx, job, "resolve", 0, emit)
 		if err != nil {
 			return err
 		}
@@ -305,7 +324,7 @@ func Subdomain(en capability.SubdomainEnumerator, base capability.SubdomainQuery
 		if err := e.throttle(ctx, job, hosts); err != nil {
 			return err
 		}
-		em, err := e.sink(ctx, job, "subdomain", emit)
+		em, err := e.sink(ctx, job, "subdomain", 0, emit)
 		if err != nil {
 			return err
 		}
@@ -362,7 +381,7 @@ func Port(s capability.PortScanner, base capability.PortScanQuery) *Executor {
 		if err := e.throttle(ctx, job, hosts); err != nil {
 			return err
 		}
-		em, err := e.sink(ctx, job, "port_scan", emit)
+		em, err := e.sink(ctx, job, "port_scan", 0, emit)
 		if err != nil {
 			return err
 		}
@@ -430,7 +449,7 @@ func HTTP(p capability.HTTPProber, base capability.ProbeQuery) *Executor {
 		if err := e.throttle(ctx, job, thosts); err != nil {
 			return err
 		}
-		em, err := e.sink(ctx, job, "http_probe", emit)
+		em, err := e.sink(ctx, job, "http_probe", 0, emit)
 		if err != nil {
 			return err
 		}
@@ -497,7 +516,7 @@ func Fingerprint(fp capability.ServiceFingerprinter, base capability.Fingerprint
 		if err := e.throttle(ctx, job, hosts); err != nil {
 			return err
 		}
-		em, err := e.sink(ctx, job, "service_fingerprint", emit)
+		em, err := e.sink(ctx, job, "service_fingerprint", 0, emit)
 		if err != nil {
 			return err
 		}
@@ -552,7 +571,7 @@ func TLS(ti capability.TLSInspector, base capability.TLSQuery) *Executor {
 		if err := e.throttle(ctx, job, hostList); err != nil {
 			return err
 		}
-		em, err := e.sink(ctx, job, "tls_inspect", emit)
+		em, err := e.sink(ctx, job, "tls_inspect", 0, emit)
 		if err != nil {
 			return err
 		}
@@ -598,7 +617,7 @@ func Crawl(c capability.WebCrawler, base capability.CrawlQuery) *Executor {
 		if err := e.throttle(ctx, job, hosts); err != nil {
 			return err
 		}
-		em, err := e.sink(ctx, job, "crawl", emit)
+		em, err := e.sink(ctx, job, "crawl", 0, emit)
 		if err != nil {
 			return err
 		}
@@ -668,7 +687,7 @@ func VulnScan(s capability.VulnerabilityScanner, base capability.VulnScanQuery) 
 		if err := e.throttle(ctx, job, hosts); err != nil {
 			return err
 		}
-		em, err := e.sink(ctx, job, "vuln_scan", emit)
+		em, err := e.sink(ctx, job, "vuln_scan", 0, emit)
 		if err != nil {
 			return err
 		}
@@ -754,7 +773,7 @@ func ASN(r capability.ASNResolver) *Executor {
 		if err := e.throttle(ctx, job, hosts); err != nil {
 			return err
 		}
-		em, err := e.sink(ctx, job, "asn_resolve", emit)
+		em, err := e.sink(ctx, job, "asn_resolve", 0, emit)
 		if err != nil {
 			return err
 		}
@@ -820,7 +839,7 @@ func Generate(g capability.SubdomainGenerator, base capability.GeneratorQuery) *
 		if err := e.throttle(ctx, job, hosts); err != nil {
 			return err
 		}
-		em, err := e.sink(ctx, job, "generate", emit)
+		em, err := e.sink(ctx, job, "generate", 0, emit)
 		if err != nil {
 			return err
 		}
@@ -949,18 +968,18 @@ func APIExtract(x capability.APIExtractor, base capability.ExtractQuery) *Execut
 		if err := e.throttle(ctx, job, hosts); err != nil {
 			return err
 		}
-		em, err := e.sink(ctx, job, "api_extract", emit)
+		em, err := e.sink(ctx, job, "api_extract", 0, emit)
 		if err != nil {
 			return err
 		}
-		emSecret, err := e.sink(ctx, job, "secret_extract", emit)
+		emSecret, err := e.sink(ctx, job, "secret_extract", 1, emit)
 		if err != nil {
 			return err
 		}
 		// Domain harvesting sink (P2-1): mined subdomains from JS bodies
 		// are emitted as "domain_extract" records; a pipeline converter
 		// feeds them back to the resolve stage (feedback edge).
-		emDomain, err := e.sink(ctx, job, "domain_extract", emit)
+		emDomain, err := e.sink(ctx, job, "domain_extract", 2, emit)
 		if err != nil {
 			return err
 		}
@@ -1067,7 +1086,7 @@ func Fuzz(f capability.WebFuzzer, base capability.FuzzQuery) *Executor {
 		if err := e.throttle(ctx, job, hosts); err != nil {
 			return err
 		}
-		em, err := e.sink(ctx, job, "fuzz", emit)
+		em, err := e.sink(ctx, job, "fuzz", 0, emit)
 		if err != nil {
 			return err
 		}

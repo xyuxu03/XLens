@@ -10,7 +10,15 @@ coverage/
 config.yaml
 xlens.yaml
 tmp/
-data/
+
+# only the top-level runtime data directory is ignored — keep embedded
+# corpora under internal/.../data/ tracked (go:embed requires them at build time)
+/data/
+
+# nuclei writes per-run template/reporting config into a local data tree
+# during tests and dev runs; never commit these runtime artifacts.
+/cmd/xlens/data/
+/internal/adapter/nuclei/data/nuclei/
 
 # the frontend dev env (ignored above by the Go `*.test` pattern)
 !web/.env.test
