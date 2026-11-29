@@ -17,6 +17,6 @@ jobs:
         run: corepack enable
       - name: Install console dependencies
         working-directory: web
-        run: corepack pnpm@10.17.1 install --frozen-lockfile
+        run: corepack pnpm install --frozen-lockfile
       - name: Backend and console gate
         run: make ci XL_LINT=vet

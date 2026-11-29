@@ -1,7 +1,7 @@
 GO ?= go
 BIN := xlens
 PKG := ./...
-PNPM := corepack pnpm@10.17.1
+PNPM := corepack pnpm
 PKG_NAME := $(BIN)-$(VERSION)-linux-amd64
 NUCLEI_TEMPLATES_SRC ?= ../参考项目/扫描器/nuclei-templates-main
 

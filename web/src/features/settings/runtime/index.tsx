@@ -1,0 +1,331 @@
+import { useMemo, useState } from 'react'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import {
+  fetchPolicyPresets,
+  fetchScanRuntimeConfig,
+  fetchUpdateScanRuntimeConfig,
+  queryKeys,
+} from '@/api'
+import {
+  CheckIcon,
+  GaugeIcon,
+  LoaderCircleIcon,
+  RotateCwIcon,
+  SaveIcon,
+  ShieldIcon,
+  ZapIcon,
+  type LucideIcon,
+} from 'lucide-react'
+import { toast } from 'sonner'
+import { getErrorMessage } from '@/lib/handle-server-error'
+import { cn } from '@/lib/utils'
+import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
+import { Label } from '@/components/ui/label'
+import { Textarea } from '@/components/ui/textarea'
+import { QueryState } from '@/components/shared'
+import { SettingsSection } from '../components/settings-section'
+
+type PresetName = 'stealth' | 'normal' | 'aggressive'
+
+type FormState = {
+  defaultPreset: Api.System.RuntimeConfig['default_preset']
+  blockedDomains: string
+  blockedCidrs: string
+}
+
+const PRESET_ORDER: PresetName[] = ['stealth', 'normal', 'aggressive']
+
+const PRESET_META: Record<
+  PresetName,
+  { title: string; description: string; icon: LucideIcon }
+> = {
+  stealth: {
+    title: '隐匿',
+    description: '低并发、低速率的探测，尽量降低被防护设备发现和拦截的概率。',
+    icon: ShieldIcon,
+  },
+  normal: {
+    title: '标准',
+    description: '速度与隐蔽性平衡，适合日常资产排查和周期性扫描。',
+    icon: GaugeIcon,
+  },
+  aggressive: {
+    title: '激进',
+    description: '高并发高速率，扫描更快，但更容易触发 WAF 与限流。',
+    icon: ZapIcon,
+  },
+}
+
+const EMPTY_FORM: FormState = {
+  defaultPreset: 'normal',
+  blockedDomains: '',
+  blockedCidrs: '',
+}
+
+function normalizeLines(value: string): string[] {
+  return value
+    .split('\n')
+    .map((line) => line.trim())
+    .filter(Boolean)
+}
+
+function formatRate(value?: number): string {
+  return value && value > 0 ? value.toLocaleString('zh-CN') : '—'
+}
+
+function sameLines(text: string, values: string[]): boolean {
+  const lines = normalizeLines(text)
+  return (
+    lines.length === values.length &&
+    lines.every((line, index) => line === values[index])
+  )
+}
+
+/** 运行与安全：速度档位、禁扫域名与禁扫 IP/CIDR */
+export function SettingsRuntime() {
+  const queryClient = useQueryClient()
+  const configQuery = useQuery({
+    queryKey: queryKeys.system.scanSettings(),
+    queryFn: fetchScanRuntimeConfig,
+    staleTime: 15_000,
+  })
+  const presetsQuery = useQuery({
+    queryKey: queryKeys.meta.policyPresets(),
+    queryFn: fetchPolicyPresets,
+    staleTime: 60_000,
+  })
+
+  const [draft, setDraft] = useState<FormState | null>(null)
+  const [saving, setSaving] = useState(false)
+
+  const config = configQuery.data
+  const presets = presetsQuery.data?.presets ?? []
+  const serverForm = useMemo<FormState | null>(() => {
+    if (!config) return null
+    return {
+      defaultPreset: config.default_preset,
+      blockedDomains: (config.blocked_domains ?? []).join('\n'),
+      blockedCidrs: (config.blocked_cidrs ?? []).join('\n'),
+    }
+  }, [config])
+  const form = draft ?? serverForm ?? EMPTY_FORM
+
+  const dirty = useMemo(() => {
+    if (!draft || !config) return false
+    return (
+      draft.defaultPreset !== config.default_preset ||
+      !sameLines(draft.blockedDomains, config.blocked_domains ?? []) ||
+      !sameLines(draft.blockedCidrs, config.blocked_cidrs ?? [])
+    )
+  }, [draft, config])
+
+  const isLoading = configQuery.isLoading || presetsQuery.isLoading
+  const isFetching = configQuery.isFetching || presetsQuery.isFetching
+
+  function patch(next: Partial<FormState>) {
+    setDraft((prev) => ({ ...(prev ?? serverForm ?? EMPTY_FORM), ...next }))
+  }
+
+  async function refresh() {
+    await Promise.all([configQuery.refetch(), presetsQuery.refetch()])
+  }
+
+  async function save() {
+    if (!config || !dirty || saving) return
+    setSaving(true)
+    try {
+      const updated = await fetchUpdateScanRuntimeConfig({
+        default_preset: form.defaultPreset,
+        concurrency: config.concurrency,
+        qps: config.qps,
+        pps: config.pps,
+        blocked_domains: normalizeLines(form.blockedDomains),
+        blocked_cidrs: normalizeLines(form.blockedCidrs),
+      })
+      queryClient.setQueryData(queryKeys.system.scanSettings(), updated)
+      setDraft(null)
+      toast.success('扫描设置已保存')
+    } catch (error) {
+      toast.error(getErrorMessage(error, '保存扫描设置失败'))
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  return (
+    <SettingsSection
+      title='运行与安全'
+      description='扫描并发、速率与禁扫范围仅影响之后新建的扫描任务；运行中的任务沿用启动时的参数。'
+      actions={
+        <>
+          {dirty ? (
+            <Badge variant='outline' className='text-warning'>
+              未保存
+            </Badge>
+          ) : null}
+          <Button
+            type='button'
+            variant='ghost'
+            size='sm'
+            onClick={() => void refresh()}
+            disabled={isFetching}
+          >
+            <RotateCwIcon className={isFetching ? 'animate-spin' : ''} />
+            刷新
+          </Button>
+          <Button
+            type='button'
+            size='sm'
+            onClick={() => void save()}
+            disabled={!dirty || saving || isLoading}
+          >
+            {saving ? (
+              <LoaderCircleIcon className='animate-spin' />
+            ) : (
+              <SaveIcon />
+            )}
+            {saving ? '保存中…' : '保存'}
+          </Button>
+        </>
+      }
+    >
+      <QueryState
+        isLoading={isLoading}
+        isError={configQuery.isError || presetsQuery.isError}
+        error={configQuery.error ?? presetsQuery.error}
+        onRetry={() => void refresh()}
+      >
+        <div className='flex flex-col gap-6'>
+          <section
+            aria-labelledby='runtime-preset-heading'
+            className='flex flex-col gap-3'
+          >
+            <div className='space-y-1'>
+              <h3 id='runtime-preset-heading' className='text-sm font-semibold'>
+                速度档位
+              </h3>
+              <p className='text-xs text-muted-foreground'>
+                档位由后端内置，以下为该档位在各扫描能力上的真实并发与速率。
+              </p>
+            </div>
+
+            <div
+              role='radiogroup'
+              aria-label='扫描速度档位'
+              className='grid gap-3 sm:grid-cols-3'
+            >
+              {PRESET_ORDER.map((name) => {
+                const meta = PRESET_META[name]
+                const detail = presets.find((preset) => preset.name === name)
+                const portScan = detail?.execution.port_scan
+                const resolve = detail?.execution.resolve
+                const Icon = meta.icon
+                const active = form.defaultPreset === name
+
+                return (
+                  <button
+                    key={name}
+                    type='button'
+                    role='radio'
+                    aria-checked={active}
+                    onClick={() => patch({ defaultPreset: name })}
+                    className={cn(
+                      'flex h-full flex-col rounded-lg border p-3 text-start transition-colors hover:bg-muted/50',
+                      active && 'border-primary bg-primary/5 hover:bg-primary/5'
+                    )}
+                  >
+                    <span className='flex items-center gap-2'>
+                      <Icon
+                        aria-hidden='true'
+                        className='size-4 text-muted-foreground'
+                      />
+                      <span className='font-medium'>{meta.title}</span>
+                      <span className='font-mono text-xs text-muted-foreground'>
+                        {name}
+                      </span>
+                      {active ? (
+                        <CheckIcon
+                          aria-hidden='true'
+                          className='ms-auto size-4 text-primary'
+                        />
+                      ) : null}
+                    </span>
+                    <span className='mt-1.5 block text-xs leading-relaxed text-muted-foreground'>
+                      {meta.description}
+                    </span>
+                    <span className='mt-3 grid gap-1 border-t pt-2 text-xs text-muted-foreground'>
+                      <span className='flex items-center justify-between gap-2'>
+                        <span>端口扫描</span>
+                        <span className='tabular-nums'>
+                          并发 {formatRate(portScan?.concurrency)} · PPS{' '}
+                          {formatRate(portScan?.pps)}
+                        </span>
+                      </span>
+                      <span className='flex items-center justify-between gap-2'>
+                        <span>域名解析</span>
+                        <span className='tabular-nums'>
+                          并发 {formatRate(resolve?.concurrency)} · QPS{' '}
+                          {formatRate(resolve?.qps)}
+                        </span>
+                      </span>
+                    </span>
+                  </button>
+                )
+              })}
+            </div>
+
+            {form.defaultPreset === 'custom' ? (
+              <p className='text-xs text-muted-foreground'>
+                当前为自定义档位；选择上方任一档位后将切换为内置预设。
+              </p>
+            ) : null}
+          </section>
+
+          <section
+            aria-labelledby='runtime-scope-heading'
+            className='flex flex-col gap-3'
+          >
+            <div className='space-y-1'>
+              <h3 id='runtime-scope-heading' className='text-sm font-semibold'>
+                禁扫范围
+              </h3>
+              <p className='text-xs text-muted-foreground'>
+                命中禁扫域名或 IP/CIDR 的目标会被跳过，每行一条。
+              </p>
+            </div>
+
+            <div className='grid gap-4 md:grid-cols-2'>
+              <div className='flex flex-col gap-1.5'>
+                <Label htmlFor='runtime-blocked-domains'>禁扫域名</Label>
+                <Textarea
+                  id='runtime-blocked-domains'
+                  rows={6}
+                  value={form.blockedDomains}
+                  onChange={(event) =>
+                    patch({ blockedDomains: event.target.value })
+                  }
+                  placeholder={'example.com\ninternal.example.org'}
+                  className='font-mono text-sm'
+                />
+              </div>
+              <div className='flex flex-col gap-1.5'>
+                <Label htmlFor='runtime-blocked-cidrs'>禁扫 IP / CIDR</Label>
+                <Textarea
+                  id='runtime-blocked-cidrs'
+                  rows={6}
+                  value={form.blockedCidrs}
+                  onChange={(event) =>
+                    patch({ blockedCidrs: event.target.value })
+                  }
+                  placeholder={'10.0.0.0/8\n192.168.1.1'}
+                  className='font-mono text-sm'
+                />
+              </div>
+            </div>
+          </section>
+        </div>
+      </QueryState>
+    </SettingsSection>
+  )
+}

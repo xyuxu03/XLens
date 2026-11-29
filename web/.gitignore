@@ -8,30 +8,28 @@ pnpm-debug.log*
 lerna-debug.log*
 
 node_modules
-.DS_Store
+.cache
 dist
 dist-ssr
-coverage
 *.local
 
-/cypress/videos/
-/cypress/screenshots/
+.env
 
 # Editor directories and files
 .vscode/*
 !.vscode/extensions.json
 !.vscode/settings.json
-!.vscode/launch.json
 .idea
+.DS_Store
 *.suo
 *.ntvs*
 *.njsproj
 *.sln
 *.sw?
 
-package-lock.json
-yarn.lock
+# Test coverage
+/coverage
 
-.VSCodeCounter
-src-tauri/target
-.codegraph
+# Vitest artifacts (browser screenshots/attachments)
+**/__screenshots__/
+.vitest-attachments/
