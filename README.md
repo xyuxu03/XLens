@@ -1,11 +1,10 @@
 <div align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset=".github/assets/logo-white.png">
-    <img src=".github/assets/logo.png" width="104" alt="XLens">
+    <img src=".github/assets/logo.png" width="96" alt="XLens">
   </picture>
   <h1>XLens</h1>
-  <p><strong>看清公网上的每一个入口。</strong></p>
-  <p>面向授权安全团队的确定性攻击面管理平台</p>
+  <p><strong>面向授权安全团队的确定性攻击面管理平台</strong></p>
 </div>
 
 <p align="center">
@@ -13,43 +12,30 @@
   <img src="https://img.shields.io/badge/Go-1.27-00ADD8?style=flat-square&logo=go&logoColor=white" alt="Go">
   <img src="https://img.shields.io/badge/PostgreSQL-14%2B-4169E1?style=flat-square&logo=postgresql&logoColor=white" alt="PostgreSQL">
   <img src="https://img.shields.io/badge/Vue-3-42B883?style=flat-square&logo=vuedotjs&logoColor=white" alt="Vue">
-  <a href="https://modelcontextprotocol.io/"><img src="https://img.shields.io/badge/MCP-ready-8B5CF6?style=flat-square" alt="MCP"></a>
+  <img src="https://img.shields.io/badge/MCP-ready-8B5CF6?style=flat-square" alt="MCP">
   <img src="https://img.shields.io/badge/platform-linux%2Famd64-2EA44F?style=flat-square" alt="Platform">
 </p>
+
+[简体中文](README.md) ｜ [English](README-en.md)
 
 <p align="center">
   <img src=".github/assets/screens/overview.png" alt="XLens 控制台总览" width="100%">
 </p>
 
-## 什么是 XLens
+## 简介
 
-XLens 是一个自托管的公网攻击面管理平台。给定根域名或 CIDR，它按固定 Recipe 完成子域发现、端口与服务识别、HTTP/TLS 采集、浏览器爬取、Endpoint/API 提取、指纹识别和漏洞模板检测，并把资产、关系与证据统一写入 PostgreSQL。
+XLens 是一个自托管的公网攻击面管理平台。给定根域名或 CIDR，它按固定 Recipe 完成子域发现、端口与服务识别、HTTP/TLS 采集、浏览器爬取、Endpoint/API 提取、指纹识别和漏洞模板检测，把资产、关系与证据统一写入 PostgreSQL。
 
-控制台用于人工排查，MCP 用于把同一份结果交给 AI Agent 消费。不需要在多个工具之间导出、去重和重新采集。
+控制台用于人工排查，MCP 把同一份结果交给 AI Agent 消费。采集过程是确定性的，理解和决策留给上游。
 
-XLens 不内置 AI 模型，也不做通用 Agent Runtime——采集是确定性的，理解和决策交给上游。
+## 功能
 
-## 特性
-
-- **固定 Recipe，结果可复现**：`subdomain` / `web` / `network` / `full` / `tls` / `vuln` 六种策略，阶段、输入边和执行顺序都是代码常量，不依赖模型临场生成。
+- **固定 Recipe，结果可复现**：`subdomain`、`web`、`network`、`full`、`tls`、`vuln` 六种策略，阶段、输入边和执行顺序都是代码常量。
 - **一条结果链**：所有采集引擎都经过 `exec → reduce → merger`，去重、物化和写库只有一条路径。
-- **证据优先**：每个资产都能追溯到 Observation——来源、时间、状态和匹配上下文。
-- **浏览器运行时**：可选本地 Chrome/CDP，获取懒加载路由、fetch/XHR 和渲染后的表单；不执行任意脚本，不读取 Cookie、Authorization 或 localStorage。
-- **MCP 原生**：资产、关系、Endpoint、TargetCard 和扫描状态直接暴露给 Agent，不在两个平台之间复制侦察逻辑。
+- **证据优先**：每个资产都能追溯到 Observation，包括来源、时间、状态和匹配上下文。
+- **浏览器运行时**：可选本地 Chrome/CDP，获取懒加载路由、fetch/XHR 和渲染后的表单。
+- **MCP 原生**：资产、关系、Endpoint、TargetCard 和扫描状态直接暴露给 Agent，不必在两个平台之间复制侦察逻辑。
 - **单二进制交付**：一个静态二进制加一个 `data/` 目录，解压、改配置、启动即可。
-
-## 界面
-
-<table>
-  <tr>
-    <td width="50%"><img src=".github/assets/screens/scans.png" alt="扫描任务" width="100%"></td>
-    <td width="50%"><img src=".github/assets/screens/assets.png" alt="资产中心" width="100%"></td>
-  </tr>
-  <tr>
-    <td width="50%"><img src=".github/assets/screens/endpoints.png" alt="端点 / API" width="100%"></td>
-    <td width="50%"><img src=".github/assets/screens/rules.png" alt="规则库与模板" width="100%"></td>
-  </tr>
-</table>
 
 ## 快速开始
 
@@ -102,7 +88,7 @@ xlens-1.0.1-linux-amd64/
     └── rules/
 ```
 
-`config.yaml`、`logs/`、`cache/` 在首次启动时创建。不需要 `/opt`、`/var/lib` 或 systemd 安装。
+`config.yaml`、`logs/`、`cache/` 在首次启动时创建，不需要 `/opt`、`/var/lib` 或 systemd 安装。
 
 ### 从源码构建
 
@@ -121,6 +107,19 @@ make release-pkg VERSION=1.0.1
 make run              # 后端 :8080
 cd web && pnpm dev    # 前端 :5173
 ```
+
+## 界面
+
+<table>
+  <tr>
+    <td width="50%"><img src=".github/assets/screens/scans.png" alt="扫描任务" width="100%"></td>
+    <td width="50%"><img src=".github/assets/screens/assets.png" alt="资产中心" width="100%"></td>
+  </tr>
+  <tr>
+    <td width="50%"><img src=".github/assets/screens/endpoints.png" alt="端点 / API" width="100%"></td>
+    <td width="50%"><img src=".github/assets/screens/rules.png" alt="规则库与模板" width="100%"></td>
+  </tr>
+</table>
 
 ## 扫描策略
 
@@ -158,7 +157,7 @@ cd web && pnpm dev    # 前端 :5173
 
 模板库会递归加载 `http/`、`dns/`、`dast/`、`workflows/` 等子目录。控制台「规则库 → 模板同步」可以在线更新官方模板，也可以直接替换 `data/rules/nuclei/`。
 
-## MCP 接入
+## MCP
 
 在控制台「设置 → MCP 中心」签发 Token，然后配置 MCP 客户端：
 
@@ -206,7 +205,7 @@ flowchart LR
   API --> DB
 ```
 
-阶段按持久化 ordinal 顺序执行，阶段内并行；证书 SAN 最多展开一次，没有无界反馈轮次。每个 Job 一个 emitter，终态强制 flush，批量写入在单个 PostgreSQL 事务内完成。
+阶段按持久化 ordinal 顺序执行，阶段内并行；证书 SAN 最多展开一次。每个 Job 一个 emitter，终态强制 flush，批量写入在单个 PostgreSQL 事务内完成。
 
 ## 配置
 
