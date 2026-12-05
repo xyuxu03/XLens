@@ -1,7 +1,6 @@
 # XLens 部署与运维（PostgreSQL 单库）
 
 > 架构：单进程 XLens + 单实例 PostgreSQL。PostgreSQL 是唯一生产数据库；
-> **不支持 SQLite/PG 双运行**，不提供多节点协调，运行时不依赖 Redis/MongoDB。
 > `data/` 只保存规则、模板、日志、`auth-secret`、备份和本地密钥；业务状态全部在 PostgreSQL。
 >
 > 服务运行只需要 PostgreSQL；`xlens backup` / `xlens restore` 额外需要宿主机的
