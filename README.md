@@ -87,10 +87,10 @@ database:
 ### 4. 启动
 
 ```bash
-./xlens web
+./xlens
 ```
 
-打开 <http://127.0.0.1:8080>。首次启动会自动执行数据库迁移，第一个注册的账号即 `system_admin`。
+打开 <http://127.0.0.1:8080>。`./xlens` 与 `./xlens web` 等价，`web` 是默认子命令。首次启动会自动执行数据库迁移，第一个注册的账号即 `system_admin`。
 
 发布包解压后只有二进制和 `data/`：
 
@@ -226,7 +226,7 @@ flowchart LR
 ```bash
 XLENS_DATABASE__DSN='postgres://xlens:secret@127.0.0.1:5432/xlens?sslmode=disable' \
 XLENS_LISTEN='127.0.0.1:8080' \
-./xlens web
+./xlens
 ```
 
 ## 开发与验证
