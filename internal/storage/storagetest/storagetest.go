@@ -1,9 +1,10 @@
 // Package storagetest provides isolated PostgreSQL stores for tests.
 //
-// PostgreSQL integration tests are opt-in: set XLENS_TEST_DSN to a disposable
-// database. Every Open call creates a private schema, runs the real goose
-// migrations there, and drops it on cleanup. Without XLENS_TEST_DSN the tests
-// skip explicitly (they never silently pass).
+// PostgreSQL integration tests are opt-in: create a .xlens-test-dsn file at
+// the repository root (or run `make test-pg TEST_DSN=...`). Every Open call
+// creates a private schema, runs the real goose migrations there, and drops it
+// on cleanup. Without the file the tests skip explicitly (they never silently
+// pass).
 package storagetest
 
 import (
@@ -11,8 +12,10 @@ import (
 	"crypto/rand"
 	"database/sql"
 	"encoding/hex"
+	"errors"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -27,11 +30,44 @@ import (
 // DSN returns the configured test DSN, skipping the test when it is absent.
 func DSN(t testing.TB) string {
 	t.Helper()
-	dsn := strings.TrimSpace(getenv("XLENS_TEST_DSN"))
+	dsn := strings.TrimSpace(readTestDSN(t))
 	if dsn == "" {
-		t.Skip("XLENS_TEST_DSN is not set; PostgreSQL integration tests skipped")
+		t.Skip("PostgreSQL integration tests skipped: create .xlens-test-dsn or run make test-pg TEST_DSN=...")
 	}
 	return dsn
+}
+
+// readTestDSN reads the gitignored repository-root file. Tests stay
+// environment-free: the file is the single opt-in mechanism.
+func readTestDSN(t testing.TB) string {
+	t.Helper()
+	path := filepath.Join(repoRoot(t), ".xlens-test-dsn")
+	b, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return ""
+	}
+	if err != nil {
+		t.Fatalf("read %s: %v", path, err)
+	}
+	return string(b)
+}
+
+func repoRoot(t testing.TB) string {
+	t.Helper()
+	dir, err := os.Getwd()
+	if err != nil {
+		t.Fatalf("getwd: %v", err)
+	}
+	for {
+		if _, err := os.Stat(filepath.Join(dir, "go.mod")); err == nil {
+			return dir
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			t.Fatalf("go.mod not found above %s", dir)
+		}
+		dir = parent
+	}
 }
 
 // Open returns a migrated, isolated PostgreSQL store.
@@ -81,11 +117,6 @@ func OpenWithDSN(t testing.TB) (*storage.Store, *sql.DB, string) {
 	}
 	t.Cleanup(func() { _ = db.Close() })
 	return storage.NewStore(db), db, dsn
-}
-
-func getenv(key string) string {
-	// os.Getenv is wrapped so this file is easy to audit for other sources.
-	return strings.TrimSpace(os.Getenv(key))
 }
 
 func randomSuffix(t testing.TB) string {

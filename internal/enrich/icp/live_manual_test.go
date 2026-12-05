@@ -1,16 +1,14 @@
+//go:build live
+
 package icp
 
 import (
 	"context"
-	"os"
 	"testing"
 	"time"
 )
 
 func TestLiveMIIT(t *testing.T) {
-	if os.Getenv("ICP_LIVE") != "1" {
-		t.Skip("set ICP_LIVE=1 to query MIIT")
-	}
 	c, err := New(Config{Interval: 2700 * time.Millisecond, Timeout: 30 * time.Second})
 	if err != nil {
 		t.Fatal(err)

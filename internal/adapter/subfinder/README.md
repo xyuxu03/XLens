@@ -20,7 +20,7 @@
 
 `New(cfg Config, log *slog.Logger) *Adapter`：零值配置补齐 `Threads=10`、`TimeoutSec=60`、`MaxEnumMinutes=8`；`log == nil` 回退 `slog.Default()`；首次构造把 gologger 调到 Error。`Config` 字段：
 
-- `Sources` / `ExcludeSources`：默认源与排除源，均为 `[]string`。
+- `Sources` / `ExcludeSources`：被动源与排除源，均为 `[]string`。`Sources` 为空时**跳过被动枚举**（不落回 subfinder 的默认免费源），只保留主动爆破阶段。
 - `Threads` / `TimeoutSec`：单源线程数（默认 10）与每源 HTTP 超时秒数（默认 60）。
 - `MaxEnumMinutes`：单域枚举总时长分钟数（默认 8）。
 
@@ -29,7 +29,7 @@
 `(*Adapter).Enumerate` 的参数语义：
 
 - `q.Domain`：单个根域，每次调用只枚举一个域（exec 对多目标逐个调用）。
-- `q.Sources`：非空时覆盖 `Config.Sources`；`ExcludeSources` 只来自配置。
+- `q.Sources`：非空时覆盖 `Config.Sources`；`ExcludeSources` 只来自配置。两者都为空时直接返回，不启动 subfinder runner。
 - `q.Timeout`：job 级预算。非零时 `opts.Timeout = sourceTimeout(q.Timeout, cfg.TimeoutSec)`，即取 job 秒数与源超时的较小值，避免一个慢源吃掉整个 job；`MaxEnumerationTime` 仍为配置的分钟数。
 - `q.Proxy`：只接受 `http`/`https`（`netx.Scheme` 判定）。socks5 等其它 scheme 会记 Warn（键 `proxy_scheme`）并直连；空值直连。
 
@@ -62,13 +62,14 @@
 ## 测试
 
 - `timeout_test.go`：`TestSourceTimeoutUsesShorterJobOrSourceLimit`，验证 `sourceTimeout` 的四种组合，无网络。
+- `skip_test.go`：`TestEnumerateSkipsWhenNoSources`，锁定空源列表不回落默认免费源。
 - 缺失：`Enumerate` 本身没有单测。建议用接口替换 runner 工厂，覆盖 pool key 拼接、emit 错误短路与 ctx 取消。
 
 ## 已知限制与技术债
 
 - runner 永不关闭，也不设置 `MaxEnumerationTime` 之外的清理；长期运行的进程靠池化复用降低开销。
 - `Enumerate` 的 emit 错误只在枚举结束后返回，subfinder 仍会把当次枚举跑完，取消不够及时。
-- 源默认值在 `internal/config` 的 `adapters.subfinder.sources` 中维护并作为 `Config.Sources` 传入，两处需保持同步。
+- 源列表默认是空的：被动枚举是显式 opt-in，避免免费源的限流和长尾超时拖慢子域阶段。
 
 ## 延伸阅读
 

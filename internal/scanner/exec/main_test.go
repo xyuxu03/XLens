@@ -3,6 +3,8 @@ package exec_test
 import (
 	"os"
 	"testing"
+
+	"github.com/xyuxu/xlens/internal/scanner/exec"
 )
 
 // TestMain disables the WAF catch-all probe for the exec test suite. The
@@ -13,6 +15,6 @@ import (
 // The probe's behavior is covered by waf_test.go against a real httptest
 // catch-all server with the probe explicitly enabled.
 func TestMain(m *testing.M) {
-	_ = os.Setenv("XLENS_WAF_PROBE", "off")
+	exec.SetWAFProbeEnabled(false)
 	os.Exit(m.Run())
 }

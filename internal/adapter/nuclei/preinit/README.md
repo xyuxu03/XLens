@@ -11,7 +11,7 @@
 
 | 文件 | 职责一句 |
 |---|---|
-| preinit.go | `init()`：解析 `XLENS_NUCLEI_CONFIG_DIR`（否则 `./data/cache/nuclei`），写入 `NUCLEI_CONFIG_DIR` 并 `MkdirAll` |
+| preinit.go | `init()`：把 `./data/cache/nuclei` 写入 `NUCLEI_CONFIG_DIR` 并 `MkdirAll`；web boot 随后用解析后的 cache 目录覆盖 |
 
 ## 对外契约（Use this package）
 
@@ -21,7 +21,7 @@
   _ "github.com/xyuxu/xlens/internal/adapter/nuclei/preinit"
   ```
 
-- 目录选择：优先环境变量 `XLENS_NUCLEI_CONFIG_DIR`；为空时使用相对于**当前工作目录**的 `./data/cache/nuclei`。随后无条件覆盖 `NUCLEI_CONFIG_DIR`，并以 `0o755` 递归创建目录。
+- 目录选择：默认使用相对于**当前工作目录**的 `./data/cache/nuclei`。`cmd/xlens` 的 `boot` 会在 `dirs.Resolve` 之后把 `NUCLEI_CONFIG_DIR` 覆盖为 `<cache>/nuclei`，因此正常 web 运行不会落在 cwd。随后以 `0o755` 递归创建目录。
 - 所有设置错误被显式忽略（`_ =`），预置失败不会阻止进程启动；随后的 nuclei 调用若因目录不可写而失败，会以引擎错误形式暴露。
 
 ## 状态与生命周期
@@ -46,11 +46,11 @@
 
 ## 测试
 
-- 无直接测试。建议补：设置 `XLENS_NUCLEI_CONFIG_DIR` 后断言 `NUCLEI_CONFIG_DIR` 与目录存在；以及未设置时的回退路径。由于副作用发生在 `init()`，测试需在子进程或可重置的辅助函数中做。
+- 无直接测试。建议补：断言 `init()` 后的 `NUCLEI_CONFIG_DIR` 与目录存在；由于副作用发生在 `init()`，测试需在子进程或可重置的辅助函数中做。
 
 ## 已知限制与技术债
 
-- 默认路径 `./data/cache/nuclei` 相对当前工作目录，而应用的真实数据目录由 `internal/dirs` 解析，两者可能不同；`cmd/xlens` 目前也没有设置 `XLENS_NUCLEI_CONFIG_DIR`。建议由入口显式传入解析后的目录。
+- 默认路径 `./data/cache/nuclei` 相对当前工作目录；正常 web 启动由 `cmd/xlens` 的 `boot` 覆盖为 `<cache>/nuclei`，只有直接调用适配器的测试/工具会看到相对路径。
 - 错误被静默丢弃，没有最低限度的诊断日志。
 
 ## 延伸阅读

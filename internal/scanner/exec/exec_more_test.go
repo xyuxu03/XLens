@@ -67,7 +67,8 @@ func TestCrawlExecutor(t *testing.T) {
 }
 
 func TestCrawlDoesNotDropCatchAllChallengeOrigin(t *testing.T) {
-	t.Setenv("XLENS_WAF_PROBE", "")
+	exec.SetWAFProbeEnabled(true)
+	t.Cleanup(func() { exec.SetWAFProbeEnabled(false) })
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusForbidden)
 		_, _ = w.Write([]byte("identical CDN challenge"))

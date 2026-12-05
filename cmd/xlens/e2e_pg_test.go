@@ -862,7 +862,8 @@ func (v *vulnFake) Scan(_ context.Context, q capability.VulnScanQuery, emit func
 func TestDiscoveryVulnStrategy(t *testing.T) {
 	// WAF catch-all probe is off in tests (no real DNS for sub.example.com;
 	// the probe would stall on resolution and time the test out).
-	t.Setenv("XLENS_WAF_PROBE", "off")
+	exec.SetWAFProbeEnabled(false)
+	t.Cleanup(func() { exec.SetWAFProbeEnabled(true) })
 	vf := &vulnFake{}
 	rt := newRuntimeBuild(t, "", func(store *storage.Store) map[string]model.Executor {
 		base := policy.ExecutionPolicy{}

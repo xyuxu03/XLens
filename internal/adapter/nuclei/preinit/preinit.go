@@ -6,12 +6,11 @@ import (
 )
 
 func init() {
-	dir := os.Getenv("XLENS_NUCLEI_CONFIG_DIR")
-	if dir == "" {
-		// Engine-managed config/reporting state lives under the cache area,
-		// not alongside the rule assets: <data>/cache/nuclei.
-		dir = filepath.Join(".", "data", "cache", "nuclei")
-	}
+	// Engine-managed config/reporting state lives under the cache area, not
+	// alongside the rule assets. The web boot path overrides this with the
+	// resolved portable cache directory before nuclei starts; this default
+	// keeps standalone/test invocations self-contained.
+	dir := filepath.Join(".", "data", "cache", "nuclei")
 	_ = os.Setenv("NUCLEI_CONFIG_DIR", dir)
 	_ = os.MkdirAll(dir, 0o755)
 }

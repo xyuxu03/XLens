@@ -158,7 +158,7 @@
 ## 测试
 
 - 单元/契约测试：`idref_test.go`、`refseq_internal_test.go`（双寻址）、`auth_test.go`/`auth_preflight_test.go`（auth 与失效探测）、`batch_test.go`、`schedule_test.go`、`monitor_test.go`、`dashboard_test.go`、`diff_test.go`、`policy_test.go`、`intel_test.go`、`report_test.go`、`notification_test.go`、`settings_test.go`（含代理池与运行配置）、`scan_proxy_test.go`、`scan_results_test.go`、`template_test.go`、`dictionary_test.go`、`poc_test.go`、`cdn_test.go`、`system_test.go`、`platform_parity_test.go`。
-- 这些测试使用 `internal/storage/storagetest`（隔离 PostgreSQL schema，`XLENS_TEST_DSN` 未设置时显式跳过）与 `httptest`，不依赖真实网络或外部 PD 二进制。扫描全链路的端到端覆盖在 `cmd/xlens/e2e_pg_test.go` 与 MCP e2e 测试中。
+- 这些测试使用 `internal/storage/storagetest`（隔离 PostgreSQL schema，未设仓库根 `.xlens-test-dsn` 时显式跳过）与 `httptest`，不依赖真实网络或外部 PD 二进制。扫描全链路的端到端覆盖在 `cmd/xlens/e2e_pg_test.go` 与 MCP e2e 测试中。
 - 无直接单测的入口主要是 `ScanService.Restart/AppendStage`、`MonitorService` 的异常路径、`SystemService` 更新检查的非 200/超大响应路径；建议补错误分支与并发触发（runner + `RunNow`）测试。
 
 ## 已知限制与技术债

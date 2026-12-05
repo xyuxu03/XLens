@@ -86,7 +86,7 @@ exec 把 `capability` 包定义的 PD 无关接口包装成 `model.Executor`。�
 
 - `exec_test.go`/`exec_more_test.go`/`exec_fingerprint_test.go`：各能力端到端（假能力实现）。
 - `exec_policy_test.go`/`exec_overlay_test.go`/`options_test.go`：损坏快照失败、执行参数叠加、零值保留默认。
-- `exec_proxy_test.go`/`guard_test.go`/`waf_test.go`：代理注入、范围/出口拦截、catch-all 过滤（其中 `TestCatchAllProbeRealServer` 依赖本机 HTTP，`XLENS_WAF_PROBE=off` 可关闭）。
+- `exec_proxy_test.go`/`guard_test.go`/`waf_test.go`：代理注入、范围/出口拦截、catch-all 过滤（其中 `TestCatchAllProbeRealServer` 依赖本机 HTTP，测试通过 `SetWAFProbeEnabled(false)` 关闭）。
 - `auth_propagation_test.go`/`auth_test.go`：认证传播到全部能力；`sink_concurrent_test.go`：并发作业尾批互不覆盖；`guardproxy_pool_test.go`：代理池复用与回收。
 
 ## 已知限制与技术债

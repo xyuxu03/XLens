@@ -9,12 +9,23 @@ import (
 	"net"
 	"net/http"
 	"net/url"
-	"os"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"golang.org/x/net/proxy"
 )
+
+// wafProbeEnabled gates the catch-all probe. It is enabled in production;
+// tests and offline environments disable it through SetWAFProbeEnabled so the
+// probe never sends real HTTP to fake adapters.
+var wafProbeEnabled atomic.Bool
+
+func init() { wafProbeEnabled.Store(true) }
+
+// SetWAFProbeEnabled toggles the WAF catch-all probe. It exists for tests and
+// offline environments; production code never calls it.
+func SetWAFProbeEnabled(enabled bool) { wafProbeEnabled.Store(enabled) }
 
 // catchAllProbe detects WAF/CDN "catch-all" origins: hosts that return an
 // identical response for every path (the iFlySec/Herald "未找到配置" page,
@@ -37,10 +48,10 @@ import (
 // catchAllOrigin reports whether origin returns an identical response for two
 // random paths. origin must be a full URL (scheme://host[:port]). Conservative
 // on errors: a network failure returns false (don't drop — let nuclei try).
-// Disabled entirely when XLENS_WAF_PROBE=off (tests / offline environments
-// where real HTTP would just stall on DNS).
+// Disabled entirely via SetWAFProbeEnabled(false) in tests / offline
+// environments where real HTTP would just stall on DNS.
 func catchAllOrigin(ctx context.Context, origin, proxyURL string, headers map[string]string, timeout time.Duration) bool {
-	if os.Getenv("XLENS_WAF_PROBE") == "off" {
+	if !wafProbeEnabled.Load() {
 		return false
 	}
 	client := newProbeClient(proxyURL, timeout)

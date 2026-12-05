@@ -102,7 +102,7 @@ stage 输出与游标、用户、MCP token、策略、调度、通知、审计�
 | pagewatch_repo.go | 页面监控、观测历史、共享正文 blob 与通用 finding triage。 |
 | sensitive_repo.go | 用户自定义敏感规则与项目级启停覆盖。 |
 | finding_repo.go | 通用 finding triage 状态读写。 |
-| storagetest/storagetest.go | 每个测试独立 PostgreSQL schema；`XLENS_TEST_DSN` 缺失时显式 skip。 |
+| storagetest/storagetest.go | 每个测试独立 PostgreSQL schema；仓库根 `.xlens-test-dsn` 缺失时显式 skip。 |
 
 ## 对外契约（Use this package）
 
@@ -214,7 +214,7 @@ stage 输出与游标、用户、MCP token、策略、调度、通知、审计�
 
 - 集成：`integration_test.go`、`*_repo_test.go`、`migration_integrity_test.go`、
   `runtime_integrity_test.go`，每个测试通过 `storagetest` 创建独立 schema。
-- 需要 `XLENS_TEST_DSN`；未设置时显式 `t.Skip`，不会伪造通过。
+- 需要仓库根 `.xlens-test-dsn`（`make test-pg TEST_DSN=...` 写入）；缺失时显式 `t.Skip`，不会伪造通过。
 - 备份测试额外要求 `pg_dump`/`pg_restore` 在 PATH 中，否则跳过。
 
 ## 已知限制与技术债

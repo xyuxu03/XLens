@@ -14,10 +14,11 @@ import (
 
 // TestCatchAllProbeRealServer: a server that returns the same body for every
 // path is a catch-all (WAF/stub). The probe must detect it. This test runs
-// with XLENS_WAF_PROBE explicitly ON (TestMain turns it off for the rest of
-// the suite).
+// with the probe explicitly ON (TestMain turns it off for the rest of the
+// suite).
 func TestCatchAllProbeRealServer(t *testing.T) {
-	t.Setenv("XLENS_WAF_PROBE", "")
+	SetWAFProbeEnabled(true)
+	t.Cleanup(func() { SetWAFProbeEnabled(false) })
 
 	// catch-all server: identical body for every path
 	catchAll := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -47,7 +48,8 @@ func TestCatchAllProbeRealServer(t *testing.T) {
 // TestDropCatchAllRoots: the shared helper filters catch-all origins out of
 // a URL list while keeping real ones.
 func TestDropCatchAllRoots(t *testing.T) {
-	t.Setenv("XLENS_WAF_PROBE", "")
+	SetWAFProbeEnabled(true)
+	t.Cleanup(func() { SetWAFProbeEnabled(false) })
 
 	catchAll := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusOK)
@@ -78,7 +80,8 @@ func TestDropCatchAllRoots(t *testing.T) {
 // client/transport per origin and never closed them, pinning one connection
 // per origin for the process lifetime.
 func TestDropCatchAllRootsReleasesConnections(t *testing.T) {
-	t.Setenv("XLENS_WAF_PROBE", "")
+	SetWAFProbeEnabled(true)
+	t.Cleanup(func() { SetWAFProbeEnabled(false) })
 
 	var mu sync.Mutex
 	open := 0

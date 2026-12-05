@@ -43,8 +43,7 @@
 | 未知子命令 | 打印 `usage()` 到 stderr，退出码 2 |
 
 Web 模式 flag：`--config FILE`、`--data-dir DIR`、`--port N`（1–65535，越界退出码 2）、
-`--host H`。数据根目录也可用环境变量 `XLEN_DATA_DIR`。`--port/--host` 会改写 `config.Listen`，
-拆分失败时回退 `127.0.0.1:8080`。
+`--host H`。`--port/--host` 会改写 `config.Listen`，拆分失败时回退 `127.0.0.1:8080`。
 
 `boot` 的确定性顺序：`dirs.Resolve(explicit)` → 定位配置（`--config` > `<config>/config.yaml` >
 `./config.yaml`）→ 无配置则 `config.WriteDefault`（失败则 `config.Load("")` 用内置默认值）→
@@ -115,7 +114,7 @@ MCP token 服务与策略 → 启动 scheduler、reaper、worker pool。任一�
 ## 测试
 
 测试统一为 `package main_test`，通过
-`newRuntime`/`newRuntimeBuild` 在**隔离 PostgreSQL schema**（`XLENS_TEST_DSN`）上装配真实
+`newRuntime`/`newRuntimeBuild` 在**隔离 PostgreSQL schema**（仓库根 `.xlens-test-dsn`）上装配真实
 scheduler/queue/worker/merger/service 与 `httptest.Server`，执行器一律用
 `capabilitytest.FakeResolver`/`FakeGenerator` 等假实现，因此不访问外网、不需要外部二进制。
 覆盖：REST 扫描全链路、估算与范围校验、API 鉴权、注册引导、MCP token 控制台流程、web/vuln 发现策略、

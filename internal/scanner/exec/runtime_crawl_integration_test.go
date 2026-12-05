@@ -24,9 +24,6 @@ import (
 
 func runtimeChromePath(t *testing.T) string {
 	t.Helper()
-	if configured := os.Getenv("XL_RUNTIME_CRAWL_CHROME_PATH"); configured != "" {
-		return configured
-	}
 	if path, ok := launcher.LookPath(); ok {
 		return path
 	}

@@ -100,7 +100,7 @@ popup（window.open/target=_blank）：URL 记为 `popup` 观察并立即关闭 
 - `TestBrowserCrawlBudgets`：`MaxResults` 截停为正常返回（数量恰等），`MaxPages=1` 不再导航第二页（hit 计数为零、无 docs document 记录）。
 - `TestBrowserCrawlQueryTimeoutIsBoundedAndChromeReleased`：挂死根 → 显式错误且总时长受 q.Timeout 约束。
 - `TestBrowserCrawlEmitErrorPropagates`：首个 emit 错误即停并原样向上。
-- Chrome 解析顺序：`XL_RUNTIME_CRAWL_CHROME_PATH` → `launcher.LookPath()` → playwright 缓存（本仓库 CI 镜像常见）。全无 → `t.Skip` 明确提示；**测试不安装浏览器、不依赖公网**。
+- Chrome 解析顺序：`launcher.LookPath()` → playwright 缓存（本仓库 CI 镜像常见）。全无 → `t.Skip` 明确提示；**测试不安装浏览器、不依赖公网**。
 
 ## 已知限制与技术债（主 agent 接入前须知）
 

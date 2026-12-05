@@ -3,6 +3,8 @@ package scheduler
 import (
 	"os"
 	"testing"
+
+	"github.com/xyuxu/xlens/internal/scanner/exec"
 )
 
 // TestMain disables the WAF catch-all probe for the scheduler test suite:
@@ -12,6 +14,6 @@ import (
 // the api-extract end-to-end test. The probe itself is covered in the exec
 // package's waf_test.go.
 func TestMain(m *testing.M) {
-	_ = os.Setenv("XLENS_WAF_PROBE", "off")
+	exec.SetWAFProbeEnabled(false)
 	os.Exit(m.Run())
 }

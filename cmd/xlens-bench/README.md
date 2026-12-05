@@ -25,8 +25,8 @@ API（不内嵌扫描器、不直接访问数据库），为每个目标创建�
 
 | 参数 | 默认值与语义 |
 |---|---|
-| `-base-url` | `XLENS_BASE_URL` 或 `http://127.0.0.1:8080`，尾部 `/` 会被去掉 |
-| `-token` | `XLENS_TOKEN`；为空表示本地无鉴权模式。非空时发 `Authorization: Bearer` |
+| `-base-url` | `http://127.0.0.1:8080`，尾部 `/` 会被去掉 |
+| `-token` | Bearer token；为空表示本地无鉴权模式。非空时发 `Authorization: Bearer` |
 | `-targets` | `bench/targets.txt`；每行一个目标，`#` 起注释，空行与重复行跳过 |
 | `-name` | 项目/扫描名前缀，默认 `xlens-bench` |
 | `-strategy` | `subdomain\|web\|network\|full\|tls`，默认 `web` |

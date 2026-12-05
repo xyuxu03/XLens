@@ -102,7 +102,7 @@ HTTP 入口由 `cmd/xlens` 的 `mountMCP` 统一把关：浏览器 HTML 导航�
   `internal/scanner/target`（项目自动选择的域名/CIDR 判定）。
 - 入：`cmd/xlens` 构造 HTTP/stdio handler；`internal/api` 共享 `mcp.Policy` 管理工具开关。
 - 红线：不得 import `internal/adapter`、`internal/storage`。测试使用 `internal/storage/storagetest`
-  提供的隔离 PostgreSQL 实例（`XLENS_TEST_DSN` 未设置时显式跳过；正式路径未使用 storage）。
+  提供的隔离 PostgreSQL 实例（仓库根 `.xlens-test-dsn` 未设置时显式跳过；正式路径未使用 storage）。
 
 ## 失败模式与日志
 
@@ -126,7 +126,7 @@ HTTP 入口由 `cmd/xlens` 的 `mountMCP` 统一把关：浏览器 HTML 导航�
   文档与实现不一致（现状以实现为准）。
 - 工具名称与描述直接暴露给 agent，缺少版本化；修改描述会改变提示契约。
 - `get_scan` 的 `progress.findings` 表示该 run 入库的资产记录数而非漏洞数，catalog 已用长描述纠正，易被忽略。
-- 测试通过 `internal/storage/storagetest`（隔离 PostgreSQL schema，未设 `XLENS_TEST_DSN` 时跳过）获得存储，未来若收紧 depguard 到 test 文件需改造。
+- 测试通过 `internal/storage/storagetest`（隔离 PostgreSQL schema，未设仓库根 `.xlens-test-dsn` 时跳过）获得存储，未来若收紧 depguard 到 test 文件需改造。
 
 ## 延伸阅读
 

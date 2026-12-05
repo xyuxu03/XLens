@@ -9,15 +9,15 @@
 1. 启动 XLens：
 
    ```bash
-   ./xlens web --port 8080
-   # 或：go run ./cmd/xlens web --port 8080
+   ./xlens --port 8080
+   # 或：go run ./cmd/xlens --port 8080
    ```
 
 2. 若开启了认证，准备 Bearer token：
 
    ```bash
-   export XLENS_TOKEN='<token>'
-   # 或 --token
+   go run ./cmd/xlens-bench -token '<token>'
+   # 无鉴权时可直接 make bench
    ```
 
 ## 运行

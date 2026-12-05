@@ -23,18 +23,12 @@ import (
 )
 
 // findTestChrome resolves a local Chrome/Chromium binary for the runtime
-// integration tests: an explicit env override, the standard install paths,
-// then the playwright cache (common on dev machines and this workspace's CI
-// image). No path found → a hard skip with an explicit message: these tests
-// never install browsers and never touch the public internet.
+// integration tests: the standard install paths, then the playwright cache
+// (common on dev machines and this workspace's CI image). No path found → a
+// hard skip with an explicit message: these tests never install browsers and
+// never touch the public internet.
 func findTestChrome(t *testing.T) string {
 	t.Helper()
-	if p := os.Getenv("XL_RUNTIME_CRAWL_CHROME_PATH"); p != "" {
-		if _, err := os.Stat(p); err == nil {
-			return p
-		}
-		t.Fatalf("XL_RUNTIME_CRAWL_CHROME_PATH=%q is not readable", p)
-	}
 	if p, ok := launcher.LookPath(); ok {
 		return p
 	}
@@ -46,7 +40,7 @@ func findTestChrome(t *testing.T) string {
 			return matches[len(matches)-1]
 		}
 	}
-	t.Skip("no local chrome/chromium found: set XL_RUNTIME_CRAWL_CHROME_PATH or install one — runtime browser integration skipped")
+	t.Skip("no local chrome/chromium found: install one — runtime browser integration skipped")
 	return ""
 }
 

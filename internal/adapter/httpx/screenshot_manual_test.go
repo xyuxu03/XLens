@@ -1,10 +1,11 @@
+//go:build live
+
 package httpx
 
 import (
 	"context"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"testing"
 	"time"
 
@@ -12,9 +13,6 @@ import (
 )
 
 func TestLiveScreenshot(t *testing.T) {
-	if os.Getenv("SHOT_LIVE") != "1" {
-		t.Skip("set SHOT_LIVE=1 to launch Chrome")
-	}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html")
 		_, _ = w.Write([]byte("<html><body style='background:#123'><h1 style='color:#fff'>xlens screenshot</h1></body></html>"))

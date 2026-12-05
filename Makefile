@@ -88,16 +88,19 @@ test:
 
 ## test-pg: PostgreSQL integration tests. Requires a disposable database and
 ## the pgx/libpq client tools; no system packages are installed by this target.
-##   make test-pg XLENS_TEST_DSN='postgres://xlens@127.0.0.1:5432/xlens_test?sslmode=disable'
+##   make test-pg TEST_DSN='postgres://xlens@127.0.0.1:5432/xlens_test?sslmode=disable'
+## The DSN is written to the gitignored .xlens-test-dsn file for the test run.
 test-pg:
-	@test -n "$(XLENS_TEST_DSN)" || (echo "XLENS_TEST_DSN is required (disposable PostgreSQL database)" >&2; exit 1)
-	XLENS_TEST_DSN="$(XLENS_TEST_DSN)" $(GO) test -count=1 ./internal/storage/... ./cmd/xlens
+	@test -n "$(TEST_DSN)" || (echo "TEST_DSN is required (disposable PostgreSQL database)" >&2; exit 1)
+	@umask 077; printf '%s\n' '$(TEST_DSN)' > .xlens-test-dsn; \
+	trap 'rm -f .xlens-test-dsn' EXIT; \
+	$(GO) test -p 1 -count=1 ./internal/storage/... ./cmd/xlens
 
 run:
 	$(GO) run ./cmd/xlens web
 
 ## bench: dev-only public-surface benchmark against a running XLens.
-## Requires XLENS_TOKEN when auth is enabled; targets live in bench/targets.txt.
+## Requires -token when auth is enabled; targets live in bench/targets.txt.
 bench:
 	$(GO) run ./cmd/xlens-bench --targets bench/targets.txt --out bench/report.md
 

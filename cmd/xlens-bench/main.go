@@ -95,8 +95,8 @@ func main() {
 
 func parseFlags() options {
 	var o options
-	flag.StringVar(&o.baseURL, "base-url", envOr("XLENS_BASE_URL", defaultBaseURL), "XLens REST base URL")
-	flag.StringVar(&o.token, "token", os.Getenv("XLENS_TOKEN"), "Bearer token (omit for no-auth local mode)")
+	flag.StringVar(&o.baseURL, "base-url", defaultBaseURL, "XLens REST base URL")
+	flag.StringVar(&o.token, "token", "", "Bearer token (omit for no-auth local mode)")
 	flag.StringVar(&o.targets, "targets", "bench/targets.txt", "target list file (one target per line, # comments)")
 	flag.StringVar(&o.name, "name", "xlens-bench", "project/scan name prefix")
 	flag.StringVar(&o.strategy, "strategy", "web", "discovery strategy: subdomain|web|network|full|tls")
@@ -110,13 +110,6 @@ func parseFlags() options {
 	flag.Parse()
 	o.baseURL = strings.TrimRight(o.baseURL, "/")
 	return o
-}
-
-func envOr(key, fallback string) string {
-	if v := strings.TrimSpace(os.Getenv(key)); v != "" {
-		return v
-	}
-	return fallback
 }
 
 func run(o options) error {

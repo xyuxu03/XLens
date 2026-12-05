@@ -7,7 +7,7 @@
 // style and keeps the tool portable / snapshottable as one tree.
 //
 // Resolution order for the root:
-//  1. explicit root: --data-dir flag > XLEN_DATA_DIR env > data_dir in config
+//  1. explicit root: --data-dir flag > data_dir in config
 //  2. portable marker beside the executable (config/ or config.yaml /
 //     xlens.yaml) — kept for backward compatibility, identical result to
 //     the default below

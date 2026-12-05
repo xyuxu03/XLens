@@ -15,7 +15,7 @@ import (
 	"github.com/xyuxu/xlens/internal/storage/storagetest"
 )
 
-// Each test gets a fresh PostgreSQL schema. XLENS_TEST_DSN is required;
+// Each test gets a fresh PostgreSQL schema. A repository-root `.xlens-test-dsn`
 // without it every integration test skips explicitly.
 func newStore(t *testing.T) (*storage.Store, context.Context) {
 	t.Helper()

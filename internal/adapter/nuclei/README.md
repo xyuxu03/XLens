@@ -56,7 +56,7 @@
 ## 已知限制与技术债
 
 - `Config.Timeout` 被默认成 20 分钟但 `Scan` 从未读取，实际超时来自执行策略的 `VulnScanQuery.Timeout`；属于未使用的配置字段。
-- `preinit` 只识别 `XLENS_NUCLEI_CONFIG_DIR`，但 `cmd/xlens` 未设置该变量，因此默认使用相对当前工作目录的 `./data/nuclei`，可能与应用解析出的数据目录不一致；属于可疑的隐式依赖。
+- `preinit` 默认把 `NUCLEI_CONFIG_DIR` 指向 `./data/cache/nuclei`；web 入口会在解析布局后覆盖为 `<cache>/nuclei`，直接调用适配器的测试/工具仍使用相对路径。
 - 模板同步、上传、禁用不在本包；本包只做目录合并与只读加载。
 - severity 为空时上游可能传入含空字符串的切片，本包拼成空过滤器，效果等同不过滤；行为正确但依赖上游约定。
 

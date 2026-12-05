@@ -12,7 +12,7 @@ const defaultTemplate = `# XLens 配置（首次启动自动生成）
 # 位置优先级：--config > <config 目录>/config.yaml > 运行目录 config.yaml
 # 运行目录（config/data/logs/cache）默认就在可执行文件所在目录下，
 # 自包含、可整体搬迁。仅当该目录不可写时才回退到平台标准位置；
-# 也可用 --data-dir / XLEN_DATA_DIR / 下方 data_dir 显式指定。
+# 也可用 --data-dir / 下方 data_dir 显式指定。
 
 # HTTP 监听地址（REST + SSE + MCP 同端口）
 listen: "127.0.0.1:8080"
@@ -29,7 +29,7 @@ log:
   format: "json"   # json | text
 
 # 数据库：PostgreSQL 是唯一生产存储引擎（单进程 + 单实例 PG）。
-# DSN 也可用环境变量 XLENS_DATABASE__DSN 提供；不要提交真实密码。
+# DSN 只从本文件读取；不要提交真实密码，生产环境请限制文件权限为 0600。
 # 本地开发示例：postgres://xlens:xlens@127.0.0.1:5432/xlens?sslmode=disable
 # database:
 #   dsn: "postgres://xlens:xlens@127.0.0.1:5432/xlens?sslmode=disable"

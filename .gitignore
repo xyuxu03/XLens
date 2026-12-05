@@ -47,6 +47,8 @@ internal/webui/dist/*
 
 # local run scratch (config/data/logs for local MCP testing)
 .local-run/
+# PostgreSQL integration-test DSN (written by `make test-pg`)
+.xlens-test-dsn
 .idea/
 
 # local build artifacts / windows metadata

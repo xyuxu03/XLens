@@ -149,14 +149,11 @@ func boot(fs *flag.FlagSet, args []string) (*config.Config, *dirs.Layout, *slog.
 	_ = fs.Parse(args)
 
 	explicit := *dataDirFlag
-	if explicit == "" {
-		explicit = os.Getenv("XLEN_DATA_DIR")
-	}
 	layout, err := dirs.Resolve(explicit)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "dirs error:", err)
 		fmt.Fprintln(os.Stderr, "hint: no root needed — point the data root at a writable directory,")
-		fmt.Fprintln(os.Stderr, "      e.g.  xlens --data-dir /www/xlens   (or XLEN_DATA_DIR=/www/xlens)")
+		fmt.Fprintln(os.Stderr, "      e.g.  xlens --data-dir /www/xlens")
 		os.Exit(1)
 	}
 
@@ -216,7 +213,7 @@ func boot(fs *flag.FlagSet, args []string) (*config.Config, *dirs.Layout, *slog.
 		}
 	}
 
-	// config data_dir acts as an explicit root when no flag/env override was
+	// config data_dir acts as an explicit root when no flag override was
 	// given (the executable-side default is a fallback, not a user choice, so
 	// an explicit data_dir in the yaml still wins over it).
 	if explicit == "" && c.DataDir != "" {
@@ -227,9 +224,15 @@ func boot(fs *flag.FlagSet, args []string) (*config.Config, *dirs.Layout, *slog.
 	if err := layout.Ensure(); err != nil {
 		fmt.Fprintln(os.Stderr, "dirs error:", err)
 		fmt.Fprintln(os.Stderr, "hint: no root needed — point the data root at a writable directory,")
-		fmt.Fprintln(os.Stderr, "      e.g.  xlens --data-dir /www/xlens   (or XLEN_DATA_DIR=/www/xlens)")
+		fmt.Fprintln(os.Stderr, "      e.g.  xlens --data-dir /www/xlens")
 		os.Exit(1)
 	}
+	// nuclei reads NUCLEI_CONFIG_DIR from the process environment; pin it to
+	// the resolved cache directory so runtime state stays inside the portable
+	// tree. This is internal wiring, not user configuration.
+	nucleiDir := filepath.Join(layout.Cache, "nuclei")
+	_ = os.MkdirAll(nucleiDir, 0o755)
+	_ = os.Setenv("NUCLEI_CONFIG_DIR", nucleiDir)
 
 	log, closeLog := setupLog(c, layout)
 	warnPrivatePermissions(log, cfgPath, filepath.Join(layout.Logs, "xlens.log"))
@@ -245,7 +248,7 @@ func requireDSN(c *config.Config) (string, error) {
 	// PostgreSQL is the only storage engine XLens supports.
 	dsn := strings.TrimSpace(c.Database.DSN)
 	if dsn == "" {
-		return "", fmt.Errorf("database.dsn is required (or set XLENS_DATABASE__DSN); PostgreSQL is the only storage engine")
+		return "", fmt.Errorf("database.dsn is required; set it in config.yaml (PostgreSQL is the only storage engine)")
 	}
 	return dsn, nil
 }
@@ -624,13 +627,7 @@ func buildRuntime(ctx context.Context, c *config.Config, layout *dirs.Layout, lo
 		}
 	}
 	ghToken := c.Enrich.GitHub.Token
-	if ghToken == "" {
-		ghToken = os.Getenv("GITHUB_TOKEN")
-	}
 	cveKey := c.Enrich.CVE.APIKey
-	if cveKey == "" {
-		cveKey = os.Getenv("NVD_API_KEY")
-	}
 	svc.GitHub = github.New(github.Config{
 		Token:   ghToken,
 		BaseURL: c.Enrich.GitHub.BaseURL,
@@ -779,9 +776,10 @@ func runServe(args []string) (retErr error) {
 		c.Listen = net.JoinHostPort(host, port)
 		log.Info("listen override", "addr", c.Listen)
 	}
-	// Production binary: gin stays quiet (release mode) unless explicitly
-	// asked to be verbose (GIN_MODE=debug or log.level=debug silences nothing).
-	if os.Getenv("GIN_MODE") == "" && !strings.EqualFold(c.Log.Level, "debug") {
+	// Gin is driven by XLens config only: release mode unless log.level=debug.
+	if strings.EqualFold(c.Log.Level, "debug") {
+		gin.SetMode(gin.DebugMode)
+	} else {
 		gin.SetMode(gin.ReleaseMode)
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
@@ -1085,7 +1083,7 @@ func buildExecutors(c *config.Config, layout *dirs.Layout, outputs exec.OutputSt
 		MaxResults:        c.Adapters.Katana.MaxResults,
 		MaxBodyBytes:      c.Adapters.Katana.MaxBodyBytes,
 	}, log)
-	runtimeAd := runtimecrawl.New(runtimecrawl.Config{ChromePath: os.Getenv("XL_RUNTIME_CRAWL_CHROME_PATH")}, log)
+	runtimeAd := runtimecrawl.New(runtimecrawl.Config{ChromePath: c.Adapters.RuntimeCrawl.ChromePath}, log)
 	templateDirs, vulnConfigured := resolveNucleiTemplateDirs(c, layout, log)
 	vulnAd := nuclei.New(nuclei.Config{
 		TemplateDirs:         templateDirs,

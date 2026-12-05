@@ -9,7 +9,6 @@ import (
 	"net"
 	"net/http"
 	"net/url"
-	"os"
 	"strconv"
 	"strings"
 	"sync"
@@ -763,7 +762,7 @@ func dropCatchAllRoots(ctx context.Context, urls []string, proxy string, headers
 	if probeTimeout <= 0 || probeTimeout > 3*time.Second {
 		probeTimeout = 3 * time.Second
 	}
-	if os.Getenv("XLENS_WAF_PROBE") == "off" {
+	if !wafProbeEnabled.Load() {
 		return urls
 	}
 	originCache := map[string]bool{}

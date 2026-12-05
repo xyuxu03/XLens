@@ -62,8 +62,8 @@ xlens-vX.Y.Z-linux-amd64/
 tar xzf xlens-vX.Y.Z-linux-amd64.tar.gz
 cd xlens-vX.Y.Z-linux-amd64
 cp data/config.example.yaml config.yaml
-# 修改 config.yaml 的 database.dsn，或设置 XLENS_DATABASE__DSN
-./xlens web
+# 修改 config.yaml 的 database.dsn
+./xlens
 ```
 
 不需要创建系统用户，不写 `/opt` 或 `/var/lib`。默认以二进制所在目录为根：
@@ -77,11 +77,11 @@ cp data/config.example.yaml config.yaml
 └── cache/
 ```
 
-`config.yaml` 中的 `database.dsn` 与 `XLENS_DATABASE__DSN` 等价，环境变量优先。
+`config.yaml` 中的 `database.dsn` 是唯一来源；XLens 不读取环境变量。
 `data/rules/nuclei/` 直接递归加载完整模板，不需要启动时复制。
 
 启动顺序：
-1. 读取 `<data>/config/config.yaml` 与 `XLENS_DATABASE__DSN`；
+1. 读取 `<data>/config/config.yaml`；
 2. 获取 `<data>/.xlens.lock`（防止同一数据目录启动两个进程）；
 3. 连接 PostgreSQL（拒绝只读副本），执行 goose 迁移（`migrations_pg`）；
 4. 从 `<data>/rules/` 加载规则并灌入数据库；
@@ -134,7 +134,8 @@ curl -fsS http://127.0.0.1:8080/api/v1/health   # 与 /health/ready 相同
 
 ```bash
 pg_dump --format=custom --no-owner --no-privileges \
-  --file=/backup/xlens.dump "$XLENS_DATABASE__DSN"
+  --file=/backup/xlens.dump \
+  'postgres://xlens:secret@127.0.0.1:5432/xlens?sslmode=disable'
 ```
 
 ## 停服恢复
@@ -146,7 +147,7 @@ pg_dump --format=custom --no-owner --no-privileges \
 ./xlens restore --data-dir . \
   --input data/backups/xlens-YYYYMMDD-HHMMSS.dump
 
-./xlens web
+./xlens
 ```
 
 `restore` 需要数据目录实例锁，服务未停止会失败。`pg_restore` 使用
@@ -162,14 +163,14 @@ pg_dump --format=custom --no-owner --no-privileges \
 2. 停止 xlens 进程；
 3. 替换二进制与 `data/rules/`，保留 `config.yaml`；
 4. `./xlens migrate --data-dir .`；
-5. `./xlens web`；
+5. `./xlens`；
 6. 检查 `/health` 与 `/health/ready`。
 
 回滚：
 1. 停止 xlens 进程；
 2. 用 `./xlens restore --input <升级前备份>` 恢复数据库（会再生成一份 pre-restore 备份）；
 3. 换回旧二进制与旧 `data/rules/`；
-4. `./xlens web` 并检查健康接口。
+4. `./xlens` 并检查健康接口。
 
 数据库迁移是向后兼容的增量 schema；若迁移失败，服务不会在“半连接”
 状态启动（连接/迁移错误直接退出）。
@@ -184,8 +185,8 @@ pg_dump --format=custom --no-owner --no-privileges \
 
 ## 故障处理
 
-- **`database.dsn is required`**：设置 `database.dsn` 或
-  `XLENS_DATABASE__DSN`；XLens 不接受 SQLite 文件路径。
+- **`database.dsn is required`**：在 `config.yaml` 中设置 `database.dsn`；
+  XLens 不接受 SQLite 文件路径。
 - **`load worker settings:` 启动失败**：`settings` 表中的 `engine.workers`
   损坏或越界；修复/删除该行后重启（不会静默回退默认值）。
 - **连接失败 / 只读副本**：检查 DSN、防火墙、`pg_is_in_recovery()`；

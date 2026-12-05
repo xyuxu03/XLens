@@ -51,7 +51,7 @@ api / mcp → service → scanner core ← adapter(PD)
 ```bash
 make lint test build    # 后端校验
 make ci                 # 本地全量门禁（含 web typecheck/lint/test/build）
-make test-pg XLENS_TEST_DSN='postgres://…'   # PG 集成测试
+make test-pg TEST_DSN='postgres://…'   # PG 集成测试
 make release-pkg        # 发布包：二进制 + config.yaml + rules + systemd + docs
 ```
 

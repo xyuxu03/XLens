@@ -85,6 +85,14 @@ func (a *Adapter) Enumerate(ctx context.Context, q capability.SubdomainQuery, em
 	if len(sources) == 0 {
 		sources = a.cfg.Sources
 	}
+	// Passive enumeration is opt-in: the default config has no sources, and
+	// subfinder's own empty-list fallback would otherwise run its default
+	// free sources. Free sources are rate-limited and can dominate the
+	// subdomain stage, so an empty list means "skip passive enumeration".
+	if len(sources) == 0 {
+		a.log.Debug("subfinder passive enumeration disabled: no sources configured")
+		return nil
+	}
 	// Outbound proxy (ADR 0008): subfinder's passive-source HTTP APIs accept
 	// an http proxy only; socks5 URLs are skipped with a warning.
 	proxy := q.Proxy

@@ -67,15 +67,6 @@ engine:
 	require.Equal(t, 15*time.Minute, unknown.Timeout)
 }
 
-func TestEnvOverride(t *testing.T) {
-	t.Setenv("XLENS_DATABASE__DSN", "postgres://xlens@127.0.0.1:5432/xlens")
-	t.Setenv("XLENS_ENGINE__DEFAULT_CONCURRENCY", "12")
-	c, err := Load("")
-	require.NoError(t, err)
-	require.Equal(t, "postgres://xlens@127.0.0.1:5432/xlens", c.Database.DSN)
-	require.Equal(t, 12, c.Engine.DefaultConcurrency)
-}
-
 func TestValidateRejects(t *testing.T) {
 	p := writeTemp(t, `
 engine:

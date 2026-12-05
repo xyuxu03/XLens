@@ -12,7 +12,7 @@ import (
 )
 
 // newDictionaryService returns a service over a fresh isolated PostgreSQL
-// schema (XLENS_TEST_DSN gated, like the storage tests).
+// schema (repository-root .xlens-test-dsn gated, like the storage tests).
 func newDictionaryService(t *testing.T) *DictionaryService {
 	t.Helper()
 	store := storagetest.Open(t)

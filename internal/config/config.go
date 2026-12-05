@@ -2,12 +2,10 @@ package config
 
 import (
 	"fmt"
-	"strings"
 	"time"
 
 	"github.com/knadh/koanf/parsers/yaml"
 	"github.com/knadh/koanf/providers/confmap"
-	"github.com/knadh/koanf/providers/env"
 	"github.com/knadh/koanf/providers/file"
 	koanf "github.com/knadh/koanf/v2"
 )
@@ -92,11 +90,19 @@ type AuthConfig struct {
 }
 
 type AdaptersConfig struct {
-	Subfinder SubfinderConfig `koanf:"subfinder"`
-	DNSX      DNSXConfig      `koanf:"dnsx"`
-	Nuclei    NucleiConfig    `koanf:"nuclei"`
-	Katana    KatanaConfig    `koanf:"katana"`
-	Naabu     NaabuConfig     `koanf:"naabu"`
+	Subfinder    SubfinderConfig    `koanf:"subfinder"`
+	DNSX         DNSXConfig         `koanf:"dnsx"`
+	Nuclei       NucleiConfig       `koanf:"nuclei"`
+	Katana       KatanaConfig       `koanf:"katana"`
+	Naabu        NaabuConfig        `koanf:"naabu"`
+	RuntimeCrawl RuntimeCrawlConfig `koanf:"runtime_crawl"`
+}
+
+// RuntimeCrawlConfig configures the optional browser runtime. ChromePath is
+// an explicit local Chrome/Chromium binary; empty uses the standard install
+// paths. XLens never downloads a browser.
+type RuntimeCrawlConfig struct {
+	ChromePath string `koanf:"chrome_path"`
 }
 
 type NucleiConfig struct {
@@ -269,12 +275,11 @@ func defaults() map[string]any {
 		"enrich.icp.waf_cooldown":        5 * time.Minute,
 		"enrich.icp.max_attempts":        8,
 		"enrich.icp.use_local_ipv6":      false,
-		// Default free passive subdomain sources (no API key required).
-		"adapters.subfinder.sources": []string{
-			"crtsh", "alienvault", "certspotter", "rapiddns",
-			"hackertarget", "waybackarchive", "commoncrawl",
-			"anubis", "urlscan", "bufferover",
-		},
+		// Passive subdomain sources are third-party APIs and are opt-in:
+		// empty = skip passive enumeration. Free sources are rate-limited and
+		// can dominate the subdomain stage, so users must name the sources
+		// they actually want in config.yaml.
+		"adapters.subfinder.sources": []string{},
 		// nuclei templates must not reach private/loopback/link-local hosts by
 		// default (audit P1-7); explicit opt-out via yaml.
 		"adapters.nuclei.restrict_local_network": true,
@@ -293,13 +298,6 @@ func Load(path string) (*Config, error) {
 		if err := k.Load(file.Provider(path), yaml.Parser()); err != nil {
 			return nil, fmt.Errorf("load %s: %w", path, err)
 		}
-	}
-	if err := k.Load(env.Provider("XLENS_", ".", func(s string) string {
-		s = strings.TrimPrefix(s, "XLENS_")
-		s = strings.ToLower(s)
-		return strings.ReplaceAll(s, "__", ".")
-	}), nil); err != nil {
-		return nil, fmt.Errorf("load env: %w", err)
 	}
 	var c Config
 	if err := k.Unmarshal("", &c); err != nil {

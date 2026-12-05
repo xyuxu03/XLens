@@ -70,9 +70,9 @@ CREATE DATABASE xlens OWNER xlens;
 ### 2. 下载并解压
 
 ```bash
-curl -LO https://github.com/xyuxu03/XLens/releases/download/v1.0.0/xlens-1.0.0-linux-amd64.tar.gz
-tar xzf xlens-1.0.0-linux-amd64.tar.gz
-cd xlens-1.0.0-linux-amd64
+curl -LO https://github.com/xyuxu03/XLens/releases/download/v1.0.1/xlens-1.0.1-linux-amd64.tar.gz
+tar xzf xlens-1.0.1-linux-amd64.tar.gz
+cd xlens-1.0.1-linux-amd64
 cp data/config.example.yaml config.yaml
 ```
 
@@ -95,7 +95,7 @@ database:
 发布包解压后只有二进制和 `data/`：
 
 ```text
-xlens-1.0.0-linux-amd64/
+xlens-1.0.1-linux-amd64/
 ├── xlens
 └── data/
     ├── config.example.yaml
@@ -112,10 +112,10 @@ xlens-1.0.0-linux-amd64/
 git clone https://github.com/xyuxu03/XLens.git
 cd XLens
 (cd web && corepack pnpm install)
-make release-pkg VERSION=1.0.0
+make release-pkg VERSION=1.0.1
 ```
 
-产物位于 `dist/xlens-1.0.0-linux-amd64.tar.gz`。本地开发：
+产物位于 `dist/xlens-1.0.1-linux-amd64.tar.gz`。本地开发：
 
 ```bash
 make run              # 后端 :8080
@@ -213,21 +213,18 @@ flowchart LR
 | 配置 | 用途 |
 |---|---|
 | `listen` | REST / SSE / MCP 共用监听地址 |
-| `database.dsn` | PostgreSQL DSN，也可用 `XLENS_DATABASE__DSN` |
+| `database.dsn` | PostgreSQL DSN（只从 `config.yaml` 读取） |
 | `adapters.nuclei.template_dirs` | 自定义模板目录；留空使用 `data/rules/nuclei/` |
 | `adapters.dnsx.resolvers` | 自定义 DNS resolver |
-| `adapters.subfinder.sources` | 被动子域源 |
+| `adapters.subfinder.sources` | 被动子域源，默认关闭；显式配置后启用 |
+| `adapters.runtime_crawl.chrome_path` | 本地 Chrome/Chromium 路径；留空自动探测 |
+| `enrich.github.token` | GitHub 代码泄露搜索 Token（可选） |
+| `enrich.cve.api_key` | NVD CVE API Key（可选，仅提高限额） |
 | 设置 → 代理池 | 平台默认出站代理与项目代理选择 |
 | 设置 → 运行与安全 | 速度档位、禁扫范围、HTTP 认证门禁、viewer 脱敏 |
 | 设置 → MCP 中心 | MCP Token、工具白名单、全局/逐工具开关 |
 
-环境变量前缀为 `XLENS_`，`__` 映射嵌套：
-
-```bash
-XLENS_DATABASE__DSN='postgres://xlens:secret@127.0.0.1:5432/xlens?sslmode=disable' \
-XLENS_LISTEN='127.0.0.1:8080' \
-./xlens
-```
+所有配置都写在 `config.yaml`。命令行只保留 `--config`、`--data-dir`、`--host`、`--port` 四个启动覆盖项；优先级为 `--host/--port > config.yaml > 内置默认值`。
 
 ## 开发与验证
 
@@ -237,9 +234,8 @@ go test -race -count=1 ./...
 go vet ./...
 CGO_ENABLED=0 go build ./...
 
-# PostgreSQL 集成测试
-XLENS_TEST_DSN='postgres://xlens@127.0.0.1:5432/xlens_test?sslmode=disable' \
-  go test -count=1 ./internal/storage/... ./cmd/xlens
+# PostgreSQL 集成测试（写入 gitignored .xlens-test-dsn）
+make test-pg TEST_DSN='postgres://xlens@127.0.0.1:5432/xlens_test?sslmode=disable'
 
 # 前端
 cd web
@@ -253,7 +249,7 @@ pnpm build
 
 ```bash
 CGO_ENABLED=0 go build -trimpath -buildvcs=false \
-  -ldflags='-s -w -buildid= -X github.com/xyuxu/xlens/internal/version.Version=1.0.0' \
+  -ldflags='-s -w -buildid= -X github.com/xyuxu/xlens/internal/version.Version=1.0.1' \
   -o xlens ./cmd/xlens
 ```
 
@@ -269,15 +265,6 @@ CGO_ENABLED=0 go build -trimpath -buildvcs=false \
 | [存储](internal/storage/README.md) | PostgreSQL schema、事务与迁移 |
 | [部署](deploy/README.md) | 便携启动、备份、恢复与升级 |
 | [规则数据](internal/rules-data/) | 模板、指纹、字典与 CDN 数据 |
-
-## 已知限制
-
-- **只支持 PostgreSQL**：没有 SQLite 运行模式。
-- **单进程、单实例数据库**：不提供多节点协调，也不依赖 Redis/MongoDB。
-- **不内置 AI**：模型分析、语义理解和攻击路径推理由上游 Agent 通过 MCP 完成。
-- **DAST 依赖模板库**：只有模板库包含 `dast/` 模板时才会执行注入检测。
-- **弱口令会触发锁定**：默认 `ModeCautious`，仍应根据目标策略控制尝试规模。
-- **未做第三方资产召回对照**：数据质量和覆盖范围应以同靶标 benchmark 为准，不靠主观描述。
 
 ## 安全与授权
 
