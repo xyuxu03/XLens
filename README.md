@@ -277,4 +277,4 @@ CGO_ENABLED=0 go build -trimpath -buildvcs=false \
 
 ## 致谢
 
-XLens 的采集能力建立在 [ProjectDiscovery](https://github.com/projectdiscovery) 开源工具之上，包括 subfinder、dnsx、naabu、httpx、tlsx、katana 和 nuclei。控制台使用 Vue 3 与 Vite 构建，数据存储使用 PostgreSQL。
+XLens 的采集能力建立在 [ProjectDiscovery](https://github.com/projectdiscovery) 开源工具之上，包括 subfinder、dnsx、naabu、httpx、tlsx、katana 和 nuclei。
