@@ -3,19 +3,19 @@ BIN := xlens
 PKG := ./...
 PNPM := corepack pnpm
 PKG_NAME := $(BIN)-$(VERSION)-linux-amd64
-NUCLEI_TEMPLATES_SRC ?= ../参考项目/扫描器/nuclei-templates-main
 
 # Version baked into internal/version.Version: git tag when available, else
 # the short SHA. The plain `go build` default stays "dev" (no git context).
 VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
-LDFLAGS := -s -w -X github.com/xyuxu/xlens/internal/version.Version=$(VERSION)
+LDFLAGS := -s -w -buildid= -X github.com/xyuxu/xlens/internal/version.Version=$(VERSION)
+GO_RELEASE_FLAGS := -trimpath -buildvcs=false
 
 # nuclei templates are NOT embedded: set adapters.nuclei.template_dirs in
-# config.yaml (legacy xlens.yaml), or drop a nuclei-templates release into <data>/nuclei-templates/.
+# config.yaml, or drop a nuclei-templates release into <data>/rules/nuclei/.
 
 export PATH := $(HOME)/tools/go/bin:$(HOME)/go/bin:$(PATH)
 
-.PHONY: all build release release-web release-pkg stage-seeds lint vet test run clean tidy build-syn ci bench fingerprints pocs
+.PHONY: all build release release-web release-pkg stage-rules lint vet test test-pg run clean tidy ci bench fingerprints migrate
 
 all: lint test build
 
@@ -30,12 +30,12 @@ ci: lint test build
 
 ## build: backend-only binary (embedded webui serves a placeholder page).
 build:
-	CGO_ENABLED=0 $(GO) build -trimpath -ldflags="$(LDFLAGS)" -o $(BIN) ./cmd/xlens
+	CGO_ENABLED=0 $(GO) build $(GO_RELEASE_FLAGS) -ldflags="$(LDFLAGS)" -o $(BIN) ./cmd/xlens
 
-## release: the real single binary — Vue console embedded, pure-Go static build
-## (nuclei templates are external: <data>/nuclei-templates or template_dirs).
+## release: the real single binary — web console embedded, pure-Go static build
+## (nuclei templates are external: <data>/rules/nuclei or template_dirs).
 release: release-web
-	CGO_ENABLED=0 $(GO) build -trimpath -ldflags="$(LDFLAGS)" -o $(BIN) ./cmd/xlens
+	CGO_ENABLED=0 $(GO) build $(GO_RELEASE_FLAGS) -ldflags="$(LDFLAGS)" -o $(BIN) ./cmd/xlens
 	@ls -l $(BIN) | awk '{printf "%s  %.0f MB\n", $$9, $$5/1024/1024}'
 
 release-web:
@@ -44,39 +44,30 @@ release-web:
 	cp -r web/dist internal/webui/dist
 	@printf 'not-built\n' > internal/webui/dist/.placeholder
 
-## stage-rules: collect rule data (fingerprints, dictionaries, nuclei seeds,
-## brute/fuzz wordlists) into <staging>/rules/ for the release package. The
-## binary loads these from <data>/rules/ at runtime; they are not embedded.
+## stage-rules: collect rule data into <staging>/rules/ using the runtime
+## four-category layout (fingerprints/, cdn/, dicts/, nuclei/). Full upstream
+## nuclei-templates and our curated templates live directly in nuclei/ and are
+## loaded recursively from <data>/rules/nuclei at boot; nothing is embedded.
 stage-rules:
-	@mkdir -p $(STAGING)/rules/dicts/dictionaries $(STAGING)/rules/nuclei
-	cp internal/rules-data/webapp.json $(STAGING)/rules/
-	cp internal/rules-data/fingerprints.json $(STAGING)/rules/
-	cp internal/rules-data/cdn.json $(STAGING)/rules/
+	@mkdir -p $(STAGING)/rules/fingerprints $(STAGING)/rules/cdn \
+		$(STAGING)/rules/dicts/dictionaries $(STAGING)/rules/nuclei
+	cp internal/rules-data/fingerprints/webapp.json $(STAGING)/rules/fingerprints/
+	cp internal/rules-data/fingerprints/fingerprints.json $(STAGING)/rules/fingerprints/
+	cp internal/rules-data/cdn/cdn.json $(STAGING)/rules/cdn/
 	cp -r internal/rules-data/nuclei/. $(STAGING)/rules/nuclei/
 	cp -r internal/rules-data/dicts/dictionaries/. $(STAGING)/rules/dicts/dictionaries/
 	cp internal/rules-data/dicts/brute-words.txt $(STAGING)/rules/dicts/
 	cp internal/rules-data/dicts/fuzz-paths.txt $(STAGING)/rules/dicts/
 
-## release-pkg: build the distributable tar.gz: binary + prebuilt config.yaml +
-## rule bundle + nuclei-templates + systemd unit + install script + docs.
-## This is the production deliverable; the bare `release` binary is for dev.
+## release-pkg: portable production deliverable with exactly two top-level
+## entries: the single static binary and data/ (rules + config example).
+## Extract, edit data/config.example.yaml, then run ./xlens.
 release-pkg: release
 	@rm -rf dist/$(PKG_NAME) dist/$(PKG_NAME).tar.gz
 	@mkdir -p dist/$(PKG_NAME)/data
 	$(MAKE) STAGING=dist/$(PKG_NAME)/data stage-rules
 	@cp $(BIN) dist/$(PKG_NAME)/
-	@cp config.example.yaml dist/$(PKG_NAME)/config.yaml
-	@cp deploy/xlens.service dist/$(PKG_NAME)/
-	@cp deploy/install.sh dist/$(PKG_NAME)/ 2>/dev/null || true
-	@cp deploy/README.md dist/$(PKG_NAME)/INSTALL.md
-	@# Bundle a fixed nuclei-templates release when the source is available.
-	@if [ -d "$(NUCLEI_TEMPLATES_SRC)" ]; then \
-		cp -r "$(NUCLEI_TEMPLATES_SRC)" dist/$(PKG_NAME)/data/nuclei-templates; \
-	else \
-		mkdir -p dist/$(PKG_NAME)/data/nuclei-templates; \
-		echo 'Drop a nuclei-templates release here (or set adapters.nuclei.template_dirs in config.yaml)' \
-			> dist/$(PKG_NAME)/data/nuclei-templates/README.txt; \
-	fi
+	@cp config.example.yaml dist/$(PKG_NAME)/data/config.example.yaml
 	@cd dist && tar czf $(PKG_NAME).tar.gz $(PKG_NAME)
 	@ls -lh dist/$(PKG_NAME).tar.gz | awk '{printf "%s  %s\n", $$5, $$9}'
 
@@ -95,6 +86,13 @@ lint:
 test:
 	$(GO) test -race -count=1 $(PKG)
 
+## test-pg: PostgreSQL integration tests. Requires a disposable database and
+## the pgx/libpq client tools; no system packages are installed by this target.
+##   make test-pg XLENS_TEST_DSN='postgres://xlens@127.0.0.1:5432/xlens_test?sslmode=disable'
+test-pg:
+	@test -n "$(XLENS_TEST_DSN)" || (echo "XLENS_TEST_DSN is required (disposable PostgreSQL database)" >&2; exit 1)
+	XLENS_TEST_DSN="$(XLENS_TEST_DSN)" $(GO) test -count=1 ./internal/storage/... ./cmd/xlens
+
 run:
 	$(GO) run ./cmd/xlens web
 
@@ -110,17 +108,9 @@ ARL_SOURCE ?= ../参考项目/扫描器/ARL-Next-main/backend/app/dicts/webapp.j
 fingerprints:
 	$(GO) run ./cmd/xlens-mergefp \
 		-arl "$(ARL_SOURCE)" \
-		-fscan internal/rules-data/webapp.json \
-		-out internal/rules-data/webapp.json
-	@echo "unified fingerprint corpus written to internal/rules-data/webapp.json"
-
-## pocs: translate the passive subset of xray/fscan YAML PoCs into Nuclei seeds (dev-only).
-## POC_SOURCE is the xray (or fscan webscan/pocs) checkout; see cmd/xlens-pocimport.
-POC_SOURCE ?= /tmp/xray-repo/pocs
-pocs:
-	$(GO) run ./cmd/xlens-pocimport -xray "$(POC_SOURCE)" \
-		-out internal/rules-data/nuclei \
-		-report bench/results/xray-poc-import.md
+		-fscan internal/rules-data/fingerprints/webapp.json \
+		-out internal/rules-data/fingerprints/webapp.json
+	@echo "unified fingerprint corpus written to internal/rules-data/fingerprints/webapp.json"
 
 migrate:
 	$(GO) run ./cmd/xlens migrate
@@ -130,6 +120,3 @@ tidy:
 
 clean:
 	rm -f $(BIN)
-
-build-syn:
-	CGO_ENABLED=1 $(GO) build -trimpath -ldflags="$(LDFLAGS)" -o $(BIN)-syn ./cmd/xlens

@@ -40,10 +40,17 @@ func toRecords(capName string, result any) []json.RawMessage {
 		}
 		return marshal1(model.CrawlRecord{URL: r.URL, Method: r.Method, StatusCode: r.StatusCode, Forms: forms})
 	case "api_extract":
-		r := result.(capability.ExtractCandidate)
-		return marshal1(model.EndpointRecord{
-			Method: r.Method, URL: r.URL, Source: r.Source, Confidence: r.Confidence,
-		})
+		if r, ok := result.(capability.ExtractCandidate); ok {
+			return marshal1(model.EndpointRecord{
+				Method: r.Method, URL: r.URL, Source: r.Source, Confidence: r.Confidence,
+			})
+		}
+		if r, ok := result.(capability.JSDocumentResult); ok {
+			// Body is json:"-"; the stage record carries the content address,
+			// parser coverage and provenance, never the raw source.
+			return marshal1(r)
+		}
+		return nil
 	case "secret_extract":
 		r := result.(capability.SecretResult)
 		return marshal1(model.SecretRecord{
@@ -70,12 +77,27 @@ func toRecords(capName string, result any) []json.RawMessage {
 			out = append(out, mustMarshal(model.CIDRTarget{CIDR: p}))
 		}
 		return out
+	case "service_fingerprint":
+		r := result.(capability.FingerprintResult)
+		return marshal1(model.ServiceRecord{
+			IP: r.IP, Port: r.Port, Protocol: r.Protocol,
+			Transport: r.Transport, TLS: r.TLS, Version: r.Version, Banner: r.Banner,
+		})
 	case "generate":
 		s, ok := result.(string)
 		if !ok {
 			return nil
 		}
 		return marshal1(model.SubdomainRecord{Host: s, Source: "generate"})
+	case "url_history":
+		r, ok := result.(capability.URLHistoryRecord)
+		if !ok {
+			return nil
+		}
+		return marshal1(model.ArchiveRecord{
+			URL: r.Normalized, Original: r.Original, Host: r.Host,
+			Source: r.Source, Timestamp: r.Timestamp, Status: r.Status, MimeType: r.MimeType,
+		})
 	}
 	return nil
 }

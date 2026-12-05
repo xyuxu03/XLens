@@ -8,12 +8,45 @@ import (
 	"github.com/xyuxu/xlens/internal/scanner/policy"
 )
 
-// ListPipelines returns the built-in pipeline templates with their stages.
+// productPipelines is the product-visible pipeline surface: the fixed
+// single-capability templates plus the page_watch watch pipeline. The legacy
+// multi-stage templates (full_recon, discovery, web_discovery,
+// api_discovery, api_discovery_full) are deleted — recon strategy scans
+// compile their fixed recipes internally (see internal/recon). The map stays
+// as a gate: a template added to the registry later is NOT a product entry
+// point until it is listed here.
+var productPipelines = map[string]bool{
+	"dns":                true,
+	"subdomain_enum":     true,
+	"http_probe":         true,
+	"tls_inspect":        true,
+	"crawl":              true,
+	"runtime_crawl":      true,
+	"port_scan":          true,
+	"service_scan":       true,
+	"weak_password":      true,
+	"vulnerability_scan": true,
+	"fuzz":               true,
+	"api_extract":        true,
+	"page_watch":         true,
+}
+
+// IsProductPipeline reports whether name names a pipeline template that is
+// a product entry point (the fixed single-capability templates plus
+// page_watch). Deleted legacy names answer false at both gates (here and at
+// pipeline.TemplateByName); they are not creatable under any spelling.
+func IsProductPipeline(name string) bool { return productPipelines[name] }
+
+// ListPipelines returns the product-visible built-in pipeline templates with
+// their stages.
 func ListPipelines() []PipelineInfo {
 	names := pipeline.TemplateNames()
 	sort.Strings(names)
 	out := make([]PipelineInfo, 0, len(names))
 	for _, n := range names {
+		if !productPipelines[n] {
+			continue
+		}
 		t, _ := pipeline.TemplateByName(n)
 		stages := make([]StageInfo, 0, len(t.Stages))
 		for _, st := range t.Stages {
@@ -21,7 +54,6 @@ func ListPipelines() []PipelineInfo {
 				Name:       st.Name,
 				Capability: st.Capability,
 				Optional:   st.Optional,
-				Feedback:   st.Feedback != nil && st.Feedback.Enabled,
 			})
 		}
 		out = append(out, PipelineInfo{Name: n, Stages: stages})
@@ -40,7 +72,6 @@ type StageInfo struct {
 	Name       string `json:"name"`
 	Capability string `json:"capability"`
 	Optional   bool   `json:"optional,omitempty"`
-	Feedback   bool   `json:"feedback,omitempty"`
 }
 
 // ListPolicies returns the built-in policy presets.

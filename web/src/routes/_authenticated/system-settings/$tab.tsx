@@ -20,12 +20,6 @@ export const Route = createFileRoute('/_authenticated/system-settings/$tab')({
         throw redirect({ to: '/settings/runtime', replace: true })
       case 'users':
         throw redirect({ to: '/settings/users', replace: true })
-      case 'ai':
-        throw redirect({
-          to: '/ai',
-          search: { tab: 'settings' },
-          replace: true,
-        })
       default:
         throw redirect({ to: '/settings', replace: true })
     }

@@ -11,9 +11,9 @@ import (
 	"github.com/xyuxu/xlens/internal/scanner/model"
 )
 
-// JobRepo is the durable job queue with lease semantics. SQLite has no
-// SKIP LOCKED; leases are claimed inside BEGIN IMMEDIATE transactions — the
-// single-writer model gives the same no-double-lease guarantee (ADR 0007).
+// JobRepo is the durable PostgreSQL job queue with lease semantics.
+// Leasing uses SELECT ... FOR UPDATE SKIP LOCKED so concurrent workers never
+// claim the same job; RequeueExpired reclaims abandoned leases.
 type JobRepo struct {
 	db *sql.DB
 }
@@ -23,7 +23,7 @@ func NewJobRepo(db *sql.DB) *JobRepo { return &JobRepo{db: db} }
 const jobInsert = `
 INSERT INTO job (id, scan_id, stage_id, capability, input_kind, inputs, dedup_key, status,
     attempt, max_attempts, error, policy, created_at)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
 ON CONFLICT (stage_id, dedup_key) DO NOTHING`
 
 func (r *JobRepo) EnqueueJob(ctx context.Context, j *model.Job) (bool, error) {
@@ -43,7 +43,7 @@ func (r *JobRepo) EnqueueJob(ctx context.Context, j *model.Job) (bool, error) {
 
 func (r *JobRepo) EnqueueJobs(ctx context.Context, jobs []*model.Job) (int, error) {
 	created := 0
-	err := immediateTx(ctx, r.db, func(conn *sql.Conn) error {
+	err := withTx(ctx, r.db, func(conn *sql.Tx) error {
 		for _, j := range jobs {
 			status := j.Status
 			if status == "" {
@@ -93,7 +93,7 @@ func scanJob(row *sql.Rows) (*model.Job, error) {
 }
 
 func (r *JobRepo) GetJob(ctx context.Context, id string) (*model.Job, error) {
-	rows, err := r.db.QueryContext(ctx, jobSelect+" WHERE id = ?", id)
+	rows, err := r.db.QueryContext(ctx, jobSelect+" WHERE id = $1", id)
 	if err != nil {
 		return nil, err
 	}
@@ -108,7 +108,7 @@ func (r *JobRepo) GetJob(ctx context.Context, id string) (*model.Job, error) {
 }
 
 func (r *JobRepo) ListJobsByStage(ctx context.Context, stageID string) ([]*model.Job, error) {
-	rows, err := r.db.QueryContext(ctx, jobSelect+" WHERE stage_id = ? ORDER BY created_at", stageID)
+	rows, err := r.db.QueryContext(ctx, jobSelect+" WHERE stage_id = $1 ORDER BY created_at", stageID)
 	if err != nil {
 		return nil, err
 	}
@@ -136,12 +136,12 @@ func tallyJobStatus(c *model.JobCounts, status model.JobStatus, n int) {
 }
 
 func (r *JobRepo) CountJobsByStage(ctx context.Context, stageID string) (*model.JobCounts, error) {
-	return r.countBy(ctx, `SELECT status, count(*) FROM job WHERE stage_id = ? GROUP BY status`, stageID)
+	return r.countBy(ctx, `SELECT status, count(*) FROM job WHERE stage_id = $1 GROUP BY status`, stageID)
 }
 
 // CountJobStatusByScan tallies jobs of a scan grouped by status.
 func (r *JobRepo) CountJobStatusByScan(ctx context.Context, scanID string) (*model.JobCounts, error) {
-	return r.countBy(ctx, `SELECT status, count(*) FROM job WHERE scan_id = ? GROUP BY status`, scanID)
+	return r.countBy(ctx, `SELECT status, count(*) FROM job WHERE scan_id = $1 GROUP BY status`, scanID)
 }
 
 func (r *JobRepo) countBy(ctx context.Context, query string, arg string) (*model.JobCounts, error) {
@@ -163,18 +163,20 @@ func (r *JobRepo) countBy(ctx context.Context, query string, arg string) (*model
 }
 
 // LeaseJob atomically claims the oldest queued job for a capability. The
-// whole claim runs in one BEGIN IMMEDIATE transaction; only jobs of scans in
+// candidate row is locked with FOR UPDATE SKIP LOCKED, so concurrent workers
+// (including multiple processes) never double-lease. Only jobs of scans in
 // pending/running are leasable (pause-drain semantics, ADR 0003).
 func (r *JobRepo) LeaseJob(ctx context.Context, capability, owner string, ttl time.Duration) (*model.Job, error) {
 	var claimed *model.Job
-	err := immediateTx(ctx, r.db, func(conn *sql.Conn) error {
+	err := withTx(ctx, r.db, func(conn *sql.Tx) error {
 		var jobID string
 		err := conn.QueryRowContext(ctx, `
 SELECT j.id FROM job j
 JOIN scan s ON s.id = j.scan_id
-WHERE j.status = 'queued' AND j.capability = ?
+WHERE j.status = 'queued' AND j.capability = $1
   AND s.status IN ('pending', 'running')
 ORDER BY j.created_at
+FOR UPDATE OF j SKIP LOCKED
 LIMIT 1`, capability).Scan(&jobID)
 		if err != nil {
 			if isNoRows(err) {
@@ -190,12 +192,12 @@ LIMIT 1`, capability).Scan(&jobID)
 UPDATE job SET
     status = 'leased',
     attempt = attempt + 1,
-    lease_owner = ?,
-    lease_token = ?,
-    lease_expires_at = ?,
-    heartbeat_at = ?,
-    started_at = COALESCE(started_at, ?)
-WHERE id = ? AND status = 'queued'`,
+    lease_owner = $1,
+    lease_token = $2,
+    lease_expires_at = $3,
+    heartbeat_at = $4,
+    started_at = COALESCE(started_at, $5)
+WHERE id = $6 AND status = 'queued'`,
 			owner, leaseToken, formatTime(expires), formatTime(now), formatTime(now), jobID)
 		if err != nil {
 			return err
@@ -209,7 +211,7 @@ WHERE id = ? AND status = 'queued'`,
 		var status string
 		var inputsRaw, policyRaw, createdRaw []byte
 		var leaseExpires, heartbeat, started, finished sql.NullString
-		err = conn.QueryRowContext(ctx, jobSelect+" WHERE id = ?", jobID).
+		err = conn.QueryRowContext(ctx, jobSelect+" WHERE id = $1", jobID).
 			Scan(&j.ID, &j.ScanID, &j.StageID, &j.Capability, &j.InputKind, &inputsRaw, &j.DedupKey,
 				&status, &j.Attempt, &j.MaxAttempts, &j.Error, &policyRaw, &j.LeaseOwner, &j.LeaseToken, &leaseExpires, &heartbeat,
 				&createdRaw, &started, &finished)
@@ -239,8 +241,8 @@ func (r *JobRepo) MarkJobRunning(ctx context.Context, jobID, owner, leaseToken s
 	now := formatTime(nowUTC())
 	res, err := r.db.ExecContext(ctx, `
 UPDATE job SET status = 'running'
-WHERE id = ? AND lease_owner = ? AND lease_token = ? AND status = 'leased'
-  AND lease_expires_at IS NOT NULL AND lease_expires_at >= ?`,
+WHERE id = $1 AND lease_owner = $2 AND lease_token = $3 AND status = 'leased'
+  AND lease_expires_at IS NOT NULL AND lease_expires_at >= $4`,
 		jobID, owner, leaseToken, now)
 	if err != nil {
 		return err
@@ -255,9 +257,9 @@ func (r *JobRepo) Heartbeat(ctx context.Context, jobID, owner, leaseToken string
 	now := nowUTC()
 	nowRaw := formatTime(now)
 	res, err := r.db.ExecContext(ctx, `
-UPDATE job SET heartbeat_at = ?, lease_expires_at = ?
-WHERE id = ? AND lease_owner = ? AND lease_token = ? AND status IN ('leased', 'running')
-  AND lease_expires_at IS NOT NULL AND lease_expires_at >= ?`,
+UPDATE job SET heartbeat_at = $1, lease_expires_at = $2
+WHERE id = $3 AND lease_owner = $4 AND lease_token = $5 AND status IN ('leased', 'running')
+  AND lease_expires_at IS NOT NULL AND lease_expires_at >= $6`,
 		formatTime(now), formatTime(now.Add(ttl)), jobID, owner, leaseToken, nowRaw)
 	if err != nil {
 		return err
@@ -271,9 +273,9 @@ WHERE id = ? AND lease_owner = ? AND lease_token = ? AND status IN ('leased', 'r
 func (r *JobRepo) CompleteJob(ctx context.Context, jobID, owner, leaseToken string) error {
 	now := formatTime(nowUTC())
 	res, err := r.db.ExecContext(ctx, `
-UPDATE job SET status = 'done', error = '', finished_at = ?, lease_owner = '', lease_token = '', lease_expires_at = NULL
-WHERE id = ? AND lease_owner = ? AND lease_token = ? AND status IN ('leased', 'running')
-  AND lease_expires_at IS NOT NULL AND lease_expires_at >= ?`,
+UPDATE job SET status = 'done', error = '', finished_at = $1, lease_owner = '', lease_token = '', lease_expires_at = NULL
+WHERE id = $2 AND lease_owner = $3 AND lease_token = $4 AND status IN ('leased', 'running')
+  AND lease_expires_at IS NOT NULL AND lease_expires_at >= $5`,
 		now, jobID, owner, leaseToken, now)
 	if err != nil {
 		return err
@@ -288,15 +290,15 @@ func (r *JobRepo) FailJob(ctx context.Context, jobID, owner, leaseToken, errMsg 
 	now := formatTime(nowUTC())
 	res, err := r.db.ExecContext(ctx, `
 UPDATE job SET
-    status = CASE WHEN ? AND attempt < max_attempts THEN 'queued' ELSE 'failed' END,
-    error = ?,
+    status = CASE WHEN $1 AND attempt < max_attempts THEN 'queued' ELSE 'failed' END,
+    error = $2,
     lease_owner = '',
     lease_token = '',
     lease_expires_at = NULL,
     heartbeat_at = NULL,
-    finished_at = CASE WHEN ? AND attempt < max_attempts THEN NULL ELSE ? END
-WHERE id = ? AND lease_owner = ? AND lease_token = ? AND status IN ('leased', 'running')
-  AND lease_expires_at IS NOT NULL AND lease_expires_at >= ?`,
+    finished_at = CASE WHEN $3 AND attempt < max_attempts THEN NULL ELSE $4::timestamptz END
+WHERE id = $5 AND lease_owner = $6 AND lease_token = $7 AND status IN ('leased', 'running')
+  AND lease_expires_at IS NOT NULL AND lease_expires_at >= $8`,
 		retry, errMsg, retry, now, jobID, owner, leaseToken, now)
 	if err != nil {
 		return err
@@ -309,28 +311,30 @@ WHERE id = ? AND lease_owner = ? AND lease_token = ? AND status IN ('leased', 'r
 
 func (r *JobRepo) RequeueExpired(ctx context.Context) (int, error) {
 	now := formatTime(nowUTC())
-	// Claim the write lock first so the SELECT-then-UPDATE is atomic.
 	claimed := 0
-	err := immediateTx(ctx, r.db, func(conn *sql.Conn) error {
+	// Lock candidate rows with SKIP LOCKED so concurrent reapers divide the
+	// expired set instead of blocking; each row is then transitioned once.
+	err := withTx(ctx, r.db, func(conn *sql.Tx) error {
 		rows, err := conn.QueryContext(ctx, `
 SELECT id, attempt, max_attempts FROM job
-WHERE status IN ('leased', 'running') AND lease_expires_at IS NOT NULL AND lease_expires_at < ?`, now)
+WHERE status IN ('leased', 'running') AND lease_expires_at IS NOT NULL AND lease_expires_at < $1
+FOR UPDATE SKIP LOCKED`, now)
 		if err != nil {
 			return err
 		}
-		var ids []string
-		var dead []string
+		type expired struct {
+			id          string
+			attempt     int
+			maxAttempts int
+		}
+		var candidates []expired
 		for rows.Next() {
-			var id string
-			var attempt, maxAttempts int
-			if err := rows.Scan(&id, &attempt, &maxAttempts); err != nil {
+			var e expired
+			if err := rows.Scan(&e.id, &e.attempt, &e.maxAttempts); err != nil {
 				_ = rows.Close()
 				return err
 			}
-			ids = append(ids, id)
-			if attempt >= maxAttempts {
-				dead = append(dead, id)
-			}
+			candidates = append(candidates, e)
 		}
 		if err := rows.Err(); err != nil {
 			_ = rows.Close()
@@ -338,23 +342,25 @@ WHERE status IN ('leased', 'running') AND lease_expires_at IS NOT NULL AND lease
 		}
 		_ = rows.Close()
 
-		for _, id := range ids {
-			_, err := conn.ExecContext(context.Background(), `
-UPDATE job SET status = 'queued', error = '', lease_owner = '', lease_token = '', lease_expires_at = NULL,
-    heartbeat_at = NULL, finished_at = NULL
-WHERE id = ? AND status IN ('leased', 'running') AND lease_expires_at < ?`, id, now)
+		for _, e := range candidates {
+			if e.attempt >= e.maxAttempts {
+				_, err := conn.ExecContext(ctx, `
+UPDATE job SET status = 'dead', error = 'lease expired', lease_owner = '', lease_token = '',
+    lease_expires_at = NULL, heartbeat_at = NULL, finished_at = $1
+WHERE id = $2 AND status IN ('leased', 'running')`, now, e.id)
+				if err != nil {
+					return err
+				}
+				continue
+			}
+			_, err := conn.ExecContext(ctx, `
+UPDATE job SET status = 'queued', error = '', lease_owner = '', lease_token = '',
+    lease_expires_at = NULL, heartbeat_at = NULL, finished_at = NULL
+WHERE id = $1 AND status IN ('leased', 'running') AND lease_expires_at < $2`, e.id, now)
 			if err != nil {
 				return err
 			}
 			claimed++
-		}
-		for _, id := range dead {
-			_, err := conn.ExecContext(context.Background(), `
-UPDATE job SET status = 'dead', error = 'lease expired', lease_owner = '', lease_token = '', lease_expires_at = NULL,
-    heartbeat_at = NULL, finished_at = ? WHERE id = ? AND status = 'queued'`, now, id)
-			if err != nil {
-				return err
-			}
 		}
 		return nil
 	})
@@ -363,8 +369,8 @@ UPDATE job SET status = 'dead', error = 'lease expired', lease_owner = '', lease
 
 func (r *JobRepo) CancelJobsByScan(ctx context.Context, scanID string) (int, error) {
 	res, err := r.db.ExecContext(ctx, `
-UPDATE job SET status = 'cancelled', finished_at = ?, lease_owner = '', lease_token = '', lease_expires_at = NULL
-WHERE scan_id = ? AND status IN ('queued', 'leased', 'running')`,
+UPDATE job SET status = 'cancelled', finished_at = $1, lease_owner = '', lease_token = '', lease_expires_at = NULL
+WHERE scan_id = $2 AND status IN ('queued', 'leased', 'running')`,
 		formatTime(nowUTC()), scanID)
 	if err != nil {
 		return 0, err
@@ -379,7 +385,7 @@ func (r *JobRepo) RequeueFailedByScan(ctx context.Context, scanID string) (int, 
 	res, err := r.db.ExecContext(ctx, `
 UPDATE job SET status = 'queued', attempt = 0, error = '',
     lease_owner = '', lease_token = '', lease_expires_at = NULL, heartbeat_at = NULL, finished_at = NULL
-WHERE scan_id = ? AND status IN ('failed', 'dead')`, scanID)
+WHERE scan_id = $1 AND status IN ('failed', 'dead')`, scanID)
 	if err != nil {
 		return 0, err
 	}

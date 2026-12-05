@@ -184,11 +184,10 @@ func mergeCapability(base, over CapabilityOptions) CapabilityOptions {
 	if len(over.Vuln.TemplateDirs) > 0 {
 		out.Vuln.TemplateDirs = over.Vuln.TemplateDirs
 	}
-	if over.Bruteforce.Wordlist != "" {
-		out.Bruteforce.Wordlist = over.Bruteforce.Wordlist
-	}
-	if over.Bruteforce.WordlistFile != "" {
-		out.Bruteforce.WordlistFile = over.Bruteforce.WordlistFile
+	if over.Bruteforce.Enabled {
+		// Opt-in only (bool on-only): a layer without the flag never turns
+		// weak-password brute-forcing on.
+		out.Bruteforce.Enabled = true
 	}
 	if over.Bruteforce.UseMassdns {
 		out.Bruteforce.UseMassdns = true
@@ -224,12 +223,7 @@ func mergeTarget(base, over TargetPolicy) TargetPolicy {
 
 func mergePipeline(base, over PipelineOptions) PipelineOptions {
 	out := base
-	if over.FeedbackMaxRounds != 0 {
-		out.FeedbackMaxRounds = over.FeedbackMaxRounds
-	}
-	if over.FeedbackBudget != 0 {
-		out.FeedbackBudget = over.FeedbackBudget
-	}
+
 	if over.PauseMode != "" {
 		out.PauseMode = over.PauseMode
 	}

@@ -1,6 +1,6 @@
 import { cn } from '@/lib/utils'
 
-export interface KeyValueItem {
+interface KeyValueItem {
   /** Stable key for React reconciliation; falls back to the item index. */
   id?: string
   label: React.ReactNode

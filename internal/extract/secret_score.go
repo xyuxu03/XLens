@@ -5,13 +5,21 @@ import "strings"
 // Secret confidence levels. high = well-known secret format, medium =
 // plausible but unverified, low = almost certainly noise. The goal is noise
 // *reduction through metadata*, not silent deletion: downstream (console,
-// MCP, AI triage) can filter by confidence instead of re-implementing regex
-// heuristics.
+// MCP, manual triage) can filter by confidence instead of re-implementing
+// regex heuristics.
 const (
 	SecretConfidenceHigh   = "high"
 	SecretConfidenceMedium = "medium"
 	SecretConfidenceLow    = "low"
 )
+
+// ScoreSecret annotates a candidate without dropping it. Exported so the
+// sensitive-content engine (internal/capability/sensitive) applies the exact
+// same confidence/risk ladder as the JS secret miner instead of growing a
+// second, drifting heuristic.
+func ScoreSecret(kind, value string) (confidence, risk string) {
+	return scoreSecret(kind, value)
+}
 
 // scoreSecret annotates a candidate without dropping it.
 func scoreSecret(kind, value string) (confidence, risk string) {

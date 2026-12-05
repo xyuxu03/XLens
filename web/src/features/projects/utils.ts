@@ -57,7 +57,7 @@ export function projectScopeList(
  * 手法：并入 LinkProps['to'] 让类型检查通过，接线后由主代理统一收紧。
  * 不要扩大该类型的使用范围。
  */
-export type StringRoute = LinkProps['to'] | (string & {})
+type StringRoute = LinkProps['to'] | (string & {})
 
 /** 把字面量路由字符串标记为待接线的 StringRoute */
 export function toStringRoute(path: string): StringRoute {

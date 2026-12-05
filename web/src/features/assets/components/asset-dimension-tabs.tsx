@@ -1,12 +1,13 @@
 import { ChevronDownIcon } from 'lucide-react'
-import { cn } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
 import {
   DropdownMenu,
   DropdownMenuContent,
+  DropdownMenuGroup,
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
+import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import {
   dimensionCount,
   MINOR_DIMENSIONS,
@@ -30,7 +31,7 @@ function TabLabel({
   const Icon = dimension.icon
   return (
     <>
-      <Icon aria-hidden='true' className='size-4' />
+      <Icon aria-hidden='true' />
       {dimension.label}
       <span className='font-mono text-xs text-muted-foreground tabular-nums'>
         {count.toLocaleString('zh-CN')}
@@ -52,35 +53,25 @@ export function AssetDimensionTabs({
 
   return (
     <div className='flex flex-wrap items-center gap-2'>
-      <div
-        role='tablist'
-        aria-label='资产维度'
-        className='flex flex-1 flex-wrap items-center gap-1 rounded-lg bg-muted p-1'
-      >
-        {PRIMARY_DIMENSIONS.map((dimension) => {
-          const selected = dimension.key === active
-          return (
-            <button
+      <Tabs value={active} onValueChange={onChange} className='flex-1 gap-0'>
+        <TabsList
+          aria-label='资产维度'
+          className='h-auto w-full flex-wrap justify-start gap-1 p-1'
+        >
+          {PRIMARY_DIMENSIONS.map((dimension) => (
+            <TabsTrigger
               key={dimension.key}
-              type='button'
-              role='tab'
-              aria-selected={selected}
-              onClick={() => onChange(dimension.key)}
-              className={cn(
-                'inline-flex h-8 items-center gap-1.5 rounded-md border border-transparent px-2 text-sm font-medium whitespace-nowrap transition-colors',
-                selected
-                  ? 'bg-background text-foreground shadow-sm dark:bg-input/30'
-                  : 'text-muted-foreground hover:text-foreground'
-              )}
+              value={dimension.key}
+              className='h-8 flex-none gap-1.5'
             >
               <TabLabel
                 dimension={dimension}
                 count={dimensionCount(counts, dimension)}
               />
-            </button>
-          )
-        })}
-      </div>
+            </TabsTrigger>
+          ))}
+        </TabsList>
+      </Tabs>
 
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
@@ -97,23 +88,25 @@ export function AssetDimensionTabs({
           </Button>
         </DropdownMenuTrigger>
         <DropdownMenuContent align='end' className='w-44'>
-          {MINOR_DIMENSIONS.map((dimension) => {
-            const Icon = dimension.icon
-            const count = dimensionCount(counts, dimension)
-            return (
-              <DropdownMenuItem
-                key={dimension.key}
-                onSelect={() => onChange(dimension.key)}
-                className='gap-2'
-              >
-                <Icon aria-hidden='true' className='size-4' />
-                <span className='flex-1'>{dimension.label}</span>
-                <span className='font-mono text-xs text-muted-foreground tabular-nums'>
-                  {count.toLocaleString('zh-CN')}
-                </span>
-              </DropdownMenuItem>
-            )
-          })}
+          <DropdownMenuGroup>
+            {MINOR_DIMENSIONS.map((dimension) => {
+              const Icon = dimension.icon
+              const count = dimensionCount(counts, dimension)
+              return (
+                <DropdownMenuItem
+                  key={dimension.key}
+                  onSelect={() => onChange(dimension.key)}
+                  className='gap-2'
+                >
+                  <Icon aria-hidden='true' />
+                  <span className='flex-1'>{dimension.label}</span>
+                  <span className='font-mono text-xs text-muted-foreground tabular-nums'>
+                    {count.toLocaleString('zh-CN')}
+                  </span>
+                </DropdownMenuItem>
+              )
+            })}
+          </DropdownMenuGroup>
         </DropdownMenuContent>
       </DropdownMenu>
     </div>

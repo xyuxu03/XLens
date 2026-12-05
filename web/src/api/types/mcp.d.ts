@@ -9,7 +9,7 @@ declare namespace Api {
     /** GET /mcp/config */
     interface Config {
       enabled: boolean
-      /** six-tool AI-first endpoint */
+      /** six-tool recon endpoint (quick automation entry) */
       mcp_path: string
       /** full power-user endpoint */
       advanced_path?: string

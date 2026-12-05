@@ -11,6 +11,9 @@ import (
 
 // registerMetaTools registers the three meta-info tools: what strategies and
 // pipelines exist, and whether the platform is actually ready to use them.
+//
+// Pipeline listing covers the built-in template catalog only: fixed recipes
+// are the sole execution path and custom pipelines no longer exist.
 func registerMetaTools(s *mcp.Server, svc *service.Services) {
 	type noneIn struct{}
 	mcp.AddTool(s, catalogTool("list_strategies"),
@@ -20,25 +23,17 @@ func registerMetaTools(s *mcp.Server, svc *service.Services) {
 
 	mcp.AddTool(s, catalogTool("list_capabilities"),
 		func(ctx context.Context, req *mcp.CallToolRequest, _ noneIn) (*mcp.CallToolResult, any, error) {
+			vulnConfigured, _ := svc.VulnRuntime()
 			return toolOut(map[string]any{
-				"capabilities":                   rules.ListCapabilities(),
-				"proxy_configured":               svc.ProxyConfigured(),
-				"subfinder_providers_configured": svc.SubfinderConfigured,
-				"vuln_configured":                svc.VulnConfigured,
+				"capabilities":     rules.ListCapabilities(),
+				"proxy_configured": svc.ProxyConfigured(),
+				"vuln_configured":  vulnConfigured,
 			}, nil)
 		})
 
 	mcp.AddTool(s, catalogTool("list_pipelines"),
 		func(ctx context.Context, req *mcp.CallToolRequest, _ noneIn) (*mcp.CallToolResult, any, error) {
-			out := map[string]any{"pipelines": rules.ListPipelines()}
-			// Merge custom pipelines so the agent can address them by name in
-			// create_scan (custom pipeline CRUD lives on REST/console).
-			if svc.Pipelines != nil {
-				if custom, err := svc.Pipelines.List(ctx, ""); err == nil && len(custom) > 0 {
-					out["custom_pipelines"] = custom
-				}
-			}
-			return toolOut(out, nil)
+			return toolOut(map[string]any{"pipelines": rules.ListPipelines()}, nil)
 		})
 
 	// Proxy pool (console-managed): agents read the pool to pick a

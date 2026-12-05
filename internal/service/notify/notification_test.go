@@ -19,6 +19,7 @@ import (
 	"github.com/xyuxu/xlens/internal/service/notify"
 	"github.com/xyuxu/xlens/internal/service/scan"
 	"github.com/xyuxu/xlens/internal/service/servicetest"
+	"github.com/xyuxu/xlens/internal/storage"
 	"github.com/xyuxu/xlens/internal/storage/storagetest"
 )
 
@@ -134,7 +135,10 @@ func TestNotificationDispatchNewAssets(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	ns.NotifyScan(ctx, res.Scan.ID, "scan_completed")
+	// The production delivery path: a scan_completed event plus one drain.
+	_, err = st.AppendEvent(ctx, &model.ScanEvent{ScanID: res.Scan.ID, Type: "scan_completed", CreatedAt: time.Now()})
+	require.NoError(t, err)
+	ns.DrainOnce(ctx)
 
 	mu.Lock()
 	defer mu.Unlock()
@@ -202,4 +206,133 @@ func mustNotificationChannelID(t *testing.T, ns *notify.NotificationService) str
 	require.NoError(t, err)
 	require.Len(t, channels, 1)
 	return channels[0].ID
+}
+
+// TestNotificationDispatchPageChanged pins the page_changed subscription:
+// the event renders watch/url/status/similarity/change_kind metadata, never
+// the page body or a secret; delivery is at-least-once (a failed send keeps
+// the cursor), exactly-once across retries (the ack dedupes), and an unknown
+// event type does not wedge the feed.
+func TestNotificationDispatchPageChanged(t *testing.T) {
+	ctx := context.Background()
+	st := storagetest.Open(t)
+	require.NoError(t, st.CreateProject(ctx, &asset.Project{ID: "proj_pw", Name: "page watch", CreatedAt: time.Now().UTC()}))
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	require.NoError(t, st.CreateScanAggregate(ctx,
+		&model.TargetSet{ID: "ts_pw", ProjectID: "proj_pw", Name: "page watch", Origin: "inline", CreatedAt: now},
+		nil,
+		&model.Scan{ID: "scan_pw", ProjectID: "proj_pw", TargetSetID: "ts_pw", Pipeline: "page_watch", Status: model.ScanRunning, CreatedAt: now},
+		[]*model.Stage{{ID: "st_pw", ScanID: "scan_pw", Name: "page_fetch", Capability: "page_fetch", Status: model.StagePending, CreatedAt: now}},
+	))
+	require.NoError(t, st.CreatePageWatch(ctx, &storage.PageWatch{
+		ID: "pw_evt", ProjectID: "proj_pw", URL: "https://example.com/watch", Kind: storage.PageWatchKindPage,
+		Enabled: true, Interval: time.Minute, CreatedAt: now, UpdatedAt: now,
+	}))
+
+	baseline := func() {
+		t.Helper()
+		// The version gate requires the real previous last_hash/updated_at:
+		// read the watch (last_hash='', updated_at=created) before the write,
+		// exactly what a production caller derives.
+		w, werr := st.GetPageWatch(ctx, "proj_pw", "pw_evt")
+		require.NoError(t, werr)
+		_, err := st.RecordPageFetch(ctx, storage.PageFetchInput{
+			ProjectID: "proj_pw", WatchID: "pw_evt", ScanID: "scan_pw", URL: "https://example.com/watch",
+			StatusCode: 200, BodyHash: asset.ContentHash([]byte("PAGE-BODY-SENTINEL-1")), Body: []byte("PAGE-BODY-SENTINEL-1"),
+			ContentType: "text/html; charset=utf-8", Length: 20, ChangeKind: storage.ChangeKindBoth,
+			FetchedAt: now, Changed: true, RecordObservation: true, NotifyChange: false,
+			PrevHash: w.LastHash, PrevUpdatedAt: w.UpdatedAt,
+		})
+		require.NoError(t, err)
+	}
+	baseline()
+	// The changed fetch derives its decision from the state the baseline
+	// transaction wrote (the version gate requires the real previous
+	// last_hash/updated_at; updated_at is the transaction stamp, not
+	// FetchedAt).
+	prev, perr := st.GetPageWatch(ctx, "proj_pw", "pw_evt")
+	require.NoError(t, perr)
+	_, err := st.RecordPageFetch(ctx, storage.PageFetchInput{
+		ProjectID: "proj_pw", WatchID: "pw_evt", ScanID: "scan_pw", URL: "https://example.com/watch",
+		StatusCode: 201, BodyHash: asset.ContentHash([]byte("PAGE-BODY-SENTINEL-2")), Body: []byte("PAGE-BODY-SENTINEL-2"),
+		ContentType: "text/html; charset=utf-8", Length: 20, Similarity: 0.875,
+		ChangeKind: storage.ChangeKindBoth, FetchedAt: now.Add(time.Second),
+		Changed: true, RecordObservation: true, NotifyChange: true,
+		PrevHash: prev.LastHash, PrevUpdatedAt: prev.UpdatedAt,
+	})
+	require.NoError(t, err)
+	// An event type the worker does not know must be skipped, not wedge the
+	// feed: append it after the page_changed event.
+	_, err = st.AppendEvent(ctx, &model.ScanEvent{ScanID: "scan_pw", Type: "mystery_event", CreatedAt: now.Add(2 * time.Second)})
+	require.NoError(t, err)
+
+	calls := 0
+	var mu sync.Mutex
+	var bodies []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		mu.Lock()
+		calls++
+		n := calls
+		if n > 1 {
+			bodies = append(bodies, string(b))
+		}
+		mu.Unlock()
+		if n == 1 {
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer srv.Close()
+
+	ns := notify.NewNotificationService(st, st, servicetest.NewScanSvc(st), "https://console.example", servicetest.QuietLog())
+	ns.SetHTTPClient(srv.Client())
+	ns.SetOutboundRules(netx.Rules{AllowIP: func(ip netip.Addr) bool { return ip.IsLoopback() }})
+	_, err = ns.Create(ctx, notify.NotificationChannelRequest{
+		Name: "hook", Kind: "webhook", Config: map[string]any{"url": srv.URL},
+		Events: []string{"page_changed"},
+	})
+	require.NoError(t, err)
+
+	// First pass: the send fails, so the source cursor stays put.
+	ns.DrainOnce(ctx)
+	cursor, err := st.GetNotifyCursor(ctx)
+	require.NoError(t, err)
+	require.Zero(t, cursor, "a failed page_changed delivery must not advance the cursor")
+
+	// Second pass: the same event is retried and acknowledged; the unknown
+	// event after it is skipped and the cursor advances past it.
+	ns.DrainOnce(ctx)
+	mu.Lock()
+	gotCalls := calls
+	delivered := append([]string(nil), bodies...)
+	mu.Unlock()
+	require.Equal(t, 2, gotCalls, "the failed page_changed delivery must be retried")
+	require.Len(t, delivered, 1)
+	msg := delivered[0]
+	require.Contains(t, msg, `"event":"page_changed"`)
+	require.Contains(t, msg, "https://example.com/watch")
+	require.Contains(t, msg, "pw_evt")
+	require.Contains(t, msg, "201")
+	require.Contains(t, msg, "0.8750")
+	require.Contains(t, msg, "both")
+	for _, sentinel := range []string{"PAGE-BODY-SENTINEL", "secret"} {
+		require.NotContains(t, msg, sentinel, "event messages must never carry page bodies or secrets")
+	}
+	cursor, err = st.GetNotifyCursor(ctx)
+	require.NoError(t, err)
+	require.NotZero(t, cursor, "the feed must advance past the handled and unknown events")
+
+	// Third pass: the ack suppresses duplication.
+	ns.DrainOnce(ctx)
+	mu.Lock()
+	gotCalls = calls
+	mu.Unlock()
+	require.Equal(t, 2, gotCalls, "an acknowledged event must never be re-sent")
+}
+
+// TestPageChangedEventCatalog pins the subscribable event surface.
+func TestPageChangedEventCatalog(t *testing.T) {
+	require.Contains(t, notify.EventCatalog(), "page_changed")
 }

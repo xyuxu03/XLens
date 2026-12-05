@@ -12,7 +12,7 @@ import {
 import { paramPreview } from '../utils'
 import { ConfidenceBadge, MethodBadge } from './endpoint-badges'
 
-export type EndpointColumnContext = {
+type EndpointColumnContext = {
   onDetail: (endpoint: Api.Endpoint.Endpoint) => void
   onCopyCurl: (endpoint: Api.Endpoint.Endpoint) => void
 }

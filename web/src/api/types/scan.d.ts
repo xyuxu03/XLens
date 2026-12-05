@@ -53,10 +53,7 @@ declare namespace Api {
       name?: string
       targets?: string[]
       pipeline: string
-      execution_mode?: 'dag' | 'recipe'
       policy_snapshot?: Record<string, unknown>
-      /** resolved pipeline spec snapshot (ADR 0010 custom pipelines) */
-      spec_snapshot?: Api.Pipeline.Spec
       status: ScanStatus
       progress: ScanProgress
       error?: string
@@ -77,13 +74,6 @@ declare namespace Api {
     interface StageInput {
       from: string
       convert?: string
-      feedback?: boolean
-    }
-
-    interface StageFeedback {
-      enabled: boolean
-      max_rounds?: number
-      budget?: number
     }
 
     /** model.Stage */
@@ -94,10 +84,8 @@ declare namespace Api {
       capability: string
       ordinal?: number
       status: StageStatus
-      round: number
       deps?: string[]
       inputs?: StageInput[]
-      feedback?: StageFeedback
       optional?: boolean
       batch?: number
       policy_snapshot?: Record<string, unknown>
@@ -105,7 +93,6 @@ declare namespace Api {
       done_jobs: number
       failed_jobs: number
       findings: number
-      budget_used: number
       error?: string
       created_at: string
       started_at?: string

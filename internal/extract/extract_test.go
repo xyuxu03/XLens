@@ -240,6 +240,51 @@ func TestKatanaExtractor(t *testing.T) {
 	require.Equal(t, []extract.Param{{Name: "limit", In: "query"}, {Name: "sort", In: "query"}}, cands[0].Params)
 }
 
+func TestMergeCanonicalizesEquivalentURLs(t *testing.T) {
+	in := []extract.Candidate{
+		{Method: "get", URL: "HTTP://Example.COM:80/api/users#frag", Source: "katana", Confidence: "candidate"},
+		{Method: "GET", URL: "http://example.com/api/users", Source: "js", Confidence: "candidate",
+			Params: []extract.Param{{Name: "page", In: "query"}}},
+		{Method: "GET", URL: "http://example.com/api/users?b=2&a=1&a=3", Source: "js", Confidence: "candidate"},
+		{Method: "GET", URL: "http://example.com/api/users?a=1&b=2&a=3", Source: "openapi", Confidence: "authoritative"},
+		{Method: "GET", URL: "https://example.com:443", Source: "form", Confidence: "candidate"},
+		{Method: "GET", URL: "https://example.com/", Source: "form", Confidence: "weak"},
+		{Method: "GET", URL: "https://user:pass@example.com/secret", Source: "response", Confidence: "weak"},
+		{Method: "GET", URL: "https://example.com/secret", Source: "js", Confidence: "candidate"},
+	}
+
+	out := extract.Merge(in)
+	require.Len(t, out, 4)
+
+	byURL := map[string]extract.Candidate{}
+	for _, c := range out {
+		byURL[c.URL] = c
+		require.NotContains(t, c.URL, "user:pass")
+		require.NotContains(t, c.URL, "#")
+	}
+	require.Contains(t, byURL, "http://example.com/api/users")
+	require.Contains(t, byURL, "http://example.com/api/users?a=1&a=3&b=2",
+		"query keys sorted, same-key value order preserved, every value kept")
+	require.Contains(t, byURL, "https://example.com/", "empty path and default port normalized")
+	require.Contains(t, byURL, "https://example.com/secret", "userinfo dropped")
+	require.Equal(t, "candidate", byURL["https://example.com/secret"].Confidence)
+	require.Len(t, byURL["http://example.com/api/users"].Params, 1, "params unioned")
+}
+
+func TestMergeKeepsDistinctPathsAndQueryValues(t *testing.T) {
+	in := []extract.Candidate{
+		{Method: "GET", URL: "https://x.example.com/api/users/1", Source: "js", Confidence: "candidate"},
+		{Method: "GET", URL: "https://x.example.com/api/users/2", Source: "js", Confidence: "candidate"},
+		{Method: "GET", URL: "https://x.example.com/api/users?page=1", Source: "js", Confidence: "candidate"},
+		{Method: "GET", URL: "https://x.example.com/api/users?page=2", Source: "js", Confidence: "candidate"},
+		{Method: "GET", URL: "https://x.example.com/api/users?page=1&page=2", Source: "js", Confidence: "candidate"},
+		{Method: "POST", URL: "https://x.example.com/api/users", Source: "js", Confidence: "candidate"},
+	}
+
+	out := extract.Merge(in)
+	require.Len(t, out, 6, "different paths, query values and methods stay distinct")
+}
+
 func TestMergeDedupAndConfidence(t *testing.T) {
 	in := []extract.Candidate{
 		{Method: "GET", URL: "https://x.example.com/api/users", Source: "katana", Confidence: "candidate"},

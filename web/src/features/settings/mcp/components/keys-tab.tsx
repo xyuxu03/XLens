@@ -326,14 +326,11 @@ export function KeysTab({ onIssued }: KeysTabProps) {
                 : updater
             setPagination(next)
           }}
-          isLoading={tokensQuery.isLoading}
           isFetching={tokensQuery.isFetching}
-          error={tokensQuery.error instanceof Error ? tokensQuery.error : null}
-          onRetry={refresh}
           emptyMessage={
             storeKnown && !tokenStore
               ? '未配置 Token 存储，暂无 Token'
-              : '还没有签发 Token，点击「签发 Token」为 AI 客户端创建凭据'
+              : '还没有签发 Token，点击「签发 Token」为自动化客户端创建凭据'
           }
           getRowId={(row) => row.id}
           rowSelection={rowSelection}

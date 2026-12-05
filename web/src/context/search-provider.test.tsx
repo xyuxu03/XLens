@@ -141,14 +141,14 @@ describe('SearchProvider and CommandMenu', () => {
       .not.toBeInTheDocument()
   })
 
-  it('navigates for nested sidebar items (group with sub-items)', async () => {
+  it('navigates to the system settings route', async () => {
     mocks.role = 'admin'
     const screen = await renderWithSearchProvider()
     const { getByPlaceholder, getByRole } = screen
 
     await openCommandPalette(screen)
 
-    await userEvent.click(getByRole('option', { name: '系统设置 通用设置' }))
+    await userEvent.click(getByRole('option', { name: '系统设置' }))
 
     expect(mocks.navigate).toHaveBeenCalledWith({ to: '/settings' })
     await expect
@@ -194,24 +194,18 @@ describe('SearchProvider and CommandMenu', () => {
       .element(screen.getByText('系统', { exact: true }))
       .toBeInTheDocument()
     await expect
-      .element(screen.getByRole('option', { name: '系统设置 通知设置' }))
+      .element(screen.getByRole('option', { name: '系统设置' }))
       .toBeInTheDocument()
-    await expect
-      .element(screen.getByRole('option', { name: '系统设置 用户与角色' }))
-      .not.toBeInTheDocument()
-    await expect
-      .element(screen.getByRole('option', { name: '系统设置 审计日志' }))
-      .not.toBeInTheDocument()
   })
 
-  it('shows audit log navigation for system admins', async () => {
+  it('shows the system settings entry for system admins', async () => {
     mocks.role = 'system_admin'
     const screen = await renderWithSearchProvider()
 
     await openCommandPalette(screen)
 
     await expect
-      .element(screen.getByRole('option', { name: '系统设置 审计日志' }))
+      .element(screen.getByRole('option', { name: '系统设置' }))
       .toBeInTheDocument()
   })
 

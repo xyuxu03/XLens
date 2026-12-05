@@ -21,9 +21,9 @@ import (
 
 	"github.com/gin-gonic/gin"
 
-	"github.com/xyuxu/xlens/internal/adapter/alterx"
 	"github.com/xyuxu/xlens/internal/adapter/apiextract"
 	"github.com/xyuxu/xlens/internal/adapter/asn"
+	"github.com/xyuxu/xlens/internal/adapter/brutusx"
 	"github.com/xyuxu/xlens/internal/adapter/bulkdns"
 	"github.com/xyuxu/xlens/internal/adapter/dictionary"
 	"github.com/xyuxu/xlens/internal/adapter/dnsx"
@@ -34,24 +34,27 @@ import (
 	"github.com/xyuxu/xlens/internal/adapter/mapcidr"
 	"github.com/xyuxu/xlens/internal/adapter/naabu"
 	"github.com/xyuxu/xlens/internal/adapter/nuclei"
+	"github.com/xyuxu/xlens/internal/adapter/pagefetch"
+	"github.com/xyuxu/xlens/internal/adapter/runtimecrawl"
 	"github.com/xyuxu/xlens/internal/adapter/subfinder"
+	"github.com/xyuxu/xlens/internal/adapter/takeover"
 	"github.com/xyuxu/xlens/internal/adapter/tlsx"
-	xlai "github.com/xyuxu/xlens/internal/ai"
-	xnrt "github.com/xyuxu/xlens/internal/ai/xnrt"
+	"github.com/xyuxu/xlens/internal/adapter/urlhistory"
 	"github.com/xyuxu/xlens/internal/api"
 	"github.com/xyuxu/xlens/internal/auth"
 	"github.com/xyuxu/xlens/internal/capability"
+	"github.com/xyuxu/xlens/internal/capability/sensitive"
 	"github.com/xyuxu/xlens/internal/config"
 	"github.com/xyuxu/xlens/internal/core/audit"
 	"github.com/xyuxu/xlens/internal/core/fingerprint"
 	"github.com/xyuxu/xlens/internal/dirs"
-	"github.com/xyuxu/xlens/internal/discovery"
 	"github.com/xyuxu/xlens/internal/enrich/cve"
 	"github.com/xyuxu/xlens/internal/enrich/github"
 	"github.com/xyuxu/xlens/internal/enrich/icp"
 	"github.com/xyuxu/xlens/internal/enrich/monitor"
 	"github.com/xyuxu/xlens/internal/logging"
 	xlmcp "github.com/xyuxu/xlens/internal/mcp"
+	"github.com/xyuxu/xlens/internal/rulesdata"
 	"github.com/xyuxu/xlens/internal/scanner/cancel"
 	"github.com/xyuxu/xlens/internal/scanner/count"
 	"github.com/xyuxu/xlens/internal/scanner/exec"
@@ -63,14 +66,16 @@ import (
 	"github.com/xyuxu/xlens/internal/scanner/reduce"
 	"github.com/xyuxu/xlens/internal/scanner/scheduler"
 	"github.com/xyuxu/xlens/internal/scanner/worker"
-	"github.com/xyuxu/xlens/internal/rulesdata"
 	"github.com/xyuxu/xlens/internal/service"
 	"github.com/xyuxu/xlens/internal/service/contract"
+	"github.com/xyuxu/xlens/internal/service/finding"
 	"github.com/xyuxu/xlens/internal/service/notify"
 	"github.com/xyuxu/xlens/internal/service/orchestration"
+	"github.com/xyuxu/xlens/internal/service/pagewatch"
 	"github.com/xyuxu/xlens/internal/service/platform"
 	"github.com/xyuxu/xlens/internal/service/rules"
 	"github.com/xyuxu/xlens/internal/service/scan"
+	sensrules "github.com/xyuxu/xlens/internal/service/sensitive"
 	"github.com/xyuxu/xlens/internal/storage"
 	"github.com/xyuxu/xlens/internal/version"
 	"github.com/xyuxu/xlens/internal/webui"
@@ -119,9 +124,9 @@ func usage() {
 	fmt.Fprintln(os.Stderr, "       xlens <sub> [flags]      # subcommand modes")
 	fmt.Fprintln(os.Stderr, "  web      browser mode: REST + SSE + MCP + embedded console (the default)")
 	fmt.Fprintln(os.Stderr, "  mcp      serve MCP over stdio (local agent usage)")
-	fmt.Fprintln(os.Stderr, "  migrate  apply database migrations and exit")
-	fmt.Fprintln(os.Stderr, "  backup   online SQLite backup: --output FILE")
-	fmt.Fprintln(os.Stderr, "  restore  offline staged restore: --input FILE (server must be stopped)")
+	fmt.Fprintln(os.Stderr, "  migrate  apply PostgreSQL database migrations and exit")
+	fmt.Fprintln(os.Stderr, "  backup   online pg_dump backup: --output FILE")
+	fmt.Fprintln(os.Stderr, "  restore  offline pg_restore: --input FILE (server must be stopped)")
 	fmt.Fprintln(os.Stderr, "  version  print the version")
 	fmt.Fprintln(os.Stderr, "web flags: --port N (listen port)  --host H (bind host, e.g. 0.0.0.0)")
 	fmt.Fprintln(os.Stderr, "           --data-dir DIR (writable data root; config at DIR/config/config.yaml)")
@@ -134,17 +139,13 @@ func usage() {
 // rotating file) logging. args is the flag slice of the running mode (may be
 // nil for the bare web run).
 func registerBootFlags(fs *flag.FlagSet) (configPath, dataDir *string) {
-	configPath = fs.String("config", "", "config file (default: <config dir>/config.yaml, then ./config.yaml, legacy ./xlens.yaml)")
+	configPath = fs.String("config", "", "config file (default: <config dir>/config.yaml, then ./config.yaml)")
 	dataDir = fs.String("data-dir", "", "root for config/data/logs/cache (overrides portable/platform layout)")
 	return configPath, dataDir
 }
 
 func boot(fs *flag.FlagSet, args []string) (*config.Config, *dirs.Layout, *slog.Logger, func()) {
 	cfgFlag, dataDirFlag := registerBootFlags(fs)
-	return bootWithFlags(fs, args, cfgFlag, dataDirFlag)
-}
-
-func bootWithFlags(fs *flag.FlagSet, args []string, cfgFlag, dataDirFlag *string) (*config.Config, *dirs.Layout, *slog.Logger, func()) {
 	_ = fs.Parse(args)
 
 	explicit := *dataDirFlag
@@ -159,8 +160,7 @@ func bootWithFlags(fs *flag.FlagSet, args []string, cfgFlag, dataDirFlag *string
 		os.Exit(1)
 	}
 
-	// Locate the config: --config > layout config dir > ./config.yaml (cwd)
-	// > legacy ./xlens.yaml.
+	// Locate the config: --config > layout config dir > ./config.yaml (cwd).
 	cfgPath := ""
 	switch {
 	case *cfgFlag != "":
@@ -169,8 +169,6 @@ func bootWithFlags(fs *flag.FlagSet, args []string, cfgFlag, dataDirFlag *string
 		cfgPath = layout.ConfigPath()
 	case fileExists("config.yaml"):
 		cfgPath = "config.yaml"
-	case fileExists("xlens.yaml"):
-		cfgPath = "xlens.yaml"
 	}
 
 	var c *config.Config
@@ -243,13 +241,13 @@ func fileExists(path string) bool {
 	return err == nil && !st.IsDir()
 }
 
-// dbPath resolves the SQLite database location: config database.path or the
-// layout data directory (ADR 0007).
-func dbPath(c *config.Config, layout *dirs.Layout) string {
-	if c.Database.Path != "" {
-		return c.Database.Path
+func requireDSN(c *config.Config) (string, error) {
+	// PostgreSQL is the only storage engine XLens supports.
+	dsn := strings.TrimSpace(c.Database.DSN)
+	if dsn == "" {
+		return "", fmt.Errorf("database.dsn is required (or set XLENS_DATABASE__DSN); PostgreSQL is the only storage engine")
 	}
-	return filepath.Join(layout.Data, "xlens.db")
+	return dsn, nil
 }
 
 // setupLog builds the process logger: console (stderr — stdout may carry the
@@ -290,10 +288,16 @@ func setupLog(c *config.Config, layout *dirs.Layout) (*slog.Logger, func()) {
 
 func runMigrate(args []string) {
 	fs := flag.NewFlagSet("migrate", flag.ExitOnError)
-	c, layout, log, closeLog := boot(fs, args)
+	c, _, log, closeLog := boot(fs, args)
 	defer closeLog()
-	ctx := context.Background()
-	if err := storage.Migrate(ctx, dbPath(c, layout)); err != nil {
+	dsn, err := requireDSN(c)
+	if err != nil {
+		log.Error("database configuration", "err", err)
+		os.Exit(1)
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+	if err := storage.Migrate(ctx, dsn); err != nil {
 		log.Error("migration failed", "err", err)
 		os.Exit(1)
 	}
@@ -302,34 +306,26 @@ func runMigrate(args []string) {
 
 func runBackup(args []string) {
 	fs := flag.NewFlagSet("backup", flag.ExitOnError)
-	output := fs.String("output", "", "new backup file (default: <data>/backups/xlens-TIMESTAMP.db)")
+	output := fs.String("output", "", "new pg_dump archive (default: <data>/backups/xlens-TIMESTAMP.dump)")
 	c, layout, log, closeLog := boot(fs, args)
 	defer closeLog()
-	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
-	defer stop()
-	source := dbPath(c, layout)
-	db, err := storage.Connect(ctx, source)
+	dsn, err := requireDSN(c)
 	if err != nil {
-		log.Error("connect database", "err", err)
+		log.Error("database configuration", "err", err)
 		os.Exit(1)
 	}
-	defer func() { _ = db.Close() }()
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
 	destination := *output
 	if destination == "" {
-		destination = filepath.Join(layout.Data, "backups", "xlens-"+time.Now().UTC().Format("20060102-150405")+".db")
+		destination = filepath.Join(layout.Data, "backups", "xlens-"+time.Now().UTC().Format("20060102-150405")+".dump")
 	}
 	destination, err = filepath.Abs(destination)
 	if err != nil {
 		log.Error("resolve backup path", "err", err)
 		os.Exit(1)
 	}
-	if sourceFile, ok := storage.DatabaseFilePath(source); ok {
-		if sourceAbs, absErr := filepath.Abs(sourceFile); absErr == nil && sourceAbs == destination {
-			log.Error("backup output must differ from the live database")
-			os.Exit(1)
-		}
-	}
-	if err := storage.Backup(ctx, db, destination); err != nil {
+	if err := storage.Backup(ctx, dsn, destination); err != nil {
 		log.Error("backup failed", "err", err)
 		os.Exit(1)
 	}
@@ -338,12 +334,17 @@ func runBackup(args []string) {
 
 func runRestore(args []string) {
 	fs := flag.NewFlagSet("restore", flag.ExitOnError)
-	input := fs.String("input", "", "verified backup file to restore")
+	input := fs.String("input", "", "verified pg_dump archive to restore")
 	c, layout, log, closeLog := boot(fs, args)
 	defer closeLog()
 	if *input == "" {
 		log.Error("restore requires --input FILE")
 		os.Exit(2)
+	}
+	dsn, err := requireDSN(c)
+	if err != nil {
+		log.Error("database configuration", "err", err)
+		os.Exit(1)
 	}
 	lock, err := dirs.AcquireInstanceLock(layout.Data)
 	if err != nil {
@@ -353,46 +354,39 @@ func runRestore(args []string) {
 	defer func() { _ = lock.Close() }()
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
-	target, ok := storage.DatabaseFilePath(dbPath(c, layout))
-	if !ok {
-		log.Error("restore requires a local file-backed database")
+	// PostgreSQL cannot atomically roll back a pg_restore after the fact; take
+	// a fresh pre-restore dump so the operator has a rollback artifact.
+	rollback := filepath.Join(layout.Data, "backups", "xlens-pre-restore-"+time.Now().UTC().Format("20060102-150405")+".dump")
+	if err := storage.Backup(ctx, dsn, rollback); err != nil {
+		log.Error("pre-restore backup failed; refusing to restore", "err", err)
 		os.Exit(1)
 	}
-	rollback, err := storage.RestoreOffline(ctx, target, *input)
-	if err != nil {
-		log.Error("restore failed", "err", err)
+	if _, err := storage.RestoreOffline(ctx, dsn, *input); err != nil {
+		log.Error("restore failed", "err", err, "rollback", rollback)
 		os.Exit(1)
 	}
-	log.Info("restore verified", "database", target, "previous_database", rollback)
+	log.Info("restore completed", "database", "postgres", "previous_database", rollback)
 }
 
 // runtime is the fully assembled in-process Scanner Platform (MVP: control
 // plane + worker plane in one binary, architecture §2). Shared by serve
 // (REST/SSE + streamable-HTTP MCP) and the stdio MCP subcommand.
 type runtime struct {
-	store       *storage.Store
-	svc         *service.Services
-	ai          *xlai.Service
-	authSvc     *auth.Service
-	mcpTokens   *auth.MCPTokenService
-	mcpPolicy   *xlmcp.Policy
-	sch         *scheduler.Scheduler
-	wpool       *worker.Pool
-	execs       map[string]model.Executor
+	svc       *service.Services
+	authSvc   *auth.Service
+	mcpTokens *auth.MCPTokenService
+	mcpPolicy *xlmcp.Policy
+	wpool     *worker.Pool
+	// workerSettings hot-resizes the live worker pool (/settings/workers);
+	// it is loaded from persisted settings before the pool starts.
+	workerSettings *platform.WorkerSettingsService
+	// execCount is the number of wired executors (capabilities), used only
+	// for boot/ready log lines.
+	execCount   int
 	rateCtl     *rate.Controller
 	background  *orchestration.Background
 	schedulerUp *atomic.Bool
 	closeFns    []func()
-}
-
-// icpTaskRecovery is the lifecycle seam implemented by the ICP task service.
-// Recover must resume/requeue persisted work using the supplied runtime root.
-type icpTaskRecovery interface {
-	Recover(context.Context) error
-}
-
-type icpTaskShutdown interface {
-	Shutdown(context.Context) error
 }
 
 // buildRuntime wires storage, rate, planner, queue, executors (real PD
@@ -403,18 +397,23 @@ func buildRuntime(ctx context.Context, c *config.Config, layout *dirs.Layout, lo
 	if err != nil {
 		return nil, err
 	}
-	databasePath := dbPath(c, layout)
-	privatePaths := []string{filepath.Join(layout.Data, "auth-secret")}
-	if filename, ok := storage.DatabaseFilePath(databasePath); ok {
-		privatePaths = append(privatePaths, filename, filename+"-wal", filename+"-shm")
+	dsn, err := requireDSN(c)
+	if err != nil {
+		_ = instanceLock.Close()
+		return nil, err
 	}
+	privatePaths := []string{filepath.Join(layout.Data, "auth-secret")}
 	warnPrivatePermissions(log, privatePaths...)
-	db, err := storage.Connect(ctx, databasePath)
+	db, err := storage.ConnectWithOptions(ctx, dsn, storage.ConnectOptions{
+		MaxOpenConns:    c.Database.MaxOpenConns,
+		MaxIdleConns:    c.Database.MaxIdleConns,
+		ConnMaxLifetime: c.Database.ConnMaxLifetime,
+	})
 	if err != nil {
 		_ = instanceLock.Close()
 		return nil, fmt.Errorf("connect database: %w", err)
 	}
-	if err := storage.Migrate(ctx, dbPath(c, layout)); err != nil {
+	if err := storage.Migrate(ctx, dsn); err != nil {
 		_ = db.Close()
 		_ = instanceLock.Close()
 		return nil, fmt.Errorf("migrate: %w", err)
@@ -449,7 +448,21 @@ func buildRuntime(ctx context.Context, c *config.Config, layout *dirs.Layout, lo
 	if err != nil {
 		log.Warn("asn resolver disabled", "err", err)
 	}
-	execs, closers, vulnConfigured, vulnTemplateDirs, err2 := buildExecutors(c, layout, store, rateCtl, asnAd, log)
+	// Sensitive rule catalog rides the shared repo (no extra config); it
+	// must exist before buildExecutors wires the sensitive_scan executor.
+	sensitiveRules := sensrules.NewRuleService(store.SensitiveRuleRepo)
+	// Page-watch domain (metadata + fetch history + triage state) is built
+	// before the executors: the page_fetch executor needs its recorder
+	// (watch resolution by project+URL), and service.New does not build it —
+	// the same instance is later attached to svc.PageWatch so the REST
+	// layer and the executor share one seam.
+	pageWatchSvc := pagewatch.New(store.PageWatchRepo)
+	// The dictionary service is built before the executors: the brute/fuzz
+	// adapters consume it as their WordlistSource, and the REST layer shares
+	// the same instance. Seeding happens below, once the rule bundle is
+	// resolved.
+	dictionarySvc := rules.NewDictionaryService(store.DictionaryRepo)
+	execs, closers, vulnConfigured, vulnTemplateDirs, err2 := buildExecutors(c, layout, store, sensitiveEngineProvider{store: store, rules: sensitiveRules}, pageWatchRecorder{store: store, svc: pageWatchSvc}, rateCtl, asnAd, dictionarySvc, log)
 	if err2 != nil {
 		_ = background.Shutdown(5 * time.Second)
 		rateCtl.Close()
@@ -488,43 +501,73 @@ func buildRuntime(ctx context.Context, c *config.Config, layout *dirs.Layout, lo
 		LeaseTTL: 60 * time.Second,
 	}, log).WithCancels(reg)
 
+	// Worker slot hot-resize: load the persisted plan into the pool BEFORE it
+	// starts (the pool remembers pre-Run targets), so a restart resumes the
+	// operator's slot map. A corrupt/unsupported stored plan is a startup
+	// failure — never silently fall back to defaults while the console shows
+	// a plan the process is not running.
+	workerSettings := platform.NewWorkerSettingsService(wpool, store)
+	if _, err := workerSettings.Load(ctx); err != nil {
+		_ = background.Shutdown(5 * time.Second)
+		rateCtl.Close()
+		for _, closeFn := range closers {
+			closeFn()
+		}
+		_ = db.Close()
+		_ = instanceLock.Close()
+		return nil, fmt.Errorf("load worker settings: %w", err)
+	}
+
 	svc := service.New(store, store, store, pl, sch, asnResolver, log)
 	svc.Scans.WithBackground(background)
 	if svc.RuntimeConfig != nil {
 		svc.RuntimeConfig.WithDefaultPreset(c.Policy.DefaultPreset)
 	}
-	aiStore := storage.NewAIRepo(db)
-	aiSvc := xlai.NewService(aiStore, store, svc.Queries, xnrt.NewOpenAI).
-		WithBackground(background).
-		WithAssist(service.NewAIReconRunner(svc.Scans), xnrt.NewAssistAgent, aiStore).
-		WithJSEndpointSink(storage.NewEndpointRepo(db)).
-		WithChatExecutor(service.NewAIChatExecutor(svc.Queries, svc.Scans, svc.Projects, svc.ICPLookup, svc.Schedules))
-	svc.TargetJS = service.NewTargetJSAnalyzer(aiSvc, log)
-	if err := aiSvc.RecoverAssist(ctx); err != nil {
-		log.Warn("recover AI assist actions", "err", err)
+	// Sensitive rule catalog and page watches ride the shared repos; the
+	// rule service was built before buildExecutors (the sensitive_scan
+	// executor needs it). Nil-able services stay nil on minimal test
+	// stores, where the REST layer answers 501.
+	svc.SensitiveRules = sensitiveRules
+	// The dictionary domain (fixed three dictionaries, entry-level CRUD) is
+	// shared between the REST layer and the executors' wordlist source: one
+	// service, one PostgreSQL entry store.
+	svc.Dictionaries = dictionarySvc
+	// The finding domain (shared triage + evidence bodies) rides the shared
+	// finding repository.
+	svc.Findings = finding.New(store.FindingRepo)
+	// The page-watch service instance shared with the page_fetch executor's
+	// recorder (built before the executors): same history, same triage, one
+	// seam. The runner drives due watches through svc.Scans — there is no
+	// second HTTP/job execution path.
+	svc.PageWatch = pageWatchSvc
+	if store.PageWatchRepo != nil && svc.Scans != nil {
+		svc.PageWatchRunner = pagewatch.NewRunner(pageWatchSvc, svc.Scans, log)
 	}
-	// XLens targets a zero-paid-dependency deployment: the built-in
-	// credential-free passive sources are the intended default, so a missing
-	// provider-config is normal and must not warn. The flag stays exposed via
-	// /capabilities and MCP list_capabilities for agents that care.
-	svc.SubfinderConfigured = subfinder.ProvidersConfigured(c.Adapters.Subfinder.ProviderConfig)
 	svc.VulnConfigured = vulnConfigured
 	svc.VulnTemplateDirs = vulnTemplateDirs
-	svc.VulnTemplateRoot = filepath.Join(layout.Data, "nuclei-templates")
-	svc.System = platform.NewSystemService(db, databasePath, layout.Data, version.Version).WithVulnConfigured(vulnConfigured)
+	svc.VulnTemplateRoot = filepath.Join(layout.Data, "rules", "nuclei")
+	svc.System = platform.NewSystemService(db, "postgres", layout.Data, version.Version).WithVulnConfigured(vulnConfigured)
 	svc.Fingerprints = rules.NewFingerprintService(store)
 	reduce.SetTechnologyMatcher(svc.Fingerprints.Match)
-	// Prime fresh deployments with starter wordlists, Nuclei templates and
-	// fingerprints; custom namespaces are preserved. Rule data is loaded
-	// from <data>/rules/ (installed by the release package or install.sh).
+	// Prime fresh deployments with Nuclei templates and fingerprints; custom
+	// namespaces are preserved. Rule data is loaded from <data>/rules/
+	// (shipped in the portable release data bundle). Dictionary seeds are
+	// replayed into PostgreSQL right after (DictionaryService.Seed).
 	ruleLoader := rulesdata.New(layout.Data, log)
 	fingerprint.SetRuleLoader(ruleLoader)
-	discovery.SetRuleLoader(ruleLoader)
 	httpfuzz.SetRuleLoader(ruleLoader)
-	if counts, seedErr := rules.SeedBuiltinRuleAssets(backgroundCtx, ruleLoader, layout.Data, svc.VulnTemplateRoot, svc.CDNs, svc.Fingerprints); seedErr != nil {
+	if counts, seedErr := rules.SeedBuiltinRuleAssets(backgroundCtx, ruleLoader, svc.VulnTemplateRoot, svc.CDNs, svc.Fingerprints); seedErr != nil {
 		log.Warn("seed builtin rule assets", "counts", counts, "err", seedErr)
-	} else if total := counts["dictionaries"] + counts["nuclei"] + counts["fingerprints"] + counts["cdn"]; total > 0 {
+	} else if total := counts["nuclei"] + counts["fingerprints"] + counts["cdn"]; total > 0 {
 		log.Info("synced builtin rule assets", "counts", counts)
+	}
+	// Seed the fixed dictionaries into PostgreSQL (entry-level store). A
+	// fresh database gets the rule-data seeds; an existing one is never
+	// replayed — operator content wins until an explicit Reset.
+	if seeded, seedErr := dictionarySvc.Seed(backgroundCtx); seedErr != nil {
+		log.Warn("seed builtin dictionaries", "err", seedErr)
+	} else if len(seeded) > 0 {
+		log.Info("seeded builtin dictionaries", "counts", seeded)
 	}
 	if svc.CDNs != nil {
 		reduce.SetCDNMatcher(svc.CDNs.Match)
@@ -545,9 +588,18 @@ func buildRuntime(ctx context.Context, c *config.Config, layout *dirs.Layout, lo
 			} else if n > 0 {
 				log.Info("scan screenshots captured", "scan", scanID, "count", n)
 			}
-			// AI JS analysis is manual-only (POST /api/v1/ai/js/analyze): a
-			// completed scan must never create an unbounded token bill.
 		})
+		// The page-watch runner settles the finished watch scan right away
+		// instead of waiting for the next 30s tick (failed/cancelled scans
+		// still settle on the tick — the hook only fires for completed
+		// scans).
+		if svc.PageWatchRunner != nil {
+			background.Go("page watch settle", func(taskCtx context.Context) {
+				if serr := svc.PageWatchRunner.SettleScan(taskCtx, scanID); serr != nil {
+					log.Warn("page watch settle failed", "scan", scanID, "err", serr)
+				}
+			})
+		}
 	})
 	if c.Enrich.ICP.Enabled {
 		if client, err := icp.New(icp.Config{
@@ -565,10 +617,8 @@ func buildRuntime(ctx context.Context, c *config.Config, layout *dirs.Layout, lo
 			svc.ICPLookup = client
 			if ts, ok := any(store).(icp.TaskStore); ok {
 				svc.ICP = platform.NewICPTaskService(client, ts, log)
-				if recovery, ok := any(svc.ICP).(icpTaskRecovery); ok {
-					if err := recovery.Recover(backgroundCtx); err != nil {
-						log.Warn("recover ICP tasks", "err", err)
-					}
+				if err := svc.ICP.Recover(backgroundCtx); err != nil {
+					log.Warn("recover ICP tasks", "err", err)
 				}
 			}
 		}
@@ -626,6 +676,21 @@ func buildRuntime(ctx context.Context, c *config.Config, layout *dirs.Layout, lo
 	if svc.Schedules != nil {
 		background.Go("schedules", func(taskCtx context.Context) { runSchedules(taskCtx, svc.Schedules, log) })
 	}
+	// Page-watch automation: watches whose next_run_at is due are fired as
+	// normal page_watch scans through svc.Scans. The first tick runs
+	// immediately so boot settles leftovers (stuck claims, finished scans
+	// no hook ever saw) without waiting a full interval.
+	if svc.PageWatchRunner != nil {
+		background.Go("page watch runner", svc.PageWatchRunner.Run)
+	}
+	// Page-watch retention rides the same janitor cadence as scan events
+	// (boot + every 6h; events.retention_days = 0 disables). Nil service
+	// (minimal test stores) stays a no-op.
+	if svc.PageWatch != nil {
+		background.Go("page watch retention", func(taskCtx context.Context) {
+			prunePageWatches(taskCtx, svc.PageWatch, c, log)
+		})
+	}
 
 	mcpTokens := auth.NewMCPTokenService(store)
 	mcpPolicy := xlmcp.NewPolicy(svc)
@@ -645,18 +710,16 @@ func buildRuntime(ctx context.Context, c *config.Config, layout *dirs.Layout, lo
 	background.Go("worker pool", func(taskCtx context.Context) { _ = wpool.Run(taskCtx) })
 
 	return &runtime{
-		store:       store,
-		svc:         svc,
-		ai:          aiSvc,
-		authSvc:     authSvc,
-		mcpTokens:   mcpTokens,
-		mcpPolicy:   mcpPolicy,
-		sch:         sch,
-		wpool:       wpool,
-		execs:       execs,
-		rateCtl:     rateCtl,
-		background:  background,
-		schedulerUp: schedulerUp,
+		svc:            svc,
+		authSvc:        authSvc,
+		mcpTokens:      mcpTokens,
+		mcpPolicy:      mcpPolicy,
+		wpool:          wpool,
+		workerSettings: workerSettings,
+		execCount:      len(execs),
+		rateCtl:        rateCtl,
+		background:     background,
+		schedulerUp:    schedulerUp,
 		closeFns: append([]func(){func() { _ = db.Close() }}, append(closers, func() {
 			if err := instanceLock.Close(); err != nil {
 				log.Warn("release data directory lock", "err", err)
@@ -672,13 +735,11 @@ func (rt *runtime) close(log *slog.Logger) error {
 		return err
 	}
 	if rt.svc != nil && rt.svc.ICP != nil {
-		if lifecycle, ok := any(rt.svc.ICP).(icpTaskShutdown); ok {
-			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-			err := lifecycle.Shutdown(ctx)
-			cancel()
-			if err != nil {
-				return fmt.Errorf("ICP shutdown: %w", err)
-			}
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		err := rt.svc.ICP.Shutdown(ctx)
+		cancel()
+		if err != nil {
+			return fmt.Errorf("ICP shutdown: %w", err)
 		}
 	}
 	rt.rateCtl.Close()
@@ -756,9 +817,10 @@ func runServe(args []string) (retErr error) {
 		return fmt.Errorf("account system unavailable (auth secret load failed); the console cannot log in without it — check the auth.jwt_secret config or the data directory permissions")
 	}
 
+	httpAuth := api.NewHTTPAuthGate(rt.svc.RuntimeSettings(), rt.authSvc)
 	router := gin.New()
-	router.Use(gin.Recovery(), limitRequestBodies(maxHTTPRequestBodyBytes), api.SecurityHeaders(), api.HTTPBasicAuth(c.HTTPAuth))
-	api.New(rt.svc, rt.authSvc).WithBackground(rt.background).WithAI(rt.ai).WithTargetJS(service.NewTargetJSAnalyzer(rt.ai, log)).WithMCPTokens(rt.mcpTokens).WithMCPPolicy(rt.mcpPolicy).Mount(router)
+	router.Use(gin.Recovery(), limitRequestBodies(maxHTTPRequestBodyBytes), api.SecurityHeaders(), httpAuth.Middleware())
+	api.New(rt.svc, rt.authSvc).WithBackground(rt.background).WithMCPTokens(rt.mcpTokens).WithMCPPolicy(rt.mcpPolicy).WithWorkerSettings(rt.workerSettings).WithHTTPAuth(httpAuth).Mount(router)
 	// Embedded Vue console (same-origin; `make release` bakes the real build).
 	if webui.Placeholder() {
 		log.Info("web console not embedded in this build", "hint", "make release")
@@ -788,8 +850,8 @@ func runServe(args []string) (retErr error) {
 
 	// MCP streamable HTTP on the same port and the same Bearer authentication
 	// (architecture §11; stdio is the only auth-exempt transport, §15.5).
-	// /mcp/core is the six-tool AI-first surface; /mcp retains all power-user
-	// tools for existing integrations.
+	// /mcp/core is the six-tool recon task surface; /mcp retains all
+	// power-user tools for existing integrations.
 	mountMCP := func(path string, handler http.Handler) {
 		router.Any(path, func(gc *gin.Context) {
 			// Browser HTML navigations belong to the Soybean console; MCP stream
@@ -834,9 +896,6 @@ func runServe(args []string) (retErr error) {
 		// No global WriteTimeout: SSE responses are intentionally long-lived.
 		BaseContext: func(net.Listener) context.Context { return ctx },
 	}
-	if c.HTTPAuth.Enabled {
-		log.Info("HTTP Basic Auth enabled for console and REST API; use HTTPS on public networks")
-	}
 	listener, err := net.Listen("tcp", c.Listen)
 	if err != nil {
 		return fmt.Errorf("listen %s: %w", c.Listen, err)
@@ -844,7 +903,7 @@ func runServe(args []string) (retErr error) {
 	serveErrors := make(chan error, 1)
 	go func() {
 		log.Info("xlens listening", "addr", c.Listen, "version", version.Version,
-			"capabilities", len(rt.execs), "workers", rt.wpool.Capabilities())
+			"capabilities", rt.execCount, "workers", rt.wpool.Capabilities())
 		serveErrors <- srv.Serve(listener)
 	}()
 
@@ -891,7 +950,7 @@ func runMCP(args []string) {
 		}
 	}()
 
-	log.Info("xlens mcp (stdio) ready", "capabilities", len(rt.execs))
+	log.Info("xlens mcp (stdio) ready", "capabilities", rt.execCount)
 	if err := xlmcp.ServeStdioWithPolicy(ctx, rt.svc, version.Version, rt.mcpPolicy); err != nil && !errors.Is(err, context.Canceled) {
 		log.Error("mcp stdio", "err", err)
 		os.Exit(1)
@@ -955,15 +1014,24 @@ func warnPrivatePermissions(log *slog.Logger, paths ...string) {
 	}
 }
 
+// weakPasswordSource adapts the platform dictionary service to the brutusx
+// credential seam: the brute engine reads the fixed "weak-password" family.
+type weakPasswordSource struct{ src dictionary.WordlistSource }
+
+func (w weakPasswordSource) CredentialLists(ctx context.Context) ([]string, []string, error) {
+	return w.src.Credentials(ctx, dictionary.DictionaryWeakPassword)
+}
+
 // buildExecutors wires the PD adapters behind typed executors with base
 // queries derived from the platform config. PD parameters never cross this
 // boundary (architecture §12). asnAd is shared with the service layer (AS
-// pre-resolution for scan_asn).
-func buildExecutors(c *config.Config, layout *dirs.Layout, outputs exec.OutputStore, rateCtl *rate.Controller, asnAd *asn.Adapter, log *slog.Logger) (map[string]model.Executor, []func(), bool, []string, error) {
+// pre-resolution for scan_asn). dictSrc is the platform dictionary service:
+// the brute/fuzz adapters pull their wordlists from the PostgreSQL
+// dictionary store at job start.
+func buildExecutors(c *config.Config, layout *dirs.Layout, outputs exec.OutputStore, sensitiveProvider capability.SensitiveEngineProvider, pageWatchRec capability.PageWatchRecorder, rateCtl *rate.Controller, asnAd *asn.Adapter, dictSrc dictionary.WordlistSource, log *slog.Logger) (map[string]model.Executor, []func(), bool, []string, error) {
 	var closers []func()
 
 	subAd := subfinder.New(subfinder.Config{
-		ProviderConfig: c.Adapters.Subfinder.ProviderConfig,
 		Sources:        c.Adapters.Subfinder.Sources,
 		ExcludeSources: c.Adapters.Subfinder.ExcludeSources,
 	}, log)
@@ -1017,6 +1085,7 @@ func buildExecutors(c *config.Config, layout *dirs.Layout, outputs exec.OutputSt
 		MaxResults:        c.Adapters.Katana.MaxResults,
 		MaxBodyBytes:      c.Adapters.Katana.MaxBodyBytes,
 	}, log)
+	runtimeAd := runtimecrawl.New(runtimecrawl.Config{ChromePath: os.Getenv("XL_RUNTIME_CRAWL_CHROME_PATH")}, log)
 	templateDirs, vulnConfigured := resolveNucleiTemplateDirs(c, layout, log)
 	vulnAd := nuclei.New(nuclei.Config{
 		TemplateDirs:         templateDirs,
@@ -1026,26 +1095,24 @@ func buildExecutors(c *config.Config, layout *dirs.Layout, outputs exec.OutputSt
 		HostThreads:          c.Adapters.Nuclei.HostThreads,
 		Timeout:              c.Adapters.Nuclei.Timeout,
 		RestrictLocalNetwork: c.Adapters.Nuclei.RestrictLocalNetwork,
-		DefaultTemplateRoot:  filepath.Join(layout.Data, "nuclei-templates"),
+		DefaultTemplateRoot:  filepath.Join(layout.Data, "rules", "nuclei"),
 	}, log)
 	closers = append(closers, vulnAd.Close)
-	genBase := alterx.New(log)
-	// Active subdomain bruteforce wordlist: config file path or the embedded
-	// curated set (P2, ADR 0009 brute stage).
-	bruteWords, err := discovery.LoadBruteWords(c.Adapters.Brute.Wordlist)
-	if err != nil {
-		log.Warn("brute wordlist load failed, using embedded default", "err", err)
-		bruteWords = discovery.DefaultBruteWords()
-	}
-	defaultBruteWords := strings.Join(bruteWords, ",")
-	genAd := dictionary.NewGenerator(genBase, filepath.Join(layout.Data, "dictionaries", "subdomain-brute.txt"), defaultBruteWords)
+	// Brute force is pure-Go word×root dictionary expansion (CGO_ENABLED=0,
+	// no permutation engine on the default path). The dictionary wrapper
+	// injects the platform "subdomain-brute" dictionary (PostgreSQL entries)
+	// on every job; an empty dictionary skips the stage naturally.
+	genAd := dictionary.NewGenerator(dictionary.NewBrute(log), dictSrc)
 	extractAd := apiextract.New(apiextract.Config{}, log)
 	// In-process directory/content fuzzer (no external binary, no operator
-	// knobs): fixed bounded profile, optional custom wordlist only.
-	fuzzBase := httpfuzz.New(httpfuzz.Config{
-		Wordlist: c.Adapters.Fuzz.Wordlist,
-	}, log)
-	fuzzAd := dictionary.NewFuzzer(fuzzBase, filepath.Join(layout.Data, "dictionaries", "file-fuzz.txt"), c.Adapters.Fuzz.Wordlist)
+	// knobs): fixed bounded profile. The dictionary wrapper injects the
+	// platform "web-dir" dictionary; the adapter keeps its seed fallback.
+	fuzzAd := dictionary.NewFuzzer(httpfuzz.New(httpfuzz.Config{}, log), dictSrc)
+	// Weak-password credential brute (praetorian-inc/brutus engine). The
+	// adapter loads the platform "weak-password" dictionary per job; the
+	// stage stays Optional and policy-gated (capability.bruteforce.enabled,
+	// default false) and skips naturally when the dictionary is empty.
+	bruteAd := brutusx.New(brutusx.Config{}, weakPasswordSource{src: dictSrc}, log)
 
 	// Base queries translate platform config into capability semantics; the
 	// per-stage policy snapshot governs scheduling (concurrency/batch) on the
@@ -1067,9 +1134,7 @@ func buildExecutors(c *config.Config, layout *dirs.Layout, outputs exec.OutputSt
 		"resolve": exec.Resolve(dnsAd, exec.ResolveQuery(resolveExec, policy.DNSOptions{
 			Resolvers: c.Adapters.DNSX.Resolvers,
 		})).WithOutputs(outputs).WithRate(rateCtl, rate.ClassQPS),
-		"generate": exec.Generate(genAd, exec.GeneratorQuery(executionConfig(c, "generate", 0), policy.BruteforceOptions{
-			Wordlist: defaultBruteWords,
-		})).WithOutputs(outputs).WithRate(rateCtl, rate.ClassQPS),
+		"generate": exec.Generate(genAd, exec.GeneratorQuery(executionConfig(c, "generate", 0), policy.BruteforceOptions{})).WithOutputs(outputs).WithRate(rateCtl, rate.ClassQPS),
 		"port_scan": exec.Port(portAd, exec.PortQuery(portExec, policy.PortOptions{
 			Mode:     c.Adapters.Naabu.ScanMode,
 			Ports:    resolvedPorts,
@@ -1080,13 +1145,19 @@ func buildExecutors(c *config.Config, layout *dirs.Layout, outputs exec.OutputSt
 			WithOutputs(outputs).WithRate(rateCtl, rate.ClassQPS),
 		"tls_inspect": exec.TLS(tlsAd, exec.TLSQuery(executionConfig(c, "tls_inspect", 0), policy.TLSOptions{})).
 			WithOutputs(outputs).WithRate(rateCtl, rate.ClassQPS),
-		"service_fingerprint": exec.Fingerprint(fpAd, exec.FingerprintQuery(executionConfig(c, "service_fingerprint", 0))).WithRate(rateCtl, rate.ClassQPS),
+		"service_fingerprint": exec.Fingerprint(fpAd, exec.FingerprintQuery(executionConfig(c, "service_fingerprint", 0))).
+			WithOutputs(outputs).WithRate(rateCtl, rate.ClassQPS),
 		"crawl": exec.Crawl(crawlAd, exec.CrawlQuery(executionConfig(c, "crawl", c.Adapters.Katana.Timeout), policy.CrawlOptions{
 			Depth:          c.Adapters.Katana.Depth,
 			RateLimit:      c.Adapters.Katana.RateLimit,
 			KnownFiles:     c.Adapters.Katana.KnownFiles,
 			FormExtraction: c.Adapters.Katana.FormExtraction,
 			JSExtract:      c.Adapters.Katana.ScrapeJSResponses,
+		})).WithOutputs(outputs).WithRate(rateCtl, rate.ClassQPS),
+		"runtime_crawl": exec.RuntimeCrawl(runtimeAd, exec.CrawlQuery(executionConfig(c, "crawl", c.Adapters.Katana.Timeout), policy.CrawlOptions{
+			Depth:          c.Adapters.Katana.Depth,
+			RateLimit:      c.Adapters.Katana.RateLimit,
+			FormExtraction: c.Adapters.Katana.FormExtraction,
 		})).WithOutputs(outputs).WithRate(rateCtl, rate.ClassQPS),
 		"vuln_scan": exec.VulnScan(vulnAd, exec.VulnScanQuery(executionConfig(c, "vuln_scan", c.Adapters.Nuclei.Timeout), policy.VulnOptions{
 			Tags:         c.Adapters.Nuclei.Tags,
@@ -1096,9 +1167,44 @@ func buildExecutors(c *config.Config, layout *dirs.Layout, outputs exec.OutputSt
 		"asn_resolve": exec.ASN(asnAd).WithOutputs(outputs).WithRate(rateCtl, rate.ClassQPS),
 		"api_extract": exec.APIExtract(extractAd, exec.ExtractQuery(executionConfig(c, "api_extract", 0), policy.DefaultExtract())).
 			WithOutputs(outputs).WithRate(rateCtl, rate.ClassQPS),
-		"fuzz": exec.Fuzz(fuzzAd, exec.FuzzQuery(executionConfig(c, "fuzz", 0), policy.FuzzOptions{
-			Wordlist: c.Adapters.Fuzz.Wordlist,
-		})).WithRate(rateCtl, rate.ClassQPS),
+		"fuzz": exec.Fuzz(fuzzAd, exec.FuzzQuery(executionConfig(c, "fuzz", 0), policy.FuzzOptions{})).WithRate(rateCtl, rate.ClassQPS),
+		"brute": exec.Brute(bruteAd, exec.BruteQuery(executionConfig(c, "brute", 0), policy.BruteforceOptions{})).
+			WithRate(rateCtl, rate.ClassQPS),
+		"takeover": exec.Takeover(
+			takeover.NewQueryDetector(takeover.Config{
+				RequestTimeout: 15 * time.Second,
+				MaxBodyBytes:   512 << 10,
+			}),
+			dnsAd,
+			exec.TakeoverQuery(executionConfig(c, "takeover", 0), capability.TakeoverQuery{
+				RequestTimeout: 15 * time.Second,
+			}),
+		).WithOutputs(outputs).WithRate(rateCtl, rate.ClassQPS),
+		"url_history": exec.URLHistory(
+			urlhistory.NewQueryFetcher(urlhistory.Config{}),
+			exec.URLHistoryQuery(executionConfig(c, "url_history", 0), capability.URLHistoryQuery{
+				IncludeSubdomains: true,
+			}),
+		).WithOutputs(outputs).WithRate(rateCtl, rate.ClassQPS),
+		"sensitive_scan": exec.SensitiveScan(
+			// Per-scan engine snapshot: the rule catalog is project-scoped
+			// (builtin + global custom + project custom with overrides).
+			// One immutable snapshot per job — rule changes take effect on
+			// the next job, never mid-job.
+			sensitiveProvider,
+			pagefetch.NewCapabilityFactory(),
+			exec.SensitiveQuery(executionConfig(c, "sensitive_scan", 0), capability.SensitiveQuery{}),
+		).WithOutputs(outputs).WithRate(rateCtl, rate.ClassQPS),
+		// page_fetch: the runner-internal page_watch pipeline's single
+		// stage. The recorder resolves the watch by project+URL and writes
+		// the observation/diff history; the URL asset observation still
+		// flows through the normal reduce→merger path. One guarded client
+		// + the project auth per job, exactly like sensitive_scan.
+		"page_fetch": exec.PageFetch(
+			pageWatchRec,
+			pagefetch.NewCapabilityFactory(),
+			capability.PageWatchFetchQuery{MaxBodyBytes: pagewatch.DefaultMaxBodyBytes},
+		).WithRate(rateCtl, rate.ClassQPS),
 	}
 	if asnAd == nil {
 		// No ASN resolver (adapter init failed): drop the capability instead
@@ -1125,9 +1231,10 @@ func execCaps(execs map[string]model.Executor) map[string]struct{} {
 // templates are actually available.
 //
 // Single config knob: adapters.nuclei.template_dirs. Empty = the default
-// convention path <data>/nuclei-templates/. nuclei loads recursively, so a
-// full nuclei-templates release (http/ dns/ dast/ ... subdirs) dropped into
-// that path works with no config edit. If the resolved directories hold no
+// convention path <data>/rules/nuclei/ (the unified template-library root;
+// the release places full upstream and curated templates directly there).
+// nuclei loads recursively, so http/ dns/ dast/ ... subdirs work as-is.
+// If the resolved directories hold no
 // .yaml/.yml, vulnConfigured=false so /capabilities and MCP can mark the vuln
 // capability unavailable instead of letting a vuln scan return an empty set.
 func resolveNucleiTemplateDirs(c *config.Config, layout *dirs.Layout, log *slog.Logger) ([]string, bool) {
@@ -1140,7 +1247,7 @@ func resolveNucleiTemplateDirs(c *config.Config, layout *dirs.Layout, log *slog.
 		}
 		// Resolve symlinks to an absolute real path: nuclei's template
 		// loader doesn't follow symlink directories, and a common install
-		// symlinks data/nuclei-templates to a checkout elsewhere. Without
+		// symlinks data/rules/nuclei to a checkout elsewhere. Without
 		// this the engine loads 0 templates from a valid-looking dir.
 		if real, err := filepath.EvalSymlinks(d); err == nil {
 			d = real
@@ -1154,10 +1261,10 @@ func resolveNucleiTemplateDirs(c *config.Config, layout *dirs.Layout, log *slog.
 		dirs = append(dirs, d)
 	}
 
-	// Explicit config wins; otherwise fall back to <data>/nuclei-templates.
+	// Explicit config wins; otherwise fall back to <data>/rules/nuclei.
 	configured := c.Adapters.Nuclei.TemplateDirs
 	if len(configured) == 0 {
-		configured = []string{filepath.Join(layout.Data, "nuclei-templates")}
+		configured = []string{filepath.Join(layout.Data, "rules", "nuclei")}
 	}
 	for _, d := range configured {
 		if hasYAMLFiles(d) {
@@ -1167,7 +1274,7 @@ func resolveNucleiTemplateDirs(c *config.Config, layout *dirs.Layout, log *slog.
 
 	if len(dirs) == 0 {
 		log.Error("nuclei has NO templates — vuln_scan is disabled",
-			"hint", "drop a nuclei-templates release into "+filepath.Join(layout.Data, "nuclei-templates")+
+			"hint", "drop a nuclei-templates release into "+filepath.Join(layout.Data, "rules", "nuclei")+
 				" (nuclei loads subdirs recursively), or set adapters.nuclei.template_dirs to a checkout path")
 		return nil, false
 	}
@@ -1183,7 +1290,7 @@ func hasYAMLFiles(dir string) bool {
 	if err != nil || !info.IsDir() {
 		return false
 	}
-	// Resolve symlinks: a common install is to symlink data/nuclei-templates
+	// Resolve symlinks: a common install is to symlink data/rules/nuclei
 	// to a checkout elsewhere. filepath.WalkDir does NOT follow symlink
 	// directories (Go stdlib behavior), so the walk would see the symlink
 	// as a single entry and miss the .yaml files inside. EvalSymlinks
@@ -1211,6 +1318,71 @@ func hasYAMLFiles(dir string) bool {
 
 // executionConfig wires engine.capabilities.<name> into executor base queries.
 // Adapter-specific whole-scan timeouts retain their documented precedence.
+// sensitiveEngineProvider resolves the per-scan detection snapshot: the
+// scan's project owns the rule catalog (builtin + global custom + project
+// custom rules with overrides applied). One immutable snapshot per job —
+// rule changes take effect on the next job, never mid-job.
+type sensitiveEngineProvider struct {
+	store *storage.Store
+	rules *sensrules.RuleService
+}
+
+func (p sensitiveEngineProvider) EngineForScan(ctx context.Context, scanID string) (capability.SensitiveEngine, error) {
+	sc, err := p.store.GetScan(ctx, scanID)
+	if err != nil {
+		return nil, fmt.Errorf("resolve scan %s: %w", scanID, err)
+	}
+	eng, err := p.rules.EngineForProject(ctx, sc.ProjectID)
+	if err != nil {
+		return nil, fmt.Errorf("sensitive engine for project %s: %w", sc.ProjectID, err)
+	}
+	return sensitive.AsCapabilityEngine(eng), nil
+}
+
+// pageWatchRecorder adapts the pagewatch service to the executor's
+// capability.PageWatchRecorder: the executor hands over one fetched page,
+// the scan's project is resolved here (the job carries only the scan id),
+// and the watch is located by project+URL. A URL nobody watches surfaces as
+// capability.ErrPageWatchNone so the executor can still write the plain URL
+// observation; every other error propagates and fails the job.
+type pageWatchRecorder struct {
+	store *storage.Store
+	svc   *pagewatch.Service
+}
+
+func (p pageWatchRecorder) RecordPageWatchFetch(ctx context.Context, f capability.PageWatchFetch) (capability.PageWatchRecord, error) {
+	if strings.TrimSpace(f.ScanID) == "" {
+		return capability.PageWatchRecord{}, fmt.Errorf("scan id is required")
+	}
+	sc, err := p.store.GetScan(ctx, f.ScanID)
+	if err != nil {
+		return capability.PageWatchRecord{}, fmt.Errorf("resolve scan %s: %w", f.ScanID, err)
+	}
+	res, err := p.svc.RecordScanFetch(ctx, sc.ProjectID, f.URL, pagewatch.FetchResult{
+		StatusCode:  f.StatusCode,
+		Body:        f.Body,
+		ContentType: f.ContentType,
+		FetchedAt:   f.FetchedAt,
+		ScanID:      f.ScanID,
+	})
+	if err != nil {
+		if errors.Is(err, pagewatch.ErrWatchNotFound) {
+			return capability.PageWatchRecord{}, capability.ErrPageWatchNone
+		}
+		return capability.PageWatchRecord{}, err
+	}
+	return capability.PageWatchRecord{
+		WatchID:    res.WatchID,
+		Changed:    res.Changed,
+		ChangeKind: string(res.ChangeKind),
+		Similarity: res.Similarity,
+		BodyHash:   res.BodyHash,
+		Length:     res.Length,
+		StatusCode: res.StatusCode,
+		Recorded:   res.Recorded,
+	}, nil
+}
+
 func executionConfig(c *config.Config, name string, adapterTimeout time.Duration) policy.ExecutionPolicy {
 	cc := c.Engine.For(name)
 	if adapterTimeout > 0 {
@@ -1300,6 +1472,43 @@ func runSchedules(ctx context.Context, sched *orchestration.ScheduleService, log
 			return
 		case <-t.C:
 			tick()
+		}
+	}
+}
+
+// prunePageWatches enforces page-watch history retention on the same janitor
+// cadence as scan events: once at boot, then every 6 hours. The window rides
+// the shared events.retention_days knob (0 disables — nothing is pruned).
+// Each pass deletes observation history older than the window (each watch
+// keeps its newest rows so a quiet watch never loses its baseline) and then
+// reclaims content blobs with no remaining reference — watch last_hash, any
+// observation, or any asset attrs body_hash (sensitive-scan evidence is
+// never pruned while an asset points at it).
+func prunePageWatches(ctx context.Context, svc *pagewatch.Service, c *config.Config, log *slog.Logger) {
+	days := c.Events.RetentionDays
+	if days <= 0 {
+		return
+	}
+	run := func() {
+		res, err := svc.RunRetentionOnce(ctx, days, pagewatch.DefaultRetentionKeepPerWatch)
+		if err != nil {
+			log.Warn("page watch retention failed", "err", err)
+			return
+		}
+		if res.ObservationsDeleted > 0 || res.BlobsDeleted > 0 {
+			log.Info("page watch retention pruned",
+				"observations", res.ObservationsDeleted, "blobs", res.BlobsDeleted)
+		}
+	}
+	run()
+	t := time.NewTicker(6 * time.Hour)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			run()
 		}
 	}
 }

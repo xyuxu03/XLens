@@ -23,7 +23,10 @@ import (
 // TestPreflightAuth guards 批次 A4: an expired session must surface as an
 // auth_invalid scan event instead of a silently green scan.
 func TestPreflightAuth(t *testing.T) {
-	newStore := func() *storage.Store {
+	newStore := func(t *testing.T) *storage.Store {
+		// storagetest.Open skips via the passed t when PostgreSQL is not
+		// configured, so it must receive the SUBTEST's t — skipping the
+		// parent from a subtest corrupts the runner.
 		st := storagetest.Open(t)
 		require.NoError(t, st.CreateProject(context.Background(), &asset.Project{ID: "p1", Name: "one"}))
 		require.NoError(t, st.CreateTargetSet(context.Background(), &model.TargetSet{
@@ -50,7 +53,7 @@ func TestPreflightAuth(t *testing.T) {
 			w.WriteHeader(http.StatusOK)
 		}))
 		t.Cleanup(srv.Close)
-		st := newStore()
+		st := newStore(t)
 		preflightAuth(allowLocal, st, "s1", srv.Listener.Addr().String(), auth, log)
 		evs, err := st.ListEvents(context.Background(), "s1", 0, 10)
 		require.NoError(t, err)
@@ -68,7 +71,7 @@ func TestPreflightAuth(t *testing.T) {
 			w.WriteHeader(http.StatusOK)
 		}))
 		t.Cleanup(srv.Close)
-		st := newStore()
+		st := newStore(t)
 		preflightAuth(allowLocal, st, "s1", srv.Listener.Addr().String(), auth, log)
 		evs, err := st.ListEvents(context.Background(), "s1", 0, 10)
 		require.NoError(t, err)
@@ -76,7 +79,7 @@ func TestPreflightAuth(t *testing.T) {
 	})
 
 	t.Run("no listener is not an error", func(t *testing.T) {
-		st := newStore()
+		st := newStore(t)
 		preflightAuth(allowLocal, st, "s1", "127.0.0.1:1", auth, log)
 		_, err := st.ListEvents(context.Background(), "s1", 0, 10)
 		require.NoError(t, err)
@@ -89,7 +92,7 @@ func TestPreflightAuth(t *testing.T) {
 			w.WriteHeader(http.StatusUnauthorized)
 		}))
 		t.Cleanup(srv.Close)
-		st := newStore()
+		st := newStore(t)
 		preflightAuth(context.Background(), st, "s1", srv.Listener.Addr().String(), auth, log)
 		require.Zero(t, hits.Load())
 		evs, err := st.ListEvents(context.Background(), "s1", 0, 10)

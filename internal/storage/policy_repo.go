@@ -3,7 +3,6 @@ package storage
 import (
 	"context"
 	"database/sql"
-	"errors"
 
 	"github.com/xyuxu/xlens/internal/scanner/model"
 )
@@ -31,13 +30,13 @@ func scanPolicyDefinition(row *sql.Rows) (*model.PolicyDefinition, error) {
 func (r *PolicyRepo) CreatePolicy(ctx context.Context, p *model.PolicyDefinition) error {
 	_, err := r.db.ExecContext(ctx, `
 INSERT INTO scan_policy (id, project_id, name, preset, spec, created_at)
-VALUES (?, ?, ?, ?, ?, ?)`,
-		p.ID, p.ProjectID, p.Name, p.Preset, string(p.Spec), formatTime(p.CreatedAt))
+VALUES ($1, $2, $3, $4, $5, $6)`,
+		p.ID, p.ProjectID, p.Name, p.Preset, rawJSON(p.Spec), formatTime(p.CreatedAt))
 	return mapPolicyWriteError(err)
 }
 
 func (r *PolicyRepo) GetPolicy(ctx context.Context, id string) (*model.PolicyDefinition, error) {
-	rows, err := r.db.QueryContext(ctx, policySelect+` WHERE id = ?`, id)
+	rows, err := r.db.QueryContext(ctx, policySelect+` WHERE id = $1`, id)
 	if err != nil {
 		return nil, err
 	}
@@ -45,7 +44,7 @@ func (r *PolicyRepo) GetPolicy(ctx context.Context, id string) (*model.PolicyDef
 }
 
 func (r *PolicyRepo) GetPolicyByName(ctx context.Context, projectID, name string) (*model.PolicyDefinition, error) {
-	rows, err := r.db.QueryContext(ctx, policySelect+` WHERE project_id = ? AND name = ?`, projectID, name)
+	rows, err := r.db.QueryContext(ctx, policySelect+` WHERE project_id = $1 AND name = $2`, projectID, name)
 	if err != nil {
 		return nil, err
 	}
@@ -53,7 +52,7 @@ func (r *PolicyRepo) GetPolicyByName(ctx context.Context, projectID, name string
 }
 
 func (r *PolicyRepo) ListPolicies(ctx context.Context, projectID string) ([]*model.PolicyDefinition, error) {
-	rows, err := r.db.QueryContext(ctx, policySelect+` WHERE project_id = ? ORDER BY name, id`, projectID)
+	rows, err := r.db.QueryContext(ctx, policySelect+` WHERE project_id = $1 ORDER BY name, id`, projectID)
 	if err != nil {
 		return nil, err
 	}
@@ -62,8 +61,8 @@ func (r *PolicyRepo) ListPolicies(ctx context.Context, projectID string) ([]*mod
 
 func (r *PolicyRepo) UpdatePolicy(ctx context.Context, p *model.PolicyDefinition) error {
 	res, err := r.db.ExecContext(ctx, `
-UPDATE scan_policy SET name = ?, preset = ?, spec = ? WHERE id = ?`,
-		p.Name, p.Preset, string(p.Spec), p.ID)
+UPDATE scan_policy SET name = $1, preset = $2, spec = $3 WHERE id = $4`,
+		p.Name, p.Preset, rawJSON(p.Spec), p.ID)
 	if err != nil {
 		return mapPolicyWriteError(err)
 	}
@@ -78,7 +77,7 @@ UPDATE scan_policy SET name = ?, preset = ?, spec = ? WHERE id = ?`,
 }
 
 func (r *PolicyRepo) DeletePolicy(ctx context.Context, id string) error {
-	res, err := r.db.ExecContext(ctx, `DELETE FROM scan_policy WHERE id = ?`, id)
+	res, err := r.db.ExecContext(ctx, `DELETE FROM scan_policy WHERE id = $1`, id)
 	if err != nil {
 		return err
 	}
@@ -92,20 +91,17 @@ func (r *PolicyRepo) DeletePolicy(ctx context.Context, id string) error {
 	return nil
 }
 
-// mapPolicyWriteError gives both storage backends the same stable conflict
-// and missing-project errors instead of leaking driver-specific failures.
+// mapPolicyWriteError maps PostgreSQL integrity violations to stable model
+// errors instead of leaking driver-specific failures.
 func mapPolicyWriteError(err error) error {
 	if err == nil {
 		return nil
 	}
-	var sqliteErr interface{ Code() int }
-	if errors.As(err, &sqliteErr) {
-		switch sqliteErr.Code() {
-		case 1555, 2067: // SQLITE_CONSTRAINT_PRIMARYKEY / UNIQUE
-			return model.ErrConflict
-		case 787: // SQLITE_CONSTRAINT_FOREIGNKEY
-			return model.ErrNotFound
-		}
+	if isUniqueViolation(err) {
+		return model.ErrConflict
+	}
+	if isForeignKeyViolation(err) {
+		return model.ErrNotFound
 	}
 	return err
 }

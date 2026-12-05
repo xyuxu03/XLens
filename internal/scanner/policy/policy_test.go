@@ -79,3 +79,36 @@ func TestSnapshotRoundTrip(t *testing.T) {
 	require.Equal(t, p.Execution["port_scan"].PPS, back.Execution["port_scan"].PPS)
 	require.Equal(t, p.Target.ScopeEnforcement, back.Target.ScopeEnforcement)
 }
+
+// TestBruteforceEnabledMerge pins the weak-password opt-in semantics: the
+// flag defaults to false, a higher-precedence layer can only turn it ON
+// (bool on-only, like every other capability overlay), and it never flips
+// back off through merge.
+func TestBruteforceEnabledMerge(t *testing.T) {
+	got, err := Resolve(PresetNormal, nil, &ScanPolicy{
+		Capability: CapabilityOptions{Bruteforce: BruteforceOptions{Enabled: true}},
+	})
+	require.NoError(t, err)
+	require.True(t, got.Capability.Bruteforce.Enabled)
+
+	// A layer without the flag keeps the base value (no accidental opt-out).
+	got, err = Resolve(PresetNormal, &ScanPolicy{
+		Capability: CapabilityOptions{Bruteforce: BruteforceOptions{Enabled: true}},
+	}, &ScanPolicy{})
+	require.NoError(t, err)
+	require.True(t, got.Capability.Bruteforce.Enabled)
+
+	// The default presets never enable brute-forcing.
+	p, err := Preset(PresetAggressive)
+	require.NoError(t, err)
+	require.False(t, p.Capability.Bruteforce.Enabled)
+}
+
+// TestCapabilitySnapshotBrute pins that the brute stage's snapshot carries
+// the BruteforceOptions object directly (what exec.capOpts decodes).
+func TestCapabilitySnapshotBrute(t *testing.T) {
+	p := &ScanPolicy{Capability: CapabilityOptions{Bruteforce: BruteforceOptions{Enabled: true}}}
+	raw, err := p.CapabilitySnapshot("brute")
+	require.NoError(t, err)
+	require.JSONEq(t, `{"enabled":true}`, string(raw))
+}

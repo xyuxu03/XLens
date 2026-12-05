@@ -10,14 +10,26 @@ import (
 
 func init() {
 	Register("crawl", func(a any) []asset.Finding { return Crawl(a.(capability.CrawlResult)) })
+	Register("runtime_crawl", func(a any) []asset.Finding { return Crawl(a.(capability.CrawlResult)) })
 	Register("vuln_scan", func(a any) []asset.Finding { return Vuln(a.(capability.VulnResult)) })
 	Register("asn_resolve", func(a any) []asset.Finding { return ASN(a.(capability.ASNRecord)) })
 	// generate emits candidates that are unverified until the resolve stage
 	// runs; they are stage outputs only, never findings.
 	Register("generate", func(any) []asset.Finding { return nil })
 	// api_extract candidates become Endpoint assets; the merger additionally
-	// upserts the canonical endpoint table (M6).
-	Register("api_extract", func(a any) []asset.Finding { return APIExtract(a.(capability.ExtractCandidate)) })
+	// upserts the canonical endpoint table (M6). JS document results share the
+	// same sink and dispatch here so bodies flow through the normal
+	// emit → reduce → merger path.
+	Register("api_extract", func(a any) []asset.Finding {
+		switch r := a.(type) {
+		case capability.ExtractCandidate:
+			return APIExtract(r)
+		case capability.JSDocumentResult:
+			return JSDocument(r)
+		default:
+			return nil
+		}
+	})
 	// secret_extract candidates become Secret assets (kind + value + the
 	// webapp they were mined from).
 	Register("secret_extract", func(a any) []asset.Finding { return Secret(a.(capability.SecretResult)) })
@@ -74,6 +86,60 @@ func APIExtract(r capability.ExtractCandidate) []asset.Finding {
 	return []asset.Finding{f}
 }
 
+// JSDocument reduces one fetched JavaScript response to a URL finding. The
+// raw source is attached as Content so the existing merger persists it in the
+// shared content_blob store; persisted attrs carry only the body hash.
+func JSDocument(r capability.JSDocumentResult) []asset.Finding {
+	u := strings.TrimSpace(r.URL)
+	if u == "" || !strings.Contains(u, "://") {
+		return nil
+	}
+	attrs := map[string]any{"source": "js_document"}
+	if r.ContentType != "" {
+		attrs["content_type"] = r.ContentType
+	}
+	if r.StatusCode > 0 {
+		attrs["status_code"] = r.StatusCode
+	}
+	if r.BodyHash != "" {
+		attrs["body_hash"] = r.BodyHash
+	}
+	size := r.Size
+	if size == 0 {
+		size = len(r.Body)
+	}
+	if size > 0 {
+		attrs["size"] = size
+	}
+	if r.StaticCalls > 0 {
+		attrs["static_calls"] = r.StaticCalls
+	}
+	if r.DynamicCalls > 0 {
+		attrs["dynamic_calls"] = r.DynamicCalls
+	}
+	if r.Candidates > 0 {
+		attrs["candidates"] = r.Candidates
+	}
+	if len(r.Diagnostics) > 0 {
+		attrs["diagnostics"] = append([]string(nil), r.Diagnostics...)
+	}
+	f := asset.Finding{
+		Type: asset.TypeURL, Value: u, Attrs: attrs, Source: "js_document",
+	}
+	if len(r.Body) > 0 {
+		hash := asset.ContentHash(r.Body)
+		attrs["body_hash"] = hash
+		f.Content = &asset.FindingContent{Hash: hash, ContentType: r.ContentType, Body: r.Body}
+	}
+	if origin, err := asset.NormalizeOrigin(u); err == nil {
+		f.Relations = append(f.Relations, asset.FindingRelation{
+			Relation: asset.RelBelongsTo,
+			Target:   asset.Ref{Type: asset.TypeWebApp, Value: origin},
+		})
+	}
+	return []asset.Finding{f}
+}
+
 // Secret reduces a mined secret to a Secret finding: the value is the raw
 // match, the kind/from/context ride the attrs, and the finding belongs to
 // the webapp whose asset it was mined from.
@@ -97,11 +163,44 @@ func Secret(r capability.SecretResult) []asset.Finding {
 	if r.Context != "" {
 		attrs["context"] = r.Context
 	}
+	// Sensitive-scan provenance (empty on the api_extract path): the
+	// detector rule identity and evidence hashes ride the finding so the
+	// console can show WHY a secret matched without re-running the engine.
+	if r.RuleID != "" {
+		attrs["rule_id"] = r.RuleID
+	}
+	if r.Severity != "" {
+		attrs["severity"] = r.Severity
+	}
+	if r.EvidenceHash != "" {
+		attrs["evidence_hash"] = r.EvidenceHash
+	}
+	if r.BodyHash != "" {
+		attrs["body_hash"] = r.BodyHash
+	}
+	if r.DetectorSource != "" {
+		attrs["detector_source"] = r.DetectorSource
+	}
+	// The raw Value is the trusted-internal finding value (the viewer masks
+	// it); Content is the raw evidence body — the merger persists it into
+	// the shared blob store and strips it from the persisted JSON.
+	var content *asset.FindingContent
+	if r.Content != nil && len(r.Content.Body) > 0 {
+		hash := r.Content.Hash
+		if hash == "" {
+			hash = asset.ContentHash(r.Content.Body)
+		}
+		content = &asset.FindingContent{Hash: hash, ContentType: r.Content.ContentType, Body: r.Content.Body}
+		if r.BodyHash == "" {
+			attrs["body_hash"] = hash
+		}
+	}
 	f := asset.Finding{
-		Type:   asset.TypeSecret,
-		Value:  v,
-		Attrs:  attrs,
-		Source: "js",
+		Type:    asset.TypeSecret,
+		Value:   v,
+		Attrs:   attrs,
+		Source:  firstNonEmpty(r.Source, "js"),
+		Content: content,
 	}
 	if origin, err := asset.NormalizeOrigin(r.From); err == nil && origin != "" {
 		f.Relations = append(f.Relations, asset.FindingRelation{
@@ -218,6 +317,24 @@ func Vuln(r capability.VulnResult) []asset.Finding {
 	}
 	if r.Response != "" {
 		attrs["response"] = r.Response
+	}
+	// Non-nuclei detector detail (takeover): keep the provider/rule/
+	// confidence/status/evidence trail so the user can act on the finding
+	// without re-running the check.
+	if r.Provider != "" {
+		attrs["provider"] = r.Provider
+	}
+	if r.Rule != "" {
+		attrs["rule"] = r.Rule
+	}
+	if r.Confidence != "" {
+		attrs["confidence"] = r.Confidence
+	}
+	if r.Status != "" {
+		attrs["status"] = r.Status
+	}
+	if len(r.Evidence) > 0 {
+		attrs["evidence"] = r.Evidence
 	}
 	f := asset.Finding{
 		Type:   asset.TypeVulnerability,

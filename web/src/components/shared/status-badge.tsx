@@ -1,4 +1,3 @@
-import { cva, type VariantProps } from 'class-variance-authority'
 import {
   CircleCheckIcon,
   CircleDashedIcon,
@@ -12,35 +11,9 @@ import {
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { Badge } from '@/components/ui/badge'
+import { badgeToneStyles, type BadgeTone } from './badge-tone'
 
-/** Lifecycle statuses of a scan job. */
-export type ScanStatus =
-  | 'pending'
-  | 'running'
-  | 'pausing'
-  | 'paused'
-  | 'cancelling'
-  | 'completed'
-  | 'failed'
-  | 'cancelled'
-
-/** Generic on/off status (schedules, endpoints, policies, ...). */
-export type EnabledStatus = 'enabled' | 'disabled'
-
-const statusTone = cva('', {
-  variants: {
-    tone: {
-      success: 'border-success/25 bg-success/10 text-success',
-      info: 'border-info/25 bg-info/10 text-info',
-      warning: 'border-warning/25 bg-warning/10 text-warning',
-      destructive: 'border-destructive/25 bg-destructive/10 text-destructive',
-      neutral: 'bg-muted text-muted-foreground',
-    },
-  },
-  defaultVariants: { tone: 'neutral' },
-})
-
-type Tone = NonNullable<VariantProps<typeof statusTone>['tone']>
+type Tone = BadgeTone
 
 interface StatusMeta {
   label: string
@@ -99,7 +72,7 @@ export function StatusBadge({ status, className, ...props }: StatusBadgeProps) {
     <Badge
       variant='outline'
       data-status={status}
-      className={cn(statusTone({ tone: meta.tone }), className)}
+      className={cn(badgeToneStyles({ tone: meta.tone }), className)}
       {...props}
     >
       <Icon aria-hidden='true' className={cn(meta.spin && 'animate-spin')} />

@@ -54,9 +54,6 @@ type ScanService struct {
 	proxies *platform.ProxyService
 	// now is the clock (M11d report timestamps); overridable for tests.
 	now func() time.Time
-	// pipelines (optional) resolves user-defined pipelines (ADR 0010) when
-	// Pipeline names one instead of a built-in template.
-	pipelines *rules.PipelineService
 	// policies resolves preset=custom:<id-or-name> into a stored policy layer.
 	policies   *rules.PolicyService
 	runtime    *platform.RuntimeConfigService
@@ -75,9 +72,6 @@ func NewScanService(store contract.EmitStore, projects asset.ProjectStore, queri
 
 // WithClock overrides the clock (report timestamps; tests).
 func (s *ScanService) WithClock(now func() time.Time) *ScanService { s.now = now; return s }
-
-// WithPipelines attaches the pipeline service (ADR 0010 custom pipelines).
-func (s *ScanService) WithPipelines(p *rules.PipelineService) *ScanService { s.pipelines = p; return s }
 
 // WithPolicies attaches reusable project policies (preset=custom:<ref>).
 func (s *ScanService) WithPolicies(p *rules.PolicyService) *ScanService { s.policies = p; return s }
@@ -99,8 +93,8 @@ func (s *ScanService) WithBackground(background backgroundRunner) *ScanService {
 
 // CreateScanRequest is the payload for scan creation. Either Pipeline (a
 // built-in template) or Strategy (a discovery strategy, ADR 0009) selects the
-// stage set; a strategy run is a discovery run — its feedback budgets drive
-// event-driven graph expansion.
+// stage set. Every selection compiles to a fixed recipe; there is no
+// user-defined pipeline path.
 type CreateScanRequest struct {
 	ProjectID string   `json:"project_id"`
 	Name      string   `json:"name"`
@@ -116,12 +110,16 @@ type CreateScanRequest struct {
 	AssetIDs   []string          `json:"asset_ids,omitempty"`
 	AssetQuery *asset.AssetQuery `json:"asset_query,omitempty"`
 	Preset     string            `json:"preset"`
-	Pipeline   string            `json:"pipeline"`
-	// Strategy is a discovery strategy name (subdomain|web|network|full|tls).
-	// Takes precedence over Pipeline when set.
+	// Pipeline names a built-in pipeline template (dns|port_scan|…). Custom
+	// pipelines are no longer accepted: only the built-in catalog and the
+	// fixed strategies can start a scan.
+	Pipeline string `json:"pipeline"`
+	// Strategy is a discovery strategy name
+	// (subdomain|web|network|full|tls|vuln). Takes precedence over Pipeline
+	// when set.
 	Strategy string `json:"strategy,omitempty"`
 	// Params are the strategy controls (strict decode: unknown fields are
-	// rejected): max_rounds (feedback depth) and max_jobs_per_stage.
+	// rejected): tags, severities, no_brute and dast.
 	Params json.RawMessage `json:"params,omitempty"`
 	// Override is the raw policy override JSON; decoded strictly (unknown
 	// fields are rejected) so a typo cannot silently run the wrong options
@@ -323,9 +321,9 @@ func (s *ScanService) plan(ctx context.Context, req CreateScanRequest) (*planner
 	if err := enforceEntryScope(proj, targets); err != nil {
 		return nil, nil, err
 	}
-	// Discovery strategy (ADR 0009): materialize the strategy template with
-	// the user params (strict decode) merged into the strategy defaults; the
-	// template's feedback policies drive the event-driven expansion.
+	// Discovery strategy (ADR 0009): materialize the fixed strategy recipe
+	// with the user params (strict decode); the recipe's phases execute in
+	// ordinal order.
 	var tmplPtr *pipeline.Template
 	if req.Strategy != "" {
 		dp := discovery.Params{}
@@ -333,7 +331,7 @@ func (s *ScanService) plan(ctx context.Context, req CreateScanRequest) (*planner
 			dec := json.NewDecoder(bytes.NewReader(req.Params))
 			dec.DisallowUnknownFields()
 			if err := dec.Decode(&dp); err != nil {
-				return nil, nil, contract.Invalid("params: " + err.Error() + " (allowed: max_rounds, max_jobs_per_stage, tags, severities, no_brute)")
+				return nil, nil, contract.Invalid("params: " + err.Error() + " (allowed: tags, severities, no_brute, dast)")
 			}
 		}
 		tmpl, err := discovery.Template(req.Strategy, dp)
@@ -352,8 +350,10 @@ func (s *ScanService) plan(ctx context.Context, req CreateScanRequest) (*planner
 			}
 			// DAST appends the fuzzing template set to whatever tag list is
 			// in play (curated or user-provided), so deep injection checks run
-			// alongside the exposure surface.
-			if dp.Dast {
+			// alongside the exposure surface. DAST is a vuln-strategy modifier:
+			// full stays a curated, lighter nuclei sweep so its deep-injection
+			// behaviour cannot be enabled implicitly through the API.
+			if dp.Dast && req.Strategy == "vuln" {
 				tags = appendTag(tags, "dast")
 			}
 			severities := dp.Severities
@@ -372,25 +372,12 @@ func (s *ScanService) plan(ctx context.Context, req CreateScanRequest) (*planner
 				req.Override = b
 			}
 		}
-	}
-	// Custom pipeline (ADR 0010): a Pipeline name matching neither a built-in
-	// template nor a discovery strategy resolves to a stored user spec; the
-	// spec snapshot rides onto the scan for replay/review.
-	var specSnapshot json.RawMessage
-	if req.Strategy == "" && req.Pipeline != "" {
-		if _, builtin := pipeline.TemplateByName(req.Pipeline); !builtin && s.pipelines != nil {
-			cp, err := s.pipelines.Resolve(ctx, req.Pipeline)
-			if err != nil {
-				return nil, nil, err
-			}
-			res := s.pipelines.Compile(cp)
-			if !res.OK() {
-				return nil, nil, contract.Invalid("pipeline " + strconv.Quote(cp.Name) + " does not compile: " + rules.FirstDiagnostic(res))
-			}
-			tmpl := res.Template
-			tmplPtr = &tmpl
-			specSnapshot = cp.Spec
-			origin = "pipeline"
+	} else if req.Pipeline != "" {
+		// Built-in product templates only: custom pipelines were removed
+		// alongside the mutable-DAG executor, and the legacy multi-stage
+		// template names are no longer accepted entry points.
+		if _, builtin := pipeline.TemplateByName(req.Pipeline); !builtin || !rules.IsProductPipeline(req.Pipeline) {
+			return nil, nil, contract.Invalid("unknown pipeline " + strconv.Quote(req.Pipeline) + "; use a built-in template or a discovery strategy")
 		}
 	}
 	// Strict override decode: unknown/misspelled keys fail the request
@@ -408,10 +395,6 @@ func (s *ScanService) plan(ctx context.Context, req CreateScanRequest) (*planner
 	if enforcement.Egress != nil {
 		enforcement.Egress.DenyCIDRs = append(enforcement.Egress.DenyCIDRs, runtimeCfg.BlockedCIDRs...)
 	}
-	executionMode := model.ExecutionDAG
-	if req.Strategy != "" && req.Strategy != "vuln" {
-		executionMode = model.ExecutionRecipe
-	}
 	plan, err := s.planner.Plan(planner.Request{
 		ProjectID:     req.ProjectID,
 		Name:          req.Name,
@@ -421,9 +404,7 @@ func (s *ScanService) plan(ctx context.Context, req CreateScanRequest) (*planner
 		Preset:        req.Preset,
 		PolicyDefault: policyDefault,
 		Pipeline:      req.Pipeline,
-		ExecutionMode: executionMode,
 		Template:      tmplPtr,
-		Spec:          specSnapshot,
 		Override:      override,
 		Confirm:       req.Confirm,
 		Origin:        origin,
@@ -786,7 +767,7 @@ func (s *ScanService) decorateScan(ctx context.Context, sc *model.Scan) {
 	if set, err := s.store.GetTargetSet(ctx, sc.TargetSetID); err == nil {
 		sc.Name = set.Name
 	}
-	targets, err := s.store.ListTargets(ctx, sc.TargetSetID, 0, 1000)
+	targets, err := s.store.ListTargets(ctx, sc.TargetSetID, 0, scanListTargetLimit)
 	if err != nil {
 		return
 	}
@@ -796,15 +777,72 @@ func (s *ScanService) decorateScan(ctx context.Context, sc *model.Scan) {
 	}
 }
 
+// scanListTargetLimit bounds the target values a scan carries on list and
+// detail responses; the full target set stays on the dedicated targets page.
+const scanListTargetLimit = 1000
+
+// decorateScans fills the target-set name and the first scanListTargetLimit
+// target values of a page of scans in TWO bounded queries — target sets by
+// id, then per-set target values — instead of GetTargetSet + ListTargets per
+// scan (the N+1 the scan list used to run). Like the single-scan decoration
+// it is best-effort: on a read failure the page is returned undecorated,
+// never failed, and a readable group still decorates the later group.
+func (s *ScanService) decorateScans(ctx context.Context, items []*model.Scan) {
+	if len(items) == 0 {
+		return
+	}
+	ids := make([]string, 0, len(items))
+	seen := make(map[string]struct{}, len(items))
+	for _, sc := range items {
+		if sc == nil || sc.TargetSetID == "" {
+			continue
+		}
+		if _, dup := seen[sc.TargetSetID]; dup {
+			continue
+		}
+		seen[sc.TargetSetID] = struct{}{}
+		ids = append(ids, sc.TargetSetID)
+	}
+	if len(ids) == 0 {
+		return
+	}
+	sets, err := s.store.GetTargetSetsByIDs(ctx, ids)
+	if err != nil {
+		s.log.Warn("scan list: read target sets", "err", err)
+		sets = nil // names stay unset; target values are still attempted
+	}
+	values, err := s.store.ListTargetValuesBySet(ctx, ids, scanListTargetLimit)
+	if err != nil {
+		s.log.Warn("scan list: read targets", "err", err)
+		return
+	}
+	setsByID := make(map[string]*model.TargetSet, len(sets))
+	for _, set := range sets {
+		setsByID[set.ID] = set
+	}
+	for _, sc := range items {
+		if sc == nil || sc.TargetSetID == "" {
+			continue
+		}
+		if set := setsByID[sc.TargetSetID]; set != nil {
+			sc.Name = set.Name
+		}
+		// An existing set with no targets decorates as an empty list, and a
+		// set larger than the limit is truncated — both exactly like the
+		// per-scan decoration.
+		vals := values[sc.TargetSetID]
+		sc.Targets = make([]string, 0, len(vals))
+		sc.Targets = append(sc.Targets, vals...)
+	}
+}
+
 // List returns scans matching the query.
 func (s *ScanService) List(ctx context.Context, q model.ScanQuery) ([]*model.Scan, error) {
 	items, err := s.store.ListScans(ctx, q)
 	if err != nil {
 		return nil, err
 	}
-	for _, sc := range items {
-		s.decorateScan(ctx, sc)
-	}
+	s.decorateScans(ctx, items)
 	return items, nil
 }
 
@@ -955,11 +993,6 @@ func (s *ScanService) Batch(ctx context.Context, action string, ids []string, mo
 		res.Items = append(res.Items, item)
 	}
 	return res, nil
-}
-
-// AppendStage appends a stage to a scan (mutable DAG).
-func (s *ScanService) AppendStage(ctx context.Context, scanID string, st *model.Stage) error {
-	return s.sch.AppendStage(ctx, scanID, st)
 }
 
 // ScanResults is the asset + observation output of a scan, optionally

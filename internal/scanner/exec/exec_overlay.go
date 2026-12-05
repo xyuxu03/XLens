@@ -91,6 +91,21 @@ func applyGenerateExecution(q *capability.GeneratorQuery, e policy.ExecutionPoli
 	}
 }
 
+// applyBruteExecution applies the per-capability execution policy onto the
+// brute query: velocity + timeout from the velocity preset (the weak-password
+// dictionary and cautious engine presets are platform-side, not per-scan).
+func applyBruteExecution(q *capability.BruteQuery, e policy.ExecutionPolicy) {
+	if e.Concurrency > 0 {
+		q.Threads = e.Concurrency
+	}
+	if e.Timeout > 0 {
+		q.Timeout = e.Timeout
+	}
+	if e.QPS > 0 && q.RateLimit <= 0 {
+		q.RateLimit = e.QPS
+	}
+}
+
 // authHeaders renders the job's auth material as a request-header map (Cookies
 // folded into a Cookie header). Returns nil when there is nothing to apply.
 func authHeaders(jp jobPolicy) map[string]string {

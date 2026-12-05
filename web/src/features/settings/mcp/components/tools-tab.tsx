@@ -233,10 +233,7 @@ export function ToolsTab() {
                 : updater
             setPagination(next)
           }}
-          isLoading={policyQuery.isLoading}
           isFetching={policyQuery.isFetching}
-          error={policyQuery.error instanceof Error ? policyQuery.error : null}
-          onRetry={() => void policyQuery.refetch()}
           emptyMessage={
             search ? '没有匹配的工具' : '工具目录为空：后端未注册任何 MCP 工具'
           }

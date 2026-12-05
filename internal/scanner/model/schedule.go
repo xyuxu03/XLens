@@ -14,7 +14,7 @@ type Schedule struct {
 	Name      string   `json:"name"`
 	ProjectID string   `json:"project_id"`
 	Strategy  string   `json:"strategy,omitempty"` // discovery strategy
-	Pipeline  string   `json:"pipeline,omitempty"` // builtin or custom pipeline
+	Pipeline  string   `json:"pipeline,omitempty"` // built-in pipeline template (custom pipelines were removed)
 	Preset    string   `json:"preset"`
 	Targets   []string `json:"targets"`
 	// Kind is cron (recurring), once (one future run) or monitor (recurring
@@ -35,8 +35,8 @@ type Schedule struct {
 	LastError  string     `json:"last_error,omitempty"`
 }
 
-// ScheduleStore persists schedules. Separate from Store (like PipelineStore);
-// the concrete SQLite store implements it.
+// ScheduleStore persists schedules. Separate from Store; the concrete
+// PostgreSQL store implements it.
 type ScheduleStore interface {
 	CreateSchedule(ctx context.Context, s *Schedule) error
 	GetSchedule(ctx context.Context, id string) (*Schedule, error)

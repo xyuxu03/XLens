@@ -16,6 +16,7 @@ import (
 	"github.com/xyuxu/xlens/internal/scanner/count"
 	"github.com/xyuxu/xlens/internal/scanner/exec"
 	"github.com/xyuxu/xlens/internal/scanner/model"
+	"github.com/xyuxu/xlens/internal/scanner/pipeline"
 	"github.com/xyuxu/xlens/internal/scanner/policy"
 	"github.com/xyuxu/xlens/internal/scanner/queue"
 	"github.com/xyuxu/xlens/internal/scanner/scheduler"
@@ -91,7 +92,11 @@ func TestApiDiscoveryEndToEnd(t *testing.T) {
 	go func() { _ = sch.Run(ctx) }()
 	go func() { _ = pool.Run(ctx) }()
 
-	plan := persistPlan(t, store, "api_discovery", []string{fixture.URL + "/login"})
+	tmpl := &pipeline.Template{Name: "api_chain", Stages: []pipeline.StageTemplate{
+		{Name: "crawl", Capability: pipeline.CapCrawl, Inputs: []pipeline.InputEdge{{From: pipeline.TargetSetSource, Convert: "targets_to_crawl_roots"}}},
+		{Name: "api", Capability: pipeline.CapAPIExtract, Inputs: []pipeline.InputEdge{{From: "crawl"}}},
+	}}
+	plan := persistPlanTmpl(t, store, tmpl, []string{fixture.URL + "/login"})
 	var sc *model.Scan
 	require.Eventually(t, func() bool {
 		s, err := store.GetScan(context.Background(), plan.Scan.ID)

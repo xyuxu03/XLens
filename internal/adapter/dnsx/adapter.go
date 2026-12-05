@@ -147,18 +147,49 @@ func New(cfg Config, log *slog.Logger) (*Adapter, error) {
 	return &Adapter{cfg: cfg, log: log, base: base, clients: adapterpool.New[*dnsxlib.DNSX](), wildcard: map[string]wildcardEntry{}}, nil
 }
 
-func (a *Adapter) Resolve(ctx context.Context, q capability.ResolveQuery, emit func(capability.ResolveResult) error) error {
-	types := q.Types
+// defaultQueryTypes is the question type set for queries that do not pin
+// explicit types: A + AAAA, so IPv6-only names still resolve (both address
+// families are already kept on the result). Explicit q.Types are preserved
+// verbatim — other record types' behavior must not change.
+func defaultQueryTypes() []string {
+	return []string{"A", "AAAA"}
+}
+
+// withDefaultTypes fills an omitted type list with the A+AAAA default;
+// explicit lists pass through verbatim.
+func withDefaultTypes(types []string) []string {
 	if len(types) == 0 {
-		types = []string{"A"}
+		return defaultQueryTypes()
 	}
+	return types
+}
+
+// toQuestionTypes maps record-type names to dnsx question codes. An unknown
+// name is a hard query error (existing behavior).
+func toQuestionTypes(types []string) ([]uint16, error) {
 	questionTypes := make([]uint16, 0, len(types))
 	for _, t := range types {
 		rt, err := dnsxlib.StringToRequestType(t)
 		if err != nil {
-			return fmt.Errorf("bad question type %q: %w", t, err)
+			return nil, fmt.Errorf("bad question type %q: %w", t, err)
 		}
 		questionTypes = append(questionTypes, rt)
+	}
+	return questionTypes, nil
+}
+
+// dnsPoolKey builds the client pool key. It MUST be derived from the same
+// defaulted type list the client is constructed with, so an implicit-default
+// query and an explicit A+AAAA query share one pooled client.
+func dnsPoolKey(resolvers, types []string, timeout time.Duration) string {
+	return strings.Join(resolvers, ",") + "|" + strings.Join(types, ",") + "|" + timeout.String()
+}
+
+func (a *Adapter) Resolve(ctx context.Context, q capability.ResolveQuery, emit func(capability.ResolveResult) error) error {
+	types := withDefaultTypes(q.Types)
+	questionTypes, err := toQuestionTypes(types)
+	if err != nil {
+		return err
 	}
 	resolvers := q.Resolvers
 	if len(resolvers) == 0 {
@@ -174,7 +205,7 @@ func (a *Adapter) Resolve(ctx context.Context, q capability.ResolveQuery, emit f
 	// Pool per (resolvers, types, timeout): a stage's jobs share options, so
 	// the client is reused across jobs instead of rebuilt every call
 	// (architecture §12.3). One client is checked out exclusively per job.
-	poolKey := strings.Join(resolvers, ",") + "|" + strings.Join(types, ",") + "|" + timeout.String()
+	poolKey := dnsPoolKey(resolvers, types, timeout)
 	item, err := a.clients.Acquire(poolKey, func() (*dnsxlib.DNSX, error) {
 		return dnsxlib.New(dnsxlib.Options{
 			BaseResolvers: resolvers,

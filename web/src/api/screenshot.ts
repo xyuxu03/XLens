@@ -2,7 +2,7 @@ import { authFetchBlob } from './auth-fetch'
 import { apiUrl } from './base-url'
 import { request } from './http'
 
-export interface ScreenshotResult {
+interface ScreenshotResult {
   asset_id: string
   url: string
   created_at: string

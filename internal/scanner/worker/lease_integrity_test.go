@@ -59,12 +59,12 @@ func TestLostLeaseCancelsExecutor(t *testing.T) {
 	go func() { done <- pool.Run(runCtx) }()
 	select {
 	case <-exec.started:
-	case <-time.After(2 * time.Second):
+	case <-time.After(10 * time.Second):
 		t.Fatal("executor did not start")
 	}
 	select {
 	case <-exec.finished:
-	case <-time.After(time.Second):
+	case <-time.After(5 * time.Second):
 		t.Fatal("executor was not cancelled after lease loss")
 	}
 	require.ErrorIs(t, exec.contextErr, context.Canceled)

@@ -7,6 +7,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/xyuxu/xlens/internal/adapter/mapcidr"
+	"github.com/xyuxu/xlens/internal/recon"
 	"github.com/xyuxu/xlens/internal/scanner/model"
 	"github.com/xyuxu/xlens/internal/scanner/policy"
 	"github.com/xyuxu/xlens/internal/scanner/target"
@@ -39,7 +40,7 @@ func TestPlanUnknownPipeline(t *testing.T) {
 	require.Error(t, err, "no targets")
 }
 
-func TestPlanBatchDomainsFullRecon(t *testing.T) {
+func TestPlanBatchDomainsFullRecipe(t *testing.T) {
 	inputs := make([]string, 0, 10000)
 	for i := 0; i < 10000; i++ {
 		inputs = append(inputs, fmt.Sprintf("host%d.example.com", i))
@@ -47,26 +48,32 @@ func TestPlanBatchDomainsFullRecon(t *testing.T) {
 	targets := mustParse(t, inputs...)
 	require.Len(t, targets, 10000)
 
+	tmpl, err := recon.Template(recon.StrategyFull, false)
+	require.NoError(t, err)
+
 	plan, err := newPlanner().Plan(Request{
-		ProjectID: "p1", Name: "batch", Pipeline: "full_recon", Preset: "normal", Targets: targets,
+		ProjectID: "p1", Name: "batch", Template: &tmpl, Preset: "normal", Targets: targets,
 	})
 	require.NoError(t, err)
 	require.False(t, plan.RequiresConfirmation)
 	require.NotNil(t, plan.Scan)
 	require.Equal(t, model.ScanPending, plan.Scan.Status)
-	require.Equal(t, "full_recon", plan.Scan.Pipeline)
+	require.Equal(t, recon.StrategyFull, plan.Scan.Pipeline)
 	require.NotEmpty(t, plan.Scan.Policy)
 	require.Equal(t, 10000, plan.TargetSet.Count)
-	require.Len(t, plan.Stages, 8)
+	require.Len(t, plan.Stages, len(tmpl.Stages))
 
 	sm := stageMap(plan.Stages)
-	require.Equal(t, []string{"subdomain"}, sm["resolve"].Deps)
+	require.Equal(t, []string{"subdomain", "brute"}, sm["resolve"].Deps)
 	require.Equal(t, []string{"resolve"}, sm["port"].Deps)
 	require.Equal(t, []string{"port"}, sm["fingerprint"].Deps)
-	require.Equal(t, []string{"port"}, sm["http"].Deps)
+	require.Equal(t, []string{"port", "archive"}, sm["http"].Deps)
 	require.Equal(t, []string{"port"}, sm["tls"].Deps)
-	require.Equal(t, []string{"http"}, sm["crawl"].Deps)
-	require.Equal(t, []string{"crawl"}, sm["api"].Deps)
+	require.Equal(t, []string{"tls"}, sm["san_resolve"].Deps, "SAN expansion is an explicit phase")
+	require.Equal(t, []string{"san_resolve"}, sm["san_port"].Deps)
+	require.Equal(t, []string{"san_port"}, sm["san_http"].Deps)
+	require.Equal(t, []string{"http", "san_http"}, sm["crawl"].Deps)
+	require.Equal(t, []string{"crawl", "runtime", "http", "san_http"}, sm["api"].Deps)
 	require.Equal(t, 200, sm["resolve"].Batch, "normal preset resolve batch")
 	require.Equal(t, 1, sm["port"].Batch)
 	require.True(t, sm["crawl"].Optional)
@@ -77,21 +84,12 @@ func TestPlanBatchDomainsFullRecon(t *testing.T) {
 func TestPlanPersistsRecipeModeAndOrdinals(t *testing.T) {
 	plan, err := newPlanner().Plan(Request{
 		ProjectID: "p1", Pipeline: "service_scan", Preset: "normal",
-		ExecutionMode: model.ExecutionRecipe, Targets: mustParse(t, "192.0.2.1"),
+		Targets: mustParse(t, "192.0.2.1"),
 	})
 	require.NoError(t, err)
-	require.Equal(t, model.ExecutionRecipe, plan.Scan.ExecutionMode)
 	for i, st := range plan.Stages {
 		require.Equal(t, i+1, st.Ordinal)
 	}
-}
-
-func TestPlanRejectsUnknownExecutionMode(t *testing.T) {
-	_, err := newPlanner().Plan(Request{
-		Pipeline: "dns", Preset: "normal", ExecutionMode: "unknown",
-		Targets: mustParse(t, "example.com"),
-	})
-	require.Error(t, err)
 }
 
 func TestPlanCIDRServiceScan(t *testing.T) {
@@ -106,12 +104,15 @@ func TestPlanCIDRServiceScan(t *testing.T) {
 	require.False(t, plan.RequiresConfirmation)
 	require.Equal(t, int64(256), plan.Estimate.Addresses)
 	require.Equal(t, 1, plan.Estimate.Targets)
-	require.Len(t, plan.Stages, 4)
+	// port → fingerprint → brute (optional) → http → tls
+	require.Len(t, plan.Stages, 5)
 	require.Equal(t, 1, plan.TargetSet.Count)
 	require.Equal(t, "192.168.1.0/24", plan.Targets[0].Value)
 
 	sm := stageMap(plan.Stages)
 	require.Equal(t, []string{"port"}, sm["fingerprint"].Deps)
+	require.Equal(t, []string{"fingerprint"}, sm["brute"].Deps)
+	require.True(t, sm["brute"].Optional, "brute is opt-in and auto-skipped without an executor")
 	require.Equal(t, []string{"port"}, sm["http"].Deps)
 	require.Equal(t, []string{"port"}, sm["tls"].Deps)
 }
@@ -145,13 +146,13 @@ func TestPlanASNRequiresResolution(t *testing.T) {
 	targets := mustParse(t, "AS15169")
 	pl := newPlanner()
 
-	plan, err := pl.Plan(Request{ProjectID: "p1", Pipeline: "discovery", Preset: "normal", Targets: targets})
+	plan, err := pl.Plan(Request{ProjectID: "p1", Pipeline: "dns", Preset: "normal", Targets: targets})
 	require.NoError(t, err)
 	require.True(t, plan.RequiresConfirmation)
 	require.True(t, plan.Estimate.RequiresASN)
 	require.Nil(t, plan.Scan)
 
-	confirmed, err := pl.Plan(Request{ProjectID: "p1", Pipeline: "discovery", Preset: "normal", Targets: targets, Confirm: true})
+	confirmed, err := pl.Plan(Request{ProjectID: "p1", Pipeline: "dns", Preset: "normal", Targets: targets, Confirm: true})
 	require.NoError(t, err)
 	require.NotNil(t, confirmed.Scan)
 	require.Len(t, confirmed.Targets, 1)

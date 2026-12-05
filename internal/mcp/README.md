@@ -6,7 +6,7 @@
 
 ## Summary
 
-本包把 service 层暴露为 Model Context Protocol 服务，提供三个入口：`/mcp/core` 只注册六个 AI-first 侦察工具，
+本包把 service 层暴露为 Model Context Protocol 服务，提供三个入口：`/mcp/core` 只注册六个侦察任务工具，
 `/mcp` 注册包含这六个在内的全部 28 个工具（面向高级用户/既有集成），`xlens mcp` 子命令走 stdio。
 包的职责仅限传输与协议适配：工具参数映射、输出信封、基于 catalog 的工具开关、viewer/令牌工具白名单校验、
 调用审计。它**不负责**扫描编排、策略规划、资产入库或权限系统的实现，这些都在 service、scanner 与 auth 中。
@@ -25,7 +25,7 @@
 | tools_scan.go | 项目 CRUD、`discover_assets`/`create_scan`/`capability_run`、扫描查询与取消；`toolOut`/`listOut` 输出适配 |
 | tools_query.go | 资产图查询：总览、分页搜索、图、画像、端点搜索；紧凑字符串与 `verbose` 语义 |
 | tools_intel.go | 情报层：`get_target_card`、`list_findings`、`list_high_value_targets` |
-| tools_meta.go | `list_strategies`、`list_capabilities`、`list_pipelines`、`list_proxies` |
+| tools_meta.go | `list_strategies`、`list_capabilities`、`list_pipelines`（仅内置模板）、`list_proxies` |
 
 ## 对外契约（Use this package）
 
@@ -47,11 +47,11 @@
 
 `/mcp` 的其余 22 个高级工具：
 
-- 项目：`create_project`、`list_projects`、`delete_project`
+- 项目：`create_project`、`list_projects`、`delete_project`（默认关闭；需显式开启工具开关，令牌 `AllowedTools` 仍按白名单继续约束）
 - 扫描：`discover_assets`、`create_scan`、`capability_run`、`get_scan`、`wait_scan`、`list_scans`、`cancel_scan`
 - 查询：`search_assets`、`get_asset_overview`、`get_asset_graph`、`get_profile`、`search_endpoints`
 - 情报：`get_target_card`、`list_findings`、`list_high_value_targets`
-- 元信息：`list_strategies`、`list_capabilities`、`list_pipelines`、`list_proxies`
+- 元信息：`list_strategies`、`list_capabilities`、`list_pipelines`（仅内置模板）、`list_proxies`
 
 `Catalog()` 返回按注册顺序排列的副本；`LookupTool(name)` 返回 `(ToolDescriptor, bool)`。catalog 是注册、
 策略和文档的唯一来源，`catalogTool` 在名称缺失时会 panic，`toolByName` 对重复项与非法条目也会 panic。
@@ -101,8 +101,8 @@ HTTP 入口由 `cmd/xlens` 的 `mountMCP` 统一把关：浏览器 HTML 导航�
   `internal/core/{asset,audit,user}`（资产模型、审计动作与角色）、`internal/scanner/model`（错误与端点查询）、
   `internal/scanner/target`（项目自动选择的域名/CIDR 判定）。
 - 入：`cmd/xlens` 构造 HTTP/stdio handler；`internal/api` 共享 `mcp.Policy` 管理工具开关。
-- 红线：不得 import `internal/adapter`、`internal/storage`。`policy_test.go` import 了
-  `internal/storage/mem` 作为测试存储，属于测试侧 P2 违例（正式路径未使用）。
+- 红线：不得 import `internal/adapter`、`internal/storage`。测试使用 `internal/storage/storagetest`
+  提供的隔离 PostgreSQL 实例（`XLENS_TEST_DSN` 未设置时显式跳过；正式路径未使用 storage）。
 
 ## 失败模式与日志
 
@@ -126,7 +126,7 @@ HTTP 入口由 `cmd/xlens` 的 `mountMCP` 统一把关：浏览器 HTML 导航�
   文档与实现不一致（现状以实现为准）。
 - 工具名称与描述直接暴露给 agent，缺少版本化；修改描述会改变提示契约。
 - `get_scan` 的 `progress.findings` 表示该 run 入库的资产记录数而非漏洞数，catalog 已用长描述纠正，易被忽略。
-- 测试通过 `storage/mem` 绕过 depguard 的意图，未来若收紧到 test 文件需改造。
+- 测试通过 `internal/storage/storagetest`（隔离 PostgreSQL schema，未设 `XLENS_TEST_DSN` 时跳过）获得存储，未来若收紧 depguard 到 test 文件需改造。
 
 ## 延伸阅读
 

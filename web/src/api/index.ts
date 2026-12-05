@@ -3,37 +3,22 @@
  *
  * Framework-agnostic transport over the Go backend (`/api/v1`): bare JSON,
  * HTTP status codes, Promise success/data and thrown failures.
+ *
+ * Transport/session internals (`http`, `authFetch`, session storage, error
+ * types) live in their own modules and are not re-exported here: screens only
+ * consume the domain `fetch*` bindings and `queryKeys`.
  */
-export { API_BASE_URL, apiUrl, resolveApiBaseURL } from './base-url'
-export {
-  clearStoredSession,
-  getAuthorization,
-  getStoredSession,
-  hasRefreshToken,
-  setStoredSession,
-  subscribeSession,
-  type StoredSession,
-} from './auth-session'
-export {
-  authFetch,
-  authFetchBlob,
-  authFetchJson,
-  type AuthFetchInit,
-} from './auth-fetch'
-export { ApiError, apiErrorFromResponse, normalizeAxiosError } from './errors'
-export { http, request } from './http'
-export { refreshSession, requestRefreshToken } from './refresh-session'
-export { queryKeys, type QueryKey } from './query-keys'
+export { queryKeys } from './query-keys'
 
 export * from './auth'
 export * from './project'
-export * from './target'
 export * from './scan'
+export * from './sensitive'
+export * from './pagewatch'
+export * from './assets-export'
 export * from './asset'
 export * from './endpoint'
 export * from './meta'
-export * from './policy'
-export * from './pipeline'
 export * from './schedule'
 export * from './notify'
 export * from './event'
@@ -48,4 +33,3 @@ export * from './intel'
 export * from './system'
 export * from './cdn'
 export * from './dashboard'
-export * from './ai'

@@ -10,8 +10,11 @@ package extract
 
 import (
 	"context"
+	"net"
 	"net/http"
+	"net/url"
 	"sort"
+	"strconv"
 	"strings"
 )
 
@@ -81,8 +84,12 @@ type Request struct {
 	// Sites are live roots to fetch directly (HTML + scripts). The adapter
 	// augments Records with what it discovers, so every extractor sees the
 	// same expanded record set.
-	Sites   []string `json:"sites,omitempty"`
-	Records []Record `json:"records"`
+	Sites []string `json:"sites,omitempty"`
+	// Documents are the shared JavaScript fetches. The adapter fills them so
+	// every JS miner consumes the exact same body bytes; when nil, the JS
+	// miners fetch their own copies as before.
+	Documents []JSDocument `json:"-"`
+	Records   []Record     `json:"records"`
 }
 
 // Gates control which extractors run (policy-driven; GraphQL introspection is
@@ -169,6 +176,67 @@ func mergeRank(c string) int {
 	}
 }
 
+// canonicalizeURL applies the minimal deterministic URL normalization used by
+// Merge: lowercase scheme/host, drop fragments and default ports, normalize an
+// empty path to "/", and sort query keys while preserving each key's value
+// order and every value. It deliberately does not clean paths, collapse IDs,
+// or invent routes. Userinfo is dropped (never emitted) rather than leaked.
+// A URL that cannot be parsed as an absolute URL is returned unchanged.
+func canonicalizeURL(raw string) (string, bool) {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || u.Scheme == "" || u.Host == "" {
+		return "", false
+	}
+	scheme := strings.ToLower(u.Scheme)
+	host := strings.TrimRight(strings.ToLower(u.Hostname()), ".")
+	if host == "" {
+		return "", false
+	}
+	port := u.Port()
+	if (scheme == "http" && port == "80") || (scheme == "https" && port == "443") {
+		port = ""
+	}
+	var hostPort string
+	switch {
+	case port != "":
+		value, err := strconv.Atoi(port)
+		if err != nil || value < 1 || value > 65535 {
+			return "", false
+		}
+		hostPort = net.JoinHostPort(host, port)
+	case strings.Contains(host, ":"):
+		hostPort = "[" + host + "]"
+	default:
+		hostPort = host
+	}
+	// Preserve the original path spelling (including braces/percent-escapes).
+	// EscapedPath would turn /settings/{id} into /settings/%7Bid%7D and change
+	// the endpoint identity; a real URL must not be rewritten into a pseudo
+	// route.
+	path := u.RawPath
+	if path == "" {
+		path = u.Path
+	}
+	if path == "" {
+		path = "/"
+	}
+	query := u.RawQuery
+	if values, err := url.ParseQuery(query); err == nil {
+		// Encode sorts keys and keeps each key's value slice in order.
+		query = values.Encode()
+	}
+	var b strings.Builder
+	b.WriteString(scheme)
+	b.WriteString("://")
+	b.WriteString(hostPort)
+	b.WriteString(path)
+	if query != "" {
+		b.WriteString("?")
+		b.WriteString(query)
+	}
+	return b.String(), true
+}
+
 // Merge deduplicates candidates by (method, canonical URL), keeping the
 // highest confidence and unioning params.
 func Merge(in []Candidate) []Candidate {
@@ -183,6 +251,9 @@ func Merge(in []Candidate) []Candidate {
 		c.URL = strings.TrimSpace(c.URL)
 		if c.URL == "" || !strings.Contains(c.URL, "://") {
 			continue
+		}
+		if canonical, ok := canonicalizeURL(c.URL); ok {
+			c.URL = canonical
 		}
 		k := key{c.Method, c.URL}
 		cur, seen := best[k]

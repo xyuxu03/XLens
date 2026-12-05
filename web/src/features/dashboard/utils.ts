@@ -1,4 +1,4 @@
-export type TrendDays = 7 | 30
+type TrendDays = 7 | 30
 
 export const TREND_OPTIONS: Array<{ value: TrendDays; label: string }> = [
   { value: 7, label: '近 7 天' },
@@ -10,7 +10,7 @@ export function assetTabForType(type: string): string {
   return type === 'domain' ? 'subdomain' : type
 }
 
-export const ASSET_TYPE_LABELS: Record<string, string> = {
+const ASSET_TYPE_LABELS: Record<string, string> = {
   domain: '域名',
   subdomain: '子域名',
   ip: 'IP',
@@ -32,22 +32,6 @@ export const ASSET_TYPE_LABELS: Record<string, string> = {
 
 export function assetTypeLabel(type: string): string {
   return ASSET_TYPE_LABELS[type] ?? type
-}
-
-export const SEVERITY_ORDER = [
-  'critical',
-  'high',
-  'medium',
-  'low',
-  'info',
-] as const
-
-export const SEVERITY_LABELS: Record<string, string> = {
-  critical: '严重',
-  high: '高危',
-  medium: '中危',
-  low: '低危',
-  info: '信息',
 }
 
 export const SEVERITY_COLORS: Record<string, string> = {

@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/xyuxu/xlens/internal/capability"
+	"github.com/xyuxu/xlens/internal/capability/capabilitytest"
 	"github.com/xyuxu/xlens/internal/core/asset"
 	"github.com/xyuxu/xlens/internal/scanner/cancel"
 	"github.com/xyuxu/xlens/internal/scanner/count"
@@ -35,7 +36,8 @@ func (errPortScanner) Scan(context.Context, capability.PortScanQuery, func(capab
 	return errors.New("boom")
 }
 
-// persistPlanTmpl persists an explicit pipeline template (custom-pipeline path).
+// persistPlanTmpl persists an explicit pipeline template (fixed recipes only;
+// custom-pipeline specs are no longer planned).
 func persistPlanTmpl(t *testing.T, store *storage.Store, tmpl *pipeline.Template, targets []string) *planner.Plan {
 	t.Helper()
 	ctx := context.Background()
@@ -84,46 +86,8 @@ func runScanToTerminal(t *testing.T, store *storage.Store, execs map[string]mode
 	return sc
 }
 
-// Feedback edges whose records convert to zero inputs (e.g. non-TLS probes
-// into the tls converter) must not burn a feedback round (ADR 0009 known
-// limitation, fixed in M9).
-func TestFeedbackEmptyBatchDoesNotBurnRound(t *testing.T) {
-	store := storagetest.Open(t)
-	require.NoError(t, store.CreateProject(context.Background(), &asset.Project{ID: "p1", Name: "m9"}))
-
-	tmpl := &pipeline.Template{Name: "emptyfb", Stages: []pipeline.StageTemplate{
-		{Name: "http", Capability: "http_probe",
-			Inputs: []pipeline.InputEdge{{From: pipeline.TargetSetSource, Convert: "targets_to_probe_targets"}}},
-		{Name: "tls", Capability: "tls_inspect",
-			Inputs:   []pipeline.InputEdge{{From: "http", Convert: "probe_records_to_tls_hosts", Feedback: true}},
-			Feedback: &pipeline.FeedbackPolicy{Enabled: true, MaxRounds: 3, Budget: 100}},
-	}}
-	persistPlanTmpl(t, store, tmpl, []string{"example.com"})
-
-	execs := map[string]model.Executor{
-		// Plain HTTP only — the probe_records_to_tls_hosts converter drops it.
-		"http_probe": exec.HTTP(&capability.FakeHTTPProber{Results: []capability.ProbeResult{
-			{URL: "http://example.com", Host: "example.com", Port: "80", Scheme: "http", StatusCode: 200},
-		}}, exec.HTTPQuery(policy.ExecutionPolicy{}, policy.HTTPOptions{})).WithOutputs(store),
-		"tls_inspect": exec.TLS(&capability.FakeTLSInspector{}, exec.TLSQuery(policy.ExecutionPolicy{}, policy.TLSOptions{})).WithOutputs(store),
-	}
-	sc := runScanToTerminal(t, store, execs)
-	require.Equal(t, model.ScanCompleted, sc.Status)
-
-	stages, err := store.ListStages(context.Background(), sc.ID)
-	require.NoError(t, err)
-	byName := map[string]*model.Stage{}
-	for _, st := range stages {
-		byName[st.Name] = st
-	}
-	tls := byName["tls"]
-	require.NotNil(t, tls)
-	require.Equal(t, model.StageDone, tls.Status)
-	require.Equal(t, 0, tls.Round, "empty feedback batch must not consume a round")
-	require.Equal(t, 0, tls.TotalJobs)
-}
-
-// on_failure=continue: a failed dependency does not cancel dependents.
+// TestOnFailureContinueRunsDependents: a failed dependency does not cancel
+// dependents.
 func TestOnFailureContinueRunsDependents(t *testing.T) {
 	store := storagetest.Open(t)
 	require.NoError(t, store.CreateProject(context.Background(), &asset.Project{ID: "p1", Name: "m9"}))
@@ -138,7 +102,7 @@ func TestOnFailureContinueRunsDependents(t *testing.T) {
 
 	execs := map[string]model.Executor{
 		"port_scan":  exec.Port(errPortScanner{}, exec.PortQuery(policy.ExecutionPolicy{}, policy.PortOptions{})).WithOutputs(store),
-		"http_probe": exec.HTTP(&capability.FakeHTTPProber{}, exec.HTTPQuery(policy.ExecutionPolicy{}, policy.HTTPOptions{})).WithOutputs(store),
+		"http_probe": exec.HTTP(&capabilitytest.FakeHTTPProber{}, exec.HTTPQuery(policy.ExecutionPolicy{}, policy.HTTPOptions{})).WithOutputs(store),
 	}
 	sc := runScanToTerminal(t, store, execs)
 
@@ -168,7 +132,7 @@ func TestOnFailureAbortCancelsDependents(t *testing.T) {
 
 	execs := map[string]model.Executor{
 		"port_scan":  exec.Port(errPortScanner{}, exec.PortQuery(policy.ExecutionPolicy{}, policy.PortOptions{})).WithOutputs(store),
-		"http_probe": exec.HTTP(&capability.FakeHTTPProber{}, exec.HTTPQuery(policy.ExecutionPolicy{}, policy.HTTPOptions{})).WithOutputs(store),
+		"http_probe": exec.HTTP(&capabilitytest.FakeHTTPProber{}, exec.HTTPQuery(policy.ExecutionPolicy{}, policy.HTTPOptions{})).WithOutputs(store),
 	}
 	sc := runScanToTerminal(t, store, execs)
 

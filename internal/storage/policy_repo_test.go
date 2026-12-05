@@ -12,14 +12,15 @@ import (
 	"github.com/xyuxu/xlens/internal/storage/storagetest"
 )
 
-// TestPolicyStoreConformance runs the same repository contract against SQLite
-// and mem, including project-scoped uniqueness and stable model errors.
+// TestPolicyStoreConformance runs the same repository contract against the
+// PostgreSQL test store and mem, including project-scoped uniqueness and
+// stable model errors.
 func TestPolicyStoreConformance(t *testing.T) {
 	for _, tc := range []struct {
 		name string
 		open func(*testing.T) (model.PolicyStore, asset.ProjectStore)
 	}{
-		{name: "sqlite", open: func(t *testing.T) (model.PolicyStore, asset.ProjectStore) {
+		{name: "pg", open: func(t *testing.T) (model.PolicyStore, asset.ProjectStore) {
 			st, _ := newStore(t)
 			return st, st
 		}},

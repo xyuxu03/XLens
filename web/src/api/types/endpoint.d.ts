@@ -48,6 +48,7 @@ declare namespace Api {
       status?: number
       auth_required?: boolean
       param?: string
+      confidence?: EndpointConfidence
     }
     /** paged envelope (with_total=1) */
     interface EndpointsPage {

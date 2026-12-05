@@ -83,9 +83,9 @@ SourceScanID/时间）自动创建；`FindingRelation.Reversed=true` 时交换�
 ### 持久化与查询契约
 
 `Store` 只有 `UpsertAsset`/`UpsertEdge`，是 `Graph` 的最小依赖。`ProjectStore` 与 `QueryStore` 由
-`internal/storage`（SQLite）与 `internal/storage/mem` 实现。`AssetQuery` 的 `Limit`/`Offset` 是
+`internal/storage`（PostgreSQL）实现。`AssetQuery` 的 `Limit`/`Offset` 是
 `json:"-"`，不参与请求 JSON；`Attrs` 的键必须先过 `AttrFilterAllowed`（白名单见 `attrFilterKeys`，
-覆盖 title/server/cve/kind/from 等 ARL 风格字段），避免把用户输入拼进 SQLite JSON path。
+覆盖 title/server/cve/kind/from 等 ARL 风格字段），避免把用户输入拼进存储端 JSON path。
 
 ## 状态与生命周期
 
@@ -115,7 +115,7 @@ SourceScanID/时间）自动创建；`FindingRelation.Reversed=true` 时交换�
 - 出：仅第三方 `golang.org/x/net/idna`。本包不 import 任何 `internal/...` 包。
 - 入：几乎全部业务层。`internal/scanner/{reduce,merger,exec,model,target,pipeline}` 使用模型/规范化；
   `internal/service/*` 用于查询、报告、情报、策略；`internal/api/*` 用于 REST 编解码与掩码；
-  `internal/storage/*` 与 `internal/storage/mem` 实现 `Store`/`ProjectStore`/`QueryStore`。
+  `internal/storage/*` 实现 `Store`/`ProjectStore`/`QueryStore`。
 - 红线：`.golangci.yml` 的 `core-no-projectdiscovery` 禁止 `internal/core/**` import
   `github.com/projectdiscovery`；本包另遵守“core 不依赖 storage/adapter”的约定。
 
@@ -132,7 +132,7 @@ SourceScanID/时间）自动创建；`FindingRelation.Reversed=true` 时交换�
 - `normalize_test.go`：各类型规范化与拒绝路径，纯函数。
 - `scope_test.go`：域名后缀、CIDR、URL/endpoint 分派与非法输入。
 - `mask_test.go`：短/长 secret、attrs 清理、输入不被修改。
-- `graph_test.go`：使用 `internal/storage/mem` 验证资产/边 upsert、关系目标自动创建、`Reversed`。
+- `graph_test.go`：使用 `internal/storage/storagetest` 验证资产/边 upsert、关系目标自动创建、`Reversed`。
   不依赖真实网络。
 
 ## 已知限制与技术债

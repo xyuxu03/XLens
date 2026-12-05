@@ -5,8 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net"
+	"net/http"
 	"net/url"
+	"os"
 	"strconv"
 	"strings"
 	"sync"
@@ -39,8 +42,9 @@ type Executor struct {
 	// pendingFlush collects tail-batch flushers for every sink registered
 	// by a job. A job can register multiple sinks (api_extract,
 	// secret_extract, domain_extract) — each must be flushed independently
-	// or its tail batch is silently dropped. Keyed by job ID; the value is
-	// the ordered list of flushers for that job.
+	// or its tail batch is silently dropped. Keyed by lease identity (see
+	// flushKey); the value is the ordered list of flushers for that
+	// execution.
 	flushMu      sync.Mutex
 	pendingFlush map[string][]func() error
 	run          Runner
@@ -63,9 +67,10 @@ func (e *Executor) Execute(ctx context.Context, job *model.Job, emit model.EmitF
 		return fmt.Errorf("decode job inputs: %w", err)
 	}
 	err := e.run(ctx, job, records, emit)
+	key := flushKey(job)
 	e.flushMu.Lock()
-	flushes := e.pendingFlush[job.ID]
-	delete(e.pendingFlush, job.ID)
+	flushes := e.pendingFlush[key]
+	delete(e.pendingFlush, key)
 	e.flushMu.Unlock()
 	// Flush every sink registered for this job in registration order. The
 	// per-sink tail batch was held back by the sink callback; flushing only
@@ -78,6 +83,18 @@ func (e *Executor) Execute(ctx context.Context, job *model.Job, emit model.EmitF
 		}
 	}
 	return err
+}
+
+// flushKey scopes tail-flush state to one lease identity. Two attempts of the
+// same job can overlap when a lease expires and the job is requeued while the
+// old attempt is still running; keying by job ID alone let one attempt drain
+// (and delete) the other's emitter, dropping its tail batch. Callers without a
+// lease token (unit tests, direct executor use) keep the job-ID behavior.
+func flushKey(job *model.Job) string {
+	if job.LeaseToken == "" {
+		return job.ID
+	}
+	return job.ID + "\x00" + job.LeaseToken
 }
 
 // sink returns a capability-style callback that records the typed output
@@ -140,14 +157,15 @@ func (e *Executor) sink(ctx context.Context, job *model.Job, capName string, sin
 		return nil
 	}
 	// Execute flushes the tail batch after run() returns. The flusher is
-	// stored per job ID as an ordered list because one job may register
-	// multiple sinks (api_extract, secret_extract, domain_extract) — each
-	// carries its own tail batch and must be flushed independently.
+	// stored per lease identity as an ordered list because one job may
+	// register multiple sinks (api_extract, secret_extract, domain_extract)
+	// — each carries its own tail batch and must be flushed independently.
+	key := flushKey(job)
 	e.flushMu.Lock()
 	if e.pendingFlush == nil {
 		e.pendingFlush = make(map[string][]func() error)
 	}
-	e.pendingFlush[job.ID] = append(e.pendingFlush[job.ID], flush)
+	e.pendingFlush[key] = append(e.pendingFlush[key], flush)
 	e.flushMu.Unlock()
 	return func(result any) error {
 		if e.outputs != nil {
@@ -416,12 +434,6 @@ func HTTP(p capability.HTTPProber, base capability.ProbeQuery) *Executor {
 		if err != nil {
 			return err
 		}
-		hosts := make([]string, 0, len(targets))
-		for _, t := range targets {
-			if t.URL != "" {
-				hosts = append(hosts, t.URL)
-			}
-		}
 		jp, err := policyOf(job)
 		query := base
 		if err != nil {
@@ -435,13 +447,19 @@ func HTTP(p capability.HTTPProber, base capability.ProbeQuery) *Executor {
 		}
 		g := guardOf(jp.Enforcement)
 		allowed := make([]model.ProbeTarget, 0, len(targets))
-		thosts := hosts[:0]
+		// Throttle by hostname, not by full URL: every path on one host must
+		// share that host's bucket (per-host and per-group limits are
+		// host-scoped). Passing t.URL made groupOf derive one group per path,
+		// silently defeating both limits.
+		thosts := make([]string, 0, len(targets))
 		for _, t := range targets {
 			if t.URL == "" || !g.hostAllowed(t.URL) {
 				continue
 			}
 			allowed = append(allowed, t)
-			thosts = append(thosts, t.URL)
+			if h := urlHost(t.URL); h != "" {
+				thosts = append(thosts, h)
+			}
 		}
 		if len(allowed) == 0 {
 			return nil
@@ -580,9 +598,19 @@ func TLS(ti capability.TLSInspector, base capability.TLSQuery) *Executor {
 	return e
 }
 
-// Crawl builds an Executor for the crawl capability.
+// Crawl builds an Executor for the standard katana crawl capability.
 func Crawl(c capability.WebCrawler, base capability.CrawlQuery) *Executor {
-	e := &Executor{capability: "crawl"}
+	return crawlWithCapability("crawl", c, base)
+}
+
+// RuntimeCrawl builds the browser-backed crawler. It shares the typed crawl
+// reducer but keeps a distinct capability for coverage and deployment gating.
+func RuntimeCrawl(c capability.WebCrawler, base capability.CrawlQuery) *Executor {
+	return crawlWithCapability("runtime_crawl", c, base)
+}
+
+func crawlWithCapability(name string, c capability.WebCrawler, base capability.CrawlQuery) *Executor {
+	e := &Executor{capability: name}
 	e.run = func(ctx context.Context, job *model.Job, records []json.RawMessage, emit model.EmitFunc) error {
 		roots, err := decode[model.CrawlRoot](records)
 		if err != nil {
@@ -617,7 +645,7 @@ func Crawl(c capability.WebCrawler, base capability.CrawlQuery) *Executor {
 		if err := e.throttle(ctx, job, hosts); err != nil {
 			return err
 		}
-		em, err := e.sink(ctx, job, "crawl", 0, emit)
+		em, err := e.sink(ctx, job, name, 0, emit)
 		if err != nil {
 			return err
 		}
@@ -735,8 +763,19 @@ func dropCatchAllRoots(ctx context.Context, urls []string, proxy string, headers
 	if probeTimeout <= 0 || probeTimeout > 3*time.Second {
 		probeTimeout = 3 * time.Second
 	}
+	if os.Getenv("XLENS_WAF_PROBE") == "off" {
+		return urls
+	}
 	originCache := map[string]bool{}
 	out := make([]string, 0, len(urls))
+	// One client (and transport) per sweep: origins share the connection
+	// pool, and the idle connections are released when the sweep returns.
+	var client *http.Client
+	defer func() {
+		if client != nil {
+			client.CloseIdleConnections()
+		}
+	}()
 	for _, u := range urls {
 		origin := vulnTargetOrigin(u)
 		if origin == "" {
@@ -745,7 +784,10 @@ func dropCatchAllRoots(ctx context.Context, urls []string, proxy string, headers
 		}
 		drop, cached := originCache[origin]
 		if !cached {
-			drop = catchAllOrigin(ctx, origin, proxy, headers, probeTimeout)
+			if client == nil {
+				client = newProbeClient(proxy, probeTimeout)
+			}
+			drop = probeCatchAll(ctx, client, origin, headers)
 			originCache[origin] = drop
 		}
 		if !drop {
@@ -812,12 +854,13 @@ func Generate(g capability.SubdomainGenerator, base capability.GeneratorQuery) *
 		if err != nil {
 			return err
 		}
-		if o, oerr := capOpts[policy.BruteforceOptions](jp); oerr != nil {
+		// The bruteforce option subtree is still validated (unknown keys are
+		// rejected); the words themselves come from the platform dictionary
+		// via the adapter wrapper, not from the per-scan options.
+		if _, oerr := capOpts[policy.BruteforceOptions](jp); oerr != nil {
 			return oerr
-		} else {
-			query = overlayGeneratorOptions(base, o)
-			applyGenerateExecution(&query, jp.ExecutionPolicy)
 		}
+		applyGenerateExecution(&query, jp.ExecutionPolicy)
 		hosts := make([]string, 0, len(names))
 		q := query
 		q.Samples = q.Samples[:0]
@@ -922,13 +965,16 @@ func APIExtract(x capability.APIExtractor, base capability.ExtractQuery) *Execut
 		if oerr != nil {
 			return oerr
 		}
-		query := overlayExtractOptions(base, o)
+		// Explicit snapshot bools (true AND false) override the wired base —
+		// the recon recipes pin {"secrets": false} on the api stage.
+		query := overlayExtractOptions(base, o, jp.Capability)
 		g := guardOf(jp.Enforcement)
 		q := query
 		q.Records = q.Records[:0]
 		q.Origins = q.Origins[:0]
 		seenOrigin := map[string]bool{}
 		seenSite := map[string]bool{}
+		eligibleSites := 0
 		var hosts []string
 		for _, r := range crawled {
 			if r.URL == "" {
@@ -951,10 +997,12 @@ func APIExtract(x capability.APIExtractor, base capability.ExtractQuery) *Execut
 			// are fetched by the extractor even when crawl records are sparse.
 			// This keeps JS/API coverage independent of the crawl stage. Cap
 			// the roots so a 2000-page crawl cannot turn one job into 2000
-			// extra page fetches.
-			if len(q.Sites) < maxExtractSites {
-				if site := pageLikeURL(r.URL); site != "" && !seenSite[site] && g.hostAllowed(site) {
-					seenSite[site] = true
+			// extra page fetches; dropped roots are Warn-logged (unique
+			// count only), never silent.
+			if site := pageLikeURL(r.URL); site != "" && g.hostAllowed(site) && !seenSite[site] {
+				seenSite[site] = true
+				eligibleSites++
+				if len(q.Sites) < maxExtractSites {
 					q.Sites = append(q.Sites, site)
 				}
 			}
@@ -962,6 +1010,7 @@ func APIExtract(x capability.APIExtractor, base capability.ExtractQuery) *Execut
 				hosts = append(hosts, h)
 			}
 		}
+		warnTruncated("api_extract", job, len(q.Sites), eligibleSites)
 		if len(q.Records) == 0 && len(q.Sites) == 0 {
 			return nil
 		}
@@ -1006,13 +1055,34 @@ func APIExtract(x capability.APIExtractor, base capability.ExtractQuery) *Execut
 		defer cancel()
 		err = x.Extract(extractCtx, q, func(res capability.ExtractCandidate) error { return em(res) },
 			func(res capability.SecretResult) error { return emSecret(res) },
-			func(res capability.DomainResult) error { return emDomain(res) })
+			func(res capability.DomainResult) error { return emDomain(res) },
+			func(res capability.JSDocumentResult) error { return em(res) })
 		if err != nil && errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil {
 			return nil
 		}
 		return err
 	}
 	return e
+}
+
+// warnTruncated reports a per-job target bound that actually dropped scan
+// surface: a silent cap lets an operator read "10 failed findings" off a
+// full result while the job never touched 300 more targets. The warning
+// carries scan/stage/job identity and counts only — never target URLs or
+// (for sensitive_scan) any body content.
+func warnTruncated(capabilityName string, job *model.Job, kept, eligible int) {
+	if eligible <= kept {
+		return
+	}
+	slog.Warn("job targets truncated by per-job bound",
+		"capability", capabilityName,
+		"scan", job.ScanID,
+		"stage", job.StageID,
+		"job", job.ID,
+		"kept", kept,
+		"dropped", eligible-kept,
+		"action", "split the batch into smaller jobs to cover the dropped targets",
+	)
 }
 
 func urlHost(raw string) string {
@@ -1119,11 +1189,10 @@ func Fuzz(f capability.WebFuzzer, base capability.FuzzQuery) *Executor {
 }
 
 // overlayFuzzOptions merges per-scan FuzzOptions onto the platform-default
-// base query (non-zero values win — the standard overlay discipline).
+// base query (non-zero values win — the standard overlay discipline). The
+// wordlist is not an overlay: the dictionary adapter injects the platform
+// "web-dir" dictionary.
 func overlayFuzzOptions(base capability.FuzzQuery, o policy.FuzzOptions) capability.FuzzQuery {
-	if o.Wordlist != "" {
-		base.Wordlist = o.Wordlist
-	}
 	if o.Extensions != "" {
 		base.Extensions = o.Extensions
 	}

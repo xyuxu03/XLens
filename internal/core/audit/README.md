@@ -76,7 +76,7 @@ REST 读入口是 `GET /api/v1/audit-logs`，仅 `system_admin` 可访问。`Sto
 - 出：仅标准库 `context`、`time`、`encoding/json`。
 - 入：`internal/api/router.go`（中间件写 Actor、REST 读接口）、`internal/mcp/policy.go`（工具调用审计）、
   `internal/service/{audit,scan,proxy,notification,false_positive}.go`、`internal/storage/{audit_repo,store}.go`、
-  `internal/storage/mem`、`cmd/xlens/main.go`（清理任务）。
+  `cmd/xlens/main.go`（清理任务）。
 - 红线：不得 import ProjectDiscovery；也不应反向依赖 storage/service。
 
 ## 失败模式与日志

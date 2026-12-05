@@ -7,25 +7,24 @@
 
 本包实现 `capability.SubdomainEnumerator` 的 `Enumerate(ctx, SubdomainQuery, emit)`：调用 subfinder 的被动数据源为单个根域枚举子域，并把每条结果归一化为 `capability.Subdomain{Host, Source}`。它不负责 DNS 验证（由 dnsx 的 resolve 阶段完成）、不负责去重与入库（reduce/merger）、不负责决定用哪些源（由 policy 的 `SubdomainOptions.Sources` 覆盖配置）。
 
-对外最重要的符号：`New(Config, *slog.Logger) *Adapter`、`DefaultConfig()`、`ProvidersConfigured(providerConfig string) bool`。主链路位置是 `exec.Subdomain(subAd, base)` → 本包 → `worker` 的 emit。
+对外最重要的符号：`New(Config, *slog.Logger) *Adapter`、`DefaultConfig()`。主链路位置是 `exec.Subdomain(subAd, base)` → 本包 → `worker` 的 emit。
 
 ## 文件清单
 
 | 文件 | 职责 |
 |---|---|
-| adapter.go | `Config`/`Adapter`/`New`，`Enumerate`，`ProvidersConfigured`，`sourceTimeout` 与 `subRunner` 池化 |
+| adapter.go | `Config`/`Adapter`/`New`，`Enumerate`，`sourceTimeout` 与 `subRunner` 池化 |
 | timeout_test.go | 只测 `sourceTimeout` 的取值边界 |
 
 ## 对外契约（Use this package）
 
 `New(cfg Config, log *slog.Logger) *Adapter`：零值配置补齐 `Threads=10`、`TimeoutSec=60`、`MaxEnumMinutes=8`；`log == nil` 回退 `slog.Default()`；首次构造把 gologger 调到 Error。`Config` 字段：
 
-- `ProviderConfig`：provider-config 路径，空则用 subfinder 默认查找。
 - `Sources` / `ExcludeSources`：默认源与排除源，均为 `[]string`。
 - `Threads` / `TimeoutSec`：单源线程数（默认 10）与每源 HTTP 超时秒数（默认 60）。
 - `MaxEnumMinutes`：单域枚举总时长分钟数（默认 8）。
 
-`ProvidersConfigured(path)` 判断被动源凭据是否可用：显式路径直接为真；否则检查 `~/.config/projectdiscovery/provider-config.yaml`、`provider-config.toml` 与 `/root/.config/...`。该结果在启动时写入 `service.SubfinderConfigured`，用于 `/capabilities` 与 MCP 如实报告子域覆盖能力。
+
 
 `(*Adapter).Enumerate` 的参数语义：
 
@@ -51,14 +50,13 @@
 ## 依赖
 
 - 出：`internal/capability`（契约）、`internal/adapter/adapterpool`（runner 复用）、`internal/netx`（代理 scheme）；PD 的 `subfinder/v2/pkg/runner`、`resolve`、`goflags`、`gologger`。
-- 入：`cmd/xlens` 的 `buildExecutors` 与 `ProvidersConfigured` 启动检查；`internal/scanner/exec` 通过 `capability.SubdomainEnumerator` 使用。
+- 入：`cmd/xlens` 的 `buildExecutors`；`internal/scanner/exec` 通过 `capability.SubdomainEnumerator` 使用。
 - 红线：禁止 import `internal/api`、`internal/mcp`、`internal/service`。未发现违例。
 
 ## 失败模式与日志
 
 - runner 构造失败：返回 `create subfinder runner: %w`，整个 job 失败（不会重试）。
 - 单个域枚举失败：返回包错；ctx 取消优先返回 `ctx.Err()`。代理不支持时 Warn（键 `proxy_scheme`）并直连。
-- 无凭据：本包不报错，`ProvidersConfigured` 为假时由 `cmd/xlens` 打印覆盖度告警（键 `hint`）。
 - 引擎自身日志：gologger 级别被压到 Error，不向 stderr 刷屏。
 
 ## 测试

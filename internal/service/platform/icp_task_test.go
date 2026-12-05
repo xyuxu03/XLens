@@ -11,14 +11,13 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
-	"path/filepath"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/require"
 
 	"github.com/xyuxu/xlens/internal/enrich/icp"
-	"github.com/xyuxu/xlens/internal/storage"
+	"github.com/xyuxu/xlens/internal/storage/storagetest"
 )
 
 func captchaPNG(t *testing.T) string {
@@ -68,13 +67,8 @@ func fakeMIIT(t *testing.T) *httptest.Server {
 }
 
 func TestICPTaskRecoveryCompletesInterruptedTask(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "test.db")
+	store := storagetest.Open(t)
 	ctx := context.Background()
-	require.NoError(t, storage.Migrate(ctx, path))
-	db, err := storage.Connect(ctx, path)
-	require.NoError(t, err)
-	defer db.Close()
-	store := storage.NewStore(db)
 	srv := fakeMIIT(t)
 	defer srv.Close()
 	client, err := icp.New(icp.Config{BaseURL: srv.URL, Interval: time.Millisecond, CacheTTL: time.Minute})
@@ -94,13 +88,8 @@ func TestICPTaskRecoveryCompletesInterruptedTask(t *testing.T) {
 }
 
 func TestICPTaskLifecycle(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "test.db")
+	store := storagetest.Open(t)
 	ctx := context.Background()
-	require.NoError(t, storage.Migrate(ctx, path))
-	db, err := storage.Connect(ctx, path)
-	require.NoError(t, err)
-	defer db.Close()
-	store := storage.NewStore(db)
 
 	srv := fakeMIIT(t)
 	defer srv.Close()

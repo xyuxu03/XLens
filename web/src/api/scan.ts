@@ -61,48 +61,6 @@ export function fetchCreateBatch(data: Api.Scan.CreateBatchRequest) {
   })
 }
 
-/** List batches (GET /batches?project_id&limit&offset). */
-export function fetchListBatches(params?: {
-  project_id?: string
-  limit?: number
-  offset?: number
-}) {
-  return request<Api.Scan.BatchList>({ url: '/batches', params })
-}
-
-export function fetchGetBatch(id: string) {
-  return request<Api.Scan.BatchView>({
-    url: `/batches/${encodeURIComponent(id)}`,
-  })
-}
-
-export function fetchBatchResults(id: string) {
-  return request<Api.Scan.BatchResults>({
-    url: `/batches/${encodeURIComponent(id)}/results`,
-  })
-}
-
-export function fetchStopBatch(id: string) {
-  return request<Api.Scan.BatchView>({
-    url: `/batches/${encodeURIComponent(id)}/stop`,
-    method: 'post',
-  })
-}
-
-/** List discovery runs (GET /discoveries) — bare array. */
-export function fetchListDiscoveries(params?: {
-  project_id?: string
-  limit?: number
-}) {
-  return request<Api.Scan.Scan[]>({ url: '/discoveries', params })
-}
-
-export function fetchGetDiscovery(id: string) {
-  return request<Api.Scan.ScanDetail>({
-    url: `/discoveries/${encodeURIComponent(id)}`,
-  })
-}
-
 /** Estimate expansion (POST /scans/estimate). */
 export function fetchEstimateScan(data: Api.Scan.CreateScanRequest) {
   return request<Api.Scan.CreateScanResult>({
@@ -164,14 +122,6 @@ export function fetchRestartScan(id: string) {
   return request<Api.Scan.CreateScanResult>({
     url: `/scans/${encodeURIComponent(id)}/restart`,
     method: 'post',
-  })
-}
-
-export function fetchAppendStage(id: string, stage: Partial<Api.Scan.Stage>) {
-  return request<{ status: string }>({
-    url: `/scans/${id}/append_stage`,
-    method: 'post',
-    data: stage,
   })
 }
 

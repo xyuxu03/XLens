@@ -58,7 +58,7 @@ export function useProjectScanTotals(projectIds: string[]) {
   }
 }
 
-export type ProxyOption = {
+type ProxyOption = {
   /** egress_policy.proxy_id 取值：''=平台默认，'direct'=直连，其余为代理条目 id */
   value: string
   label: string

@@ -5,7 +5,7 @@ package merger
 
 import (
 	"context"
-	"encoding/json"
+	"fmt"
 	"log/slog"
 	"net/netip"
 	"strings"
@@ -85,32 +85,69 @@ func (m *Merger) relationAllowed(rel asset.FindingRelation) (bool, error) {
 // WithClock injects a clock (tests).
 func (m *Merger) WithClock(now func() time.Time) *Merger { m.now = now; return m }
 
-// Process ingests one finding. It returns false when the finding was dropped by
-// egress or strict scope enforcement. Endpoint findings additionally upsert
-// the canonical endpoint table (M6, architecture §9). An egress drop is
-// Warn-logged (not silent): "0 assets with no error" is the symptom operators
-// report, and the cause must be visible in the scan log.
-func (m *Merger) Process(ctx context.Context, f asset.Finding) (bool, error) {
+// accept enforces the scope/egress policy for one finding (the shared gate
+// of the single-finding path and the batch path). It returns false when the
+// finding must be dropped. In detect mode it tags the local copy out_of_scope.
+// Callers pass their own finding copy: the tag append only ever affects that
+// copy.
+func (m *Merger) accept(f *asset.Finding) bool {
 	inScope := m.cfg.Scope.InScope(f.Type, f.Value)
 	// "Explicitly scoped": a non-empty scope that actually contains this
 	// subject. An empty scope is unrestricted, so it must NOT be treated as
 	// intent — otherwise it would bypass the egress safety net entirely.
 	explicitlyScoped := !m.cfg.Scope.Empty() && inScope
-	if ip, ok := findingIP(f); ok && !m.cfg.Egress.Allowed(ip) && !explicitlyScoped {
+	if ip, ok := findingIP(*f); ok && !m.cfg.Egress.Allowed(ip) && !explicitlyScoped {
 		// Explicit operator intent wins over the safety net: a target the
 		// project scope declares is scanned on purpose, even when it resolves
 		// to a private address (the primary XLens use case). Out-of-scope
 		// private/metadata addresses stay blocked.
 		m.log.Warn("finding dropped by egress policy (set egress.deny_private=false or widen scope to allow it)",
 			"type", f.Type, "value", f.Value, "ip", ip)
-		return false, nil
+		return false
 	}
 	if !inScope {
 		if m.cfg.Enforcement == Strict {
 			m.log.Debug("finding dropped out of scope", "type", f.Type, "value", f.Value)
-			return false, nil
+			return false
 		}
 		f.Tags = append(f.Tags, "out_of_scope")
+	}
+	return true
+}
+
+// Process ingests one finding. It returns false when the finding was dropped by
+// egress or strict scope enforcement. Endpoint findings additionally upsert
+// the canonical endpoint table (M6, architecture §9). An egress drop is
+// Warn-logged (not silent): "0 assets with no error" is the symptom operators
+// report, and the cause must be visible in the scan log.
+func (m *Merger) Process(ctx context.Context, f asset.Finding) (bool, error) {
+	if !m.accept(&f) {
+		return false, nil
+	}
+	// Content evidence FIRST: a finding that promises a body must never be
+	// reported as ingested without its blob. Failure here fails the finding
+	// (and therefore the job) — no asset-written-but-evidence-missing state.
+	// The body itself never enters attrs/observation JSON: assets reference
+	// the shared blob by the body_hash attr only.
+	if f.Content != nil {
+		if len(f.Content.Body) == 0 {
+			return false, fmt.Errorf("finding %s@%s: empty content evidence", f.Type, f.Value)
+		}
+		cs, ok := m.store.(asset.ContentStore)
+		if !ok {
+			return false, fmt.Errorf("finding %s@%s: store has no content support, refusing to drop evidence", f.Type, f.Value)
+		}
+		if f.Content.Hash == "" {
+			f.Content.Hash = asset.ContentHash(f.Content.Body)
+		}
+		if err := cs.PutContentBlob(ctx, f.Content.Hash, f.Content.ContentType, f.Content.Body); err != nil {
+			return false, fmt.Errorf("persist content evidence for %s@%s: %w", f.Type, f.Value, err)
+		}
+		if f.Attrs == nil {
+			f.Attrs = map[string]any{}
+		}
+		f.Attrs["body_hash"] = f.Content.Hash
+		f.Content.Body = nil // keep the in-memory copy bounded after persist
 	}
 	a, err := m.graph.Ingest(ctx, m.cfg.ProjectID, m.cfg.ScanID, f)
 	if err != nil {
@@ -121,6 +158,9 @@ func (m *Merger) Process(ctx context.Context, f asset.Finding) (bool, error) {
 			return false, err
 		}
 	}
+	// A JS document's observation state is its content-addressed logical
+	// version: repeated (URL, body_hash) writes converge on one observation,
+	// while a changed body creates a second state and keeps the old history.
 	obs := &model.Observation{
 		ID:           uuid.NewString(),
 		ScanID:       m.cfg.ScanID,
@@ -128,7 +168,7 @@ func (m *Merger) Process(ctx context.Context, f asset.Finding) (bool, error) {
 		Capability:   m.cfg.Capability,
 		SubjectType:  a.Type,
 		SubjectValue: a.Value,
-		State:        DefaultState(a.Type),
+		State:        observationState(f, DefaultState(a.Type)),
 		Attrs:        a.Attrs,
 		ObservedAt:   m.now(),
 	}
@@ -138,40 +178,12 @@ func (m *Merger) Process(ctx context.Context, f asset.Finding) (bool, error) {
 	return true, nil
 }
 
-// upsertEndpoint maps an Endpoint finding ("METHOD URL" + attrs) onto the
-// canonical endpoint row, keyed (project, method, url) with first/last seen.
+// upsertEndpoint maps an Endpoint finding onto the canonical endpoint row,
+// keyed (project, method, url) with first/last seen.
 func (m *Merger) upsertEndpoint(ctx context.Context, f asset.Finding) error {
-	method, u, _ := strings.Cut(f.Value, " ")
-	if u == "" {
-		u = method
-		method = "GET"
-	}
-	if u == "" {
+	e := endpointFrom(m.cfg.ProjectID, f, m.now())
+	if e == nil {
 		return nil
-	}
-	now := m.now()
-	status := intAttr(f.Attrs, "status_code")
-	e := &model.Endpoint{
-		ID:          uuid.NewString(),
-		ProjectID:   m.cfg.ProjectID,
-		Method:      method,
-		URL:         u,
-		ContentType: strAttr(f.Attrs, "content_type"),
-		StatusCode:  status,
-		// AuthRequired is derived from the observed status: a 401/403 means the
-		// endpoint demands credentials. Unknown/public endpoints stay false so
-		// agents can distinguish "needs auth" from "no data yet".
-		AuthRequired: status == 401 || status == 403,
-		Source:       firstNonEmpty(strAttr(f.Attrs, "source"), f.Source, "manual"),
-		Confidence:   firstNonEmpty(strAttr(f.Attrs, "confidence"), "candidate"),
-		From:         strAttr(f.Attrs, "from"),
-		FirstSeen:    now,
-		LastSeen:     now,
-	}
-	if raw, ok := f.Attrs["params"]; ok {
-		if b, err := json.Marshal(raw); err == nil {
-			_ = json.Unmarshal(b, &e.Params)
-		}
 	}
 	return m.store.UpsertEndpoint(ctx, e)
 }
@@ -241,4 +253,15 @@ func DefaultState(t asset.Type) string {
 	default:
 		return "present"
 	}
+}
+
+// observationState specializes the observation idempotency key for JS document
+// findings. The scan/stage/subject keys stay unchanged; the state becomes
+// "js_body:<sha256>", so one unchanged JS URL cannot create duplicate logical
+// versions while a changed body preserves the prior observation and blob.
+func observationState(f asset.Finding, fallback string) string {
+	if f.Source != "js_document" || f.Content == nil || f.Content.Hash == "" {
+		return fallback
+	}
+	return "js_body:" + f.Content.Hash
 }

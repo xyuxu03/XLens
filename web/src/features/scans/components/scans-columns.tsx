@@ -6,7 +6,7 @@ import { StatusBadge } from '@/components/shared'
 import { strategyVisual, targetSummary } from '../utils'
 import { ScansRowActions, type ScanRowContext } from './scans-row-actions'
 
-export type ScanColumnContext = ScanRowContext & {
+type ScanColumnContext = ScanRowContext & {
   /** 项目 id → 名称 */
   projectName: (projectId: string) => string
   /** pipeline → 策略标题 */

@@ -153,15 +153,18 @@ export function ServerDataTable<TData>({
           </TableHeader>
           <TableBody>
             {showInitialLoading
-              ? Array.from({ length: 5 }, (_, rowIndex) => (
-                  <TableRow key={`loading-${rowIndex}`}>
-                    {table.getVisibleLeafColumns().map((column) => (
-                      <TableCell key={column.id}>
-                        <Skeleton className='h-4 w-full max-w-40' />
-                      </TableCell>
-                    ))}
-                  </TableRow>
-                ))
+              ? Array.from(
+                  { length: Math.min(pagination.pageSize, 10) },
+                  (_, rowIndex) => (
+                    <TableRow key={`loading-${rowIndex}`}>
+                      {table.getVisibleLeafColumns().map((column) => (
+                        <TableCell key={column.id}>
+                          <Skeleton className='h-4 w-full max-w-40' />
+                        </TableCell>
+                      ))}
+                    </TableRow>
+                  )
+                )
               : null}
             {!showInitialLoading && table.getRowModel().rows.length
               ? table.getRowModel().rows.map((row) => (

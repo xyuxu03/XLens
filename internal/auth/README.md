@@ -7,7 +7,7 @@
 
 `internal/auth` 实现 XLens 的账号认证面：argon2id 密码哈希、HS256 JWT 的 access/refresh 双 token、登录/刷新/首启注册、用户管理，以及两种 MCP 凭据（配置里的静态 master token 与控制台签发的 `xlens_` token）。对外核心类型是 `Service`（账号与会话）、`TokenManager`（签发/校验）和 `MCPTokenService`（MCP token 生命周期与全局开关）。`Principal` 是认证后的身份载体，供 REST/MCP 中间件做角色判断与审计归属。
 
-本包**不负责** HTTP Basic、viewer 只读的 HTTP 方法检查、MCP 工具级策略或用户数据的持久化；持久化通过 `user.Store` / `user.MCPTokenStore` 注入（生产为 `internal/storage`，测试为 `internal/storage/mem`）。
+本包**不负责** HTTP Basic、viewer 只读的 HTTP 方法检查、MCP 工具级策略或用户数据的持久化；持久化通过 `user.Store` / `user.MCPTokenStore` 注入（生产为 `internal/storage`，测试为 `internal/storage/storagetest`）。
 
 ## 文件清单
 
@@ -99,6 +99,6 @@
 
 ## 延伸阅读
 
-- [internal/storage](../storage/README.md)：账号与 token 的 SQLite 持久化（`user.Store`/`user.MCPTokenStore` 的生产实现）。
-- [internal/storage/mem](../storage/mem/README.md)：认证测试使用的内存实现。
+- [internal/storage](../storage/README.md)：账号与 token 的 PostgreSQL 持久化（`user.Store`/`user.MCPTokenStore` 的生产实现）。
+- `internal/storage/storagetest`：认证测试使用的隔离 PostgreSQL 实例。
 - [docs/module-map.md](../../docs/module-map.md)：分层与 depguard 红线。

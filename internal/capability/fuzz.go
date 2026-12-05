@@ -6,12 +6,13 @@ import (
 )
 
 // FuzzQuery is the input for in-process directory/content fuzzing. Roots are
-// the live web origins to fuzz; the wordlist provides the path candidates.
+// the live web origins to fuzz; Words provides the path candidates (the
+// platform "web-dir" dictionary; empty falls back to the adapter default).
 type FuzzQuery struct {
 	Roots      []string
-	Wordlist   string // comma-separated candidate paths (no leading slash)
-	Extensions string // comma-separated extensions appended to candidates (e.g. ".php,.bak")
-	Method     string // GET (default) or POST
+	Words      []string // candidate paths (no leading slash)
+	Extensions string   // comma-separated extensions appended to candidates (e.g. ".php,.bak")
+	Method     string   // GET (default) or POST
 	Headers    map[string]string
 	Rate       int           // threads per root
 	MaxTime    time.Duration // per-root wall-clock cap

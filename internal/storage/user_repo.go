@@ -9,7 +9,7 @@ import (
 	"github.com/xyuxu/xlens/internal/core/user"
 )
 
-// UserRepo persists accounts in SQLite.
+// UserRepo persists accounts in PostgreSQL.
 type UserRepo struct {
 	db *sql.DB
 }
@@ -19,7 +19,7 @@ func NewUserRepo(db *sql.DB) *UserRepo { return &UserRepo{db: db} }
 func (r *UserRepo) CreateUser(ctx context.Context, u *user.User) error {
 	_, err := r.db.ExecContext(ctx, `
 INSERT INTO xlens_user (id, username, password_hash, role, disabled, created_at, last_login_at)
-VALUES (?, ?, ?, ?, ?, ?, ?)`,
+VALUES ($1, $2, $3, $4, $5, $6, $7)`,
 		u.ID, u.Username, u.PasswordHash, string(u.Role), u.Disabled, formatTime(u.CreatedAt), nullableTime(u.LastLoginAt))
 	if isUniqueViolation(err) {
 		return user.ErrConflict
@@ -27,12 +27,17 @@ VALUES (?, ?, ?, ?, ?, ?, ?)`,
 	return err
 }
 
-// RegisterUser inserts the bootstrap account in one BEGIN IMMEDIATE
-// transaction. The same transaction closes registration as soon as a
+// RegisterUser inserts the bootstrap account in one transaction guarded by a
+// PostgreSQL advisory lock. The same transaction closes registration as soon as a
 // system_admin exists, so concurrent first registrations cannot create a
 // second (viewer) account.
 func (r *UserRepo) RegisterUser(ctx context.Context, u *user.User) error {
-	return immediateTx(ctx, r.db, func(conn *sql.Conn) error {
+	return withTx(ctx, r.db, func(conn *sql.Tx) error {
+		// Serialize first-registration attempts across processes: the
+		// advisory lock is scoped to this database and released at commit.
+		if _, err := conn.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtext('xlens-register-user')::bigint)`); err != nil {
+			return err
+		}
 		var sysAdmins int
 		if err := conn.QueryRowContext(ctx,
 			`SELECT count(*) FROM xlens_user WHERE role = 'system_admin'`).Scan(&sysAdmins); err != nil {
@@ -44,7 +49,7 @@ func (r *UserRepo) RegisterUser(ctx context.Context, u *user.User) error {
 		u.Role = user.RoleSystemAdmin
 		_, err := conn.ExecContext(ctx, `
 INSERT INTO xlens_user (id, username, password_hash, role, disabled, created_at, last_login_at)
-VALUES (?, ?, ?, ?, ?, ?, ?)`,
+VALUES ($1, $2, $3, $4, $5, $6, $7)`,
 			u.ID, u.Username, u.PasswordHash, string(u.Role), u.Disabled, formatTime(u.CreatedAt), nullableTime(u.LastLoginAt))
 		if isUniqueViolation(err) {
 			return user.ErrConflict
@@ -85,7 +90,7 @@ func scanUser(row *sql.Rows) (*user.User, error) {
 }
 
 func (r *UserRepo) GetUser(ctx context.Context, id string) (*user.User, error) {
-	rows, err := r.db.QueryContext(ctx, userSelect+" WHERE id = ?", id)
+	rows, err := r.db.QueryContext(ctx, userSelect+" WHERE id = $1", id)
 	if err != nil {
 		return nil, err
 	}
@@ -100,7 +105,7 @@ func (r *UserRepo) GetUser(ctx context.Context, id string) (*user.User, error) {
 }
 
 func (r *UserRepo) GetUserByName(ctx context.Context, username string) (*user.User, error) {
-	rows, err := r.db.QueryContext(ctx, userSelect+" WHERE username = ?", username)
+	rows, err := r.db.QueryContext(ctx, userSelect+" WHERE username = $1", username)
 	if err != nil {
 		return nil, err
 	}
@@ -123,19 +128,19 @@ func (r *UserRepo) ListUsers(ctx context.Context) ([]*user.User, error) {
 }
 
 func (r *UserRepo) UpdateUserPassword(ctx context.Context, id, passwordHash string) error {
-	return r.updateUser(ctx, id, `UPDATE xlens_user SET password_hash = ?, session_version = session_version + 1 WHERE id = ?`, passwordHash, id)
+	return r.updateUser(ctx, id, `UPDATE xlens_user SET password_hash = $1, session_version = session_version + 1 WHERE id = $2`, passwordHash, id)
 }
 
 func (r *UserRepo) UpdateUserRole(ctx context.Context, id string, role user.Role) error {
-	return r.updateUser(ctx, id, `UPDATE xlens_user SET role = ?, session_version = session_version + 1 WHERE id = ?`, string(role), id)
+	return r.updateUser(ctx, id, `UPDATE xlens_user SET role = $1, session_version = session_version + 1 WHERE id = $2`, string(role), id)
 }
 
 func (r *UserRepo) SetUserDisabled(ctx context.Context, id string, disabled bool) error {
-	return r.updateUser(ctx, id, `UPDATE xlens_user SET disabled = ?, session_version = session_version + 1 WHERE id = ?`, disabled, id)
+	return r.updateUser(ctx, id, `UPDATE xlens_user SET disabled = $1, session_version = session_version + 1 WHERE id = $2`, disabled, id)
 }
 
 func (r *UserRepo) TouchLogin(ctx context.Context, id string, at time.Time) error {
-	_, err := r.db.ExecContext(ctx, `UPDATE xlens_user SET last_login_at = ? WHERE id = ?`, formatTime(at), id)
+	_, err := r.db.ExecContext(ctx, `UPDATE xlens_user SET last_login_at = $1 WHERE id = $2`, formatTime(at), id)
 	return err
 }
 
@@ -156,13 +161,4 @@ func (r *UserRepo) updateUser(ctx context.Context, id, query string, args ...any
 		return user.ErrNotFound
 	}
 	return nil
-}
-
-// isUniqueViolation reports a SQLite unique-constraint error (SQLITE_CONSTRAINT_UNIQUE).
-func isUniqueViolation(err error) bool {
-	var sqliteErr interface{ Code() int }
-	if errors.As(err, &sqliteErr) {
-		return sqliteErr.Code() == 2067
-	}
-	return false
 }

@@ -2,23 +2,16 @@ package project
 
 import (
 	"context"
-	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 
 	"github.com/xyuxu/xlens/internal/storage"
+	"github.com/xyuxu/xlens/internal/storage/storagetest"
 )
 
 func newServiceTestStore(t *testing.T) *storage.Store {
-	t.Helper()
-	path := filepath.Join(t.TempDir(), "test.db")
-	ctx := context.Background()
-	require.NoError(t, storage.Migrate(ctx, path))
-	db, err := storage.Connect(ctx, path)
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = db.Close() })
-	return storage.NewStore(db)
+	return storagetest.Open(t)
 }
 
 func TestEnsureReconProject(t *testing.T) {

@@ -1,29 +1,21 @@
 import {
-  Bell,
   BookOpen,
-  Bot,
   Braces,
   CalendarClock,
-  Cloud,
   Database,
   FileCheck2,
   FolderKanban,
-  Gauge,
-  KeyRound,
   LayoutDashboard,
   Radar,
   ScanSearch,
-  ScrollText,
-  Server,
   Settings,
-  UserCog,
+  ShieldAlert,
+  Wifi,
 } from 'lucide-react'
 import { type NavGroup, type NavItem } from '../types'
 
 /**
  * XLens 导航信息架构。
- *
- * 新页面路由暂未在 routeTree 中注册，URL 以字符串配置，由主代理统一接线。
  */
 export const navigationGroups: NavGroup[] = [
   {
@@ -50,9 +42,19 @@ export const navigationGroups: NavGroup[] = [
         icon: CalendarClock,
       },
       {
+        title: '页面监控',
+        url: '/page-watches',
+        icon: Wifi,
+      },
+      {
         title: '资产中心',
         url: '/assets',
         icon: Database,
+      },
+      {
+        title: '敏感规则',
+        url: '/sensitive-rules',
+        icon: ShieldAlert,
       },
       {
         title: '端点 / API',
@@ -62,13 +64,8 @@ export const navigationGroups: NavGroup[] = [
     ],
   },
   {
-    title: '智能与情报',
+    title: '情报',
     items: [
-      {
-        title: 'AI 工作台',
-        url: '/ai',
-        icon: Bot,
-      },
       {
         title: '情报监控',
         url: '/intel',
@@ -91,61 +88,9 @@ export const navigationGroups: NavGroup[] = [
     items: [
       {
         title: '系统设置',
+        url: '/settings',
         icon: Settings,
         roles: ['admin', 'system_admin'],
-        items: [
-          {
-            title: '通用设置',
-            url: '/settings',
-          },
-          {
-            title: '运行与安全',
-            url: '/settings/runtime',
-            icon: Gauge,
-            roles: ['system_admin'],
-          },
-          {
-            title: '代理池',
-            url: '/settings/proxy',
-            icon: Server,
-            roles: ['system_admin'],
-          },
-          {
-            title: 'CDN 规则',
-            url: '/settings/cdn',
-            icon: Cloud,
-            roles: ['system_admin'],
-          },
-          {
-            title: '数据富化',
-            url: '/settings/enrich',
-            icon: Database,
-            roles: ['system_admin'],
-          },
-          {
-            title: '通知设置',
-            url: '/settings/notifications',
-            icon: Bell,
-          },
-          {
-            title: 'MCP 中心',
-            url: '/settings/mcp',
-            icon: KeyRound,
-            roles: ['system_admin'],
-          },
-          {
-            title: '用户与角色',
-            url: '/settings/users',
-            icon: UserCog,
-            roles: ['system_admin'],
-          },
-          {
-            title: '审计日志',
-            url: '/settings/audit',
-            icon: ScrollText,
-            roles: ['system_admin'],
-          },
-        ],
       },
     ],
   },
@@ -179,7 +124,7 @@ export function filterNavItemsByRole(
 }
 
 /** 面包屑信息 */
-export type NavTrail = {
+type NavTrail = {
   groupTitle: string
   /** 从父到子 */
   titles: string[]

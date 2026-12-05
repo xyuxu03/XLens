@@ -21,8 +21,8 @@ type Proxy struct {
 	UpdatedAt time.Time `json:"updated_at"`
 }
 
-// ProxyStore persists the proxy pool. Implemented by the SQLite store and
-// the in-memory test store.
+// ProxyStore persists the proxy pool. Implemented by the storage layer's
+// repository.
 type ProxyStore interface {
 	CreateProxy(ctx context.Context, p *Proxy) error
 	GetProxy(ctx context.Context, id string) (*Proxy, error)

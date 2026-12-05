@@ -10,7 +10,7 @@ import { ApiError, apiErrorFromResponse } from './errors'
  * Raw refresh call. It deliberately bypasses axios so the refresh request can
  * never recursively enter the 401 interceptor.
  */
-export async function requestRefreshToken(
+async function requestRefreshToken(
   refreshToken: string
 ): Promise<Api.Auth.LoginToken> {
   const response = await fetch(apiUrl('/auth/refreshToken'), {

@@ -1,9 +1,7 @@
 import { useMemo, useState } from 'react'
 import { getRouteApi } from '@tanstack/react-router'
-import { fetchAllAssets } from '@/api'
-import { DownloadIcon, RotateCwIcon, SlidersHorizontalIcon } from 'lucide-react'
+import { RotateCwIcon, SlidersHorizontalIcon } from 'lucide-react'
 import { toast } from 'sonner'
-import { getErrorMessage } from '@/lib/handle-server-error'
 import { useCapabilities } from '@/hooks/use-capabilities'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -21,6 +19,7 @@ import {
   PageHeader,
   type FilterChip,
 } from '@/components/shared'
+import { AssetsExportButton } from '@/components/workbench'
 import { AssetAdvancedFilters } from './components/asset-advanced-filters'
 import { AssetBulkBar } from './components/asset-bulk-bar'
 import {
@@ -36,7 +35,6 @@ import {
   buildAssetSelectionQuery,
   dimensionByKey,
   dimensionIsScannable,
-  exportAssetsCsv,
   SEVERITY_OPTIONS,
   SINCE_OPTIONS,
   type AssetFilterValues,
@@ -81,7 +79,6 @@ export function Assets() {
   const [detailAsset, setDetailAsset] = useState<Api.Asset.Asset | null>(null)
   const [riskOpen, setRiskOpen] = useState(false)
   const [rowSelection, setRowSelection] = useState<Record<string, boolean>>({})
-  const [exporting, setExporting] = useState(false)
 
   const queryParams = useMemo(
     () =>
@@ -244,23 +241,6 @@ export function Assets() {
     (since ? 1 : 0) +
     (includeSuppressed ? 1 : 0)
 
-  async function exportCsv() {
-    setExporting(true)
-    try {
-      const all = await fetchAllAssets({
-        ...queryParams,
-        limit: undefined,
-        offset: undefined,
-      })
-      exportAssetsCsv(all, dimension)
-      toast.success(`已导出 ${all.length} 条${dimension.label}`)
-    } catch (error) {
-      toast.error(getErrorMessage(error, '导出失败'))
-    } finally {
-      setExporting(false)
-    }
-  }
-
   const dimensionColumns = buildAssetColumns(dimension, {
     onDetail: setDetailAsset,
     onCopy: (asset) => {
@@ -284,16 +264,17 @@ export function Assets() {
         description='按 16 个维度检索、下钻与治理全平台资产'
         actions={
           <>
-            <Button
-              type='button'
-              variant='outline'
-              size='sm'
-              onClick={() => void exportCsv()}
-              disabled={exporting || total === 0}
-            >
-              <DownloadIcon />
-              {exporting ? '导出中…' : '导出 CSV'}
-            </Button>
+            <AssetsExportButton
+              params={{
+                project_id: projectId || undefined,
+                search: q.trim() || undefined,
+                severity: severity || undefined,
+                type: dimension.types,
+                include_suppressed: includeSuppressed || undefined,
+              }}
+              basename={`xlens-assets-${dimension.key}`}
+              disabled={total === 0}
+            />
             <Button
               type='button'
               variant='ghost'

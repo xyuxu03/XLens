@@ -26,6 +26,8 @@ type ScanOverviewTabProps = {
   summary?: Api.Scan.ScanSummary
   targets?: Api.Scan.TargetSetView
   projectName: string
+  /** human title of the scan's fixed discovery recipe (strategy) */
+  strategyTitle?: string
 }
 
 type Metric = {
@@ -95,6 +97,7 @@ export function ScanOverviewTab({
   summary,
   targets,
   projectName,
+  strategyTitle,
 }: ScanOverviewTabProps) {
   const assetCounts = summary?.asset_counts ?? {}
   const metrics = buildMetrics(assetCounts)
@@ -200,9 +203,7 @@ export function ScanOverviewTab({
               <DetailRow label='任务名称'>{scan.name || '—'}</DetailRow>
               <DetailRow label='所属项目'>{projectName}</DetailRow>
               <DetailRow label='任务类型'>
-                {scan.execution_mode === 'recipe'
-                  ? '固定流程'
-                  : '自定义 Pipeline'}
+                {strategyTitle || scan.pipeline || '—'}
               </DetailRow>
               <DetailRow label='目标范围'>
                 <span className='font-mono text-xs break-all'>

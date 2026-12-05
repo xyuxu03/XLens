@@ -27,12 +27,6 @@ export function fetchIntelMonitors() {
   return request<{ items: Api.Intel.Monitor[] }>({ url: '/intel/monitors' })
 }
 
-export function fetchIntelMonitor(id: string) {
-  return request<Api.Intel.Monitor>({
-    url: `/intel/monitors/${encodeURIComponent(id)}`,
-  })
-}
-
 export function fetchCreateIntelMonitor(data: Api.Intel.MonitorRequest) {
   return request<Api.Intel.Monitor>({
     url: '/intel/monitors',

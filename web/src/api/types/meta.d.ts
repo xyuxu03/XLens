@@ -2,28 +2,9 @@ declare namespace Api {
   /**
    * namespace Meta
    *
-   * backend api module: "meta" (M4: policies presets + pipelines templates)
+   * backend api module: "meta" (policies presets + strategies + capabilities)
    */
   namespace Meta {
-    /** service.StageInfo (one stage of a pipeline template) */
-    interface StageInfo {
-      name: string
-      capability: string
-      optional?: boolean
-      feedback?: boolean
-    }
-
-    /** service.PipelineInfo (built-in pipeline template) */
-    interface PipelineInfo {
-      name: string
-      stages: StageInfo[]
-    }
-
-    /** GET /pipelines response */
-    interface PipelinesResponse {
-      pipelines: PipelineInfo[]
-    }
-
     /** service.StrategyInfo (discovery strategy, ADR 0009) */
     interface StrategyInfo {
       name: string
@@ -32,10 +13,8 @@ declare namespace Api {
       defaults: DiscoveryParams
     }
 
-    /** strategy advanced params (max_rounds / max_jobs_per_stage / tags / severities / no_brute) */
+    /** strategy advanced params (tags / severities / no_brute / dast) */
     interface DiscoveryParams {
-      max_rounds?: number
-      max_jobs_per_stage?: number
       /** vuln strategy only: nuclei tags (empty = curated presets) */
       tags?: string[]
       /** vuln strategy only: nuclei severity filter (critical|high|medium|low|info) */
@@ -77,8 +56,6 @@ declare namespace Api {
       capabilities: CapabilityInfo[]
       /** a platform DEFAULT proxy is configured (设置 → 代理) */
       proxy_configured: boolean
-      /** passive-source API credentials available (false = weak subdomain coverage) */
-      subfinder_providers_configured: boolean
       /** nuclei templates available (false = vuln_scan disabled) */
       vuln_configured?: boolean
       /** resolved nuclei template directories (empty = where to drop a release) */

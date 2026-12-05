@@ -6,12 +6,6 @@ export function fetchCDNRules() {
   })
 }
 
-export function fetchGetCDNRule(id: string) {
-  return request<Api.Rules.CDNRule>({
-    url: `/rules/cdns/${encodeURIComponent(id)}`,
-  })
-}
-
 export function fetchCreateCDNRule(data: Api.Rules.CDNRuleWriteRequest) {
   return request<Api.Rules.CDNRule>({
     url: '/rules/cdns',

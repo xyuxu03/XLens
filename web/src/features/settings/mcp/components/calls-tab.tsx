@@ -436,14 +436,11 @@ export function CallsTab() {
           pagination={pagination}
           onPaginationChange={setPagination}
           pageSizes={[10, 20, 50]}
-          isLoading={callsQuery.isLoading}
           isFetching={callsQuery.isFetching}
-          error={callsQuery.error instanceof Error ? callsQuery.error : null}
-          onRetry={() => void callsQuery.refetch()}
           emptyMessage={
             hasFilters
               ? '当前筛选条件下没有 MCP 调用记录'
-              : '暂无 MCP 调用记录：AI 客户端调用工具后会在此留下审计记录'
+              : '暂无 MCP 调用记录：自动化客户端调用工具后会在此留下审计记录'
           }
           getRowId={(row) => row.id}
         />

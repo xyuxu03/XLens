@@ -19,7 +19,16 @@ func (s *Scheduler) materializeStage(ctx context.Context, sc *model.Scan, st *mo
 	}
 	_ = s.event(ctx, sc.ID, EvStageStarted, map[string]any{"stage": st.Name, "capability": st.Capability})
 	if err := s.fillStage(ctx, sc, st, stages); err != nil {
-		return err
+		// A materialization failure is terminal for the stage. Returning the
+		// error would leave the stage Running (set above); the next tick
+		// would then see no active jobs and settle it as Done, masking the
+		// failure. Mark it failed and emit the stage event instead.
+		msg := fmt.Sprintf("materialize stage %s: %v", st.Name, err)
+		if uerr := s.store.UpdateStageStatus(ctx, st.ID, model.StageFailed, msg); uerr != nil {
+			return uerr
+		}
+		_ = s.event(ctx, sc.ID, EvStageFailed, map[string]any{"stage": st.Name, "error": msg})
+		return nil
 	}
 	return s.refreshStage(ctx, st.ID)
 }
@@ -76,13 +85,6 @@ func (s *Scheduler) fillStage(ctx context.Context, sc *model.Scan, st *model.Sta
 		}
 	}
 	if total > 0 {
-		// Feedback rounds (Round > 0) account their enqueued jobs against the
-		// stage feedback budget (architecture §5.4).
-		if st.Round > 0 && st.Feedback != nil && st.Feedback.Enabled {
-			if err := s.store.UpdateStageFeedback(ctx, st.ID, st.Round, st.BudgetUsed+total); err != nil {
-				return err
-			}
-		}
 		_ = s.event(ctx, sc.ID, EvJobsEnqueued, map[string]any{"stage": st.Name, "jobs": total})
 	}
 	return nil
@@ -125,7 +127,8 @@ func (s *Scheduler) readSource(ctx context.Context, sc *model.Scan, source strin
 	return out, seq, nil
 }
 
-// enqueueBatches splits records into job-sized batches and enqueues them.
+// enqueueBatches splits records into job-sized batches and enqueues them in
+// one transactional batch call per stage.
 func (s *Scheduler) enqueueBatches(ctx context.Context, sc *model.Scan, st *model.Stage, inputKind string, records []json.RawMessage, batch int) (int, error) {
 	maxAttempts := 0
 	if len(st.Policy) > 0 {
@@ -137,7 +140,7 @@ func (s *Scheduler) enqueueBatches(ctx context.Context, sc *model.Scan, st *mode
 		// particular retry=0 must still permit exactly one attempt.
 		maxAttempts = execution.Retry + 1
 	}
-	created := 0
+	specs := make([]queue.JobSpec, 0, (len(records)+batch-1)/batch)
 	for start := 0; start < len(records); start += batch {
 		end := start + batch
 		if end > len(records) {
@@ -147,7 +150,7 @@ func (s *Scheduler) enqueueBatches(ctx context.Context, sc *model.Scan, st *mode
 		for _, r := range records[start:end] {
 			chunk = append(chunk, r)
 		}
-		ok, err := s.q.Enqueue(ctx, queue.JobSpec{
+		specs = append(specs, queue.JobSpec{
 			ScanID:      sc.ID,
 			StageID:     st.ID,
 			Capability:  st.Capability,
@@ -158,14 +161,8 @@ func (s *Scheduler) enqueueBatches(ctx context.Context, sc *model.Scan, st *mode
 			// so executors can wire engine options without a store lookup.
 			Policy: st.Policy,
 		})
-		if err != nil {
-			return created, err
-		}
-		if ok {
-			created++
-		}
 	}
-	return created, nil
+	return s.q.EnqueueBatch(ctx, specs)
 }
 
 // refreshStage recomputes per-stage job counts. Stage settling (done/failed)

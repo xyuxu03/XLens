@@ -5,7 +5,7 @@
 
 ## Summary
 
-本包把已解析的目标列表、解析后的 `policy.ScanPolicy` 和管道模板物化成可直接持久化的计划：`model.Scan`、按模板顺序生成的 `model.Stage` DAG、扩展后的 `model.Target` 列表与 `model.TargetSet`。在真正创建扫描之前，它先产出 `ExpansionEstimate` 评估目标/地址/前缀规模；当估算超出策略预算或包含需要运行时解析的 ASN 目标时，要求调用方二次确认（`Confirm`）。最重要的入口是 `Planner.Plan`、`Estimate`、`ExpansionEstimate.RequiresConfirmation` 与 `ShardCIDR`。
+本包把已解析的目标列表、解析后的 `policy.ScanPolicy` 和管道模板物化成可直接持久化的计划：`model.Scan`、按模板顺序生成的 `model.Stage` 列表（固定 recipe 的 ordinal 序，不再是任意 DAG）、扩展后的 `model.Target` 列表与 `model.TargetSet`。在真正创建扫描之前，它先产出 `ExpansionEstimate` 评估目标/地址/前缀规模；当估算超出策略预算或包含需要运行时解析的 ASN 目标时，要求调用方二次确认（`Confirm`）。最重要的入口是 `Planner.Plan`、`Estimate`、`ExpansionEstimate.RequiresConfirmation` 与 `ShardCIDR`。
 
 ## 文件清单
 
@@ -13,7 +13,7 @@
 |---|---|
 | planner.go | `Request`/`Plan`/`Planner`、`Plan` 主流程、扩展、阶段构建与策略快照 |
 | estimate.go | `ExpansionEstimate`、`Estimate`、时长粗估、`ShardCIDR`/`DefaultShardSize` |
-| planner_test.go | 未知管道、批次、recipe ordinal、执行模式、CIDR 预算与确认、ASN、范围分片 |
+| planner_test.go | 未知管道、批次、recipe ordinal、CIDR 预算与确认、ASN、范围分片 |
 | planner_defaults_test.go | 执行默认值补齐、Auth 快照写入 |
 | policy_default_test.go | 存储策略默认层低于请求覆盖 |
 | stage_override_test.go | 阶段级执行覆盖写入快照 |
@@ -30,7 +30,6 @@
 
 参数语义：
 - `Targets` 为空直接返回 `no targets`。
-- `ExecutionMode` 为空时默认 `dag`；必须是 `dag` 或 `recipe`，否则报错。
 - `TargetSetID` 为空时生成 `ts_<uuid>`；`ScanID` 总是新生成 `scan_<uuid>`。
 - `Template` 非空时覆盖 `Pipeline` 字段，但 `Scan.Pipeline` 记录的是模板名。
 - `Origin` 为空时记为 `inline`。
@@ -46,12 +45,11 @@
 | `Request.Preset` | 内置预设名，交给 policy 解析 |
 | `Request.PolicyDefault` | 项目存储的策略层，位于 preset 与 override 之间 |
 | `Request.Override` | 单次请求覆盖，最高优先级 |
-| `Request.ExecutionMode` | `dag`/`recipe`；空值默认 `dag` |
 | `Request.Confirm` | 二次确认开关，只影响是否需要返回估算 |
 | `Request.BatchID`/`ScheduleID` | 透传到 `Scan`，用于批次与监控历史关联 |
 | `Request.TargetSetID` | 为空时由 planner 生成 `ts_<uuid>` |
 | `Request.ProxyURL`/`Enforcement`/`Auth` | 平台盖章的出站代理、范围/出网边界与认证材料 |
-| `Plan.Scan` | 已填 `Pipeline=tmpl.Name`、`ExecutionMode`、`Policy`、`Spec`、`Status=pending` |
+| `Plan.Scan` | 已填 `Pipeline=tmpl.Name`、`Policy`、`Status=pending`（不再物化执行模式/规范快照） |
 | `Plan.Stages` | 每个模板阶段一个，带 `Ordinal=i+1`、`Deps`、`Inputs`、`Batch`、`Policy` 快照 |
 | `Plan.Targets` | 展开后的目标，`Seq` 重排为 1-based，填写 `TargetSetID` 与 `State` |
 | `Plan.TargetSet` | `Count` 为展开后数量，`ByType` 按类型计数 |
@@ -84,7 +82,7 @@
 
 1. planner 必须是纯函数式物化：不得 import `internal/storage`，不得发网络请求，不得读时钟以外的环境；时钟与 ID 必须经 `WithClock`/`WithIDs` 注入，否则测试不可复现。
 2. 阶段顺序与 `Ordinal` 一一对应：第 i 个模板阶段得到 `Ordinal=i+1`。recipe 模式完全依赖该字段排序；不要用 `CreatedAt` 或 map 顺序替代。
-3. `Deps` 由普通输入边推导：排除 `target_set` 伪源、排除 feedback 边、按首次出现去重；feedback 边只写入 `Inputs`，不进入 `Deps`。
+3. `Deps` 由输入边推导：排除 `target_set` 伪源、按首次出现去重。
 4. `Target.Seq` 在物化时重排为 **1-based**（`i+1`）。这是 scheduler 物化游标 `seq > lastSeq`（初值 0）不丢首条记录的前提。
 5. 估算先于展开且基于原始目标：确认阈值评估的是“输入规模”，展开后的目标数由 `Plan.Targets` 体现，两者不应混用。
 6. 未确认时不得产生任何可持久化实体；只返回估算，避免半成品扫描进入数据库。
@@ -101,11 +99,11 @@
 
 ## 失败模式与日志
 
-本包不打日志。典型错误：`no targets`、`unknown pipeline %q`、`unknown execution mode %q`、`policy execution references unknown capability %q`、CIDR 计数/分片错误（包装原始值）。`Estimate` 失败会终止计划；未确认的超预算请求**不是错误**，而是返回 `RequiresConfirmation=true`，由 service 决定如何提示用户。
+本包不打日志。典型错误：`no targets`、`unknown pipeline %q`、`policy execution references unknown capability %q`、CIDR 计数/分片错误（包装原始值）。`Estimate` 失败会终止计划；未确认的超预算请求**不是错误**，而是返回 `RequiresConfirmation=true`，由 service 决定如何提示用户。
 
 ## 测试
 
-- `planner_test.go`：未知管道、`full_recon` 批量域名物化、recipe 模式与 ordinal、非法执行模式、CIDR 服务扫描、超预算后确认、ASN 要求确认、`ip_range` 展开为 CIDR 分片、策略引用未知能力。
+- `planner_test.go`：未知管道、full 固定策略批量域名物化、recipe 模式与 ordinal、CIDR 服务扫描、超预算后确认、ASN 要求确认、`ip_range` 展开为 CIDR 分片、策略引用未知能力。
 - `planner_defaults_test.go`：执行默认值补齐、Auth 写入/不写入阶段快照。
 - `policy_default_test.go`、`stage_override_test.go`：策略默认层优先级与阶段级执行覆盖。
 - 使用 `mapcidr.New()` 作为 CIDR 工具；不依赖网络或外部二进制。
@@ -116,8 +114,8 @@
 - `expand` 在 `cidrTool == nil` 时把 CIDR/范围原样透传，此时“展开”并未发生，目标数可能远小于实际扫描量；生产装配必须注入 CIDR 工具。
 - `Estimate` 对 ASN 只能标记 `RequiresASN`，无法给出地址规模；两阶段确认因此对 ASN 目标总是触发。
 - 模板阶段默认 `Batch` 的回退链是“阶段显式 batch → 能力执行批大小 → `DefaultBatchSize`”，但 `ExecutionOverride.BatchSize` 叠加发生在快照阶段，`batchFor` 读取的是合并后的 `pol.Execution`，两者顺序需保持一致。
-- `ExecutionMode` 为空默认 `dag`，而 service 对非 vuln 策略显式选择 `recipe`；直接调用 planner 的代码若忘记传模式，会得到旧 DAG 行为。
-- `Estimate` 的 `EstDuration` 是极粗略的线性估计，未考虑并发槽位、重试、feedback 轮次与阶段串行开销；只能用于规模提示，不能作为超时或配额依据。
+- `Request.ExecutionMode`/`Spec` 字段已删除；planner 不再物化执行模式、规范快照或反馈策略，每条物化结果就是固定 Recipe。调用方无需（也无法）再选择执行模式。
+- `Estimate` 的 `EstDuration` 是极粗略的线性估计，未考虑并发槽位、重试与阶段串行开销；只能用于规模提示，不能作为超时或配额依据。
 - `Plan.TargetSet.Count` 使用展开后的数量，但 `Plan.Estimate.Targets` 基于原始目标统计；两者在含 CIDR/范围的请求中天然不同，UI 不应直接相减或比较。
 - `applyExecutionOverride` 只在覆盖值大于 0 时生效，无法用阶段 spec 把某个执行字段显式重置为 0（与 policy 的“零值继承”一致）。
 

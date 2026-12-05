@@ -5,29 +5,32 @@
 
 ## Summary
 
-worker 把每类能力的执行器变成可并发的 worker 循环：从 `queue.Queue` 租约作业、把 `leased` 推进到 `running`、按配置周期续租、创建带截止时间的作业上下文、调用 `model.Executor.Execute`，最后完成或失败作业。它负责把暂停/取消信号传播到在途作业：被中断的作业以 `retry=true` 失败，从而重新入队（`pause_graceful` 语义），已产生的部分结果保留。它明确不做资产规范化、不做范围判定、不直接访问 storage。对外最重要的是 `Pool`、`New`、`Config`、`EmitFactory`。
+worker 把每类能力的执行器变成可并发的 worker 循环：从 `queue.Queue` 租约作业、把 `leased` 推进到 `running`、按配置周期续租、创建带截止时间的作业上下文、调用 `model.Executor.Execute`，最后完成或失败作业。它负责把暂停/取消信号传播到在途作业：被中断的作业以 `retry=true` 失败，从而重新入队（`pause_graceful` 语义），已产生的部分结果保留。它明确不做资产规范化、不做范围判定、不直接访问 storage。对外最重要的是 `Pool`、`New`、`Config`、`EmitFactory`、`ResizeSlots`。
 
 单个作业的完整生命周期：
 
 1. `loop` 调 `q.Lease(capability, owner)`；`model.ErrNotFound` 表示队列空，按 `PollInterval` 等待，其他错误记日志后同样退避。
 2. `runJob` 先 `q.MarkRunning`。失败说明租约已被回收/接管，当前 worker 直接放弃，不写终态。
-3. 调用 `EmitFactory(job)` 构造 emit；失败以 `retry=false` 失败作业（配置错误重试无意义）。
+3. 以 `WithEmitFlushRegistration(ctx, &emitter)` 调用 `EmitFactory(job)` 构造 emit；失败以 `retry=false` 失败作业（配置错误重试无意义）。带缓冲的 emit 工厂（`service.NewEmitFactory`）在工厂 ctx 上注册 flusher；不注册的老式工厂照旧逐条落库。
 4. 用 `exec.JobTimeout(job)` 创建带截止时间的 `jobCtx`，登记到共享 `cancel.Registry`，启动心跳。
 5. 在 `execJob` 的 recover 边界内执行 `exec.Execute(jobCtx, job, emit)`。
-6. 成功则 `Complete`；失败且 `jobCtx.Err() != nil` 视为被暂停/取消中断，以 `retry=true` 失败；其他失败同样 `retry=true`，由存储层按剩余尝试次数决定重排或 `failed/dead`。
+6. **终态前强制 Flush**：`flushEmitter` 用 `context.WithoutCancel(ctx)` + 30s 超时调用注册的 `Flush`——Complete 绝不能发生在发现还停留在内存时，失败/中断路径也先落库再 Fail（部分结果保留语义），且 flush 失败会以 `emit flush: ` 前缀失败作业（绝不伪装 Complete）。终态之后 `Discard` 释放缓冲与定时器，迟到的 executor goroutine 收到错误而不是把发现静默堆积。
+7. 成功则 `Complete`；失败且 `jobCtx.Err() != nil` 视为被暂停/取消中断，以 `retry=true` 失败；其他失败同样 `retry=true`，由存储层按剩余尝试次数决定重排或 `failed/dead`。
 
 ## 文件清单
 
 | 文件 | 职责一句 |
 |---|---|
-| worker.go | `EmitFactory`、`Config`、`Pool`、`New`、`WithCancels`、`Run`/`Capabilities`，以及内部 `loop`/`runJob`/`execJob`/`heartbeat`/`sleepOrDone` |
+| worker.go | `EmitFactory`、`EmitFlusher`、`WithEmitFlushRegistration`/`EmitFlushRegistration`（flusher 的 ctx 注册通道）、`JobQueue`、`Config`、`Pool`、`New`、`WithCancels`、`Run`/`ResizeSlots`/`TargetSlots`/`Capabilities`，以及内部 `loop`/`runJob`/`execJob`/`flushEmitter`/`heartbeat`/`sleepOrStop` |
+| resize_test.go | 使用 fake queue/executor 覆盖增长、收缩、在途作业、0 槽、并发 Resize 与取消 |
+| worker_flush_test.go | 终态顺序（flush→Complete/Fail→Discard 共享事件序列）、flush 失败绝不 Complete、中断仍 flush、panic 后仍 flush、老式无注册工厂兼容 |
 
 `Config` 的默认值都在 `New` 内补齐，调用方只需给必填项：
 
 | 字段 | 含义 | 默认 |
 |---|---|---|
 | `Owner` | 租约持有者标识，写入 `Job.LeaseOwner` | `"worker"` |
-| `Slots` | 能力名 → 并发 worker 数 | 缺省/小于 1 按 1 |
+| `Slots` | 能力名 → 初始并发 worker 数 | 缺省按 1；显式 0 合法（可运行时再增长） |
 | `PollInterval` | 队列空或租约错误后的退避 | 500ms |
 | `LeaseTTL` | 仅用于推导心跳间隔 | 0（由 queue 的 TTL 决定真实租约） |
 | `HeartbeatEvery` | 续租周期 | `LeaseTTL/3`，仍为 0 时 10s |
@@ -36,15 +39,17 @@ worker 把每类能力的执行器变成可并发的 worker 循环：从 `queue.
 
 ## 对外契约（Use this package）
 
-- `New(q *queue.Queue, execs map[string]model.Executor, emit EmitFactory, cfg Config, log *slog.Logger) *Pool`：`cfg.Owner` 为空时取 `"worker"`；`PollInterval<=0` 取 500ms；`HeartbeatEvery<=0` 时取 `cfg.LeaseTTL/3`，仍为 0 则取 10s。`execs` 的键是能力名，值是实现 `model.Executor` 的执行器；本包按能力各起 `Slots[capability]` 个 goroutine（缺省/小于 1 按 1）。
-- `(*Pool).Run(ctx) error`：阻塞直到 ctx 结束且所有 worker 退出，目前始终返回 nil。ctx 取消后循环在下次 `Lease` 前或 `sleepOrDone` 中退出；在途作业依赖 `jobCtx` 取消，不等待额外宽限期。
+- `New(q JobQueue, execs map[string]model.Executor, emit EmitFactory, cfg Config, log *slog.Logger) *Pool`：`cfg.Owner` 为空时取 `"worker"`；`PollInterval<=0` 取 500ms；`HeartbeatEvery<=0` 时取 `cfg.LeaseTTL/3`，仍为 0 则取 10s。`execs` 的键是能力名；缺省能力启动 1 个 worker，显式 `Slots[capability]==0` 表示初始空闲。
+- `(*Pool).Run(ctx) error`：阻塞直到 ctx 结束且所有 worker 退出；同一 Pool 重复 Run 返回 `ErrPoolRunning`/`ErrPoolStopped`。ctx 取消后关闭所有 stop 通道，worker 在下次 `Lease` 前或 `sleepOrStop` 中退出；在途作业依赖 `jobCtx` 取消，不等待额外宽限期。
+- `(*Pool).ResizeSlots(capability string, n int) error`：线程安全热调槽位；`n` 范围 0..`MaxSlotsPerCapability`，未知能力返回 `ErrUnknownCapability`。增长立即启动新 worker；收缩关闭多余 worker 的 stop 通道，但**不取消在途 job**，worker 在 `runJob` 返回后才退出。
+- `(*Pool).TargetSlots(capability string) (int, error)`：读取当前目标槽位（运行前读取 pending/配置值）。
 - `(*Pool).WithCancels(r *cancel.Registry) *Pool`：注入与 scheduler 共享的取消注册表。作业上下文创建后以 `Add(scanID, jobID, cancel)` 登记，返回的注销函数延迟执行；取消表带 tombstone，暂停/取消在这些登记之后到达也能自中断。
 - `EmitFactory func(job *model.Job) (model.EmitFunc, error)`：每个作业构造一次 emit。返回错误会让作业以 `retry=false` 失败（配置/关联缺失重试无意义）；生产实现是 `service.NewEmitFactory`，它在内部构造 `merger.Merger` 并把成功入库的发现计入 `count.StageFindings`。
 - `(*Pool).Capabilities() []string`：返回已注册执行器的能力名，顺序不定（map 遍历）。
 
 ## 状态与生命周期
 
-`Pool` 持有 queue、执行器 map、emit 工厂、`Config`、logger、`cancels` 与 `sync.WaitGroup`。`Run` 为每个能力槽位启动 goroutine；每个作业在 `runJob` 内创建 `jobCtx`（`exec.JobTimeout(job)` 大于 0 时用 `WithTimeout`，否则 `WithCancel`）、启动心跳 goroutine（ticker），并在返回时停止心跳、注销取消项、取消上下文。因此运行期 goroutine 数量约为所有能力 `Slots` 之和，加上每个在途作业一个心跳 goroutine。心跳每 `HeartbeatEvery` 调 `queue.Heartbeat`；心跳 goroutine 在作业上下文结束或停止信号到来时退出。持久状态全部落在 `model.JobStore`，本包无自有存储。
+`Pool` 持有 queue、执行器 map、emit 工厂、`Config`、logger、`cancels`，以及动态槽位状态（`sync.Mutex` + `sync.Cond` + 每 worker stop channel）。`Run` 为每个能力槽位启动 goroutine；每个作业在 `runJob` 内创建 `jobCtx`（`exec.JobTimeout(job)` 大于 0 时用 `WithTimeout`，否则 `WithCancel`）、启动心跳 goroutine（ticker），并在返回时停止心跳、注销取消项、取消上下文。因此运行期 goroutine 数量约为所有能力 `Slots` 之和，加上每个在途作业一个心跳 goroutine。心跳每 `HeartbeatEvery` 调 `queue.Heartbeat`；心跳 goroutine 在作业上下文结束或停止信号到来时退出。持久状态全部落在 `model.JobStore`，本包无自有存储。
 
 暂停/取消如何到达 worker：
 
@@ -59,7 +64,8 @@ worker 把每类能力的执行器变成可并发的 worker 循环：从 `queue.
 3. 中断即重排：`jobCtx.Err() != nil` 时以 `retry=true` 失败作业；正常执行错误同样 `retry=true`，由 `JobStore.FailJob` 按 `MaxAttempts` 决定重排还是终态失败。
 4. 失败/完成使用 `context.Background()`，避免 ctx 已取消时写不进终态，导致作业只能等租约过期。
 5. worker 不直接 emit 资产：所有 `model.EmitFunc` 调用都来自 exec，emit 内部才进入 merger。
-6. 每个能力槽位独立循环、互不共享可变状态；`Slots` 只影响同能力内的并发，不改变租约语义。`Run` 始终返回 nil，真正的错误在作业级记录。
+6. 每个能力槽位独立循环、互不共享可变状态；`ResizeSlots` 只影响同能力内的并发，不改变租约语义。收缩不取消在途作业，增长与 `Run` 通过同一把锁串行化，`Run` 用条件变量等待 active worker 归零（不使用动态 `WaitGroup.Add`）。
+7. 终态前必 flush：带缓冲的 emit 通过 `EmitFlushRegistration` 注册到 `runJob` 的一次性变量（两次并发 attempt 互不可见，租约丢失/接管时安全）；`Complete`/`Fail` 之前必须成功落库缓冲窗口，flush 失败即作业失败（`emit flush: ` 前缀），中断路径同样先 flush 再重排，保证部分结果保留且无静默丢失。flush 上下文与取消树脱钩（30s 上界），心跳在 `runJob` 返回前一直在续租。
 
 ## 依赖
 
@@ -81,15 +87,14 @@ worker 把每类能力的执行器变成可并发的 worker 循环：从 `queue.
 ## 测试
 
 - `worker_test.go`：正常执行并完成、失败重试、执行器 panic 被恢复。使用内存 store 与假执行器，不依赖真实网络或外部二进制。
+- `resize_test.go`：fake queue/executor 覆盖增长、收缩等待在途 job、0 槽、重复/并发 Resize、ctx 取消、非法能力/槽位数。
 - 缺失：暂停/取消中断与 `pause_graceful` 重排没有本包级直测，主要靠 `scheduler` 端到端测试间接覆盖；建议补“心跳租约丢失时作业上下文应被取消”的用例（见已知限制）。
-- 建议再补：`emit` 工厂报错时作业必须 `retry=false`、`MarkRunning` 失败时不得写终态、`Slots` 为 0/负数时至少启动一个 worker。这些分支目前只靠代码审阅保证。
+- 建议再补：`emit` 工厂报错时作业必须 `retry=false`、`MarkRunning` 失败时不得写终态。`ResizeSlots` 的负值/未知能力分支已有 fake 测试。
 
 ## 已知限制与技术债
 
-- `heartbeat` 的注释称租约丢失会“取消作业上下文”，但实现只在收到 `ErrLeaseLost` 时记日志并返回，并未调用 cancel；执行器会一直跑到自身超时。现状与注释不一致。
 - `Config.LeaseTTL` 在本包内只用于推导默认心跳间隔，真正的租约 TTL 由 `queue.New` 的 `WithLeaseTTL` 决定；两处配置需保持一致。
-- 没有优雅停机：ctx 取消后不会等待在途作业完成，也不会主动把作业重排（依赖租约到期后的 reaper）。
-- 作业没有并发上限之外的背压：`Slots` 固定，某个能力队列过长只会积压在 `queued`，不会动态扩缩容。
+- 没有优雅停机：ctx 取消会取消在途作业上下文；作业依赖 `retry=true` 失败路径重排，或租约到期后的 reaper。
 - 心跳使用作业上下文作为请求上下文；作业上下文因超时先结束后，心跳不会再去续租，租约也会在 TTL 后自然过期，由 reaper 重排。
 - `Capabilities()` 每次调用都重新遍历 map，且返回顺序不稳定；需要稳定顺序的调用方应自行排序。
 - 本包不主动创建执行器，也不校验 `execs` 与 `pipeline` 能力名是否一致；装配错误只会以 `no executor for capability` 的作业失败形式暴露。

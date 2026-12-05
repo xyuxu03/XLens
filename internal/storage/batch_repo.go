@@ -23,7 +23,7 @@ func (r *BatchRepo) CreateBatch(ctx context.Context, b *model.Batch) error {
 	}
 	res, err := r.db.ExecContext(ctx, `
 INSERT INTO scan_batch (id, seq, project_id, name, strategy, preset, params_json, override_json, status, target_count, created_at, finished_at)
-SELECT ?, COALESCE(MAX(seq), 0) + 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? FROM scan_batch`,
+VALUES ($1, nextval('scan_batch_seq_num'), $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
 		b.ID, b.ProjectID, b.Name, b.Strategy, b.Preset, rawJSON(b.Params), rawJSON(b.Override),
 		string(b.Status), b.TargetCount, formatTime(b.CreatedAt), nullableTime(b.FinishedAt))
 	if err != nil {
@@ -32,7 +32,7 @@ SELECT ?, COALESCE(MAX(seq), 0) + 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? FROM scan_batc
 	if n, _ := res.RowsAffected(); n == 0 {
 		return model.ErrConflict
 	}
-	_ = r.db.QueryRowContext(ctx, `SELECT seq FROM scan_batch WHERE id = ?`, b.ID).Scan(&b.Seq)
+	_ = r.db.QueryRowContext(ctx, `SELECT seq FROM scan_batch WHERE id = $1`, b.ID).Scan(&b.Seq)
 	return nil
 }
 
@@ -54,7 +54,7 @@ func scanBatch(row *sql.Rows) (*model.Batch, error) {
 }
 
 func (r *BatchRepo) GetBatch(ctx context.Context, id string) (*model.Batch, error) {
-	rows, err := r.db.QueryContext(ctx, batchSelect+" WHERE id = ?", id)
+	rows, err := r.db.QueryContext(ctx, batchSelect+" WHERE id = $1", id)
 	if err != nil {
 		return nil, err
 	}
@@ -69,7 +69,7 @@ func (r *BatchRepo) GetBatch(ctx context.Context, id string) (*model.Batch, erro
 }
 
 func (r *BatchRepo) GetBatchBySeq(ctx context.Context, seq int) (*model.Batch, error) {
-	rows, err := r.db.QueryContext(ctx, batchSelect+" WHERE seq = ?", seq)
+	rows, err := r.db.QueryContext(ctx, batchSelect+" WHERE seq = $1", seq)
 	if err != nil {
 		return nil, err
 	}
@@ -93,11 +93,11 @@ func (r *BatchRepo) ListBatches(ctx context.Context, projectID string, limit, of
 	query := batchSelect
 	args := []any{}
 	if projectID != "" {
-		query += " WHERE project_id = ?"
+		query += " WHERE project_id = $1"
 		args = append(args, projectID)
 	}
-	query += " ORDER BY seq DESC LIMIT ? OFFSET ?"
 	args = append(args, limit, offset)
+	query += " ORDER BY seq DESC LIMIT $" + itoa(len(args)-1) + " OFFSET $" + itoa(len(args))
 	rows, err := r.db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, err
@@ -106,7 +106,7 @@ func (r *BatchRepo) ListBatches(ctx context.Context, projectID string, limit, of
 }
 
 func (r *BatchRepo) UpdateBatchStatus(ctx context.Context, id string, status model.BatchStatus, finishedAt *time.Time) error {
-	_, err := r.db.ExecContext(ctx, `UPDATE scan_batch SET status = ?, finished_at = ? WHERE id = ?`,
+	_, err := r.db.ExecContext(ctx, `UPDATE scan_batch SET status = $1, finished_at = $2 WHERE id = $3`,
 		string(status), nullableTime(finishedAt), id)
 	return err
 }

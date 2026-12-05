@@ -33,7 +33,10 @@ export function Rules() {
   const sync = syncQuery.data
   const dictTotal = useMemo(
     () =>
-      (dictsQuery.data?.items ?? []).reduce((sum, item) => sum + item.count, 0),
+      (dictsQuery.data?.items ?? []).reduce(
+        (sum, item) => sum + item.entries,
+        0
+      ),
     [dictsQuery.data]
   )
 

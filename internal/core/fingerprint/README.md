@@ -23,8 +23,7 @@
 | `builtin_test.go` | 致远 OA 等 ARL 规则回归。 |
 | `fscan.go` | fscan `web_fingerprint_v4.json` 内置数据集：word（AND/OR）、regex、favicon，规则级 OR + 置信度门控。 |
 | `fscan_test.go` | fscan 规则回归（regex/word AND/header/favicon/弱词门控）与整包匹配基准。 |
-| `data/webapp.json` | ARL-Next 的 8,894 条应用指纹（原始语料）。 |
-| `data/fscan.json` | 由 `cmd/xlens-fpimport` 归一化的 3,079 条 fscan 指纹（仅保留匹配所需字段）。 |
+| `fingerprints/webapp.json` (repo `internal/rules-data/`) | 统一指纹语料（ARL 8,894 条 + fscan 3,079 条归一化合并，fscan 格式）。 |
 | `matcher.go` | 数据库规则快照匹配器：按字段的 Aho-Corasick + 正则字面量预筛 + favicon + 置信度门控。 |
 | `catalog.go` | 把内置语料拍平为 `[]Rule`，供首次启动灌入 `fingerprint_rule`。 |
 

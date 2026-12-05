@@ -56,7 +56,6 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
-import { Separator } from '@/components/ui/separator'
 import { Switch } from '@/components/ui/switch'
 import { Textarea } from '@/components/ui/textarea'
 import { ConfirmDialog } from '@/components/confirm-dialog'
@@ -67,7 +66,14 @@ import {
   useProjectOptions,
   useStrategies,
 } from './query'
-import { executionLabel, parseTargets, strategyVisual } from './utils'
+import {
+  estimateReasonText,
+  executionLabel,
+  parseTargets,
+  SCAN_CREATE_COPY,
+  strategyDescription,
+  strategyVisual,
+} from './utils'
 
 const route = getRouteApi('/_authenticated/scans/new')
 
@@ -82,8 +88,6 @@ const createScanSchema = z.object({
   strategy: z.string().min(1, '请选择发现策略'),
   preset: z.string().min(1, '请选择规则预设'),
   execution: z.enum(['auto', 'single', 'split']),
-  maxRounds: z.string(),
-  maxJobsPerStage: z.string(),
   tags: z.string(),
   severities: z.string(),
   brute: z.boolean(),
@@ -93,6 +97,20 @@ const createScanSchema = z.object({
 type CreateScanForm = z.infer<typeof createScanSchema>
 
 const BRUTE_STRATEGIES = new Set(['subdomain', 'web', 'full', 'vuln'])
+
+/**
+ * Radix Select 不接受空字符串作为受控值：值为空时用哨兵占位，
+ * 避免挂载时用空值回写表单、把自动选中的项目/预设清空。
+ */
+const SELECT_EMPTY = '__empty__'
+
+/** 预设的后端值保持英文，界面只展示中文档位名 */
+const PRESET_LABELS: Record<string, string> = {
+  normal: '标准',
+  stealth: '隐蔽',
+  aggressive: '激进',
+  custom: '自定义',
+}
 
 type ConfirmState =
   | { kind: 'single'; estimate: Api.Policy.ExpansionEstimate }
@@ -150,8 +168,6 @@ export function ScanCreate() {
       strategy: '',
       preset: '',
       execution: 'auto',
-      maxRounds: '',
-      maxJobsPerStage: '',
       tags: '',
       severities: '',
       brute: true,
@@ -164,7 +180,6 @@ export function ScanCreate() {
   const execution = useWatch({ control: form.control, name: 'execution' })
   const targetsText = useWatch({ control: form.control, name: 'targetsText' })
   const brute = useWatch({ control: form.control, name: 'brute' })
-  const dast = useWatch({ control: form.control, name: 'dast' })
 
   const selectedProject = projects.find((project) => project.id === projectId)
   const scopeText = useMemo(
@@ -219,7 +234,6 @@ export function ScanCreate() {
   const supportsBrute = BRUTE_STRATEGIES.has(strategy)
   const hasAdvanced = isVuln || supportsBrute
   const vulnUnavailable = capabilities?.vuln_configured === false
-  const subfinderWeak = capabilities?.subfinder_providers_configured === false
 
   const resolvedExecution =
     execution === 'auto' ? (targets.length > 1 ? 'split' : 'single') : execution
@@ -235,12 +249,6 @@ export function ScanCreate() {
     const values = form.getValues()
     const params: Api.Meta.DiscoveryParams = {}
     if (isVuln) {
-      const maxRounds = Number(values.maxRounds)
-      if (Number.isFinite(maxRounds) && maxRounds > 0)
-        params.max_rounds = maxRounds
-      const maxJobs = Number(values.maxJobsPerStage)
-      if (Number.isFinite(maxJobs) && maxJobs > 0)
-        params.max_jobs_per_stage = maxJobs
       const tags = splitList(values.tags)
       if (tags.length) params.tags = tags
       const severities = splitList(values.severities).map((item) =>
@@ -269,9 +277,9 @@ export function ScanCreate() {
         params: buildParams(),
       })
       setEstimatePreview(result.estimate ?? null)
-      if (!result.estimate) setSubmitError('预估没有返回结果，请稍后重试')
+      if (!result.estimate) setSubmitError('暂未获取到范围预估，请稍后重试')
     } catch (error) {
-      setSubmitError(getErrorMessage(error, '预估失败'))
+      setSubmitError(getErrorMessage(error, '范围预估失败'))
     } finally {
       setEstimating(false)
     }
@@ -327,11 +335,11 @@ export function ScanCreate() {
       if (result.requires_confirmation && !confirm) {
         if (result.estimate)
           setConfirmState({ kind: 'single', estimate: result.estimate })
-        else setSubmitError('需要二次确认，但后端没有返回预估信息')
+        else setSubmitError('需要二次确认，但暂未获取到范围信息')
         return
       }
       if (!result.scan) {
-        setSubmitError('任务创建失败：后端没有返回任务')
+        setSubmitError('任务创建失败：未返回任务信息')
         return
       }
       toast.success('扫描任务已启动')
@@ -359,7 +367,7 @@ export function ScanCreate() {
     <Main className='flex flex-1 flex-col gap-4 sm:gap-6'>
       <PageHeader
         title='新建扫描任务'
-        description='选择项目与发现策略，批量下发资产发现任务'
+        description='选择项目、扫描目标和策略'
         breadcrumbs={[
           { label: '扫描任务', href: '/scans' },
           { label: '新建任务' },
@@ -388,7 +396,7 @@ export function ScanCreate() {
             <CardHeader>
               <CardTitle>任务信息</CardTitle>
               <CardDescription>
-                任务归属项目；目标支持域名、IP 与 CIDR，每行一个或用逗号分隔。
+                {SCAN_CREATE_COPY.targetDescription}
               </CardDescription>
             </CardHeader>
             <CardContent className='grid gap-4 sm:grid-cols-2'>
@@ -399,8 +407,12 @@ export function ScanCreate() {
                   <FormItem>
                     <FormLabel>项目</FormLabel>
                     <Select
-                      value={field.value}
-                      onValueChange={field.onChange}
+                      value={field.value || SELECT_EMPTY}
+                      onValueChange={(value) => {
+                        // 挂载时 Radix 会回写空值；忽略它，避免清空自动选中的项目
+                        if (!value || value === SELECT_EMPTY) return
+                        field.onChange(value)
+                      }}
                       disabled={projectsQuery.isLoading}
                     >
                       <FormControl>
@@ -427,7 +439,7 @@ export function ScanCreate() {
                 name='name'
                 render={({ field }) => (
                   <FormItem>
-                    <FormLabel>任务名称（可选）</FormLabel>
+                    <FormLabel>任务名称</FormLabel>
                     <FormControl>
                       <Input
                         {...field}
@@ -461,7 +473,7 @@ export function ScanCreate() {
                         <span>
                           {targets.length
                             ? `将创建 ${targets.length} 个目标`
-                            : '每行一个目标，支持域名 / IP / CIDR'}
+                            : SCAN_CREATE_COPY.targetPlaceholder}
                         </span>
                         {scopeText ? (
                           <>
@@ -495,7 +507,7 @@ export function ScanCreate() {
             <CardHeader>
               <CardTitle>扫描策略</CardTitle>
               <CardDescription>
-                策略由后端编译为固定的发现流程；规则预设决定并发与速率。
+                {SCAN_CREATE_COPY.strategyCardDescription}
               </CardDescription>
             </CardHeader>
             <CardContent className='flex flex-col gap-4'>
@@ -546,8 +558,8 @@ export function ScanCreate() {
                                     </span>
                                   ) : null}
                                 </span>
-                                <span className='mt-1 line-clamp-2 block text-xs leading-relaxed text-muted-foreground'>
-                                  {item.description}
+                                <span className='mt-1 block text-xs leading-relaxed text-muted-foreground'>
+                                  {strategyDescription(item.name)}
                                 </span>
                               </span>
                             </Label>
@@ -560,6 +572,30 @@ export function ScanCreate() {
                 )}
               />
 
+              {isVuln ? (
+                <FormField
+                  control={form.control}
+                  name='dast'
+                  render={({ field }) => (
+                    <FormItem className='flex flex-row items-start justify-between gap-4 rounded-lg border bg-muted/30 p-3'>
+                      <div className='space-y-1'>
+                        <FormLabel>{SCAN_CREATE_COPY.dastLabel}</FormLabel>
+                        <FormDescription>
+                          {SCAN_CREATE_COPY.dastDescription}
+                        </FormDescription>
+                      </div>
+                      <FormControl>
+                        <Switch
+                          checked={field.value}
+                          onCheckedChange={field.onChange}
+                          aria-label='深度注入检测'
+                        />
+                      </FormControl>
+                    </FormItem>
+                  )}
+                />
+              ) : null}
+
               <div className='grid gap-4 sm:grid-cols-2'>
                 <FormField
                   control={form.control}
@@ -568,8 +604,12 @@ export function ScanCreate() {
                     <FormItem>
                       <FormLabel>规则预设</FormLabel>
                       <Select
-                        value={field.value}
-                        onValueChange={field.onChange}
+                        value={field.value || SELECT_EMPTY}
+                        onValueChange={(value) => {
+                          // 同上：忽略挂载期的空值回写
+                          if (!value || value === SELECT_EMPTY) return
+                          field.onChange(value)
+                        }}
                         disabled={policiesQuery.isLoading}
                       >
                         <FormControl>
@@ -583,11 +623,14 @@ export function ScanCreate() {
                         <SelectContent>
                           {presets.map((preset) => (
                             <SelectItem key={preset} value={preset}>
-                              {preset}
+                              {PRESET_LABELS[preset] ?? preset}
                             </SelectItem>
                           ))}
                         </SelectContent>
                       </Select>
+                      <FormDescription>
+                        {SCAN_CREATE_COPY.presetDescription}
+                      </FormDescription>
                       <FormMessage />
                     </FormItem>
                   )}
@@ -600,7 +643,7 @@ export function ScanCreate() {
                     disabled={estimating || !targets.length}
                   >
                     <GaugeIcon className={estimating ? 'animate-pulse' : ''} />
-                    预估展开
+                    预估范围
                   </Button>
                 </div>
               </div>
@@ -608,36 +651,26 @@ export function ScanCreate() {
               {estimatePreview ? (
                 <Alert>
                   <SparklesIcon />
-                  <AlertTitle>预估结果</AlertTitle>
+                  <AlertTitle>范围预估</AlertTitle>
                   <AlertDescription>
-                    将展开为 {formatCount(estimatePreview.addresses)} 个地址 /{' '}
-                    {formatCount(estimatePreview.targets)} 个目标，预估时长{' '}
+                    将覆盖 {formatCount(estimatePreview.addresses)} 个地址、
+                    {formatCount(estimatePreview.targets)} 个目标，预计耗时{' '}
                     {formatNsDuration(estimatePreview.est_duration)}。
                     {estimatePreview.reasons?.length ? (
                       <span className='mt-1 block text-xs'>
-                        {estimatePreview.reasons.join('；')}
+                        {estimateReasonText(estimatePreview.reasons)}
                       </span>
                     ) : null}
                   </AlertDescription>
                 </Alert>
               ) : null}
 
-              {vulnUnavailable || subfinderWeak ? (
+              {vulnUnavailable ? (
                 <Alert>
                   <AlertCircleIcon />
                   <AlertTitle>能力提示</AlertTitle>
-                  <AlertDescription className='flex flex-col gap-1'>
-                    {vulnUnavailable ? (
-                      <span>
-                        当前后端没有可用的 nuclei 模板，`vuln`
-                        策略已禁用，可先在规则库同步模板。
-                      </span>
-                    ) : null}
-                    {subfinderWeak ? (
-                      <span>
-                        未配置被动子域 API 凭据，子域名发现覆盖率可能偏低。
-                      </span>
-                    ) : null}
+                  <AlertDescription>
+                    {SCAN_CREATE_COPY.vulnUnavailable}
                   </AlertDescription>
                 </Alert>
               ) : null}
@@ -666,7 +699,7 @@ export function ScanCreate() {
                         {[
                           {
                             value: 'auto',
-                            title: '自动（推荐）',
+                            title: '自动',
                             desc: '单目标合并，多目标拆分',
                           },
                           {
@@ -711,13 +744,12 @@ export function ScanCreate() {
               />
               <p className='text-sm text-muted-foreground'>
                 {targets.length
-                  ? executionLabel(
-                      resolvedExecution === 'split' ? targets.length : 1
-                    )
+                  ? resolvedExecution === 'split'
+                    ? executionLabel(targets.length)
+                    : targets.length > 1
+                      ? `合并为一个任务，包含 ${targets.length} 个目标`
+                      : executionLabel(1)
                   : '输入目标后显示执行方式摘要'}
-                {resolvedExecution === 'single' && targets.length > 1
-                  ? `（${targets.length} 个目标）`
-                  : ''}
               </p>
             </CardContent>
           </Card>
@@ -728,7 +760,7 @@ export function ScanCreate() {
                 <CardHeader>
                   <CollapsibleTrigger className='flex w-full items-center justify-between text-start'>
                     <div>
-                      <CardTitle>高级设置（可选）</CardTitle>
+                      <CardTitle>高级设置</CardTitle>
                       <CardDescription className='mt-1'>
                         留空表示使用策略默认值。
                       </CardDescription>
@@ -739,63 +771,18 @@ export function ScanCreate() {
                 <CollapsibleContent>
                   <CardContent className='flex flex-col gap-4'>
                     {isVuln ? (
-                      <div className='grid gap-4 sm:grid-cols-2'>
-                        <FormField
-                          control={form.control}
-                          name='maxRounds'
-                          render={({ field }) => (
-                            <FormItem>
-                              <FormLabel>扩展深度</FormLabel>
-                              <FormControl>
-                                <Input
-                                  {...field}
-                                  type='number'
-                                  min={1}
-                                  max={10}
-                                  placeholder='默认 3'
-                                  aria-label='扩展深度'
-                                />
-                              </FormControl>
-                              <FormMessage />
-                            </FormItem>
-                          )}
-                        />
-                        <FormField
-                          control={form.control}
-                          name='maxJobsPerStage'
-                          render={({ field }) => (
-                            <FormItem>
-                              <FormLabel>作业预算</FormLabel>
-                              <FormControl>
-                                <Input
-                                  {...field}
-                                  type='number'
-                                  min={1}
-                                  max={10000}
-                                  placeholder='默认 500'
-                                  aria-label='作业预算'
-                                />
-                              </FormControl>
-                              <FormMessage />
-                            </FormItem>
-                          )}
-                        />
-                      </div>
-                    ) : null}
-
-                    {isVuln ? (
                       <>
                         <FormField
                           control={form.control}
                           name='tags'
                           render={({ field }) => (
                             <FormItem>
-                              <FormLabel>模板 Tags</FormLabel>
+                              <FormLabel>漏洞模板标签</FormLabel>
                               <FormControl>
                                 <Input
                                   {...field}
-                                  placeholder='默认精选：cve, unauth, exposure, misconfig'
-                                  aria-label='模板 Tags'
+                                  placeholder={SCAN_CREATE_COPY.tagPlaceholder}
+                                  aria-label='漏洞模板标签'
                                 />
                               </FormControl>
                               <FormMessage />
@@ -807,36 +794,17 @@ export function ScanCreate() {
                           name='severities'
                           render={({ field }) => (
                             <FormItem>
-                              <FormLabel>严重度过滤</FormLabel>
+                              <FormLabel>风险等级过滤</FormLabel>
                               <FormControl>
                                 <Input
                                   {...field}
-                                  placeholder='例：critical, high；留空不过滤'
-                                  aria-label='严重度过滤'
+                                  placeholder={
+                                    SCAN_CREATE_COPY.severityPlaceholder
+                                  }
+                                  aria-label='风险等级过滤'
                                 />
                               </FormControl>
                               <FormMessage />
-                            </FormItem>
-                          )}
-                        />
-                        <FormField
-                          control={form.control}
-                          name='dast'
-                          render={({ field }) => (
-                            <FormItem className='flex flex-row items-center justify-between rounded-lg border p-3'>
-                              <div className='space-y-0.5'>
-                                <FormLabel>DAST 深度检测</FormLabel>
-                                <FormDescription>
-                                  追加 sqli/xss/ssrf 等注入模板集。
-                                </FormDescription>
-                              </div>
-                              <FormControl>
-                                <Switch
-                                  checked={field.value}
-                                  onCheckedChange={field.onChange}
-                                  aria-label='DAST 深度检测'
-                                />
-                              </FormControl>
                             </FormItem>
                           )}
                         />
@@ -850,16 +818,16 @@ export function ScanCreate() {
                         render={({ field }) => (
                           <FormItem className='flex flex-row items-center justify-between rounded-lg border p-3'>
                             <div className='space-y-0.5'>
-                              <FormLabel>子域爆破</FormLabel>
+                              <FormLabel>主动子域枚举</FormLabel>
                               <FormDescription>
-                                关闭后跳过主动子域爆破阶段，仅做被动枚举。
+                                {SCAN_CREATE_COPY.bruteDescription}
                               </FormDescription>
                             </div>
                             <FormControl>
                               <Switch
                                 checked={field.value}
                                 onCheckedChange={field.onChange}
-                                aria-label='子域爆破'
+                                aria-label='主动子域枚举'
                               />
                             </FormControl>
                           </FormItem>
@@ -867,8 +835,7 @@ export function ScanCreate() {
                       />
                     ) : null}
                     <p className='text-xs text-muted-foreground'>
-                      当前：{brute ? '开启子域爆破' : '跳过子域爆破'}
-                      {isVuln ? ` · ${dast ? '开启 DAST' : '关闭 DAST'}` : ''}
+                      当前：{brute ? '主动枚举子域名' : '只使用已有情报'}
                     </p>
                   </CardContent>
                 </CollapsibleContent>
@@ -884,8 +851,7 @@ export function ScanCreate() {
             </Alert>
           ) : null}
 
-          <Separator />
-          <div className='sticky bottom-0 z-10 flex flex-wrap items-center justify-end gap-2 rounded-lg border bg-background/95 p-3 shadow-sm backdrop-blur'>
+          <div className='sticky bottom-0 z-10 flex flex-wrap items-center justify-end gap-2 border-t bg-background pt-3'>
             <Button
               type='button'
               variant='outline'
@@ -913,7 +879,7 @@ export function ScanCreate() {
         onOpenChange={(open) => {
           if (!open) setConfirmState(null)
         }}
-        title='超出展开预算，确认继续？'
+        title='目标范围较大，确认继续？'
         desc={
           <div className='space-y-3 text-sm text-muted-foreground'>
             {confirmState?.kind === 'batch' ? (
@@ -924,15 +890,15 @@ export function ScanCreate() {
                       {item.target}
                     </p>
                     <p>
-                      将展开为{' '}
+                      将覆盖{' '}
                       <b className='text-foreground tabular-nums'>
                         {formatCount(item.estimate.addresses)}
                       </b>{' '}
-                      个地址 /{' '}
+                      个地址、
                       <b className='text-foreground tabular-nums'>
                         {formatCount(item.estimate.targets)}
                       </b>{' '}
-                      个目标，预估时长{' '}
+                      个目标，预计耗时{' '}
                       <b className='text-foreground'>
                         {formatNsDuration(item.estimate.est_duration)}
                       </b>
@@ -940,7 +906,7 @@ export function ScanCreate() {
                     </p>
                     {item.estimate.reasons?.length ? (
                       <p className='text-xs'>
-                        {item.estimate.reasons.join('；')}
+                        {estimateReasonText(item.estimate.reasons)}
                       </p>
                     ) : null}
                   </div>
@@ -951,15 +917,15 @@ export function ScanCreate() {
             ) : confirmState?.kind === 'single' ? (
               <div className='space-y-2'>
                 <p>
-                  该任务将展开为{' '}
+                  该任务将覆盖{' '}
                   <b className='text-foreground tabular-nums'>
                     {formatCount(confirmState.estimate.addresses)}
                   </b>{' '}
-                  个地址 /{' '}
+                  个地址、
                   <b className='text-foreground tabular-nums'>
                     {formatCount(confirmState.estimate.targets)}
                   </b>{' '}
-                  个目标，预估时长{' '}
+                  个目标，预计耗时{' '}
                   <b className='text-foreground'>
                     {formatNsDuration(confirmState.estimate.est_duration)}
                   </b>
@@ -967,7 +933,7 @@ export function ScanCreate() {
                 </p>
                 {confirmState.estimate.reasons?.length ? (
                   <p className='text-xs'>
-                    {confirmState.estimate.reasons.join('；')}
+                    {estimateReasonText(confirmState.estimate.reasons)}
                   </p>
                 ) : null}
               </div>
@@ -976,7 +942,7 @@ export function ScanCreate() {
               这是安全 / 法律约束下的二次确认，确认后将按上述目标创建任务。
             </p>
             {confirmCount > 0 ? (
-              <span className='sr-only'>共 {confirmCount} 项预估</span>
+              <span className='sr-only'>共 {confirmCount} 项范围预估</span>
             ) : null}
           </div>
         }

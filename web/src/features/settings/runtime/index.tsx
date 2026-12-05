@@ -1,14 +1,17 @@
 import { useMemo, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
+  fetchHTTPAuthSettings,
   fetchPolicyPresets,
   fetchScanRuntimeConfig,
   fetchUpdateScanRuntimeConfig,
   queryKeys,
+  updateHTTPAuthSettings,
 } from '@/api'
 import {
   CheckIcon,
   GaugeIcon,
+  KeyRoundIcon,
   LoaderCircleIcon,
   RotateCwIcon,
   SaveIcon,
@@ -22,7 +25,9 @@ import { cn } from '@/lib/utils'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Label } from '@/components/ui/label'
+import { Switch } from '@/components/ui/switch'
 import { Textarea } from '@/components/ui/textarea'
+import { ConfirmDialog } from '@/components/confirm-dialog'
 import { QueryState } from '@/components/shared'
 import { SettingsSection } from '../components/settings-section'
 
@@ -95,9 +100,17 @@ export function SettingsRuntime() {
     queryFn: fetchPolicyPresets,
     staleTime: 60_000,
   })
+  const httpAuthQuery = useQuery({
+    queryKey: queryKeys.system.httpAuth(),
+    queryFn: fetchHTTPAuthSettings,
+    retry: false,
+    staleTime: 15_000,
+  })
 
   const [draft, setDraft] = useState<FormState | null>(null)
   const [saving, setSaving] = useState(false)
+  const [httpAuthSaving, setHTTPAuthSaving] = useState(false)
+  const [httpAuthConfirmOpen, setHTTPAuthConfirmOpen] = useState(false)
 
   const config = configQuery.data
   const presets = presetsQuery.data?.presets ?? []
@@ -150,6 +163,21 @@ export function SettingsRuntime() {
       toast.error(getErrorMessage(error, '保存扫描设置失败'))
     } finally {
       setSaving(false)
+    }
+  }
+
+  async function setHTTPAuth(enabled: boolean) {
+    if (httpAuthSaving) return
+    setHTTPAuthSaving(true)
+    try {
+      const updated = await updateHTTPAuthSettings(enabled)
+      queryClient.setQueryData(queryKeys.system.httpAuth(), updated)
+      setHTTPAuthConfirmOpen(false)
+      toast.success(enabled ? 'HTTP 认证门禁已开启' : 'HTTP 认证门禁已关闭')
+    } catch (error) {
+      toast.error(getErrorMessage(error, '更新 HTTP 认证设置失败'))
+    } finally {
+      setHTTPAuthSaving(false)
     }
   }
 
@@ -281,6 +309,65 @@ export function SettingsRuntime() {
               </p>
             ) : null}
           </section>
+
+          <section
+            aria-labelledby='http-auth-heading'
+            className='flex flex-col gap-3 rounded-lg border p-4'
+          >
+            <div className='flex flex-wrap items-start justify-between gap-3'>
+              <div className='space-y-1'>
+                <h3
+                  id='http-auth-heading'
+                  className='flex items-center gap-2 text-sm font-semibold'
+                >
+                  <KeyRoundIcon aria-hidden='true' className='size-4' />
+                  HTTP 认证门禁
+                </h3>
+                <p className='max-w-3xl text-xs leading-relaxed text-muted-foreground'>
+                  开启后，浏览器访问控制台和未认证 REST 请求会先要求 HTTP Basic
+                  认证；凭据使用当前控制台账号。Bearer API 与 MCP
+                  请求不受影响。公网部署请同时启用 HTTPS。
+                </p>
+              </div>
+              <div className='flex items-center gap-3'>
+                <Badge
+                  variant={httpAuthQuery.data?.enabled ? 'default' : 'outline'}
+                >
+                  {httpAuthQuery.data?.enabled ? '已开启' : '已关闭'}
+                </Badge>
+                <Switch
+                  checked={httpAuthQuery.data?.enabled ?? false}
+                  disabled={httpAuthQuery.isLoading || httpAuthSaving}
+                  onCheckedChange={(checked) => {
+                    if (checked) {
+                      setHTTPAuthConfirmOpen(true)
+                    } else {
+                      void setHTTPAuth(false)
+                    }
+                  }}
+                  aria-label='开启 HTTP 认证门禁'
+                />
+              </div>
+            </div>
+            {httpAuthQuery.isError ? (
+              <p className='text-xs text-destructive'>
+                {getErrorMessage(
+                  httpAuthQuery.error,
+                  'HTTP 认证设置暂时不可用'
+                )}
+              </p>
+            ) : null}
+          </section>
+
+          <ConfirmDialog
+            open={httpAuthConfirmOpen}
+            onOpenChange={setHTTPAuthConfirmOpen}
+            title='开启 HTTP 认证门禁'
+            desc='开启后，浏览器访问控制台和未认证 REST 请求会先要求 HTTP Basic 认证。凭据为当前控制台账号，Bearer API 与 MCP 不受影响。确认开启？'
+            confirmText='确认开启'
+            isLoading={httpAuthSaving}
+            handleConfirm={() => void setHTTPAuth(true)}
+          />
 
           <section
             aria-labelledby='runtime-scope-heading'

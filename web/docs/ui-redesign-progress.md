@@ -35,14 +35,13 @@
 | 4 | 扫描详情 | 概览、资产、Diff、阶段、增量日志、报告、状态操作 | 完成 |
 | 5 | 资产中心 | 16 维度、3 作用域、筛选、分页、导出、跨页选择、标签、批量删除 | 完成 |
 | 6 | 资产下钻 | 详情、属性、画像、关系、截图、ICP、漏洞证据、误报、风险巡航 | 完成 |
-| 7 | Endpoint / JS / Evidence | 结构化 Endpoint、WIH、Secret、AI JS、Candidate、Evidence | 完成 |
+| 7 | Endpoint / JS / Evidence | 结构化 Endpoint、WIH、Secret、Evidence | 完成 |
 | 8 | 仪表盘 | 项目/时间筛选、趋势、严重度、指纹、最近任务、系统健康、下钻 | 完成 |
-| 9 | AI | 流式对话、历史、Runs、Insights、Assist 审批、Candidates、AI 设置 | 完成 |
-| 10 | 计划与监控 | cron/once/monitor、启停、执行、删除、变更、新增资产 | 完成 |
-| 11 | 规则库 | Nuclei 全生命周期、同步、上传、DryRun、指纹、字典 | 完成 |
-| 12 | 情报与 ICP | GitHub、CVE、监控、历史、ICP 查询/导出、异步任务 | 完成 |
-| 13 | 系统设置 | Proxy、Runtime、CDN、Enrich、Notifications、MCP、Users、Audit | 完成 |
-| 14 | 发布与总验收 | 旧路由重定向、全角色、全主题、构建、单二进制、无演示代码 | 完成 |
+| 9 | 计划与监控 | cron/once/monitor、启停、执行、删除、变更、新增资产 | 完成 |
+| 10 | 规则库 | Nuclei 全生命周期、同步、上传、DryRun、指纹、字典 | 完成 |
+| 11 | 情报与 ICP | GitHub、CVE、监控、历史、ICP 查询/导出、异步任务 | 完成 |
+| 12 | 系统设置 | Proxy、Runtime、CDN、Enrich、Notifications、MCP、Users、Audit | 完成 |
+| 13 | 发布与总验收 | 旧路由重定向、全角色、全主题、构建、单二进制、无演示代码 | 完成 |
 
 ## 路由兼容目标
 
@@ -59,7 +58,7 @@
 | `/mcp` | `/settings/mcp` |
 | `/policies`、`/settings/scan` | `/scans/new` |
 | `/users` | `/settings/users` |
-| `/dashboard`、`/schedules`、`/ai`、`/rules`、`/intel`、`/icp` | 保留原路径 |
+| `/dashboard`、`/schedules`、`/rules`、`/intel`、`/icp` | 保留原路径 |
 
 ## 验证日志
 
@@ -146,15 +145,12 @@
 
 ### 2026-11-29：Endpoint / JS / Evidence 切片验收
 
-- 新增 `/endpoints` 页面与侧边栏「端点 / API」入口；三个 Tab：端点、权威 API、AI 候选。
+- 新增 `/endpoints` 页面与侧边栏「端点 / API」入口；两个 Tab：端点、权威 API。
 - 端点：服务端分页 + `with_total`，项目/搜索（350ms 防抖）/方法/来源/状态码/认证筛选；表格列（方法、URL、参数、来源、置信度、状态、认证、最近发现）；详情侧滑（方法/URL/状态/Content-Type/来源/置信度/认证/项目/发现来源/首次最近、参数表、cURL、原始数据）；CSV 全量导出。
 - 权威 API：`GET /apis` 清单（openapi/graphql 源），空状态提示真实原因。
-- AI 候选：`GET /ai/endpoint-candidates` 只读列表 + 分页；候选详情（模型、Prompt 版本、Run、来源 URL、提升状态、参数、cURL、证据引用）。
-- AI API 发现：选择项目和 webapp/URL 目标，`POST /ai/js/target` 实时分析；结果展示 method/url/params/confidence/from 与 cURL；对无同源 JS 的目标展示后端真实错误。
-- 复用 `EvidenceViewer` 安全渲染端点原始数据与候选证据。
-- 真实后端验收：6 条 katana 端点（GET / 403 / 需认证 / candidate）正确渲染；详情 cURL 正确；AI 分析对 `http://example.com:2096` 返回 `no same-origin javascript found` 并内联展示。
-- 说明：当前库中没有 AI 运行记录与候选（`/ai/endpoint-candidates` 为空），候选表格只完成实现与空状态验收；WIH / 敏感信息仍由资产中心的对应维度承载。
-- 截图：`.vitest-attachments/ui-redesign/06-endpoints/`（列表、详情、权威 API 空态、AI 候选空态、AI 发现错误态，Light/Dark + 1440/390）。
+- 复用 `EvidenceViewer` 安全渲染端点原始数据。
+- 真实后端验收：6 条 katana 端点（GET / 403 / 需认证 / candidate）正确渲染；详情 cURL 正确。
+- 截图：`.vitest-attachments/ui-redesign/06-endpoints/`（列表、详情、权威 API 空态，Light/Dark + 1440/390）。
 - 全量门禁通过：`typecheck`、`lint`、`prettier --check`、50 个测试文件 / 287 项测试、`build`。
 - Endpoint / JS / Evidence 切片标记为**完成**，下一步进入真实仪表盘切片。
 
@@ -174,23 +170,7 @@
 - 真实浏览器验收：总览 19 资产 / 1 任务 / 0 漏洞 / 0 运行中；近 7/30 天切换；任务状态「已完成」下钻 `/scans?status=completed`；资产类型「端点」下钻 `/assets?tab=endpoint`；系统健康值 `201.5 MB / 915.4 GB / 3 小时 29 分` 正确。
 - 截图：`.vitest-attachments/ui-redesign/07-dashboard/`（Light/Dark + 1440/390）。
 - 全量门禁通过：`typecheck`、`lint`、`prettier --check`、51 个测试文件 / 295 项测试、`build`。
-- 真实仪表盘切片标记为**完成**，下一步进入 AI 工作台切片。
-
-### 2026-11-29：AI 工作台切片验收
-
-- 新增 `/ai` 页面（侧边栏「AI 工作台」），六个 Tab：对话、运行、洞察、审批、候选、设置；URL search：`tab`、`project_id`。
-- 对话：SSE 流式渲染（`/ai/chat`），增量文本逐字上屏、工具调用可展开、停止生成、清空对话（二次确认）、服务端历史恢复、未启用 AI 时内联提示并跳转设置。
-- 运行：资产分析 / 启动 Assist（`POST /ai/runs`、`/ai/assist/runs`），运行记录表、run 详情侧滑、取消运行（`/ai/runs/:id/cancel`）。
-- 洞察：`GET /ai/insights` 列表 + 详情（载荷、证据引用、置信度、模型、证据哈希）。
-- 审批：`GET /ai/actions` 列表 + 详情（工具参数/预览/执行结果），批准/拒绝（二次确认）、停止执行。
-- 候选：复用端点候选表格与详情，支持分页；右上角「AI API 发现」打开 JS 分析对话框。
-- 设置：模型端点、密钥（只写，不回显）、超时、最大输出 Token、允许私网、人物设定；保存 `PUT /ai/config`、测试 `POST /ai/config/test`。
-- 删除 Shadcn 演示 `features/chats` 与 `/chats` 演示路由。
-- 真实浏览器验收：AI 未配置时对话显示「尚未启用 AI」；设置保存 toast `AI 配置已保存` 且当前状态回填 `deepseek-chat`；资产分析返回真实错误 `ai is disabled or not configured` 并 toast；六个 Tab 空状态均正确。
-- 说明：当前隔离后端未配置模型与密钥，因此 Runs / Insights / Actions / Candidates 为空，流式对话与审批只完成实现、类型与错误分支验收。
-- 截图：`.vitest-attachments/ui-redesign/08-ai/`（对话、设置、运行、候选空态，Light/Dark + 1440/390）。
-- 全量门禁通过：`typecheck`、`lint`、`prettier --check`、52 个测试文件 / 301 项测试、`build`。
-- AI 工作台切片标记为**完成**，下一步进入计划与监控切片。
+- 真实仪表盘切片标记为**完成**，下一步进入计划与监控切片。
 
 ### 2026-11-29：计划与监控切片验收
 
@@ -270,3 +250,51 @@
 - 截图：`.vitest-attachments/ui-redesign/14-release/`（旧路由、角色、主题/尺寸回归、ICP 真实记录导出）。
 - 最终全量门禁通过：`typecheck`、`lint`、`prettier --check`、51 个测试文件 / 295 项测试、`build`。
 - 切片 12、13、14 全部标记为**完成**；前端重设计功能覆盖矩阵全部收敛。
+
+### 2026-12-02：页面切换过渡修复
+
+- 现象：切换路由时页面「跳一下」，像整页刷新。实测时序列：旧页保持 → 新页骨架（122 字）→ 内容（1410px）→ 84ms 后 `scrollY` 678→0。
+- 根因（四个叠加）：
+  1. 页面内容没有任何进入过渡，路由切换是瞬时的。
+  2. 滚动归零发生在路由提交后的独立帧，旧滚动位置会先被绘制一次。
+  3. `html` 未预留滚动条槽位，长短页面切换时横向位移。
+  4. 表格骨架只有 5 行，与真实表格高度差约 1000px。
+- 修复：
+  - `src/components/layout/authenticated-layout.tsx`：`main` 按 `pathname` 重新挂载并加 `animate-in fade-in-0 duration-200 motion-reduce:animate-none`；`useLayoutEffect` 在绘制前 `scrollTo(0,0)`。
+  - `src/main.tsx`：`scrollRestoration: false`，避免路由层延迟滚动。
+  - `src/styles/index.css`：`html { scrollbar-gutter: stable }`。
+  - `src/components/data-table/server-data-table.tsx`：初始骨架行数改为 `min(pageSize, 10)`。
+  - `src/components/navigation-progress.tsx`：顶部进度条改用 `var(--primary)`，提高可见度。
+  - `src/components/layout/nav-group.tsx`：折叠分组改为受控，当前路由所在分组自动展开；手动折叠状态按 pathname 记忆，避免 effect 内同步 state。
+- 验证：新页首帧即 `scrollY=0`；`main` 透明度 0→1 约 240ms；CLS 0.015（远低于 0.1 良好阈值）；`scrollbar-gutter` 计算值为 `stable`；折叠分组随路由正确展开/收起。
+- 全量门禁通过：`typecheck`、`lint`、`prettier --check`、51 个测试文件 / 295 项测试、`build`。
+
+### 2026-12-03：侧边栏信息架构收敛
+
+- 系统设置：侧边栏「系统」组只保留单个「系统设置」入口，移除通用设置/运行与安全/代理池/CDN/数据富化/通知/MCP/用户/审计等子项；子导航统一由 `/settings` 页面内的左侧子导航承担。
+- 收起侧边栏：移除 `AppTitle` 里的第二个触发按钮，仅保留 Header 中的 `SidebarTrigger`。
+- 侧边栏底部：移除 `NavUser`（系统管理员信息与退出入口），账号信息与系统设置入口统一由右上角头像下拉承担；删除未再使用的 `nav-user.tsx`。
+- 命令面板与面包屑随之收敛：`/settings/*` 面包屑为「系统 > 系统设置」，命令面板只出现一个「系统设置」项；同步更新 `search-provider.test.tsx`。
+- 全量门禁通过：`typecheck`、`lint`、`prettier --check`、58 个测试文件 / 340 项测试、`build`。
+
+### 2026-12-03：AI 模块整体移除
+
+- 后端旧 AI 包、API/MCP 工具与历史 schema（迁移 0005）删除；前端随之移除旧 AI 页面、API 模块与 feature 目录，类型入口不再引用旧 AI 类型。
+- 端点页只保留端点与权威 API；任务类型展示改为固定发现策略标题，删除 `execution_mode`/`spec_snapshot`/`StageFeedback`/反馈轮次等已随反馈执行器移除的类型。
+- 事件类型契约对齐后端 12 个事件（去掉 `stage_appended`/`stage_feedback`）。
+- 历史验收记录中的旧 AI 切片描述已删除；后续 AI 能力另行设计与实现。
+
+### 2026-12-05：切页闪烁回归修复
+
+- 结论：2026-12-02 的 `main key={pathname}` + `animate-in fade-in-0` 是回归根因，不是原版 shadcn-admin 行为。`location.pathname` 在新 match 提交前变化，旧页面被提前重挂载并滚到顶部；随后 200ms 淡入从 `opacity: 0` 开始，透出白色背景形成白闪。骨架与数据在淡入期间二次切换，放大了闪烁。
+- 修复：
+  - `src/components/layout/authenticated-layout.tsx`：移除 `main` 的 `key` 与全部页面级动画类，保持 `<main id='content' className='flex flex-1 flex-col'>` 稳定挂载；滚动复位改为读取已提交 matches 的叶子 pathname，并在 `useLayoutEffect` 中绘制前执行。
+  - `src/main.tsx`：`scrollRestoration` 改为函数形式返回 `false`，关闭路由兜底的 scroll-to-top，使 pathname 变化由 layout 统一复位、query-only 更新保持原位。
+  - 顶部进度条、`scrollbar-gutter: stable`、Sidebar/Header/面包屑布局保持不变。
+- 验证：新增 `src/components/layout/authenticated-layout.test.tsx`，覆盖 content DOM identity、无 CSS 动画且 opacity 1、pathname 导航滚顶、query-only 保持滚动位置、pending 时旧页不提前重挂载/滚顶。真实浏览器完成 `dashboard→assets`、`assets→intel`、慢加载 `page-watches` 的帧级采样与 Light/Dark、390 视口回归；截图位于 `.vitest-attachments/ui-redesign/16-navigation-stability/`。
+- 门禁：定向 Vitest、`typecheck`、`lint` 通过。
+
+### 2026-12-05：字体切换模板链移除
+
+- `FontProvider`/`useFont` 自切页改造后已无任何消费者（唯一引用方为 `main.tsx`），整链移除：`src/context/font-provider.tsx`、`src/config/fonts.ts`、`main.tsx` 的 Provider 包裹与 import；`theme.css` 删除无消费者的 `--font-manrope`。
+- 首屏字体不变：`index.html` 的 `<html>` 增加 `class="font-inter"`（与 Provider 无 cookie 时的默认 `fonts[0]` 一致），`--font-sans` 与 `--font-inter` 字体栈相同，`@fontsource-variable/noto-sans-sc` 依赖保留。

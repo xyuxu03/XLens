@@ -6,7 +6,7 @@ import { useAuthStore } from '@/stores/auth-store'
  * 角色能力（基于 XLens 的三种角色：viewer / admin / system_admin）。
  * 无已登录用户时所有能力均为 false。
  */
-export type Capabilities = {
+type Capabilities = {
   /** 只读角色（viewer） */
   isViewer: boolean
   /** 可执行写操作（admin 或 system_admin） */
@@ -34,7 +34,7 @@ export function getRoleLabel(role?: string | null): string | null {
 }
 
 /** 已登录用户的展示视图 */
-export type AuthUserView = {
+type AuthUserView = {
   /** 展示名（username） */
   name: string
   /** 角色 */

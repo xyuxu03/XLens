@@ -63,7 +63,6 @@ const ACTION_META: Record<
   proxy_deleted: { label: '删除代理', variant: 'destructive' },
   proxy_default_updated: { label: '设置默认代理', variant: 'outline' },
   capture_updated: { label: '修改流量捕获', variant: 'outline' },
-  ai_config_updated: { label: '更新 AI 配置', variant: 'outline' },
   scan_runtime_config_updated: {
     label: '更新扫描设置',
     variant: 'outline',

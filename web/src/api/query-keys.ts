@@ -4,8 +4,6 @@
  * Keeping keys in one place lets screens invalidate the exact domain/scope
  * without importing another feature's implementation.
  */
-export type QueryKey = readonly unknown[]
-
 export const queryKeys = {
   auth: {
     all: ['auth'] as const,
@@ -59,8 +57,6 @@ export const queryKeys = {
     detail: (id: string) => [...queryKeys.endpoints.all, 'detail', id] as const,
     urls: (params?: unknown) =>
       [...queryKeys.endpoints.all, 'urls', params ?? null] as const,
-    apis: (params?: unknown) =>
-      [...queryKeys.endpoints.all, 'apis', params ?? null] as const,
     webapp: (origin: string) =>
       [...queryKeys.endpoints.all, 'webapp', origin] as const,
   },
@@ -77,7 +73,6 @@ export const queryKeys = {
     all: ['meta'] as const,
     policies: () => [...queryKeys.meta.all, 'policies'] as const,
     policyPresets: () => [...queryKeys.meta.all, 'policy-presets'] as const,
-    pipelines: () => [...queryKeys.meta.all, 'pipelines'] as const,
     strategies: () => [...queryKeys.meta.all, 'strategies'] as const,
     capabilities: () => [...queryKeys.meta.all, 'capabilities'] as const,
     profile: (kind: string, subject: string, projectId?: string) =>
@@ -95,14 +90,6 @@ export const queryKeys = {
       [...queryKeys.policies.all, 'custom', params ?? null] as const,
     detail: (ref: string) =>
       [...queryKeys.policies.all, 'detail', ref] as const,
-  },
-  pipelines: {
-    all: ['pipelines'] as const,
-    custom: (params?: unknown) =>
-      [...queryKeys.pipelines.all, 'custom', params ?? null] as const,
-    detail: (ref: string) =>
-      [...queryKeys.pipelines.all, 'detail', ref] as const,
-    converters: () => [...queryKeys.pipelines.all, 'converters'] as const,
   },
   schedules: {
     all: ['schedules'] as const,
@@ -151,6 +138,26 @@ export const queryKeys = {
       [...queryKeys.rules.all, 'false-positives', params ?? null] as const,
     cdns: () => [...queryKeys.rules.all, 'cdns'] as const,
   },
+  sensitive: {
+    all: ['sensitive'] as const,
+    rules: (params?: unknown) =>
+      [...queryKeys.sensitive.all, 'rules', params ?? null] as const,
+    rule: (ref: string) => [...queryKeys.sensitive.all, 'rule', ref] as const,
+  },
+  pageWatches: {
+    all: ['page-watches'] as const,
+    list: (params?: unknown) =>
+      [...queryKeys.pageWatches.all, 'list', params ?? null] as const,
+    detail: (id: string) =>
+      [...queryKeys.pageWatches.all, 'detail', id] as const,
+    observations: (id: string, params?: unknown) =>
+      [
+        ...queryKeys.pageWatches.all,
+        'observations',
+        id,
+        params ?? null,
+      ] as const,
+  },
   icp: {
     all: ['icp'] as const,
     lookup: (domain: string) =>
@@ -171,31 +178,12 @@ export const queryKeys = {
     monitorResults: (id: string) =>
       [...queryKeys.intel.all, 'monitor-results', id] as const,
   },
-  ai: {
-    all: ['ai'] as const,
-    config: () => [...queryKeys.ai.all, 'config'] as const,
-    runs: (params?: unknown) =>
-      [...queryKeys.ai.all, 'runs', params ?? null] as const,
-    run: (id: string) => [...queryKeys.ai.all, 'run', id] as const,
-    insights: (params?: unknown) =>
-      [...queryKeys.ai.all, 'insights', params ?? null] as const,
-    actions: (params?: unknown) =>
-      [...queryKeys.ai.all, 'actions', params ?? null] as const,
-    candidates: (params?: unknown) =>
-      [...queryKeys.ai.all, 'candidates', params ?? null] as const,
-    chatMessages: (conversationId = 'default', projectId?: string) =>
-      [
-        ...queryKeys.ai.all,
-        'chat-messages',
-        conversationId,
-        projectId ?? null,
-      ] as const,
-  },
   system: {
     all: ['system'] as const,
     health: () => [...queryKeys.system.all, 'health'] as const,
     version: () => [...queryKeys.system.all, 'version'] as const,
     scanSettings: () => [...queryKeys.system.all, 'scan-settings'] as const,
+    httpAuth: () => [...queryKeys.system.all, 'http-auth'] as const,
     enrichment: () => [...queryKeys.system.all, 'enrichment'] as const,
   },
 } as const

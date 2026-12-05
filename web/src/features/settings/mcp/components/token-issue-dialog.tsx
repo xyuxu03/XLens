@@ -95,7 +95,7 @@ export function TokenIssueDialog({
         <DialogHeader>
           <DialogTitle>签发 MCP Token</DialogTitle>
           <DialogDescription>
-            为某个 AI 客户端签发独立凭据；可选限制到期时间与可调用的工具。
+            为某个自动化客户端签发独立凭据；可选限制到期时间与可调用的工具。
           </DialogDescription>
         </DialogHeader>
 

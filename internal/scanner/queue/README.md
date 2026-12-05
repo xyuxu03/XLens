@@ -36,7 +36,7 @@ queue 是 worker 与 scheduler 共同使用的作业队列门面。它在 `model
 ## 依赖
 
 - 出：`internal/scanner/model`（`Job`/`JobStatus`/`JobStore` 错误）。
-- 入：`internal/scanner/scheduler`（物化入队、取消）、`internal/scanner/worker`（租约生命周期）、`cmd/xlens`（构造与启动 reaper）；测试使用 `internal/storage/mem`。
+- 入：`internal/scanner/scheduler`（物化入队、取消）、`internal/scanner/worker`（租约生命周期）、`cmd/xlens`（构造与启动 reaper）；测试使用 `internal/storage/storagetest`。
 - 红线：depguard 未对本包设专门规则；工程约定是只依赖 `model`，不 import 适配器、storage 或上层入口。当前非测试源码已满足。
 
 ## 失败模式与日志
@@ -52,7 +52,6 @@ queue 是 worker 与 scheduler 共同使用的作业队列门面。它在 `model
 ## 已知限制与技术债
 
 - 包注释写“typed batch enqueue”，`Store` 也声明了 `EnqueueJobs`，但 `Queue` 没有批量入队方法；批量实际由 scheduler 的 `enqueueBatches` 按 `Batch` 切片后逐次 `Enqueue` 完成。
-- 文件头注释提到租约使用 PG 的 `FOR UPDATE SKIP LOCKED`，而当前仓库主存储是 SQLite；语义以实际 `model.JobStore` 实现为准。
 
 ## 延伸阅读
 

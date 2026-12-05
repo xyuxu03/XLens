@@ -10,6 +10,7 @@ import (
 
 	"github.com/xyuxu/xlens/internal/adapter/mapcidr"
 	"github.com/xyuxu/xlens/internal/capability"
+	"github.com/xyuxu/xlens/internal/capability/capabilitytest"
 	"github.com/xyuxu/xlens/internal/core/asset"
 	"github.com/xyuxu/xlens/internal/scanner/cancel"
 	"github.com/xyuxu/xlens/internal/scanner/exec"
@@ -64,16 +65,16 @@ func TestSchedulerServiceScanEndToEnd(t *testing.T) {
 	q := queue.New(store, queue.WithLeaseTTL(2*time.Second))
 
 	execs := map[string]model.Executor{
-		"port_scan": exec.Port(&capability.FakePortScanner{Results: []capability.PortResult{
+		"port_scan": exec.Port(&capabilitytest.FakePortScanner{Results: []capability.PortResult{
 			{IP: "203.0.113.1", Port: 443, Proto: "tcp", TLS: true},
 		}}, exec.PortQuery(policy.ExecutionPolicy{}, policy.PortOptions{})).WithOutputs(store),
-		"service_fingerprint": exec.Fingerprint(&capability.FakeServiceFingerprinter{Results: []capability.FingerprintResult{
+		"service_fingerprint": exec.Fingerprint(&capabilitytest.FakeServiceFingerprinter{Results: []capability.FingerprintResult{
 			{IP: "203.0.113.1", Port: 443, Protocol: "ssh", Transport: "tcp", Version: "OpenSSH_8.4", Banner: "SSH-2.0-OpenSSH_8.4"},
 		}}, exec.FingerprintQuery(policy.ExecutionPolicy{})),
-		"http_probe": exec.HTTP(&capability.FakeHTTPProber{Results: []capability.ProbeResult{
+		"http_probe": exec.HTTP(&capabilitytest.FakeHTTPProber{Results: []capability.ProbeResult{
 			{URL: "https://203.0.113.1", HostIP: "203.0.113.1", Port: "443", Scheme: "https", StatusCode: 200, Technologies: []string{"nginx"}},
 		}}, exec.HTTPQuery(policy.ExecutionPolicy{}, policy.HTTPOptions{})).WithOutputs(store),
-		"tls_inspect": exec.TLS(&capability.FakeTLSInspector{Results: []capability.TLSResult{
+		"tls_inspect": exec.TLS(&capabilitytest.FakeTLSInspector{Results: []capability.TLSResult{
 			{Host: "203.0.113.1", Port: "443", FingerprintSHA256: strings.Repeat("a", 64), SANs: []string{"a.example.com"}},
 		}}, exec.TLSQuery(policy.ExecutionPolicy{}, policy.TLSOptions{})),
 	}
@@ -104,9 +105,15 @@ func TestSchedulerServiceScanEndToEnd(t *testing.T) {
 	require.Equal(t, model.ScanCompleted, sc.Status)
 	stages, err := store.ListStages(context.Background(), plan.Scan.ID)
 	require.NoError(t, err)
-	require.Len(t, stages, 4)
+	require.Len(t, stages, 5)
 	for _, st := range stages {
 		require.Equal(t, model.StageDone, st.Status, "stage %s", st.Name)
+		if st.Name == "brute" {
+			// The optional brute phase is part of service_scan. With no brute
+			// executor in this test it settles without producing jobs.
+			require.Zero(t, st.TotalJobs)
+			continue
+		}
 		require.GreaterOrEqual(t, st.TotalJobs, 1, "stage %s has jobs", st.Name)
 	}
 

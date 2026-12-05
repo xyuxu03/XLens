@@ -8,6 +8,9 @@ package service
 import (
 	"context"
 	"log/slog"
+	"path/filepath"
+	"strings"
+	"sync"
 
 	"github.com/xyuxu/xlens/internal/capability"
 	"github.com/xyuxu/xlens/internal/core/asset"
@@ -19,13 +22,16 @@ import (
 	"github.com/xyuxu/xlens/internal/scanner/planner"
 	"github.com/xyuxu/xlens/internal/scanner/scheduler"
 	"github.com/xyuxu/xlens/internal/service/contract"
+	"github.com/xyuxu/xlens/internal/service/finding"
 	"github.com/xyuxu/xlens/internal/service/intel"
 	"github.com/xyuxu/xlens/internal/service/notify"
 	"github.com/xyuxu/xlens/internal/service/orchestration"
+	"github.com/xyuxu/xlens/internal/service/pagewatch"
 	"github.com/xyuxu/xlens/internal/service/platform"
 	"github.com/xyuxu/xlens/internal/service/project"
 	"github.com/xyuxu/xlens/internal/service/rules"
 	"github.com/xyuxu/xlens/internal/service/scan"
+	"github.com/xyuxu/xlens/internal/service/sensitive"
 )
 
 // Services aggregates the M4/M5 services.
@@ -38,12 +44,26 @@ type Services struct {
 	// findings, high-value targets, structured endpoint search) — the
 	// recon-intelligence query layer (架构重心转移: 扫描编排 → 情报消费).
 	Intel *intel.IntelService
-	// Pipelines manages user-defined pipeline specs (ADR 0010). Nil when the
-	// store does not implement model.PipelineStore (e.g. minimal test stores).
-	Pipelines *rules.PipelineService
 	// Policies manages reusable project-owned scan policies.
 	Policies  *rules.PolicyService
 	Dashboard *intel.DashboardService
+	// SensitiveRules manages the sensitive-detection rule catalog (custom
+	// rule CRUD + per-project enable/disable overrides). Nil on stores
+	// without the rule repo; the REST layer 501s then. Wired by main (the
+	// assembly history lives with the storage repos).
+	SensitiveRules *sensitive.RuleService
+	// PageWatch manages page/JS watches and their observation history.
+	// Nil on stores without the repo; the REST layer 501s then.
+	PageWatch *pagewatch.Service
+	// Findings owns the shared finding-triage and evidence-content domain:
+	// manual verdicts for secret/vulnerability/takeover findings plus the
+	// raw content-addressed evidence bodies (asset attrs.body_hash). Nil on
+	// stores without the repo; the REST layer 501s then.
+	Findings *finding.Service
+	// PageWatchRunner is the watch scheduler: due watches fire as normal
+	// page_watch scans through Scans (no second execution path). Wired by
+	// main (needs Scans + PageWatch); nil disables automation.
+	PageWatchRunner *pagewatch.Runner
 	// Schedules manages periodic scans (M11). Nil when unsupported.
 	Schedules *orchestration.ScheduleService
 	// Batches groups independent per-target scans from a multi-target
@@ -66,25 +86,39 @@ type Services struct {
 	// without a restart); surfaced through /api/v1/capabilities so the
 	// console can present per-project proxy options sensibly.
 	ProxyConfigured func() bool
-	// SubfinderConfigured reports whether passive-source API credentials
-	// are available (P1-A); without them subdomain coverage is weak.
-	SubfinderConfigured bool
 	// VulnConfigured reports whether nuclei templates are available (P0
 	// fix). A bare `go build` embeds no template bundle; without an explicit
 	// template_dirs or a user-template directory, vuln_scan silently returns
 	// zero findings. When false, /capabilities and MCP surface it so the
 	// console can disable the vuln strategy with guidance instead of
-	// letting a scan succeed vacuously.
+	// letting a scan succeed vacuously. main writes it once at startup;
+	// afterwards it changes only through SetVulnConfigured (template
+	// refreshes), because REST/MCP handlers read it concurrently.
 	VulnConfigured bool
 	// VulnTemplateDirs are the resolved nuclei template directories that
 	// VulnConfigured was derived from — surfaced via /capabilities so the
 	// console can show WHERE templates were found (or where to drop them).
+	// Same synchronization contract as VulnConfigured: after startup, reads
+	// go through VulnRuntime and mutations through EnsureVulnTemplateDir.
 	VulnTemplateDirs []string
-	// VulnTemplateRoot is the default on-disk template root (<data>/nuclei-
-	// templates). The upload endpoint extracts into it and refreshes
-	// VulnTemplateDirs/VulnConfigured in place (no restart required).
+	// VulnTemplateRoot is the default on-disk template root
+	// (<data>/rules/nuclei). The upload endpoint extracts into it and
+	// refreshes VulnTemplateDirs/VulnConfigured in place (no restart
+	// required). It is written once at startup and never mutated, so
+	// unsynchronized reads are safe.
+	VulnTemplateRoot string
+
+	// vulnMu guards the mutable nuclei-template runtime state above: the
+	// upload/sync endpoints refresh it while REST and MCP handlers read it.
+	vulnMu sync.RWMutex
+
 	// Fingerprints manages the custom fingerprint rule library (ARL 指纹管理).
-	Fingerprints   *rules.FingerprintService
+	Fingerprints *rules.FingerprintService
+	// Dictionaries manages the fixed three dictionaries' PostgreSQL entries
+	// (seed/append/delete/import/reset) and serves the scanner wordlist read
+	// path. Wired by main (needs the dictionary repo); the REST layer 501s
+	// when nil.
+	Dictionaries   *rules.DictionaryService
 	FalsePositives *rules.FalsePositiveService
 	CDNs           *rules.CDNService
 	Screenshots    *scan.ScreenshotService
@@ -96,17 +130,52 @@ type Services struct {
 	// GitHub / CVE are free OSINT search clients (code leak + NVD).
 	GitHub *github.Client
 	CVE    *cve.Client
-	// TargetJS runs on-demand AI JS->API discovery for a single URL/asset
-	// (asset drawer button, POST /ai/js/target, MCP probe_js_api). Wired by
-	// main after the AI service is built; nil = AI disabled.
-	TargetJS *TargetJSAnalyzer
 	// IntelMonitors runs cron-scheduled GitHub/CVE monitors.
 	IntelMonitors *platform.IntelMonitorService
 	// Enrichment manages console-configured GitHub/CVE credentials.
-	Enrichment       *platform.EnrichmentService
-	System           *platform.SystemService
-	RuntimeConfig    *platform.RuntimeConfigService
-	VulnTemplateRoot string
+	Enrichment    *platform.EnrichmentService
+	System        *platform.SystemService
+	RuntimeConfig *platform.RuntimeConfigService
+}
+
+// VulnRuntime returns the current nuclei-template runtime state: whether
+// active templates exist and the resolved template directories. The dirs
+// slice is a private copy — callers never alias the shared state.
+func (s *Services) VulnRuntime() (bool, []string) {
+	s.vulnMu.RLock()
+	defer s.vulnMu.RUnlock()
+	return s.VulnConfigured, append([]string(nil), s.VulnTemplateDirs...)
+}
+
+// SetVulnConfigured reports whether active nuclei templates exist after a
+// managed refresh (upload/sync/enable disable).
+func (s *Services) SetVulnConfigured(configured bool) {
+	s.vulnMu.Lock()
+	s.VulnConfigured = configured
+	s.vulnMu.Unlock()
+}
+
+// EnsureVulnTemplateDir adds dir to the runtime template directories when
+// it is not already present (paths compared cleaned, so the managed root is
+// never appended twice). The copy-on-write replacement is both the
+// duplicate-root guard and the check-then-append race guard; it also keeps
+// a startup caller's backing array from being mutated in place.
+func (s *Services) EnsureVulnTemplateDir(dir string) {
+	if strings.TrimSpace(dir) == "" {
+		return
+	}
+	cleaned := filepath.Clean(dir)
+	s.vulnMu.Lock()
+	defer s.vulnMu.Unlock()
+	for _, existing := range s.VulnTemplateDirs {
+		if filepath.Clean(existing) == cleaned {
+			return
+		}
+	}
+	dirs := make([]string, 0, len(s.VulnTemplateDirs)+1)
+	dirs = append(dirs, s.VulnTemplateDirs...)
+	dirs = append(dirs, dir)
+	s.VulnTemplateDirs = dirs
 }
 
 // New wires all services. asn (optional) pre-resolves AS-prefixed targets
@@ -118,11 +187,6 @@ func New(store contract.EmitStore, projects asset.ProjectStore, queries asset.Qu
 	}
 	scans := scan.NewScanService(store, projects, queries, pl, sch, asn, log)
 	querySvc := intel.NewQueryService(queries, store)
-	var pipelines *rules.PipelineService
-	if ps, ok := store.(model.PipelineStore); ok {
-		pipelines = rules.NewPipelineService(ps, projects, log)
-		scans.WithPipelines(pipelines)
-	}
 	var policies *rules.PolicyService
 	if ps, ok := store.(model.PolicyStore); ok {
 		policies = rules.NewPolicyService(ps, projects)
@@ -178,13 +242,13 @@ func New(store contract.EmitStore, projects asset.ProjectStore, queries asset.Qu
 		proxies = platform.NewProxyService(ps, settings, projects, log).WithAudit(auditSvc)
 		scans.WithProxies(proxies)
 	}
+	projectSvc := project.NewProjectService(projects).WithDeleteGuards(store, notify).WithAudit(auditSvc).WithProxies(proxies)
 	return &Services{
-		Projects:        project.NewProjectService(projects).WithDeleteGuards(store, notify).WithAudit(auditSvc).WithProxies(proxies),
+		Projects:        projectSvc,
 		Scans:           scans.WithAudit(auditSvc),
 		Queries:         querySvc,
 		Profiles:        intel.NewProfileService(queries),
 		Intel:           intel.NewIntelService(querySvc),
-		Pipelines:       pipelines,
 		Policies:        policies,
 		Dashboard:       dashboard,
 		Schedules:       schedules,

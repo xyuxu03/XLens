@@ -13,6 +13,9 @@
   }
   html {
     @apply overflow-x-hidden;
+    /* Reserve the scrollbar track so pages of different heights do not shift
+       the centered layout horizontally when the scrollbar toggles. */
+    scrollbar-gutter: stable;
     font-size-adjust: from-font;
   }
   body {

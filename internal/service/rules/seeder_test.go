@@ -99,64 +99,47 @@ func (m *memFingerprintStore) BulkCreateFingerprintRules(_ context.Context, rule
 
 func TestSeedBuiltinRuleAssets(t *testing.T) {
 	dataDir := t.TempDir()
-	templateRoot := filepath.Join(dataDir, "nuclei-templates")
+	templateRoot := filepath.Join(dataDir, "rules", "nuclei")
 	fpStore := &memFingerprintStore{}
 	fps := NewFingerprintService(fpStore)
 	ctx := context.Background()
 	loader := seedTestLoader(t, dataDir)
 
-	counts, err := SeedBuiltinRuleAssets(ctx, loader, dataDir, templateRoot, nil, fps)
+	counts, err := SeedBuiltinRuleAssets(ctx, loader, templateRoot, nil, fps)
 	require.NoError(t, err)
-	require.Equal(t, 3, counts["dictionaries"])
-	// The count is the number of bundled files, not a frozen literal: adding or
-	// retiring a seed must not require editing the assertion.
+	// The unified directory carries the full upstream catalog plus our curated
+	// templates. Every YAML that has an id is indexed directly in place.
 	nucleiEntries, err := loader.ReadDir("nuclei")
 	require.NoError(t, err)
-	require.Equal(t, len(nucleiEntries), counts["nuclei"], "every bundled nuclei seed must pass ParseNucleiTemplate")
+	require.Greater(t, counts["nuclei"], 14000, "the full upstream catalog and curated templates are present")
 	require.Greater(t, counts["fingerprints"], 10000, "the embedded ARL/fscan catalog must be seeded into the library")
 
-	// The xray ports stay passive-only by construction: assert the invariant
-	// holds for every bundled template, not just at translation time.
-	entries := nucleiEntries
-	for _, e := range entries {
+	// The root-level curated xray ports stay passive-only by construction.
+	// Upstream templates in subdirectories intentionally include active probes.
+	for _, e := range nucleiEntries {
+		if e.IsDir() {
+			continue
+		}
 		raw, err := loader.ReadFile("nuclei", e.Name())
 		require.NoError(t, err)
 		require.NotRegexp(t, `method:\s*(POST|PUT|DELETE|PATCH)`, string(raw), e.Name())
 		require.NotContains(t, string(raw), "interactsh", e.Name())
 	}
 
-	// A seeded template is importable content from the engine's perspective.
-	raw, err := os.ReadFile(filepath.Join(templateRoot, "xlens-seeds", "druid-monitor-unauth.yaml"))
+	// A curated template is importable content directly from the unified root.
+	raw, err := os.ReadFile(filepath.Join(templateRoot, "druid-monitor-unauth.yaml"))
 	require.NoError(t, err)
 	meta, err := ParseNucleiTemplate(raw)
 	require.NoError(t, err)
 	require.NotEmpty(t, meta.ID)
 
-	// 新语义：每次启动都同步种子（幂等覆盖产品命名空间），第二次调用依然写入。
-	counts, err = SeedBuiltinRuleAssets(ctx, loader, dataDir, templateRoot, nil, fps)
+	// Re-counting on later boots is idempotent and never rewrites templates.
+	counts, err = SeedBuiltinRuleAssets(ctx, loader, templateRoot, nil, fps)
 	require.NoError(t, err)
 	require.Positive(t, counts["nuclei"])
-	// 同步多次后内容仍一致（文件未被破坏）。
-	raw2, err := os.ReadFile(filepath.Join(templateRoot, "xlens-seeds", "druid-monitor-unauth.yaml"))
+	raw2, err := os.ReadFile(filepath.Join(templateRoot, "druid-monitor-unauth.yaml"))
 	require.NoError(t, err)
 	require.Equal(t, raw, raw2)
-}
-
-func TestSeedDictionariesSyncsBundledFiles(t *testing.T) {
-	dataDir := t.TempDir()
-	root := filepath.Join(dataDir, "dictionaries")
-	require.NoError(t, os.MkdirAll(root, 0o755))
-	stale := []byte("stale\ncustom-a\ncustom-b\n")
-	require.NoError(t, os.WriteFile(filepath.Join(root, "top-usernames.txt"), stale, 0o644))
-	loader := seedTestLoader(t, dataDir)
-
-	_, err := SeedBuiltinRuleAssets(context.Background(), loader, dataDir, filepath.Join(dataDir, "nuclei-templates"), nil, NewFingerprintService(&memFingerprintStore{}))
-	require.NoError(t, err)
-
-	// 产品内置字典每次启动同步（覆盖旧内容=升级推送）。
-	got, err := os.ReadFile(filepath.Join(root, "top-usernames.txt"))
-	require.NoError(t, err)
-	require.NotEqual(t, stale, got)
 }
 
 func TestSeedSyncsOnPopulatedStores(t *testing.T) {
@@ -168,15 +151,19 @@ func TestSeedSyncsOnPopulatedStores(t *testing.T) {
 	loader := seedTestLoader(t, dataDir)
 	UseSeedAssets(loader)
 
-	// 产品内置模板写入 xlens-seeds/ 命名空间，custom/ 里的用户内容不动。
-	templateRoot := filepath.Join(dataDir, "nuclei-templates")
+	// The retired namespace is removed, while custom/ user content is kept.
+	templateRoot := filepath.Join(dataDir, "rules", "nuclei")
 	require.NoError(t, os.MkdirAll(filepath.Join(templateRoot, "custom"), 0o755))
 	own := []byte("id: mine\ninfo:\n  name: mine\n  author: t\n  severity: low\nhttp: []\n")
 	ownPath := filepath.Join(templateRoot, "custom", "mine.yaml")
 	require.NoError(t, os.WriteFile(ownPath, own, 0o644))
+	legacy := filepath.Join(templateRoot, "xlens-seeds")
+	require.NoError(t, os.MkdirAll(legacy, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(legacy, "old.yaml"), own, 0o644))
 	n, err := seedNucleiTemplates(templateRoot)
 	require.NoError(t, err)
 	require.Positive(t, n)
+	require.NoDirExists(t, legacy)
 	got, err := os.ReadFile(ownPath)
 	require.NoError(t, err)
 	require.Equal(t, own, got)

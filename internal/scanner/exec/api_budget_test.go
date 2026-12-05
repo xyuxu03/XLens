@@ -20,7 +20,7 @@ import (
 type slowExtractor struct{}
 
 func (slowExtractor) Extract(ctx context.Context, _ capability.ExtractQuery,
-	_ func(capability.ExtractCandidate) error, _ func(capability.SecretResult) error, _ func(capability.DomainResult) error) error {
+	_ func(capability.ExtractCandidate) error, _ func(capability.SecretResult) error, _ func(capability.DomainResult) error, _ func(capability.JSDocumentResult) error) error {
 	<-ctx.Done()
 	return ctx.Err()
 }

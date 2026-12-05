@@ -138,8 +138,6 @@ declare namespace Api {
     }
 
     interface PipelineOptions {
-      feedback_max_rounds?: number
-      feedback_budget?: number
       pause_mode?: '' | 'drain' | 'graceful'
     }
 

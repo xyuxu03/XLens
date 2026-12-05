@@ -42,6 +42,25 @@ func TestScheduleCRUDAndValidation(t *testing.T) {
 	require.Error(t, err)
 	_, err = ss.Create(ctx, orchestration.CreateScheduleRequest{ProjectID: "proj_p", Strategy: "nope", Targets: []string{"x.com"}, Cron: "0 * * * *"})
 	require.Error(t, err)
+	// Schedules reference built-in templates only: custom pipelines were
+	// removed with the mutable-DAG executor, so an unknown pipeline name is
+	// rejected at create/update time (not at fire time).
+	_, err = ss.Create(ctx, orchestration.CreateScheduleRequest{ProjectID: "proj_p", Pipeline: "my-recon", Targets: []string{"x.com"}, Cron: "0 * * * *"})
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "unknown pipeline")
+	// Legacy multi-stage template names are deleted from the registry:
+	// discovery strategies compile their fixed recipes internally
+	// (internal/recon), so the old names must be rejected for new schedules,
+	// matching the scan-create gate.
+	_, err = ss.Create(ctx, orchestration.CreateScheduleRequest{ProjectID: "proj_p", Pipeline: "full_recon", Targets: []string{"x.com"}, Cron: "0 * * * *"})
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "unknown pipeline")
+	_, err = ss.Create(ctx, orchestration.CreateScheduleRequest{ProjectID: "proj_p", Pipeline: "web_discovery", Targets: []string{"x.com"}, Cron: "0 * * * *"})
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "unknown pipeline")
+	pipe, err := ss.Create(ctx, orchestration.CreateScheduleRequest{ProjectID: "proj_p", Pipeline: "dns", Targets: []string{"x.com"}, Cron: "0 4 * * *"})
+	require.NoError(t, err)
+	require.Equal(t, "dns", pipe.Pipeline)
 
 	// Toggle off → no next run; on → recomputed.
 	off, err := ss.SetEnabled(ctx, sc.ID, false)

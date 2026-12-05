@@ -35,4 +35,4 @@ type NavGroup = {
   items: NavItem[]
 }
 
-export type { NavGroup, NavItem, NavCollapsible, NavLink, NavUrl }
+export type { NavGroup, NavItem, NavCollapsible, NavLink }

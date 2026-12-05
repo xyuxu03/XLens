@@ -51,7 +51,7 @@ type SystemHealth struct {
 	VulnConfigured bool               `json:"vuln_configured"`
 }
 
-// SystemDBHealth reports an actual SQLite ping and its wall-clock latency.
+// SystemDBHealth reports an actual database ping and its wall-clock latency.
 type SystemDBHealth struct {
 	OK        bool    `json:"ok"`
 	LatencyMS float64 `json:"latency_ms"`
@@ -188,7 +188,7 @@ func systemBuildInfo() (revision, buildTime string, dirty bool) {
 func systemGooseSchemaVersion(ctx context.Context, db *sql.DB) (int64, error) {
 	var version int64
 	if err := db.QueryRowContext(ctx, `
-SELECT COALESCE(MAX(version_id), 0) FROM goose_db_version WHERE is_applied = 1`).Scan(&version); err != nil {
+SELECT COALESCE(MAX(version_id), 0) FROM goose_db_version WHERE is_applied = TRUE`).Scan(&version); err != nil {
 		return 0, err
 	}
 	return version, nil

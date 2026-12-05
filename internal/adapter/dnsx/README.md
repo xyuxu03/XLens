@@ -15,6 +15,7 @@
 | accel_test.go | 假加速器的委派、失败回退、空命中集、原生路径 |
 | cdn_test.go | `applyCustomCDN` 与内建结果的合并 |
 | resolvers_test.go | `/etc/resolv.conf` 读取、端口默认、显式 resolver 优先 |
+| types_test.go | 默认查询类型 A+AAAA、显式类型原样保留、pool key 与默认列表一致 |
 
 ## 对外契约（Use this package）
 
@@ -22,7 +23,7 @@
 
 `(*Adapter).Resolve(ctx, capability.ResolveQuery, emit func(capability.ResolveResult) error) error`：
 
-- `q.Names`：待解析名字；`q.Types` 空则 `["A"]`，非法类型返回 `bad question type %q`。
+- `q.Names`：待解析名字；`q.Types` 空则默认 `["A", "AAAA"]`（两个地址族，IPv6-only 名字也能解析；bulk 加速路径 bulkdns 本就查 A+AAAA，pool key 由同一默认列表推导，保持一致），非法类型返回 `bad question type %q`；显式给出的 `q.Types`（如 `["A"]`、`["PTR"]`）原样保留，其他记录类型行为不变。
 - `q.Resolvers` 空则用配置值，再空则重新发现系统 resolver。
 - `q.Timeout` 是单次查询超时（不是 job 预算）；`q.Concurrency` 是 worker 数，最终会 clamp 到 `[1, len(names)]`。
 - `q.CDNCheck` 为真时对命中 IP 调用内建 `CdnCheck`；`q.DropWildcard` 为真时对父 zone 调用 `IsWildcard` 并置 `Wildcard`。本包不读取代理。

@@ -28,13 +28,11 @@ type cdnRuleScanner interface {
 func scanCDNRule(scanner cdnRuleScanner) (*cdn.Rule, error) {
 	var rule cdn.Rule
 	var cidrsRaw, suffixesRaw, createdRaw, updatedRaw []byte
-	var enabled int
-	if err := scanner.Scan(&rule.ID, &rule.Provider, &cidrsRaw, &suffixesRaw, &enabled, &createdRaw, &updatedRaw); err != nil {
+	if err := scanner.Scan(&rule.ID, &rule.Provider, &cidrsRaw, &suffixesRaw, &rule.Enabled, &createdRaw, &updatedRaw); err != nil {
 		return nil, err
 	}
 	rule.CIDRs = stringSlice(cidrsRaw)
 	rule.CNAMESuffixes = stringSlice(suffixesRaw)
-	rule.Enabled = enabled != 0
 	rule.CreatedAt = parseTime(createdRaw)
 	rule.UpdatedAt = parseTime(updatedRaw)
 	return &rule, nil
@@ -58,7 +56,7 @@ func (r *CDNRepo) ListCDNRules(ctx context.Context) ([]cdn.Rule, error) {
 }
 
 func (r *CDNRepo) GetCDNRule(ctx context.Context, id string) (*cdn.Rule, error) {
-	rule, err := scanCDNRule(r.db.QueryRowContext(ctx, `SELECT `+cdnRuleColumns+` FROM cdn_rule WHERE id = ?`, id))
+	rule, err := scanCDNRule(r.db.QueryRowContext(ctx, `SELECT `+cdnRuleColumns+` FROM cdn_rule WHERE id = $1`, id))
 	if isNoRows(err) {
 		return nil, model.ErrNotFound
 	}
@@ -72,8 +70,8 @@ func (r *CDNRepo) CreateCDNRule(ctx context.Context, rule *cdn.Rule) error {
 	if rule.ID == "" {
 		rule.ID = "cdn_" + uuid.NewString()
 	}
-	_, err := r.db.ExecContext(ctx, `INSERT INTO cdn_rule (`+cdnRuleColumns+`) VALUES (?, ?, ?, ?, ?, ?, ?)`,
-		rule.ID, rule.Provider, mustJSON(rule.CIDRs), mustJSON(rule.CNAMESuffixes), cdnBoolInt(rule.Enabled), formatTime(rule.CreatedAt), formatTime(rule.UpdatedAt))
+	_, err := r.db.ExecContext(ctx, `INSERT INTO cdn_rule (`+cdnRuleColumns+`) VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+		rule.ID, rule.Provider, mustJSON(rule.CIDRs), mustJSON(rule.CNAMESuffixes), rule.Enabled, formatTime(rule.CreatedAt), formatTime(rule.UpdatedAt))
 	return err
 }
 
@@ -81,8 +79,8 @@ func (r *CDNRepo) UpdateCDNRule(ctx context.Context, rule *cdn.Rule) error {
 	if err := rule.Validate(); err != nil {
 		return err
 	}
-	res, err := r.db.ExecContext(ctx, `UPDATE cdn_rule SET provider = ?, cidrs = ?, cname_suffixes = ?, enabled = ?, updated_at = ? WHERE id = ?`,
-		rule.Provider, mustJSON(rule.CIDRs), mustJSON(rule.CNAMESuffixes), cdnBoolInt(rule.Enabled), formatTime(rule.UpdatedAt), rule.ID)
+	res, err := r.db.ExecContext(ctx, `UPDATE cdn_rule SET provider = $1, cidrs = $2, cname_suffixes = $3, enabled = $4, updated_at = $5 WHERE id = $6`,
+		rule.Provider, mustJSON(rule.CIDRs), mustJSON(rule.CNAMESuffixes), rule.Enabled, formatTime(rule.UpdatedAt), rule.ID)
 	if err != nil {
 		return err
 	}
@@ -99,7 +97,7 @@ func (r *CDNRepo) DeleteCDNRules(ctx context.Context, ids []string) (int, error)
 	placeholders := make([]string, len(ids))
 	args := make([]any, len(ids))
 	for i, id := range ids {
-		placeholders[i] = "?"
+		placeholders[i] = "$" + itoa(i+1)
 		args[i] = id
 	}
 	res, err := r.db.ExecContext(ctx, `DELETE FROM cdn_rule WHERE id IN (`+strings.Join(placeholders, ",")+`)`, args...) //nolint:gosec // placeholders only
@@ -108,11 +106,4 @@ func (r *CDNRepo) DeleteCDNRules(ctx context.Context, ids []string) (int, error)
 	}
 	n, _ := res.RowsAffected()
 	return int(n), nil
-}
-
-func cdnBoolInt(value bool) int {
-	if value {
-		return 1
-	}
-	return 0
 }

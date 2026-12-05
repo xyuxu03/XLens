@@ -5,8 +5,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
-	"io"
-	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -284,103 +282,6 @@ func (s *ScreenshotService) CaptureScan(ctx context.Context, scanID string, limi
 		return 0, fmt.Errorf("all %d screenshot attempts failed: %w", failed, lastErr)
 	}
 	return captured, nil
-}
-
-// CaptureTechnologies fetches representative crawled pages and runs Wappalyzer
-// on the HTML. It complements the browser-rendered homepage pass: ARL's
-// stat_finger covers many technologies that only appear on inner pages.
-func (s *ScreenshotService) CaptureTechnologies(ctx context.Context, scanID string, limit int) (int, error) {
-	if s.writer == nil || s.assets == nil {
-		return 0, nil
-	}
-	if limit <= 0 {
-		limit = 30
-	}
-	rows, err := s.assets.ListAssets(ctx, asset.AssetQuery{
-		ScanID: scanID, Types: []asset.Type{asset.TypeURL, asset.TypeWebApp}, Limit: 1000,
-	})
-	if err != nil {
-		return 0, err
-	}
-	perHost := map[string]int{}
-	seen := map[string]struct{}{}
-	count := 0
-	for _, a := range rows {
-		if count >= limit || ctx.Err() != nil {
-			break
-		}
-		raw := strings.TrimSpace(a.Value)
-		u, err := url.Parse(raw)
-		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
-			continue
-		}
-		if skipTechURL(u) {
-			continue
-		}
-		host := strings.ToLower(u.Hostname())
-		if perHost[host] >= 6 {
-			continue
-		}
-		if _, dup := seen[raw]; dup {
-			continue
-		}
-		seen[raw] = struct{}{}
-		perHost[host]++
-
-		proj, err := s.projects.GetProject(ctx, a.ProjectID)
-		if err != nil {
-			continue
-		}
-		proxy := ""
-		if s.scans != nil {
-			proxy = s.scans.proxyFor(ctx, proj)
-		}
-		proxyURL, release, err := scannerexec.GuardProxyURL(enforcementFor(proj), proxy)
-		if err != nil {
-			continue
-		}
-		transport := &http.Transport{}
-		if proxyURL != "" {
-			if pu, err := url.Parse(proxyURL); err == nil {
-				transport.Proxy = http.ProxyURL(pu)
-			}
-		}
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, raw, nil)
-		if err != nil {
-			release()
-			continue
-		}
-		req.Header.Set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36")
-		for k, v := range scannerexec.HeadersFromAuth(authFromProject(proj)) {
-			req.Header.Set(k, v)
-		}
-		resp, err := (&http.Client{Timeout: 15 * time.Second, Transport: transport}).Do(req)
-		if err != nil {
-			release()
-			continue
-		}
-		body, _ := io.ReadAll(io.LimitReader(resp.Body, 2<<20))
-		_ = resp.Body.Close()
-		release()
-		if resp.StatusCode < 200 || resp.StatusCode >= 300 || !strings.Contains(strings.ToLower(resp.Header.Get("Content-Type")), "html") {
-			continue
-		}
-		s.applyTechnologies(ctx, a.ProjectID, raw, string(body))
-		count++
-	}
-	return count, nil
-}
-
-func skipTechURL(u *url.URL) bool {
-	path := strings.ToLower(u.Path)
-	if strings.Contains(path, "/cdn-cgi/") || strings.Contains(path, "/api/") {
-		return true
-	}
-	switch filepath.Ext(path) {
-	case ".js", ".css", ".png", ".jpg", ".jpeg", ".gif", ".svg", ".webp", ".avif", ".ico", ".woff", ".woff2", ".ttf", ".map", ".mp4", ".pdf":
-		return true
-	}
-	return false
 }
 
 // Path returns an existing capture for an asset after validating that the

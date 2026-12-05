@@ -5,14 +5,15 @@
 
 ## Summary
 
-exec 把 `capability` 包定义的 PD 无关接口包装成 `model.Executor`。每个能力构造器（`Resolve`/`Subdomain`/`Port`/`HTTP`/`Fingerprint`/`TLS`/`Crawl`/`VulnScan`/`ASN`/`Generate`/`APIExtract`/`Fuzz`）在初始化时绑定一个能力实现和配置基线查询，在每次 `Execute` 时从作业的策略快照里叠加执行参数、代理、认证与强制策略，然后调用能力实现，并通过 `reduce.For` 选出的 Reducer 把结果转成 `asset.Finding` 交给 emit。它明确不访问 storage、不做资产 upsert、不解析目标、不实现具体协议；阶段输出写入只依赖注入的 `OutputStore`。
+exec 把 `capability` 包定义的 PD 无关接口包装成 `model.Executor`。每个能力构造器（`Resolve`/`Subdomain`/`Port`/`HTTP`/`Fingerprint`/`TLS`/`Crawl`/`VulnScan`/`ASN`/`Generate`/`APIExtract`/`Fuzz`/`Brute`）在初始化时绑定一个能力实现和配置基线查询，在每次 `Execute` 时从作业的策略快照里叠加执行参数、代理、认证与强制策略，然后调用能力实现，并通过 `reduce.For` 选出的 Reducer 把结果转成 `asset.Finding` 交给 emit。它明确不访问 storage、不做资产 upsert、不解析目标、不实现具体协议；阶段输出写入只依赖注入的 `OutputStore`。
 
 ## 文件清单
 
 | 文件 | 职责一句 |
 |---|---|
 | exec.go | `Runner`/`OutputStore`/`Executor`/`Execute`/`sink`，策略快照解析 `policyOf`/`JobTimeout`，以及全部按能力构造的 `Resolve`…`Fuzz` |
-| options.go | `ResolveQuery`…`FuzzQuery` 查询构造器与按扫描覆盖 `overlay*Options` |
+| options.go | `ResolveQuery`…`FuzzQuery`/`BruteQuery` 查询构造器与按扫描覆盖 `overlay*Options` |
+| exec_brute.go | `Brute` 构造器：弱口令爆破阶段（Optional 模板 + `capability.bruteforce.enabled` + 字典非空三重门） |
 | exec_overlay.go | 把 `policy.ExecutionPolicy` 应用到各能力查询的 `apply*Execution`，以及 `authHeaders` |
 | rate.go | `WithRate`、`throttle`、`groupOf`：按输入主机取令牌，组键为 IPv4 /24、IPv6 /48 或可注册域 |
 | guard.go | 扫描侧出口与范围守卫 `guard`/`guardOf`/`hostAllowed`/`filterHosts`，通配符域名一律拒绝 |
@@ -35,13 +36,14 @@ exec 把 `capability` 包定义的 PD 无关接口包装成 `model.Executor`。�
 | `generate` | `model.ResolveName` | `model.SubdomainRecord`（source=`generate`） |
 | `port_scan` | `model.PortTarget` | `model.PortRecord` |
 | `http_probe` | `model.ProbeTarget` | `model.ProbeRecord` |
-| `service_fingerprint` | `model.PortRecord` | 无（终态能力） |
+| `service_fingerprint` | `model.PortRecord` | `model.ServiceRecord`（喂给可选 brute 阶段；接线需 `WithOutputs(outputs)`） |
 | `tls_inspect` | `model.TLSHost` | `model.TLSRecord` |
 | `crawl` | `model.CrawlRoot` | `model.CrawlRecord` |
 | `vuln_scan` | `model.VulnTarget` | 无（终态能力） |
 | `asn_resolve` | `model.IPTarget` | `model.CIDRTarget` 列表 |
 | `api_extract` | `model.CrawlRecord` | 无（三路 sink，分别产出 api/secret/domain 发现） |
 | `fuzz` | `model.FuzzRoot` | 无（终态能力） |
+| `brute` | `model.BruteTarget` | 无（终态能力；弱口令命中直接落 secret finding） |
 - `JobTimeout(job *model.Job) time.Duration`：从策略快照的 `Timeout` 推导，取 `4×Timeout` 并夹在 2 分钟到 1 小时；快照缺 `Timeout` 时用 `DefaultJobTimeout = 15 * time.Minute`；策略快照损坏时返回 0（让执行器快速失败，不再叠加截止时间）。
 
 策略快照 `jobPolicy` 的四个部分：内联的 `policy.ExecutionPolicy`（超时、并发、QPS/PPS、批大小、`ProxyURL`）、`capability` 子树（各能力的 `policy.*Options`）、`enforcement`（范围域名/CIDR、出口 allow/deny、`BlockedDomains`）与 `auth`（headers 与 cookies）。每个执行器都先调用 `policyOf`；能力选项解码失败直接返回错误，不会退化为零值查询。代理与认证的优先级是：作业快照 > 能力级查询；HTTP 在存在项目认证时整体替换能力级 headers。
@@ -74,8 +76,11 @@ exec 把 `capability` 包定义的 PD 无关接口包装成 `model.Executor`。�
 - 守卫拒绝的目标被过滤后若为空，执行器返回 nil（作业正常完成，不产生发现）。
 - 守卫代理启动失败返回 `start guard proxy: ...`；不支持代理协议时 WAF 探测返回错误并保守地“不丢弃”。
 - 守卫代理的 `release` 必须通过 defer 执行；提前返回而漏放会让引用计数长期不为零，监听器无法被空闲回收。
+- 作业目标被每作业上限截断（`sensitive_scan` 500、`page_fetch` 200、`api_extract` 站点根 200）时必然 `slog.Warn("job targets truncated by per-job bound")`，带 `scan`/`stage`/`job`/`kept`/`dropped` 键；只记数量，绝不携带目标 URL 或正文内容。
 - 输入记录解码失败（JSON 形状与 `InputKind` 不匹配）直接返回 `decode` 错误，作业按普通失败重试。
-- 日志主要来自守卫代理与守卫决策的上层；本包本身除依赖包外没有独立 slog 调用。
+- 能力选项叠加（`overlayExtractOptions`）：快照中**显式存在**的 bool 键（true 或 false）双向覆盖接线基线——recon 固定 recipe 在 api 阶段钉 `{"secrets": false}` 使旧 secret sink 不执行（sensitive_scan 独占挖掘），原子 `capability_run`（快照无该键）不受影响，保持接线默认；非 bool 值按原有严格语义直接报解码错误。
+- 同页多发现共享一份证据：`SensitiveScan` 仅把 Content 交给该页第一条 emit 的发现，其余发现只带 `BodyHash`（reducer 仍写入 `attrs.body_hash`），逐条路径和微批路径都只写一次 `content_blob`。
+- 日志主要来自守卫代理与守卫决策的上层；本包本身除依赖包外还有截断 Warn 与敏感抓取失败 Warn。
 
 ## 测试
 
@@ -91,7 +96,7 @@ exec 把 `capability` 包定义的 PD 无关接口包装成 `model.Executor`。�
 - 守卫代理池的 10 分钟空闲宽限期内仍持有监听器；大量不同 (规则集, 上游) 组合会短期占用端口，虽已比旧实现可控。
 - `Runner` 类型是导出契约，但本包没有通用 `New`；新增能力需同时补构造器、`toRecords` 分支与 reducer 注册。
 - `throttle` 在把整批交给能力之前一次性按主机取令牌；超大批次会在真正发包前长时间占用令牌，且取消时已取令牌不退。
-- `APIExtract` 的站点发现根硬上限为 `maxExtractSites = 200`，超出部分不会抓取，属有意限流但不可按项目配置。
+- `APIExtract` 的站点发现根硬上限为 `maxExtractSites = 200`，超出部分不会抓取，属有意限流但不可按项目配置；截断会以 Warn 暴露（`kept`/`dropped`），不再是静默行为。同类上限：`sensitive_scan` 每作业 500 目标、`page_fetch` 每作业 200 目标。
 - `VulnScan` 的 catch-all 探测每个 origin 会额外发两次随机路径请求；目标很多时这部分开销不可忽略，但只发生在 vuln/fuzz 能力内。
 
 ## 延伸阅读

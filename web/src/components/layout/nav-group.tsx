@@ -1,4 +1,4 @@
-import { type ReactNode } from 'react'
+import { type ReactNode, useState } from 'react'
 import { Link, useLocation } from '@tanstack/react-router'
 import { ChevronRight } from 'lucide-react'
 import { useAuthUserView } from '@/hooks/use-capabilities'
@@ -96,10 +96,22 @@ function SidebarMenuCollapsible({
   href: string
 }) {
   const { setOpenMobile } = useSidebar()
+  const pathname = useLocation({ select: (location) => location.pathname })
+  const active = checkIsActive(href, item, true)
+  // Default the group to its active state, but remember a manual toggle for the
+  // current pathname. Deriving the value (instead of syncing in an effect)
+  // keeps the active item visible without an extra render.
+  const [manual, setManual] = useState<{
+    pathname: string
+    open: boolean
+  } | null>(null)
+  const open = manual?.pathname === pathname ? manual.open : active
+
   return (
     <Collapsible
       asChild
-      defaultOpen={checkIsActive(href, item, true)}
+      open={open}
+      onOpenChange={(next) => setManual({ pathname, open: next })}
       className='group/collapsible'
     >
       <SidebarMenuItem>

@@ -20,7 +20,7 @@ import {
   type AssetFilterValues,
 } from '../utils'
 
-export type AdvancedFilterDraft = {
+type AdvancedFilterDraft = {
   filters: AssetFilterValues
   severity: string
   since: string

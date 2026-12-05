@@ -93,7 +93,6 @@ func viewerScan(sc *model.Scan) *model.Scan {
 	}
 	out := *sc
 	out.Policy = redactRawJSON(sc.Policy)
-	out.Spec = redactRawJSON(sc.Spec)
 	return &out
 }
 

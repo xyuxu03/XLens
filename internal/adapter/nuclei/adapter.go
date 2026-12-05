@@ -208,7 +208,7 @@ func (a *Adapter) Scan(ctx context.Context, q capability.VulnScanQuery, emit fun
 		}
 	}
 	if len(dirs) == 0 {
-		return fmt.Errorf("no nuclei templates configured (adapters.nuclei.template_dirs, or drop them into <data>/nuclei-templates/)")
+		return fmt.Errorf("no nuclei templates configured (adapters.nuclei.template_dirs, or drop them into <data>/rules/nuclei/)")
 	}
 	severities := q.Severities
 	if len(severities) == 0 && a.cfg.Severities != "" {
@@ -348,7 +348,7 @@ func toVulnResult(e *output.ResultEvent) capability.VulnResult {
 	return out
 }
 
-// truncateDump caps request/response dumps to avoid bloating SQLite attrs.
+// truncateDump caps request/response dumps to avoid bloating stored attrs.
 // nuclei dumps can be large; 8KB is enough to see the evidence without
 // unbounded storage growth.
 func truncateDump(s string, max int) string {

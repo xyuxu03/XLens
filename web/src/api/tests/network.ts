@@ -1,13 +1,13 @@
 import { AxiosError, type InternalAxiosRequestConfig } from 'axios'
 import { http } from '../http'
 
-export interface MockReply {
+interface MockReply {
   status?: number
   data?: unknown
   headers?: Record<string, string>
 }
 
-export type MockHandler = (
+type MockHandler = (
   config: InternalAxiosRequestConfig
 ) => MockReply | Promise<MockReply>
 

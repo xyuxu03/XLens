@@ -9,7 +9,7 @@
 `internal/core` 是 XLens 的领域模型层，只放“与执行引擎和存储实现无关”的类型、常量与纯逻辑。
 它由五个子包组成，各自可被 service/api/mcp/scanner/storage 直接引用。
 
-本层明确不负责：持久化实现（`internal/storage` 提供 SQLite/内存实现并实现本层接口）、
+本层明确不负责：持久化实现（`internal/storage` 提供 PostgreSQL 实现并实现本层接口）、
 ProjectDiscovery 适配（`internal/adapter`）、扫描调度与执行（`internal/scanner/*`）、
 HTTP 传输与权限校验（`internal/api`/`internal/mcp`）。
 
@@ -72,7 +72,7 @@ HTTP 传输与权限校验（`internal/api`/`internal/mcp`）。
 
 - 出：本层只依赖标准库与 `golang.org/x/net/idna`（`asset`）；不依赖其它 `internal/...` 包。
 - 入：
-  - `asset`：`internal/scanner/*`、`internal/service/*`、`internal/api/*`、`internal/mcp/*`、`internal/ai`、`internal/storage/*`。
+  - `asset`：`internal/scanner/*`、`internal/service/*`、`internal/api/*`、`internal/mcp/*`、`internal/storage/*`。
   - `audit`：`internal/api/router.go`、`internal/mcp/policy.go`、`internal/service/{audit,scan,proxy,notification,false_positive}.go`、`internal/storage/{audit_repo,store}.go`、`cmd/xlens/main.go`。
   - `cdn`：`internal/adapter/{dnsx,httpx}`、`internal/api/cdn.go`、`internal/scanner/reduce`、`internal/service/cdn.go`、`internal/storage`。
   - `fingerprint`：`internal/api/rules.go`、`internal/service/fingerprint.go`、`internal/storage/fingerprint_repo.go`。

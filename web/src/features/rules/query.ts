@@ -1,7 +1,7 @@
 import { useQuery } from '@tanstack/react-query'
 import {
+  fetchDictionaryEntries,
   fetchDictionaries,
-  fetchDictionaryPreview,
   fetchFingerprints,
   fetchListProjects,
   fetchNucleiStats,
@@ -55,15 +55,10 @@ export function useDictionaries() {
   })
 }
 
-export function useDictionaryPreview(params: {
-  name: string
-  search?: string
-  offset: number
-  limit: number
-}) {
+export function useDictionaryEntries(params: Api.Rules.DictionaryEntriesQuery) {
   return useQuery({
-    queryKey: [...queryKeys.rules.dictionaries(), 'preview', params] as const,
-    queryFn: () => fetchDictionaryPreview(params),
+    queryKey: [...queryKeys.rules.dictionaries(), 'entries', params] as const,
+    queryFn: () => fetchDictionaryEntries(params),
     placeholderData: (previous) => previous,
   })
 }

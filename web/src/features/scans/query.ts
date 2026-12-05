@@ -117,7 +117,7 @@ export function useStrategies() {
   })
 }
 
-/** 后端能力（nuclei 模板、代理等），用于真实可用性提示 */
+/** 后端能力（漏洞模板、代理等），用于真实可用性提示 */
 export function useBackendCapabilities() {
   return useQuery({
     queryKey: queryKeys.meta.capabilities(),

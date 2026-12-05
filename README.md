@@ -1,53 +1,276 @@
 # XLens
 
-面向 AI Agent 的 **Scanner Platform + Asset Intelligence Platform**。ProjectDiscovery 只是底层扫描引擎；XLens 提供批量扫描、策略控制、持久化任务队列、观测时间线与 REST/MCP 双入口。
+**面向授权安全测试的确定性公网资产采集平台。**
 
-```
-Domain → Subdomain → IP → Port → Service → URL → Technology/Certificate/CDN/ASN
-                 ▲                    │
-                 └── TLS SAN 反哺 ←──┘
-```
+子域、DNS、端口、HTTP/TLS、浏览器运行时、Endpoint/API、指纹、弱口令与漏洞模板统一进入同一套扫描链路；结果以资产、关系、Observation 和 Endpoint 持久化，并通过 MCP 直接交给上游 AI Agent 消费。
 
-> **状态**：单二进制（内嵌 SQLite + Vue），web 单模式入口，首启注册即 system_admin。`make all` 全绿，CI 覆盖前后端，E2E 通过。nuclei 模板为外部目录（`adapters.nuclei.template_dirs` 或默认 `<data>/nuclei-templates/`）。
+[![Release](https://img.shields.io/badge/release-v1.0.0-4c6bff?style=flat-square)](https://github.com/xyuxu23/XLens/releases)
+[![Go](https://img.shields.io/badge/Go-1.27-00ADD8?style=flat-square&logo=go)](https://go.dev/)
+[![PostgreSQL](https://img.shields.io/badge/PostgreSQL-14%2B-4169E1?style=flat-square&logo=postgresql)](https://www.postgresql.org/)
+[![Vue](https://img.shields.io/badge/Vue-3-42b883?style=flat-square&logo=vuedotjs)](https://vuejs.org/)
+[![MCP](https://img.shields.io/badge/MCP-ready-blueviolet?style=flat-square)](https://modelcontextprotocol.io/)
+[![Deploy](https://img.shields.io/badge/deploy-single%20binary-2ea44f?style=flat-square)](https://github.com/xyuxu23/XLens/releases/latest)
 
-## 入口
+> [!WARNING]
+> 本项目仅限安全研究、红蓝对抗与**获得明确授权**的资产排查。使用者必须遵守所在地法律法规及目标系统的授权范围。开发者不对任何未授权使用承担责任。
 
-- **启动**：`./xlens` 裸跑即 Web 控制台（REST + MCP 同端口；等价 `./xlens web`，支持 `./xlens --data-dir <dir>` 等 flag 直跑）。辅助子命令：`xlens mcp`（stdio）、`xlens migrate`、`xlens backup`（在线一致性备份）、`xlens restore`（停机暂存恢复）、`xlens version`。`/health` 为存活探针，`/health/ready` 与 `/api/v1/health` 检查真实 DB/查询就绪状态。**首次部署**：打开控制台注册第一个管理员账号（`system_admin` 存在后注册接口自动关闭）；账号管理在控制台「设置」页进行。
-- **REST**：`GET /api/v1/...`（projects 含 scope/egress PATCH 与 `DELETE /projects/:id` 级联删除、targets/parse、policies、pipelines、capabilities、scans 全生命周期 + summary/targets/results?type= + report?format= + events?since= 增量轮询 + `DELETE /scans/:id`（仅终态可删，资产保留）、assets/urls/endpoints/apis/profiles），Bearer 鉴权；auth（login/register/refreshToken/setup-status）+ users 管理（system_admin）；扫描与项目 ID 支持纯数字公开序号（如 `/api/v1/scans/1`）与完整 id 双寻址；viewer 角度 secret 资产值与原始匹配上下文自动脱敏（agent/admin 明文）；**审计日志**（`GET /audit-logs`，system_admin 专属）——登录成败、注册、用户/Token 管理、scope/egress 变更、删除操作、渠道 CRUD 全留痕（REST 与 MCP 工具调用同源归因：控制台用户 / `mcp:<name>` / local），fire-and-forget 写入不影响业务，保留期随 `events.retention_days`；前端"设置 → 审计日志"可过滤查询
-- **AI**：AI 服务（多 Provider）贯穿控制台与 MCP——对话编排（`/ai/chat`）、资产画像（`/ai/runs`）、侦察建议审批流（`/ai/assist/runs` + actions approve/reject）、**JS→API 接口发现**（`/ai/js/analyze` 调用方供 JS；`/ai/js/target` 单目标模式，服务端自动抓取同源 JS）；扫描完成后自动对 JS 做 API 富集（post-scan enrichment）。AI 推断的接口一律写 `ai_endpoint_candidate` 候选表（`source=agent`，带 confidence/evidence/model/prompt_version），**规则解析器复现后才提升为正式 endpoint 资产**——AI 幻觉永不污染已验证事实；前端资产详情抽屉（url/webapp）内嵌「AI API 发现」面板，AI 工作台页可查看全部 runs/insights/actions
-- **MCP**：**`/mcp/core`** streamable-HTTP 是 AI 默认入口，仅 6 个任务工具（`recon_start` 目标即扫描、自动建/复用项目；`recon_wait/status/results` 等待与聚合结果；`asset_profile` 单目标画像；`recon_stop` 停止）——mode（quick/standard/deep）与 rate（slow/normal/fast）解耦，agent 无需理解项目、Pipeline 或调度；**`/mcp`** 保留完整高级工具（项目/扫描/资产图谱/端点/情报）及 `capability_run` 原子能力调用（subdomain/resolve/port/web/tls/crawl/nuclei），`xlens mcp` 提供 stdio；同端口、同一 Bearer（控制台签发的 MCP token 或控制台 JWT），列表输出为分页信封 + 紧凑值（verbose=true 取全字段）
-- **情报层**：http_probe 存关键响应头（Server/WWW-Authenticate/Location/X-Powered-By 等）到 webapp/url 资产；endpoint 带 `auth_required`（401/403 推导）+ host/path/status/param 结构化过滤；发现链输出经聚合层变成"带建议动作的排好序攻击面"，agent 直接进验证/利用
-- **发现策略**：`POST /api/v1/discoveries` + MCP `discover_assets`——目标 + 策略（subdomain/web/network/full/tls；vuln 显式主动检测）即完成资产发现。核心策略使用固定 Recipe：阶段按持久化 ordinal 顺序执行、阶段内并行、SAN 仅展开一次；不再让 crawl/API 越过未完成的 brute/resolve。旧自定义 Pipeline 暂时保留为高级兼容能力
-- **多目标批次**：控制台一次提交多个目标即按目标拆成独立任务（`POST /api/v1/batches`，REST/MCP 同源），任一目标失败/停止不影响其他目标；任务列表按 `batch_id` 过滤
-- **截图与备案富化**：扫描完成后自动为前 12 个站点截图（需系统安装 Chromium/Chrome），资产详情可手动截取或查看已有截图；ICP 备案查询走工信部官方接口（内置滑块识别、串行限流、WAF 熔断冷却、代理/IPv6 轮询、12h 缓存），网站/APP/小程序/快应用备案任务、批量导出；REST `GET /api/v1/icp?domain=`、MCP `lookup_icp`、控制台资产详情自动展示
-- **可选 AI 暴露面分析**：`/ai` 控制台与 `/api/v1/ai/*` 使用内嵌 XNormal Agent Harness（github.com/xyuxu03/xnorma）+ OpenAI 兼容端点，对固定扫描产生的 Service/WebApp/URL/Certificate 证据做只读服务理解；结果独立保存为“AI 推断（未验证）”，不直接改资产事实。按证据哈希缓存，模型故障不影响扫描；无多 Agent、无 Bash、无独立 Harness 服务
-- **Assist 有界补测**：`POST /api/v1/ai/assist/runs` 启动单 ChatModelAgent 调查，`/ai/actions/:id/approve|reject` 逐次审批。每轮仅一个结构化 Action、最多两轮，能力限 `subdomain|resolve|port|web|tls|crawl`，禁止 CIDR/range/ASN、自由 Override 和 Nuclei。审批经 SQLite Checkpoint 跨实例恢复；批准后才复用单能力 ScanService，扫描等待不调用模型，结果由 Reducer 写图。取消 AIRun 不会隐式取消已独立运行的扫描，停止 Action 才会请求取消关联扫描
-- **采集引擎边界**：subfinder / dnsx / alterx / naabu / fingerprintx / httpx / tlsx / katana 负责信息收集，nuclei 用于显式 `vuln` 策略与 `full` 策略的可选 vuln 阶段（full = 信息收集 + 精选漏洞扫描，无活跃 Web 资产时自动跳过）；已移除独立的 proxify 流量捕获与 interactsh OOB 组件，避免偏离 Agent 自动化资产发现主流程。
-- **认证扫描**：项目/扫描级 auth（headers/cookies）贯通 **http_probe / crawl / vuln_scan(nuclei) / api_extract** 四路（此前 api_extract 的 spec 探测不带 cookie，认证站点的 OpenAPI/GraphQL 文档静默 401）；`adapters.katana.headless` 开 JS 渲染爬取（默认关，缺浏览器自动回退）；扫描创建时 cookie 预检，401/403 → `auth_invalid` 扫描事件（过期会话不再静默）
-- **bulkdns 批量解析加速**：≥200 名的解析批量默认经公共 DoH（Google/Cloudflare，HTTP/2 持久连接）并保留系统 resolver 回退；显式配置 `adapters.dnsx.resolvers` 时改用指定 resolver，命中集仍走 dnsx 补全 CNAME/CDN/泛解析过滤。纯 Go 实现，无外部二进制依赖
-- 所有入口走同一 `planner→scheduler→queue→worker→exec→reduce→merger` 执行路径，无绕过
+---
 
-- **免费情报监控**：控制台「情报监控」页提供 GitHub 公开代码泄露搜索（`enrich.github.token`）与 NVD CVE 搜索（可选 `enrich.cve.api_key`），MCP `search_github_leaks` / `search_cve` 同源；监控任务按 Cron 周期执行，结果去重并保留运行历史（`/api/v1/intel/monitors`）；WPS 群 @机器人 可回调 `/api/v1/webhooks/wps/:channel_id`（渠道 UUID + robot_key 校验），由 AI 对话自动建项目并启动扫描
+## 为什么是 XLens
 
-## 分层（depguard 编译期强制）
+很多扫描器只解决“发起扫描”这一瞬间：结果散落在日志、临时文件和不同工具之间，下一次扫描还要重新采集。
 
-```
-api / mcp → service → scanner core ← adapter(PD)
-```
+XLens 把发现流程固定下来：
 
-core/asset、capability 零 ProjectDiscovery 依赖；PD 类型不出 adapter 层。
+- **固定 Recipe**：策略不是模型临时生成的 DAG，阶段、输入边和顺序都是代码常量；
+- **统一结果链**：所有扫描器都走 `exec → reduce → merger`，没有第二套写库路径；
+- **证据优先**：资产不是凭空出现，Observation 记录来源、时间、状态和匹配上下文；
+- **可选浏览器 Runtime**：静态爬取之外，用本地 Chrome/CDP 获取懒加载路由、fetch/XHR 和渲染表单；
+- **MCP 原生**：资产、关系、Endpoint、TargetCard、扫描状态直接供 AI Agent 读取，不在两个平台之间复制侦察逻辑；
+- **便携交付**：一个静态二进制 + 一个 `data/` 目录，解压、改配置、启动即可。
 
-## 开发
+XLens 不内置 AI 模型，也不做通用 Agent Runtime。它负责确定性地把公网资产找全、验证、去重并保存下来。
 
-> 模块地图与运行时/交付索引：[docs/module-map.md](docs/module-map.md)。
+## 界面
+
+<div align="center">
+  <img src=".github/assets/screens/overview.png" alt="业务总览" width="100%">
+</div>
+
+<table>
+  <tr>
+    <td width="50%"><img src=".github/assets/screens/assets.png" alt="资产中心"></td>
+    <td width="50%"><img src=".github/assets/screens/endpoints.png" alt="端点 / API"></td>
+  </tr>
+  <tr>
+    <td width="50%"><img src=".github/assets/screens/rules.png" alt="规则库与模板"></td>
+    <td width="50%"><img src=".github/assets/screens/settings-security.png" alt="运行与安全设置"></td>
+  </tr>
+</table>
+
+## 快速开始
+
+### 运行发布版
+
+从 [Releases](https://github.com/xyuxu23/XLens/releases/latest) 下载便携包：
 
 ```bash
-make lint test build    # 全量校验
-go mod tidy             # 改依赖后同步
+tar xzf xlens-1.0.0-linux-amd64.tar.gz
+cd xlens-1.0.0-linux-amd64
+cp data/config.example.yaml config.yaml
+# 修改 config.yaml 中的 database.dsn
+./xlens web
 ```
 
-- Go 工具链在 `~/tools/go`（不在默认 PATH，Makefile 已自带）；`GOPROXY=https://goproxy.cn,direct`
-- CI：自托管 runner（GitHub 托管受 billing 限制）——`runs-on: self-hosted`，触发仅 push(main) + 手动派发（无 pull_request，fork PR 永不上机）；runner 内存受限（2C/1.9G），CI 走 `make ci XL_LINT=vet`（lint 用 go-vet 档，其余与本地一致）；完整 golangci-lint 本地 `make lint` 跑
-- 集成测试用内嵌 SQLite 临时文件库，无外部依赖、无门控
-- 配置：`config.yaml`（从 `config.example.yaml` 复制；兼容旧 `xlens.yaml` 自动回退）+ `XLENS_` 环境变量覆盖（`__` 映射嵌套）；可选 `http_auth` 为控制台和未认证请求增加 HTTP Basic Auth（REST/MCP Bearer 会话不变，公网须配合 HTTPS）
-- 部署、在线备份、恢复与升级/回滚：[deploy/README.md](deploy/README.md)。同一数据目录仅允许一个 Web/stdio 控制面；首启配置和程序创建的 DB/备份使用 0600，既有敏感文件权限过宽时启动告警但不会自动 chmod。
+打开 <http://127.0.0.1:8080>，首次启动注册的账号自动成为 `system_admin`。
+
+默认以二进制所在目录为根：
+
+```text
+xlens-1.0.0-linux-amd64/
+├── xlens
+├── config.yaml
+├── data/        # rules + 运行期 auth-secret / 实例锁
+├── logs/
+└── cache/
+```
+
+不需要 `/opt`、`/var/lib` 或 systemd 安装。数据库只支持 PostgreSQL；服务本身只需要 PostgreSQL，`xlens backup` / `xlens restore` 额外使用宿主机的 `pg_dump` / `pg_restore`。
+
+### 从源码构建
+
+环境要求：**Go 1.27**、**Node.js 20+ / pnpm**、**PostgreSQL 14+**。
+
+```bash
+cd web && corepack pnpm install && cd ..
+make release-pkg VERSION=1.0.0
+```
+
+产物位于 `dist/xlens-1.0.0-linux-amd64.tar.gz`。开发模式：
+
+```bash
+make run          # 后端
+cd web && pnpm dev
+```
+
+## 六种发现策略
+
+| 策略 | 适合场景 | 主要阶段 | 主要引擎 |
+|---|---|---|---|
+| **子域名发现** `subdomain` | 只关心根域下有哪些子域 | 被动枚举 → 主动爆破 → DNS → 证书 SAN | subfinder、brute、dnsx、tlsx |
+| **Web 资产发现** `web` | 找网站、URL、接口和 JS 信息 | 子域/DNS → Web 端口探活 → TLS → 爬取 → Endpoint/API | subfinder、dnsx、httpx、katana、apiextract |
+| **网络资产发现** `network` | IP/CIDR、端口和非 HTTP 服务 | DNS → 端口扫描 → 协议指纹 → HTTP/TLS | naabu、fingerprintx、httpx、tlsx |
+| **全面资产发现** `full` | 日常最完整的资产盘点 | 子域、端口、指纹、HTTP/TLS、爬取、可选浏览器 Runtime、API/JS、ASN、fuzz、轻量 nuclei | 上述全部 + runtimecrawl、httpfuzz、nuclei |
+| **TLS/证书发现** `tls` | 通过证书 SAN 继续扩线 | DNS → 证书采集 → SAN 再解析 | dnsx、tlsx |
+| **漏洞发现** `vuln` | 明确要对存活 Web 做漏洞模板检测 | Web 资产发现 → nuclei 模板；可选 DAST 注入检测 | httpx、nuclei、katana |
+
+`full` 不包含 DAST 注入检测；需要深度注入测试时选择 `vuln` 并开启 DAST。弱口令检测使用独立 `weak_password` pipeline，由 `brutusx` 适配器执行。
+
+## 资产面
+
+- **域名与 IP**：子域、A/AAAA、CNAME、PTR、ASN Prefix、CDN 识别；
+- **端口与服务**：TCP 端口、协议指纹、版本、Banner；
+- **Web 与 TLS**：URL、状态码、响应头、技术栈、证书 CN/SAN/指纹；
+- **Endpoint / API**：方法、URL、参数、来源、认证要求、置信度；
+- **运行时采集**：SPA 路由、懒加载请求、fetch/XHR、渲染后表单；
+- **暴露面检测**：敏感信息、弱口令、漏洞模板结果；
+- **关系与时间线**：资产边、Observation、扫描事件、页面监控变化。
+
+## 规则与模板
+
+发布包直接携带完整上游模板和精选模板，不嵌入二进制：
+
+| 资产 | 内容 |
+|---|---|
+| `data/rules/nuclei/` | **14,910** 个 YAML；社区 14,633、自收集 277；含 **251** 个 DAST 模板 |
+| `data/rules/fingerprints/` | `webapp.json` 8,769 条 + 43 条精选指纹 |
+| `data/rules/dicts/` | 子域爆破 19,706 条、Web 目录 1,345 条、弱口令用户名 58 个 / 密码 291 个 |
+| `data/rules/cdn/` | 20 条 CDN 后缀规则 |
+
+模板库会递归加载 `http/`、`dns/`、`dast/`、`workflows/` 等子目录。控制台「规则库 → 模板同步」可以在线更新官方模板，也可以直接替换 `data/rules/nuclei/`。
+
+## MCP 接入
+
+在控制台「设置 → MCP 中心」签发 Token，然后配置 MCP 客户端：
+
+```json
+{
+  "mcp": {
+    "xlens": {
+      "type": "remote",
+      "url": "http://127.0.0.1:8080/mcp",
+      "headers": {
+        "Authorization": "Bearer xlmcp_..."
+      }
+    }
+  }
+}
+```
+
+`/mcp/core` 只暴露 6 个任务工具，适合最小自动化面：
+
+```text
+recon_start → recon_wait → recon_results → asset_profile
+                         ↘ recon_status / recon_stop
+```
+
+`/mcp` 保留完整高级工具：项目、扫描、资产图谱、Endpoint、TargetCard、漏洞、情报和原子能力调用。所有工具与 REST 共用同一 service 层，不绕过 `planner → scheduler → queue → worker → exec → reduce → merger` 主链。
+
+## 架构
+
+```mermaid
+flowchart LR
+  UI["浏览器控制台<br/>REST · SSE"] --> API
+  AI["MCP 客户端<br/>Bearer Token"] --> API
+
+  subgraph APP["XLens 单进程"]
+    API["API / MCP"] --> PLAN["固定 Recipe<br/>Planner"]
+    PLAN --> SCHED["Scheduler"]
+    SCHED --> QUEUE["PostgreSQL Job Queue"]
+    QUEUE --> WORKER["Worker"]
+    WORKER --> EXEC["Adapters<br/>subfinder · dnsx · naabu · httpx<br/>tlsx · katana · runtimecrawl<br/>nuclei · apiextract · httpfuzz"]
+    EXEC --> REDUCE["Reducer"]
+    REDUCE --> MERGE["Merger / 去重"]
+    MERGE --> DB[("PostgreSQL")]
+  end
+
+  API --> DB
+```
+
+阶段按持久化 ordinal 顺序执行，阶段内并行；证书 SAN 最多展开一次，没有无界反馈轮次。每个 Job 一个 emitter，终态强制 flush，批量写入在单个 PostgreSQL 事务内完成。
+
+## 功能矩阵
+
+| 模块 | 能力 |
+|---|---|
+| **发现策略** | subdomain / web / network / full / tls / vuln；固定阶段、范围校验、展开预估 |
+| **采集引擎** | subfinder、dnsx、bulkdns、naabu、fingerprintx、httpx、tlsx、katana、runtimecrawl、nuclei、apiextract、httpfuzz、brutusx |
+| **浏览器 Runtime** | 本地 Chrome/CDP；懒加载路由、fetch/XHR、渲染表单；不执行任意脚本、不读取 Cookie/Authorization/localStorage |
+| **资产治理** | 资产、边、Endpoint、Observation、TargetCard、敏感信息、漏洞、页面监控 |
+| **扫描编排** | PostgreSQL 持久化队列、租约、重试、暂停/取消、批次、调度计划、Worker 热调 |
+| **规则库** | 指纹、CDN、字典、完整 Nuclei 模板、在线同步、单模板 Dry Run |
+| **MCP** | `/mcp/core` 六工具 + `/mcp` 完整工具面；Token 白名单、逐工具开关、统一审计 |
+| **安全** | 项目 Scope、禁扫范围、Bearer 鉴权、HTTP 认证门禁、viewer 脱敏、审计日志 |
+| **交付** | 单静态二进制 + `data/`；在线备份/恢复；PostgreSQL 自动迁移 |
+
+## 常用配置
+
+| 配置 | 用途 |
+|---|---|
+| `listen` | REST / SSE / MCP 共用监听地址 |
+| `database.dsn` | PostgreSQL DSN，也可用 `XLENS_DATABASE__DSN` |
+| `adapters.nuclei.template_dirs` | 自定义模板目录；留空使用 `data/rules/nuclei/` |
+| `adapters.dnsx.resolvers` | 自定义 DNS resolver |
+| `adapters.subfinder.sources` | 被动子域源 |
+| 设置 → 代理池 | 平台默认出站代理与项目代理选择 |
+| 设置 → 运行与安全 | 速度档位、禁扫范围、HTTP 认证门禁 |
+| 设置 → MCP 中心 | MCP Token、工具白名单、全局/逐工具开关 |
+
+环境变量前缀为 `XLENS_`，`__` 映射嵌套，例如：
+
+```bash
+XLENS_DATABASE__DSN='postgres://xlens:secret@127.0.0.1:5432/xlens?sslmode=disable' \
+XLENS_LISTEN='127.0.0.1:8080' \
+./xlens web
+```
+
+## 开发与验证
+
+```bash
+# 后端
+go test -race -count=1 ./...
+go vet ./...
+CGO_ENABLED=0 go build ./...
+
+# PostgreSQL 集成测试
+XLENS_TEST_DSN='postgres://xlens@127.0.0.1:5432/xlens_test?sslmode=disable' \
+  go test -count=1 ./internal/storage/... ./cmd/xlens
+
+# 前端
+cd web
+pnpm typecheck
+pnpm lint
+pnpm test
+pnpm build
+```
+
+发布构建使用：
+
+```bash
+CGO_ENABLED=0 go build -trimpath -buildvcs=false \
+  -ldflags='-s -w -buildid= -X github.com/xyuxu/xlens/internal/version.Version=1.0.0' \
+  -o xlens ./cmd/xlens
+```
+
+## 文档
+
+| 文档 | 内容 |
+|---|---|
+| [模块地图](docs/module-map.md) | 包边界、依赖方向与运行时索引 |
+| [API](internal/api/README.md) | REST 路由、鉴权与响应契约 |
+| [MCP](internal/mcp/README.md) | 工具目录、Token、策略与审计 |
+| [扫描执行](internal/scanner/exec/README.md) | Executor、Emitter、批处理与限速 |
+| [调度](internal/scanner/scheduler/README.md) | Recipe、物化、租约与终态 |
+| [存储](internal/storage/README.md) | PostgreSQL schema、事务与迁移 |
+| [部署](deploy/README.md) | 便携启动、备份、恢复与升级 |
+| [规则数据](internal/rules-data/README.md) | 模板、指纹、字典与 CDN 数据 |
+
+## 诚实边界
+
+- **只支持 PostgreSQL**：没有 SQLite 运行模式。
+- **单进程、单实例数据库**：不提供多节点协调，也不依赖 Redis/MongoDB。
+- **不内置 AI**：模型分析、语义理解和攻击路径推理由上游 Agent 通过 MCP 完成。
+- **DAST 依赖模板库**：只有模板库包含 `dast/` 模板时才会执行注入检测。
+- **弱口令会触发锁定**：默认 `ModeCautious`，仍应根据目标策略控制尝试规模。
+- **未做第三方资产召回对照**：数据质量和覆盖范围应以同靶标 benchmark 为准，不靠主观描述。
+
+## 安全说明
+
+- 发现安全问题请通过 GitHub Security Advisories 私下报告，不要在公开 Issue 中披露。
+- API Key、数据库密码、MCP Token 只在写入时提交，服务端不回显明文。
+- 公网部署请置于 HTTPS 反向代理后，启用 HTTP 认证门禁，并按最小权限签发 MCP Token。
+- 扫描前必须确认目标授权范围；禁扫域名与 CIDR 只是工程保护，不替代授权。
+
+## 免责声明
+
+本项目仅供安全研究与授权测试。开发者不对任何非法使用或由此产生的后果承担责任。

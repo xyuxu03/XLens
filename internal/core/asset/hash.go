@@ -26,3 +26,10 @@ func EdgeID(projectID, srcID, dstID string, rel Relation) string {
 	h.Write([]byte(rel))
 	return hex.EncodeToString(h.Sum(nil))
 }
+
+// HashBody returns the lowercase SHA-256 hex digest of a body — the shared
+// content address used by the page-watch body store and evidence blobs.
+func HashBody(body []byte) string {
+	sum := sha256.Sum256(body)
+	return hex.EncodeToString(sum[:])
+}

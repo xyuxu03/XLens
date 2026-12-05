@@ -26,7 +26,7 @@ var presets = map[string]ScanPolicy{
 		// explicit override (audit P0-1).
 		Capability: CapabilityOptions{HTTP: HTTPOptions{TechDetect: true, FollowRedirects: true, CDNDetect: true}, DNS: DNSOptions{DropWildcard: true}, Port: PortOptions{Ports: CommonPortsString()}, Crawl: CrawlOptions{JSExtract: true, FormExtraction: true}},
 		Target:     TargetPolicy{ScopeEnforcement: ScopeStrict, MaxTargets: 1000, ExpansionBudget: ExpansionBudget{MaxTargets: 1000, MaxAddresses: 65536, MaxPrefixes: 64}},
-		Pipeline:   PipelineOptions{FeedbackMaxRounds: 1, FeedbackBudget: 500, PauseMode: PauseGraceful},
+		Pipeline:   PipelineOptions{PauseMode: PauseGraceful},
 	},
 	PresetNormal: {
 		Name: PresetNormal,
@@ -43,7 +43,7 @@ var presets = map[string]ScanPolicy{
 		},
 		Capability: CapabilityOptions{HTTP: HTTPOptions{TechDetect: true, FollowRedirects: true, CDNDetect: true}, DNS: DNSOptions{DropWildcard: true}, Port: PortOptions{Ports: CommonPortsString()}, Crawl: CrawlOptions{JSExtract: true, FormExtraction: true}},
 		Target:     TargetPolicy{ScopeEnforcement: ScopeStrict, MaxTargets: 100000, ExpansionBudget: ExpansionBudget{MaxTargets: 100000, MaxAddresses: 1 << 20, MaxPrefixes: 1024}},
-		Pipeline:   PipelineOptions{FeedbackMaxRounds: 2, FeedbackBudget: 5000, PauseMode: PauseGraceful},
+		Pipeline:   PipelineOptions{PauseMode: PauseGraceful},
 	},
 	PresetAggressive: {
 		Name: PresetAggressive,
@@ -60,12 +60,12 @@ var presets = map[string]ScanPolicy{
 		},
 		Capability: CapabilityOptions{HTTP: HTTPOptions{TechDetect: true, FollowRedirects: true, CDNDetect: true}, DNS: DNSOptions{DropWildcard: true}, Port: PortOptions{Ports: CommonPortsString()}, Crawl: CrawlOptions{JSExtract: true, FormExtraction: true, JSLuice: true}},
 		Target:     TargetPolicy{ScopeEnforcement: ScopeDetect, MaxTargets: 0, ExpansionBudget: ExpansionBudget{MaxTargets: 0, MaxAddresses: 0, MaxPrefixes: 0}},
-		Pipeline:   PipelineOptions{FeedbackMaxRounds: 3, FeedbackBudget: 20000, PauseMode: PauseGraceful},
+		Pipeline:   PipelineOptions{PauseMode: PauseGraceful},
 	},
 	PresetCustom: {
 		Name:     PresetCustom,
 		Target:   TargetPolicy{ScopeEnforcement: ScopeStrict},
-		Pipeline: PipelineOptions{FeedbackMaxRounds: 1, PauseMode: PauseGraceful},
+		Pipeline: PipelineOptions{PauseMode: PauseGraceful},
 	},
 }
 
@@ -87,8 +87,8 @@ func PresetNames() []string {
 
 // DefaultExecution is the platform fallback execution policy applied to a
 // capability the selected preset does not define (the custom preset, or a
-// capability the curated presets do not cover — e.g. api_extract, asn_resolve,
-// cidr_expand). It keeps every job bounded: a timeout is always present, and a
+// capability the curated presets do not cover — e.g. api_extract, asn_resolve).
+// It keeps every job bounded: a timeout is always present, and a
 // batch size keeps stages from enqueueing one giant job.
 func DefaultExecution() ExecutionPolicy {
 	return ExecutionPolicy{Concurrency: 10, Timeout: 5 * time.Minute, Retry: 1, BatchSize: 100}

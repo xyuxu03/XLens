@@ -108,12 +108,12 @@ func (r *Router) listPipelines(c *gin.Context) {
 }
 
 func (r *Router) listCapabilities(c *gin.Context) {
+	vulnConfigured, vulnTemplateDirs := r.svc.VulnRuntime()
 	c.JSON(http.StatusOK, gin.H{
-		"capabilities":                   rules.ListCapabilities(),
-		"proxy_configured":               r.svc.ProxyConfigured(),
-		"subfinder_providers_configured": r.svc.SubfinderConfigured,
-		"vuln_configured":                r.svc.VulnConfigured,
-		"vuln_template_dirs":             r.svc.VulnTemplateDirs,
+		"capabilities":       rules.ListCapabilities(),
+		"proxy_configured":   r.svc.ProxyConfigured(),
+		"vuln_configured":    vulnConfigured,
+		"vuln_template_dirs": vulnTemplateDirs,
 	})
 }
 

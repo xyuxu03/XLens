@@ -1,19 +1,16 @@
 package discovery
 
 import (
-	"os"
-	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 
 	"github.com/xyuxu/xlens/internal/scanner/pipeline"
-	"github.com/xyuxu/xlens/internal/rulesdata"
 )
 
 // TestAllStrategiesValidate: every strategy template must pass the pipeline
-// contract validation (capabilities, converters, edge kinds, feedback pairing)
-// — the type system is the rule engine's safety net (ADR 0009).
+// contract validation (capabilities, converters, edge kinds).
+// The type system is the rule engine's safety net (ADR 0009).
 func TestAllStrategiesValidate(t *testing.T) {
 	for _, name := range StrategyNames() {
 		t.Run(name, func(t *testing.T) {
@@ -23,23 +20,13 @@ func TestAllStrategiesValidate(t *testing.T) {
 	}
 }
 
-// TestParamsOverrideFeedback: legacy vuln feedback params remain compatible
-// while core asset-recon strategies use fixed recipes.
-func TestParamsOverrideFeedback(t *testing.T) {
-	tmpl, err := Template("vuln", Params{MaxRounds: 2, MaxJobsPerStage: 42})
-	require.NoError(t, err)
-	for _, st := range tmpl.Stages {
-		if st.Feedback == nil {
-			continue
-		}
-		require.True(t, st.Feedback.Enabled)
-		require.Equal(t, 2, st.Feedback.MaxRounds)
-		require.Equal(t, 42, st.Feedback.Budget, "stage %s", st.Name)
-	}
-}
-
 // TestWebStrategyNoPortScan: the web strategy probes common web ports
-// directly — the port-scan capability must not appear in its stages.
+// directly — the port-scan capability must not appear in its stages. The http
+// stage consumes THREE probe sources: the raw target set (explicit URL
+// targets keep their query), resolved names (port/SNI-correct probing), and
+// the public-archive lookups whose records join as extra probe targets —
+// while crawl/api/sensitive and every later phase must NOT see archive output
+// (archive records only enter the probe funnel here).
 func TestWebStrategyNoPortScan(t *testing.T) {
 	tmpl, err := Template("web", Params{})
 	require.NoError(t, err)
@@ -54,12 +41,41 @@ func TestWebStrategyNoPortScan(t *testing.T) {
 		}
 	}
 	require.NotNil(t, http, "web strategy must contain the http probe stage")
-	require.Len(t, http.Inputs, 2)
-	require.Equal(t, pipeline.TargetSetSource, http.Inputs[0].From)
-	require.Equal(t, "targets_to_probe_urls", http.Inputs[0].Convert)
-	require.Equal(t, "resolve", http.Inputs[1].From)
-	require.Equal(t, "resolve_records_to_probe_targets", http.Inputs[1].Convert)
-	require.False(t, http.Inputs[1].Feedback)
+
+	// three probe sources with their exact converters
+	require.Len(t, http.Inputs, 3)
+	from := map[string]string{}
+	for _, in := range http.Inputs {
+		from[in.From] = in.Convert
+	}
+	require.Equal(t, map[string]string{
+		pipeline.TargetSetSource: "targets_to_probe_urls",
+		"resolve":                "resolve_records_to_probe_targets",
+		"archive":                "archive_records_to_probe_targets",
+	}, from, "http ingests original targets + resolved names + archive output")
+
+	// archive feeds HTTP ONLY: crawl/api/sensitive/takeover… never see raw
+	// archive URLs, so archive noise cannot pollute endpoint extraction or
+	// secret mining.
+	var archive *pipeline.StageTemplate
+	for i, st := range tmpl.Stages {
+		if st.Name == "archive" {
+			require.Equal(t, pipeline.CapURLHistory, st.Capability, "archive is the url_history capability")
+			require.True(t, st.Optional, "archive is a best-effort enrichment stage")
+			require.Equal(t, "continue", st.OnFailure, "archive failure must not cancel http")
+			archive = &tmpl.Stages[i]
+		}
+	}
+	require.NotNil(t, archive, "web strategy must contain the archive stage")
+	for _, st := range tmpl.Stages {
+		if st.Name == "http" || st.Name == "archive" {
+			continue
+		}
+		for _, in := range st.Inputs {
+			require.NotEqual(t, "archive", in.From,
+				"stage %s must not consume archive output (http-only fan-out)", st.Name)
+		}
+	}
 }
 
 // TestChainStagesAreFixed: core web phases consume settled upstream output
@@ -68,17 +84,14 @@ func TestChainStagesAreFixed(t *testing.T) {
 	tmpl, err := Template("web", Params{})
 	require.NoError(t, err)
 	for _, st := range tmpl.Stages {
-		require.Nil(t, st.Feedback, "stage %s", st.Name)
-		for _, e := range st.Inputs {
-			require.False(t, e.Feedback, "stage %s input %s", st.Name, e.From)
-		}
+		require.NotEmpty(t, st.Inputs, "stage %s", st.Name)
 	}
 }
 
 // TestSanExpansionIsBounded: certificate SANs feed one explicit resolve phase
 // in each relevant recipe, never an unbounded feedback cycle.
 func TestSanExpansionIsBounded(t *testing.T) {
-	for _, name := range []string{"subdomain", "web", "full", "tls"} {
+	for _, name := range []string{"subdomain", "web", "full", "tls", "vuln"} {
 		tmpl, err := Template(name, Params{})
 		require.NoError(t, err)
 		found := 0
@@ -87,18 +100,10 @@ func TestSanExpansionIsBounded(t *testing.T) {
 				continue
 			}
 			found++
-			require.Nil(t, st.Feedback)
 			require.Equal(t, []pipeline.InputEdge{{From: "tls", Convert: "tls_records_to_resolve_names"}}, st.Inputs)
 		}
 		require.Equal(t, 1, found, "strategy %s must expand SANs exactly once", name)
 	}
-}
-
-func TestFixedRecipeRejectsLegacyFeedbackParams(t *testing.T) {
-	_, err := Template("web", Params{MaxRounds: 2})
-	require.ErrorContains(t, err, "fixed recipe")
-	_, err = Template("full", Params{MaxJobsPerStage: 100})
-	require.ErrorContains(t, err, "fixed recipe")
 }
 
 func TestUnknownStrategy(t *testing.T) {
@@ -107,7 +112,8 @@ func TestUnknownStrategy(t *testing.T) {
 }
 
 // TestVulnStrategyShape: the vuln strategy chains subdomain→resolve→http→tls
-// (SAN feedback)→vuln, without port scanning; the curated tag presets exist.
+// (explicit SAN pass)→vuln, without port scanning; the curated tag presets
+// exist.
 func TestVulnStrategyShape(t *testing.T) {
 	tmpl, err := Template("vuln", Params{})
 	require.NoError(t, err)
@@ -183,32 +189,6 @@ func TestNoBruteDropsStage(t *testing.T) {
 	}
 }
 
-// TestLoadBruteWords: the default wordlist loads without a path and
-// a custom file replaces it. The seed dictionary must be large enough for
-// real-world subdomain bruteforcing (ARL-class ~19k entries).
-func TestLoadBruteWords(t *testing.T) {
-	// Install a rule-data loader pointing at the repo's brute-words.txt so
-	// the runtime rule-loading path works in tests without a full data dir.
-	dataDir := t.TempDir()
-	require.NoError(t, os.MkdirAll(filepath.Join(dataDir, "rules", "dicts"), 0o755))
-	wordsSrc, err := os.ReadFile("../rules-data/dicts/brute-words.txt")
-	require.NoError(t, err)
-	require.NoError(t, os.WriteFile(filepath.Join(dataDir, "rules", "dicts", "brute-words.txt"), wordsSrc, 0o644))
-	SetRuleLoader(rulesdata.New(dataDir, nil))
-
-	embedded, err := LoadBruteWords("")
-	require.NoError(t, err)
-	require.NotEmpty(t, embedded)
-	require.Contains(t, embedded, "api")
-	require.Greater(t, len(embedded), 10000, "seed wordlist must be >10k for adequate coverage")
-
-	path := t.TempDir() + "/words.txt"
-	require.NoError(t, os.WriteFile(path, []byte("# comment\n\ncustom1\nCustom2  \n"), 0o600))
-	words, err := LoadBruteWords(path)
-	require.NoError(t, err)
-	require.Equal(t, []string{"custom1", "custom2"}, words)
-}
-
 // TestNetworkFullStrategiesFingerprint: the network and full recipes carry a
 // service fingerprint phase consuming settled port records in fixed order.
 func TestNetworkFullStrategiesFingerprint(t *testing.T) {
@@ -231,8 +211,6 @@ func TestNetworkFullStrategiesFingerprint(t *testing.T) {
 			require.Len(t, fp.Inputs, 1)
 			require.Equal(t, "port", fp.Inputs[0].From)
 			require.Empty(t, fp.Inputs[0].Convert, "port_records kind is consumed as-is")
-			require.False(t, fp.Inputs[0].Feedback)
-			require.Nil(t, fp.Feedback, "fixed recipes do not use feedback policies")
 		})
 	}
 }

@@ -9,10 +9,10 @@ import (
 
 	"github.com/gin-gonic/gin"
 
-	xlai "github.com/xyuxu/xlens/internal/ai"
 	"github.com/xyuxu/xlens/internal/auth"
 	xlmcp "github.com/xyuxu/xlens/internal/mcp"
 	"github.com/xyuxu/xlens/internal/service"
+	"github.com/xyuxu/xlens/internal/service/platform"
 )
 
 type backgroundRunner interface {
@@ -21,12 +21,16 @@ type backgroundRunner interface {
 
 type Router struct {
 	svc        *service.Services
-	ai         *xlai.Service
-	targetJS   *service.TargetJSAnalyzer
 	authSvc    *auth.Service
 	mcpTokens  *auth.MCPTokenService
 	mcpPolicy  *xlmcp.Policy
 	background backgroundRunner
+	// workerSettings (optional) hot-resizes the worker pool's per-capability
+	// slot counts (/settings/workers, system_admin only). Nil → 501.
+	workerSettings *platform.WorkerSettingsService
+	// httpAuth is the runtime HTTP Basic gate. The middleware is installed by
+	// main; the admin endpoints read/write the same instance.
+	httpAuth *HTTPAuthGate
 }
 
 func New(svc *service.Services, authSvc *auth.Service) *Router {
@@ -46,18 +50,6 @@ func (r *Router) goBackground(name string, fn func(context.Context)) {
 	go fn(context.Background())
 }
 
-func (r *Router) WithAI(svc *xlai.Service) *Router {
-	r.ai = svc
-	return r
-}
-
-// WithTargetJS installs the on-demand AI JS->API analyzer used by
-// POST /ai/js/target (asset drawer "AI API discovery" button, MCP).
-func (r *Router) WithTargetJS(t *service.TargetJSAnalyzer) *Router {
-	r.targetJS = t
-	return r
-}
-
 func (r *Router) WithMCPTokens(m *auth.MCPTokenService) *Router {
 	r.mcpTokens = m
 	return r
@@ -65,6 +57,21 @@ func (r *Router) WithMCPTokens(m *auth.MCPTokenService) *Router {
 
 func (r *Router) WithMCPPolicy(p *xlmcp.Policy) *Router {
 	r.mcpPolicy = p
+	return r
+}
+
+// WithWorkerSettings installs the worker slot hot-resize service
+// (/settings/workers). The surface is system_admin-only at route level;
+// nil keeps the endpoints an explicit 501.
+func (r *Router) WithWorkerSettings(s *platform.WorkerSettingsService) *Router {
+	r.workerSettings = s
+	return r
+}
+
+// WithHTTPAuth installs the runtime HTTP Basic gate used by both middleware
+// and the system_admin settings endpoints.
+func (r *Router) WithHTTPAuth(g *HTTPAuthGate) *Router {
+	r.httpAuth = g
 	return r
 }
 
@@ -79,13 +86,6 @@ func (r *Router) Mount(e *gin.Engine) {
 	open.POST("/auth/register", r.authRegister)
 	open.POST("/auth/refreshToken", r.authRefresh)
 	open.GET("/auth/setup-status", r.authSetupStatus)
-
-	// WPS inbound webhook: WPS cannot send Bearer/Basic auth, so the
-	// unguessable channel id + robot_key are the credentials.
-	wps := e.Group("/api/v1")
-	wps.Use(LoginRateLimit())
-	wps.GET("/webhooks/wps/:id", r.wpsCallbackVerify)
-	wps.POST("/webhooks/wps/:id", r.wpsCallback)
 
 	api := e.Group("/api/v1")
 	api.Use(r.auth())
@@ -122,17 +122,10 @@ func (r *Router) Mount(e *gin.Engine) {
 	api.GET("/proxies", r.listProxies)
 	api.GET("/proxies/:id", r.getProxy)
 	api.GET("/settings/proxy-default", r.getDefaultProxy)
-	// Custom pipelines (ADR 0010): write ops are admin/master (viewers are
-	// blocked from non-GET by the auth middleware).
+	// Converter registry (metadata). Custom pipelines (ADR 0010) were removed
+	// with the mutable-DAG executor: scans only run built-in templates or
+	// fixed discovery recipes.
 	api.GET("/converters", r.listConverters)
-	api.GET("/pipelines/custom", r.listCustomPipelines)
-	api.POST("/pipelines/custom", r.createCustomPipeline)
-	api.GET("/pipelines/custom/:ref", r.getCustomPipeline)
-	api.PUT("/pipelines/custom/:ref", r.updateCustomPipeline)
-	api.DELETE("/pipelines/custom/:ref", r.deleteCustomPipeline)
-	api.GET("/pipelines/custom/:ref/export", r.exportCustomPipeline)
-	api.POST("/pipelines/validate", r.validatePipeline)
-	api.POST("/pipelines/import", r.importPipeline)
 	// Periodic schedules (M11).
 	api.GET("/schedules", r.listSchedules)
 	api.POST("/schedules", r.createSchedule)
@@ -171,7 +164,6 @@ func (r *Router) Mount(e *gin.Engine) {
 	api.POST("/scans/:id/retry", r.retryScan)
 	api.POST("/scans/:id/restart", r.restartScan)
 	api.DELETE("/scans/:id", r.deleteScan)
-	api.POST("/scans/:id/append_stage", r.appendStage)
 	api.GET("/scans/:id/results", r.scanResults)
 	api.GET("/scans/:id/diff", r.scanDiff)
 	api.GET("/scans/:id/report", r.scanReport)
@@ -183,34 +175,45 @@ func (r *Router) Mount(e *gin.Engine) {
 	api.GET("/batches/:id", r.getBatch)
 	api.GET("/batches/:id/results", r.batchResults)
 	api.POST("/batches/:id/stop", r.stopBatch)
+	// Sensitive detection rules (viewer-readable catalog; project writes are
+	// admin, global writes are system_admin, gated in the handlers). The
+	// scope selector is project_id itself: absent/empty = global catalog,
+	// which also switches the privilege gate inside the handlers.
+	api.GET("/sensitive/rules", r.listSensitiveRules)
+	api.GET("/sensitive/rules/:ref", r.getSensitiveRule)
+	api.POST("/sensitive/rules", r.createSensitiveRule)
+	api.PUT("/sensitive/rules/:ref", r.updateSensitiveRule)
+	api.POST("/sensitive/rules/:ref/enable", r.toggleSensitiveRule)
+	api.POST("/sensitive/rules/:ref/disable", r.disableSensitiveRule)
+	api.DELETE("/sensitive/rules/:ref", r.deleteSensitiveRule)
+	// Page watches (body/diff reads are admin-only in the handlers).
+	api.GET("/page-watches", r.listPageWatches)
+	api.POST("/page-watches", r.createPageWatch)
+	api.GET("/page-watches/:id", r.getPageWatch)
+	api.PUT("/page-watches/:id", r.updatePageWatch)
+	api.DELETE("/page-watches/:id", r.deletePageWatch)
+	api.POST("/page-watches/:id/enable", r.enablePageWatch)
+	api.POST("/page-watches/:id/disable", r.disablePageWatch)
+	api.GET("/page-watches/:id/observations", r.listWatchObservations)
+	api.GET("/page-watches/:id/observations/latest/content", r.getWatchLatestContent)
+	api.GET("/page-watches/:id/observations/:obs/content", r.getWatchObservationContent)
+	api.GET("/page-watches/:id/diff", r.watchDiff)
+	// Shared finding triage (viewer reads, admin writes).
+	api.GET("/assets/triage", r.listAssetTriage)
+	api.GET("/assets/triage/:id", r.getAssetTriage)
+	api.PUT("/assets/triage/:id", r.setAssetTriage)
 	// Assets / endpoints.
 	api.GET("/assets/counts", r.assetTypeCounts)
 	api.GET("/assets", r.listAssets)
+	// Bounded, streamed asset download (CSV/JSON/XLSX). Registered before
+	// /assets/:id so the literal wins; viewers may export (read), the
+	// plaintext-secret privilege inside is system_admin-only.
+	api.GET("/assets/export", r.exportAssets)
 	api.GET("/assets/:id", r.getAsset)
 	api.GET("/assets/:id/graph", r.getAssetGraph)
-	// Optional AI exposure analysis (independent from scan execution).
-	api.POST("/ai/runs", r.createAIRun)
-	api.POST("/ai/assist/runs", r.createAIAssistRun)
-	api.POST("/ai/js/analyze", r.createAIJSAnalyze)
-	api.GET("/ai/endpoint-candidates", r.listAIEndpointCandidates)
-	api.POST("/ai/js/target", r.createAITargetJS)
-	api.POST("/ai/chat", r.createAIChat)
-	api.GET("/ai/chat/messages", r.listAIChatMessages)
-	api.DELETE("/ai/chat/messages", r.clearAIChatMessages)
-	api.POST("/ai/runs/:id/cancel", r.cancelAIRun)
-	api.GET("/ai/actions", r.listAIActions)
-	api.GET("/ai/actions/:id", r.getAIAction)
-	api.POST("/ai/actions/:id/approve", r.approveAIAction)
-	api.POST("/ai/actions/:id/reject", r.rejectAIAction)
-	api.POST("/ai/actions/:id/stop", r.stopAIAction)
-	api.GET("/ai/config", r.getAIConfig)
-	api.PUT("/ai/config", r.updateAIConfig)
-	api.POST("/ai/config/test", r.testAIConfig)
-	api.POST("/ai/models", r.discoverAIModels)
-	api.GET("/ai/runs", r.listAIRuns)
-	api.GET("/ai/runs/:id", r.getAIRun)
-	api.GET("/ai/insights", r.listAIInsights)
-	api.GET("/ai/insights/:id", r.getAIInsight)
+	// Raw evidence body addressed by the asset's attrs.body_hash (viewer
+	// refused; download mode is always an attachment).
+	api.GET("/assets/:id/content", r.getAssetContent)
 	// 结果治理（ARL 对齐）: 资产标签与批量删除
 	api.POST("/assets/tags", r.updateAssetTags)
 	api.POST("/assets/bulk-delete", r.bulkDeleteAssets)
@@ -266,12 +269,15 @@ func (r *Router) Mount(e *gin.Engine) {
 	api.POST("/rules/false-positives", r.createFalsePositive)
 	api.PUT("/rules/false-positives/:id", r.updateFalsePositive)
 	api.DELETE("/rules/false-positives/:id", r.deleteFalsePositive)
+	// 字典（固定三类，PostgreSQL 词条制）：词条级增删与重置为种子，
+	// 与现有 rules 写接口同权限（认证用户可管理，无兼容别名）。
 	api.GET("/rules/dictionaries", r.listDictionaries)
-	api.PUT("/rules/dictionaries", r.saveDictionary)
-	api.POST("/rules/dictionaries/upload", r.uploadDictionary)
-	api.GET("/rules/dictionaries/preview", r.previewDictionary)
-	api.GET("/rules/dictionaries/content", r.dictionarySource)
+	api.GET("/rules/dictionaries/entries", r.listDictionaryEntries)
+	api.POST("/rules/dictionaries/entries", r.appendDictionaryEntries)
+	api.DELETE("/rules/dictionaries/entries", r.deleteDictionaryEntries)
+	api.POST("/rules/dictionaries/import", r.importDictionary)
 	api.GET("/rules/dictionaries/export", r.exportDictionary)
+	api.POST("/rules/dictionaries/reset", r.resetDictionary)
 	api.GET("/urls", r.listURLs)
 	api.GET("/endpoints", r.listEndpoints)
 	api.GET("/endpoints/:id", r.getEndpoint)
@@ -315,6 +321,13 @@ func (r *Router) Mount(e *gin.Engine) {
 	userAdmin.PUT("/settings/proxy-default", r.setDefaultProxy)
 	userAdmin.GET("/settings/scan", r.getScanRuntimeConfig)
 	userAdmin.PUT("/settings/scan", r.updateScanRuntimeConfig)
+	userAdmin.GET("/settings/http-auth", r.getHTTPAuthSettings)
+	userAdmin.PUT("/settings/http-auth", r.updateHTTPAuthSettings)
+	// Worker slot hot-resize: effective slot plan + full replacement. Same
+	// system_admin gate as the rest of the admin settings surface; nil
+	// service keeps the endpoints a 501.
+	userAdmin.GET("/settings/workers", r.getWorkerSettings)
+	userAdmin.PUT("/settings/workers", r.updateWorkerSettings)
 	userAdmin.GET("/settings/enrich", r.getEnrichmentSettings)
 	userAdmin.PUT("/settings/enrich", r.updateEnrichmentSettings)
 	// 全局 CDN 识别规则（CIDR + CNAME 后缀）。

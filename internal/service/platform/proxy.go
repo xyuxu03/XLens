@@ -143,8 +143,8 @@ func (s *ProxyService) Update(ctx context.Context, id string, req CreateProxyReq
 	return cur, nil
 }
 
-// checkNameFree rejects duplicate names (SQLite UNIQUE would too, but a
-// friendly validation error beats a driver error string).
+// checkNameFree rejects duplicate names (the database UNIQUE constraint
+// would too, but a friendly validation error beats a driver error string).
 func (s *ProxyService) checkNameFree(ctx context.Context, name, ignoreID string) error {
 	pool, err := s.store.ListProxies(ctx)
 	if err != nil {

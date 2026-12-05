@@ -11,7 +11,7 @@ import (
 
 const (
 	// DashboardRecentScanLimit keeps the overview compact while all totals are
-	// calculated independently by SQLite over the complete data set.
+	// calculated independently by the database over the complete data set.
 	DashboardRecentScanLimit = 8
 	// DashboardEventDefaultLimit is used when the caller omits limit.
 	DashboardEventDefaultLimit = 20
@@ -58,7 +58,7 @@ type DashboardOverview struct {
 	RecentScans      []*model.Scan              `json:"recent_scans"`
 }
 
-// DashboardRepository provides SQLite-backed aggregate primitives. Dates in
+// DashboardRepository provides database-backed aggregate primitives. Dates in
 // returned maps are YYYY-MM-DD UTC days; the service fills missing days.
 type DashboardRepository interface {
 	DashboardAssetCounts(ctx context.Context, projectID string) (map[string]int, error)

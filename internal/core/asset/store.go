@@ -19,6 +19,15 @@ type Store interface {
 	UpsertEdge(ctx context.Context, e *Edge) error
 }
 
+// ContentStore persists content-addressed evidence bodies (the shared
+// page-watch content_blob table). Optional: a merger that receives a
+// content-bearing finding from a store without this support fails that
+// finding — evidence must never be silently dropped after the asset is
+// already written.
+type ContentStore interface {
+	PutContentBlob(ctx context.Context, hash, contentType string, body []byte) error
+}
+
 type ProjectStore interface {
 	CreateProject(ctx context.Context, p *Project) error
 	GetProject(ctx context.Context, id string) (*Project, error)
@@ -52,7 +61,8 @@ type QueryStore interface {
 }
 
 // attrFilterKeys is the public allow-list for JSON attribute filtering. It
-// keeps SQLite JSON paths static while covering the ARL-style field filters.
+// keeps the stored JSON attribute paths static while covering the ARL-style
+// field filters.
 var attrFilterKeys = map[string]struct{}{
 	"title": {}, "server": {}, "webserver": {}, "ip": {}, "ips": {},
 	"cname": {}, "record_type": {}, "method": {}, "template_id": {},

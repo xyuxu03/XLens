@@ -99,7 +99,7 @@ type NotificationChannelRequest struct {
 }
 
 // eventCatalog lists the subscribable event types.
-var eventCatalog = []string{"scan_completed", "scan_failed", "new_assets", "vuln_found", "intel_new"}
+var eventCatalog = []string{"scan_completed", "scan_failed", "new_assets", "vuln_found", "intel_new", "page_changed"}
 
 // secretKeys are masked on read (never returned to the client).
 var secretKeys = map[string]bool{"secret": true, "bot_token": true, "key": true, "token": true}
@@ -266,31 +266,6 @@ func (s *NotificationService) Resolve(ctx context.Context, ref string) (*model.N
 	return nil, contract.Invalid("channel must be an id or seq")
 }
 
-// RawChannel returns the unmasked channel (inbound callback verification needs
-// the stored robot key/secret).
-func (s *NotificationService) RawChannel(ctx context.Context, ref string) (*model.NotificationChannel, error) {
-	if n, err := atoi(ref); err == nil {
-		ch, err := s.store.GetChannelBySeq(ctx, n)
-		if err != nil {
-			return nil, contract.NotFound("notification channel not found")
-		}
-		return ch, nil
-	}
-	ch, err := s.store.GetChannel(ctx, ref)
-	if err != nil {
-		return nil, contract.NotFound("notification channel not found")
-	}
-	return ch, nil
-}
-
-// SendChannel delivers one rendered message through a channel's sender.
-func (s *NotificationService) SendChannel(ctx context.Context, ch *model.NotificationChannel, msg notify.Message) error {
-	if ch == nil {
-		return contract.Invalid("channel is required")
-	}
-	return notify.SendWithRules(ctx, s.http, ch.Kind, ch.Config, msg, s.outbound)
-}
-
 // Run is the delivery worker: it polls the global event feed for scan
 // completion/failure and dispatches notifications, advancing a persisted
 // cursor (restart-safe).
@@ -342,6 +317,18 @@ func (s *NotificationService) drain(ctx context.Context) {
 				}
 				return
 			}
+		case "page_changed":
+			var deliveryStore notificationDeliveryStore
+			if ds, ok := s.store.(notificationDeliveryStore); ok {
+				deliveryStore = ds
+			}
+			if err := s.notifyPageChanged(ctx, ev, &notificationDelivery{seq: ev.Seq, store: deliveryStore}); err != nil {
+				s.log.Warn("page_changed event incomplete; cursor retained for retry", "event_seq", ev.Seq, "scan", ev.ScanID, "err", err)
+				if completedThrough != cursor {
+					_ = s.store.SetNotifyCursor(ctx, completedThrough)
+				}
+				return
+			}
 		}
 		completedThrough = ev.Seq
 	}
@@ -349,14 +336,6 @@ func (s *NotificationService) drain(ctx context.Context) {
 		if err := s.store.SetNotifyCursor(ctx, completedThrough); err != nil {
 			s.log.Warn("notify cursor write failed", "err", err)
 		}
-	}
-}
-
-// NotifyScan dispatches the messages for a finished scan to the subscribed
-// channels. Errors are logged and never block other channels.
-func (s *NotificationService) NotifyScan(ctx context.Context, scanID, eventType string) {
-	if err := s.notifyScan(ctx, scanID, eventType, nil); err != nil {
-		s.log.Warn("manual notification dispatch incomplete", "scan", scanID, "err", err)
 	}
 }
 
@@ -466,7 +445,126 @@ func (s *NotificationService) notifyScan(ctx context.Context, scanID, eventType 
 	return errors.Join(failures...)
 }
 
-// NotifyIntel dispatches new intelligence-monitor findings to subscribed
+// notifyPageChanged dispatches one page_changed event to channels subscribed to
+// that event. The message carries watch/url/status/similarity/change_kind
+// metadata only — never the fetched body or any secret material. Channel
+// project scoping resolves through the event's scan; an absent scan leaves the
+// project empty so only global channels fire.
+func (s *NotificationService) notifyPageChanged(ctx context.Context, ev *model.ScanEvent, delivery *notificationDelivery) error {
+	if ev == nil {
+		return nil
+	}
+	channels, err := s.store.ListEnabledChannels(ctx)
+	if err != nil {
+		return err
+	}
+	if len(channels) == 0 {
+		return nil
+	}
+	projectID := ""
+	if s.scans != nil && strings.TrimSpace(ev.ScanID) != "" {
+		if detail, derr := s.scans.Get(ctx, ev.ScanID); derr == nil && detail != nil && detail.Scan != nil {
+			projectID = detail.Scan.ProjectID
+		}
+	}
+	msg := pageChangedMessage(ev.Payload, s.consoleURL)
+	var failures []error
+	for _, ch := range channels {
+		if ch.ProjectID != "" && ch.ProjectID != projectID {
+			continue
+		}
+		if !containsStr(ch.Events, "page_changed") {
+			continue
+		}
+		if delivery != nil && delivery.store != nil {
+			delivered, derr := delivery.store.NotificationDelivered(ctx, delivery.seq, ch.ID, "page_changed")
+			if derr != nil {
+				failures = append(failures, derr)
+				continue
+			}
+			if delivered {
+				continue
+			}
+		}
+		if err := notify.SendWithRules(ctx, s.http, ch.Kind, ch.Config, *msg, s.outbound); err != nil {
+			s.log.Warn("page_changed notification delivery failed", "channel", ch.ID, "kind", ch.Kind, "err", err)
+			failures = append(failures, fmt.Errorf("channel %s event page_changed: %w", ch.ID, err))
+			continue
+		}
+		s.log.Debug("page_changed notification delivered", "channel", ch.ID, "event_seq", ev.Seq)
+		if delivery != nil && delivery.store != nil {
+			if err := delivery.store.MarkNotificationDelivered(ctx, delivery.seq, ch.ID, "page_changed"); err != nil {
+				failures = append(failures, fmt.Errorf("ack channel %s event page_changed: %w", ch.ID, err))
+			}
+		}
+	}
+	return errors.Join(failures...)
+}
+
+// pageChangedMessage renders one page_changed event. The payload is metadata
+// only (the repository never persists bodies into the event); this renderer
+// copies a fixed whitelist and never passes through unknown keys.
+func pageChangedMessage(payload map[string]any, consoleURL string) *notify.Message {
+	watchID := stringPayload(payload, "watch_id")
+	pageURL := stringPayload(payload, "url")
+	changeKind := stringPayload(payload, "change_kind")
+	statusCode := intPayload(payload, "status_code")
+	similarity := floatPayload(payload, "similarity")
+
+	title := "XLens 页面变更"
+	if pageURL != "" {
+		title += "：" + pageURL
+	} else if watchID != "" {
+		title += "：" + watchID
+	}
+	msg := &notify.Message{
+		Event: "page_changed",
+		Title: title,
+		Lines: []string{
+			fmt.Sprintf("监控：%s", watchID),
+			fmt.Sprintf("URL：%s", pageURL),
+			fmt.Sprintf("状态码：%d", statusCode),
+			fmt.Sprintf("相似度：%.4f", similarity),
+			fmt.Sprintf("变化类型：%s", changeKind),
+		},
+	}
+	if consoleURL != "" {
+		msg.URL = consoleURL + "/page-watches"
+	}
+	return msg
+}
+
+func stringPayload(payload map[string]any, key string) string {
+	v, _ := payload[key].(string)
+	return v
+}
+
+func intPayload(payload map[string]any, key string) int {
+	switch v := payload[key].(type) {
+	case int:
+		return v
+	case int64:
+		return int(v)
+	case float64:
+		return int(v)
+	}
+	return 0
+}
+
+func floatPayload(payload map[string]any, key string) float64 {
+	switch v := payload[key].(type) {
+	case float64:
+		return v
+	case float32:
+		return float64(v)
+	case int:
+		return float64(v)
+	case int64:
+		return float64(v)
+	}
+	return 0
+}
+
 // webhook/IM channels. Monitors are global (not project-scoped), so
 // project-scoped channels are skipped.
 func (s *NotificationService) NotifyIntel(ctx context.Context, m *monitor.Monitor, results []*monitor.Result) {

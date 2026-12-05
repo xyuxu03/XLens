@@ -12,6 +12,9 @@ export default defineConfig({
     tanstackRouter({
       target: 'react',
       autoCodeSplitting: true,
+      // Colocated route smoke tests (src/routes/__tests__/**) are not routes;
+      // without this the generator warns about the missing Route export.
+      routeFileIgnorePattern: '__tests__',
     }),
     react(),
     tailwindcss(),

@@ -7,7 +7,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
-	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -17,17 +16,12 @@ import (
 	"github.com/xyuxu/xlens/internal/enrich/monitor"
 	"github.com/xyuxu/xlens/internal/netx"
 	"github.com/xyuxu/xlens/internal/service/notify"
-	"github.com/xyuxu/xlens/internal/storage"
+	"github.com/xyuxu/xlens/internal/storage/storagetest"
 )
 
 func TestNotifyIntelWebhook(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "test.db")
+	store := storagetest.Open(t)
 	ctx := context.Background()
-	require.NoError(t, storage.Migrate(ctx, path))
-	db, err := storage.Connect(ctx, path)
-	require.NoError(t, err)
-	defer db.Close()
-	store := storage.NewStore(db)
 
 	var mu sync.Mutex
 	var body string
@@ -43,7 +37,7 @@ func TestNotifyIntelWebhook(t *testing.T) {
 	svc := notify.NewNotificationService(store, store, nil, "http://console", slog.Default())
 	svc.SetOutboundRules(netx.Rules{AllowIP: func(ip netip.Addr) bool { return ip.IsLoopback() }})
 	enabled := true
-	_, err = svc.Create(ctx, notify.NotificationChannelRequest{
+	_, err := svc.Create(ctx, notify.NotificationChannelRequest{
 		Name: "hook", Kind: "webhook", Config: map[string]any{"url": srv.URL},
 		Events: []string{"intel_new"}, Enabled: &enabled,
 	})

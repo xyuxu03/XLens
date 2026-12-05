@@ -1,7 +1,7 @@
 // Package user defines the XLens account model: users, roles and the
 // persistence contract consumed by the auth service (REST login/registration)
-// and the CLI user manager. The storage layer provides SQLite and in-memory
-// implementations.
+// and the CLI user manager. The storage layer provides the PostgreSQL
+// implementation.
 package user
 
 import (

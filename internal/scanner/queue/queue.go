@@ -105,15 +105,43 @@ type JobSpec struct {
 // Enqueue builds a job from the spec with a deterministic dedup key
 // hash(stage_id, canonical(records)) and enqueues it idempotently.
 func (q *Queue) Enqueue(ctx context.Context, spec JobSpec) (bool, error) {
+	job, err := q.buildJob(spec)
+	if err != nil {
+		return false, err
+	}
+	return q.store.EnqueueJob(ctx, job)
+}
+
+// EnqueueBatch builds one job per spec (identical canonicalization, dedup and
+// max-attempt resolution as Enqueue) and inserts them in a single
+// transaction. It returns the number of jobs actually created, so dedup
+// against existing jobs behaves like Enqueue.
+func (q *Queue) EnqueueBatch(ctx context.Context, specs []JobSpec) (int, error) {
+	if len(specs) == 0 {
+		return 0, nil
+	}
+	jobs := make([]*model.Job, 0, len(specs))
+	for _, spec := range specs {
+		job, err := q.buildJob(spec)
+		if err != nil {
+			return 0, err
+		}
+		jobs = append(jobs, job)
+	}
+	return q.store.EnqueueJobs(ctx, jobs)
+}
+
+// buildJob validates a spec and materializes the durable job row.
+func (q *Queue) buildJob(spec JobSpec) (*model.Job, error) {
 	if spec.StageID == "" || spec.Capability == "" {
-		return false, fmt.Errorf("job spec requires stage_id and capability")
+		return nil, fmt.Errorf("job spec requires stage_id and capability")
 	}
 	if len(spec.Records) == 0 {
-		return false, fmt.Errorf("job spec requires at least one record")
+		return nil, fmt.Errorf("job spec requires at least one record")
 	}
 	inputs, key, err := canonicalize(spec.Records)
 	if err != nil {
-		return false, err
+		return nil, err
 	}
 	maxAttempts := spec.MaxAttempts
 	if maxAttempts <= 0 {
@@ -122,7 +150,7 @@ func (q *Queue) Enqueue(ctx context.Context, spec JobSpec) (bool, error) {
 	if maxAttempts <= 0 {
 		maxAttempts = q.maxAttempts
 	}
-	return q.store.EnqueueJob(ctx, &model.Job{
+	return &model.Job{
 		ID:          q.newID(),
 		ScanID:      spec.ScanID,
 		StageID:     spec.StageID,
@@ -134,7 +162,7 @@ func (q *Queue) Enqueue(ctx context.Context, spec JobSpec) (bool, error) {
 		Status:      model.JobQueued,
 		MaxAttempts: maxAttempts,
 		CreatedAt:   q.now(),
-	})
+	}, nil
 }
 
 // Lease claims the oldest queued job for a capability and stamps it leased

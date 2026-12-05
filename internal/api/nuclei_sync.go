@@ -74,9 +74,9 @@ func (r *Router) getNucleiSyncStatus(c *gin.Context) {
 	c.JSON(http.StatusOK, currentNucleiSyncStatus())
 }
 
-// validateSyncSourceURL guards the operator-provided mirror URL the same way
-// the AI base_url is guarded: http(s) only, no userinfo, no literal private
-// targets (hostname resolution is left to the fetching client by precedent).
+// validateSyncSourceURL guards the operator-provided mirror URL: http(s)
+// only, no userinfo, no literal private targets (hostname resolution is
+// left to the fetching client by precedent).
 func validateSyncSourceURL(raw string) (string, error) {
 	raw = strings.TrimSpace(raw)
 	u, err := url.Parse(raw)

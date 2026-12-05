@@ -28,12 +28,10 @@ func (r *FingerprintRepo) ListFingerprintRules(ctx context.Context) ([]fingerpri
 	var out []fingerprint.Rule
 	for rows.Next() {
 		var rule fingerprint.Rule
-		var regex int
 		var createdRaw, updatedRaw []byte
-		if err := rows.Scan(&rule.ID, &rule.Name, &rule.Field, &rule.Pattern, &regex, &createdRaw, &updatedRaw); err != nil {
+		if err := rows.Scan(&rule.ID, &rule.Name, &rule.Field, &rule.Pattern, &rule.Regex, &createdRaw, &updatedRaw); err != nil {
 			return nil, err
 		}
-		rule.Regex = regex != 0
 		rule.CreatedAt = parseTime(createdRaw)
 		rule.UpdatedAt = parseTime(updatedRaw)
 		out = append(out, rule)
@@ -48,8 +46,8 @@ func (r *FingerprintRepo) CreateFingerprintRule(ctx context.Context, rule *finge
 	if rule.ID == "" {
 		rule.ID = "fp_" + uuid.NewString()
 	}
-	_, err := r.db.ExecContext(ctx, `INSERT INTO fingerprint_rule (id, name, field, pattern, regex, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)`,
-		rule.ID, rule.Name, rule.Field, rule.Pattern, boolInt(rule.Regex), formatTime(rule.CreatedAt), formatTime(rule.UpdatedAt))
+	_, err := r.db.ExecContext(ctx, `INSERT INTO fingerprint_rule (id, name, field, pattern, regex, created_at, updated_at) VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+		rule.ID, rule.Name, rule.Field, rule.Pattern, rule.Regex, formatTime(rule.CreatedAt), formatTime(rule.UpdatedAt))
 	return err
 }
 
@@ -57,8 +55,8 @@ func (r *FingerprintRepo) UpdateFingerprintRule(ctx context.Context, rule *finge
 	if err := rule.Validate(); err != nil {
 		return err
 	}
-	res, err := r.db.ExecContext(ctx, `UPDATE fingerprint_rule SET name = ?, field = ?, pattern = ?, regex = ?, updated_at = ? WHERE id = ?`,
-		rule.Name, rule.Field, rule.Pattern, boolInt(rule.Regex), formatTime(rule.UpdatedAt), rule.ID)
+	res, err := r.db.ExecContext(ctx, `UPDATE fingerprint_rule SET name = $1, field = $2, pattern = $3, regex = $4, updated_at = $5 WHERE id = $6`,
+		rule.Name, rule.Field, rule.Pattern, rule.Regex, formatTime(rule.UpdatedAt), rule.ID)
 	if err != nil {
 		return err
 	}
@@ -75,7 +73,7 @@ func (r *FingerprintRepo) DeleteFingerprintRules(ctx context.Context, ids []stri
 	ph := make([]string, len(ids))
 	args := make([]any, len(ids))
 	for i, id := range ids {
-		ph[i] = "?"
+		ph[i] = "$" + itoa(i+1)
 		args[i] = id
 	}
 	res, err := r.db.ExecContext(ctx, `DELETE FROM fingerprint_rule WHERE id IN (`+strings.Join(ph, ",")+`)`, args...) //nolint:gosec // placeholders only
@@ -88,7 +86,7 @@ func (r *FingerprintRepo) DeleteFingerprintRules(ctx context.Context, ids []stri
 
 // BulkCreateFingerprintRules seeds the library in a single transaction. The
 // embedded catalog is ~18k rules; per-row autocommit would take minutes on
-// SQLite. Rows that duplicate an existing name+pattern (or each other) are
+// PostgreSQL. Rows that duplicate an existing name+pattern (or each other) are
 // skipped so upgrades stay idempotent.
 func (r *FingerprintRepo) BulkCreateFingerprintRules(ctx context.Context, rules []fingerprint.Rule) (int, error) {
 	tx, err := r.db.BeginTx(ctx, nil)
@@ -116,7 +114,7 @@ func (r *FingerprintRepo) BulkCreateFingerprintRules(ctx context.Context, rules 
 	}
 	_ = rows.Close()
 
-	stmt, err := tx.PrepareContext(ctx, `INSERT INTO fingerprint_rule (id, name, field, pattern, regex, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)`)
+	stmt, err := tx.PrepareContext(ctx, `INSERT INTO fingerprint_rule (id, name, field, pattern, regex, created_at, updated_at) VALUES ($1, $2, $3, $4, $5, $6, $7)`)
 	if err != nil {
 		return 0, err
 	}
@@ -137,7 +135,7 @@ func (r *FingerprintRepo) BulkCreateFingerprintRules(ctx context.Context, rules 
 		if rule.ID == "" {
 			rule.ID = "fp_" + uuid.NewString()
 		}
-		if _, err := stmt.ExecContext(ctx, rule.ID, rule.Name, rule.Field, rule.Pattern, boolInt(rule.Regex), now, now); err != nil {
+		if _, err := stmt.ExecContext(ctx, rule.ID, rule.Name, rule.Field, rule.Pattern, rule.Regex, now, now); err != nil {
 			continue
 		}
 		n++
@@ -146,11 +144,4 @@ func (r *FingerprintRepo) BulkCreateFingerprintRules(ctx context.Context, rules 
 		return 0, err
 	}
 	return n, nil
-}
-
-func boolInt(v bool) int {
-	if v {
-		return 1
-	}
-	return 0
 }

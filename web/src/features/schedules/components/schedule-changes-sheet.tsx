@@ -9,17 +9,9 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table'
-import { DetailSheet } from '@/components/shared'
+import { DetailSheet, badgeToneStyles } from '@/components/shared'
 import { useScheduleChanges } from '../query'
-import { changeTypeMeta, type ChangeTone } from '../utils'
-
-const TONE_CLASS: Record<ChangeTone, string> = {
-  success: 'border-success/25 bg-success/10 text-success',
-  info: 'border-info/25 bg-info/10 text-info',
-  warning: 'border-warning/25 bg-warning/10 text-warning',
-  destructive: 'border-destructive/25 bg-destructive/10 text-destructive',
-  neutral: 'bg-muted text-muted-foreground',
-}
+import { changeTypeMeta } from '../utils'
 
 type ScheduleChangesSheetProps = {
   schedule: Api.Schedule.Schedule | null
@@ -74,7 +66,10 @@ export function ScheduleChangesSheet({
                     <TableCell>
                       <Badge
                         variant='outline'
-                        className={cn('text-xs', TONE_CLASS[meta.tone])}
+                        className={cn(
+                          'text-xs',
+                          badgeToneStyles({ tone: meta.tone })
+                        )}
                       >
                         {meta.label}
                       </Badge>

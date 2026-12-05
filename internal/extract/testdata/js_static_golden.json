@@ -1,0 +1,82 @@
+{
+  "candidates": [
+    {
+      "method": "GET",
+      "url": "https://app.example.test/api/v1/users?limit=10",
+      "params": [
+        {
+          "name": "limit",
+          "in": "query"
+        }
+      ],
+      "source": "js",
+      "confidence": "candidate"
+    },
+    {
+      "method": "GET",
+      "url": "https://app.example.test/api/orders/items",
+      "source": "js",
+      "confidence": "candidate"
+    },
+    {
+      "method": "POST",
+      "url": "https://app.example.test/api/items",
+      "params": [
+        {
+          "name": "name",
+          "in": "body"
+        },
+        {
+          "name": "price",
+          "in": "body"
+        }
+      ],
+      "source": "js",
+      "confidence": "candidate"
+    },
+    {
+      "method": "POST",
+      "url": "https://app.example.test/api/legacy",
+      "source": "js",
+      "confidence": "candidate"
+    },
+    {
+      "method": "POST",
+      "url": "https://app.example.test/api/notes",
+      "params": [
+        {
+          "name": "body",
+          "in": "body"
+        },
+        {
+          "name": "title",
+          "in": "body"
+        }
+      ],
+      "source": "js",
+      "confidence": "candidate"
+    },
+    {
+      "method": "PUT",
+      "url": "https://app.example.test/settings/{id}",
+      "params": [
+        {
+          "name": "id",
+          "in": "path"
+        }
+      ],
+      "source": "js",
+      "confidence": "candidate"
+    }
+  ],
+  "parse": {
+    "static_calls": 6,
+    "dynamic_calls": 4,
+    "candidates": 6,
+    "diagnostics": [
+      "fetch_url_unresolved",
+      "fetch_method_unresolved",
+      "axios_url_unresolved"
+    ]
+  }
+}

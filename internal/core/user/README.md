@@ -74,7 +74,7 @@ JSON 契约：`id`、`name`、`created_at`、`last_used_at,omitempty`、`allowed
 
 - 出：标准库 `context`、`crypto/rand`、`crypto/sha256`、`encoding/base64`、`encoding/hex`、`errors`、`time`。
 - 入：`internal/auth/*`、`internal/api/router.go`、`internal/mcp/*`、`internal/storage/{user_repo,mcp_token_repo,store}.go`、
-  `internal/storage/mem`、`cmd/xlens/main.go`。
+  `cmd/xlens/main.go`。
 - 红线：不得 import ProjectDiscovery；不得反向依赖 auth/storage。
 
 ## 失败模式与日志

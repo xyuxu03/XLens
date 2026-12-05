@@ -2,10 +2,14 @@ package exec
 
 import (
 	"context"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"sync"
 	"testing"
 	"time"
+
+	"github.com/stretchr/testify/require"
 )
 
 // TestCatchAllProbeRealServer: a server that returns the same body for every
@@ -67,4 +71,38 @@ func TestDropCatchAllRoots(t *testing.T) {
 			t.Errorf("catch-all URL not dropped: %s", u)
 		}
 	}
+}
+
+// TestDropCatchAllRootsReleasesConnections: the probe sweep must not leak the
+// HTTP client's idle keep-alive connections. The old code created a fresh
+// client/transport per origin and never closed them, pinning one connection
+// per origin for the process lifetime.
+func TestDropCatchAllRootsReleasesConnections(t *testing.T) {
+	t.Setenv("XLENS_WAF_PROBE", "")
+
+	var mu sync.Mutex
+	open := 0
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte("stub"))
+	}))
+	srv.Config.ConnState = func(_ net.Conn, state http.ConnState) {
+		mu.Lock()
+		defer mu.Unlock()
+		switch state {
+		case http.StateNew:
+			open++
+		case http.StateClosed, http.StateHijacked:
+			open--
+		}
+	}
+	srv.Start()
+	defer srv.Close()
+
+	out := dropCatchAllRoots(context.Background(), []string{srv.URL + "/a", srv.URL + "/b"}, "", nil, time.Second)
+	require.Empty(t, out, "catch-all origin is dropped")
+	require.Eventually(t, func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return open == 0
+	}, 2*time.Second, 10*time.Millisecond, "probe must release idle keep-alive connections")
 }

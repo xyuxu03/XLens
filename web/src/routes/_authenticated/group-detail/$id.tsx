@@ -3,10 +3,7 @@ import { createFileRoute, redirect } from '@tanstack/react-router'
 
 const legacySearch = z.object({
   settings: z.union([z.string(), z.number()]).optional().catch(''),
-  tab: z
-    .enum(['overview', 'assets', 'scans', 'config'])
-    .optional()
-    .catch('overview'),
+  tab: z.enum(['overview', 'scans', 'config']).optional().catch('overview'),
 })
 
 export const Route = createFileRoute('/_authenticated/group-detail/$id')({

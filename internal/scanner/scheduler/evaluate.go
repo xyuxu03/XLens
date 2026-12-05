@@ -1,9 +1,8 @@
 package scheduler
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
+	"fmt"
 	"time"
 
 	"github.com/google/uuid"
@@ -37,7 +36,7 @@ func (s *Scheduler) evaluateScanLocked(ctx context.Context, scanID string) error
 	case model.ScanPending:
 		return s.startScan(ctx, sc)
 	case model.ScanRunning:
-		return s.driveRunning(ctx, sc, stages)
+		return s.driveRecipe(ctx, sc, stages)
 	case model.ScanPausing:
 		return s.drainPausing(ctx, sc, stages)
 	case model.ScanCancelling:
@@ -62,255 +61,7 @@ func (s *Scheduler) startScan(ctx context.Context, sc *model.Scan) error {
 		return err
 	}
 	sc.Status = model.ScanRunning
-	return s.driveRunning(ctx, sc, stages)
-}
-
-// driveRunning unlocks ready stages, materializes their jobs, settles finished
-// stages and then settles the scan. It loops until a fixed point because
-// settling one stage can unlock the next.
-func (s *Scheduler) driveRunning(ctx context.Context, sc *model.Scan, stages []*model.Stage) error {
-	if sc.ExecutionMode == model.ExecutionRecipe {
-		return s.driveRecipe(ctx, sc, stages)
-	}
-	const maxPasses = 64
-	for pass := 0; pass < maxPasses; pass++ {
-		changed := false
-		stages, err := s.store.ListStages(ctx, sc.ID)
-		if err != nil {
-			return err
-		}
-		byName := map[string]*model.Stage{}
-		for _, st := range stages {
-			byName[st.Name] = st
-		}
-		// 1. Unlock and materialize pending stages whose deps are settled.
-		for _, st := range stages {
-			if st.Status != model.StagePending || !depsSettled(st, byName) {
-				continue
-			}
-			if depsFailed(st, byName) {
-				if err := s.cancelStage(ctx, st, "dependency failed"); err != nil {
-					return err
-				}
-				changed = true
-				continue
-			}
-			// Auto-skip optional stages whose capability has no executor
-			// wired (e.g. fuzz when adapters.fuzz.enabled=false): mark done so the
-			// scan proceeds instead of hanging on a stage no worker leases.
-			if !s.capAvailable(st.Capability) {
-				status, eventType := model.StageFailed, EvStageFailed
-				if st.Optional {
-					status, eventType = model.StageDone, EvStageDone
-				}
-				if err := s.store.UpdateStageStatus(ctx, st.ID, status, "capability not available"); err != nil {
-					return err
-				}
-				_ = s.event(ctx, sc.ID, eventType, map[string]any{"stage": st.Name, "capability": st.Capability, "skipped": "no executor"})
-				changed = true
-				continue
-			}
-			if err := s.materializeStage(ctx, sc, st, stages); err != nil {
-				return err
-			}
-			changed = true
-		}
-		// 2. Settle running stages whose deps are settled and have no active jobs.
-		stages, err = s.store.ListStages(ctx, sc.ID)
-		if err != nil {
-			return err
-		}
-		byName = map[string]*model.Stage{}
-		for _, st := range stages {
-			byName[st.Name] = st
-		}
-		for _, st := range stages {
-			if st.Status != model.StageRunning || !depsSettled(st, byName) {
-				continue
-			}
-			counts, err := s.store.CountJobsByStage(ctx, st.ID)
-			if err != nil {
-				return err
-			}
-			if err := s.store.UpdateStageProgress(ctx, st.ID, counts.Total, counts.Done, counts.Failed, s.stageFindings(st)); err != nil {
-				return err
-			}
-			if counts.Active() > 0 {
-				continue
-			}
-			status, errMsg, typ := model.StageDone, "", EvStageDone
-			if counts.Dead > 0 {
-				status, errMsg, typ = model.StageFailed, "one or more jobs exhausted leases", EvStageFailed
-			} else if counts.Failed > 0 && counts.Done == 0 {
-				status, errMsg, typ = model.StageFailed, "all jobs failed", EvStageFailed
-			}
-			if err := s.store.UpdateStageStatus(ctx, st.ID, status, errMsg); err != nil {
-				return err
-			}
-			_ = s.event(ctx, sc.ID, typ, map[string]any{"stage": st.Name})
-			changed = true
-		}
-		// 3. Feedback re-opens: settled stages with new records on a feedback
-		// edge (e.g. certificate SANs → DNS re-resolve) run another round.
-		fbChanged, err := s.checkFeedback(ctx, sc, stages)
-		if err != nil {
-			return err
-		}
-		if fbChanged {
-			changed = true
-		}
-		if !changed {
-			break
-		}
-	}
-	return s.settleScan(ctx, sc)
-}
-
-// checkFeedback re-opens a settled stage when a feedback edge has new upstream
-// records and the feedback budget (rounds / jobs) is not exhausted. The
-// re-opened stage is set back to pending; the regular materialization pass
-// then consumes only the unconsumed records (cursor-based), so feedback rounds
-// are incremental and restart-safe.
-func (s *Scheduler) checkFeedback(ctx context.Context, sc *model.Scan, stages []*model.Stage) (bool, error) {
-	byName := map[string]*model.Stage{}
-	for _, st := range stages {
-		byName[st.Name] = st
-	}
-	for _, st := range stages {
-		if st.Status != model.StageDone || st.Feedback == nil || !st.Feedback.Enabled {
-			continue
-		}
-		if st.Feedback.MaxRounds > 0 && st.Round >= st.Feedback.MaxRounds {
-			continue
-		}
-		if st.Feedback.Budget > 0 && st.BudgetUsed >= st.Feedback.Budget {
-			continue
-		}
-		for _, edge := range st.Inputs {
-			if !edge.Feedback {
-				continue
-			}
-			src, ok := byName[edge.From]
-			if !ok || src.Status != model.StageDone {
-				continue
-			}
-			key := materializeCursorKey(edge.From)
-			lastSeq, err := s.store.GetStageCursor(ctx, st.ID, key)
-			if err != nil {
-				return false, err
-			}
-			records, newSeq, err := s.readSource(ctx, sc, edge.From, lastSeq, byName)
-			if err != nil {
-				return false, err
-			}
-			if len(records) == 0 {
-				continue
-			}
-			// Net-new check (ADR 0009 修订二 known-limitation fix): raw records
-			// that convert to zero inputs (e.g. non-TLS probes filtered out)
-			// must not burn a feedback round. Advance the cursor past them so
-			// the batch is never re-evaluated.
-			converted, err := convertRecords(edge.Convert, records)
-			if err != nil {
-				return false, err
-			}
-			if len(converted) == 0 {
-				if err := s.store.SetStageCursor(ctx, st.ID, key, newSeq); err != nil {
-					return false, err
-				}
-				continue
-			}
-			converted, err = s.unseenStageInputs(ctx, st.ID, converted)
-			if err != nil {
-				return false, err
-			}
-			if len(converted) == 0 {
-				if err := s.store.SetStageCursor(ctx, st.ID, key, newSeq); err != nil {
-					return false, err
-				}
-				continue
-			}
-			if err := s.store.UpdateStageStatus(ctx, st.ID, model.StagePending, "feedback"); err != nil {
-				return false, err
-			}
-			if err := s.store.UpdateStageFeedback(ctx, st.ID, st.Round+1, st.BudgetUsed); err != nil {
-				return false, err
-			}
-			if err := s.reopenDoneDescendants(ctx, stages, st.Name); err != nil {
-				return false, err
-			}
-			_ = s.event(ctx, sc.ID, EvStageFeedback, map[string]any{
-				"stage":   st.Name,
-				"round":   st.Round + 1,
-				"records": len(records),
-			})
-			s.log.Debug("feedback round", "scan", sc.ID, "stage", st.Name, "round", st.Round+1, "records", len(records))
-			return true, nil
-		}
-	}
-	return false, nil
-}
-
-// unseenStageInputs filters records already materialized by this stage. The
-// durable job inputs, rather than process memory, provide restart-safe feedback
-// deduplication (for example a certificate repeating the same SAN every round).
-func (s *Scheduler) unseenStageInputs(ctx context.Context, stageID string, records []json.RawMessage) ([]json.RawMessage, error) {
-	jobs, err := s.store.ListJobsByStage(ctx, stageID)
-	if err != nil {
-		return nil, err
-	}
-	seen := make(map[string]struct{})
-	for _, job := range jobs {
-		var inputs []json.RawMessage
-		if err := json.Unmarshal(job.Inputs, &inputs); err != nil {
-			return nil, err
-		}
-		for _, input := range inputs {
-			var compact bytes.Buffer
-			if err := json.Compact(&compact, input); err != nil {
-				return nil, err
-			}
-			seen[compact.String()] = struct{}{}
-		}
-	}
-	out := make([]json.RawMessage, 0, len(records))
-	for _, record := range records {
-		var compact bytes.Buffer
-		if err := json.Compact(&compact, record); err != nil {
-			return nil, err
-		}
-		if _, exists := seen[compact.String()]; !exists {
-			out = append(out, record)
-		}
-	}
-	return out, nil
-}
-
-// reopenDoneDescendants propagates a feedback generation through ordinary
-// input edges. Existing cursors are retained, so each downstream stage consumes
-// only newly produced records instead of replaying the entire scan.
-func (s *Scheduler) reopenDoneDescendants(ctx context.Context, stages []*model.Stage, root string) error {
-	affected := map[string]bool{root: true}
-	changed := true
-	for changed {
-		changed = false
-		for _, candidate := range stages {
-			if affected[candidate.Name] || candidate.Status != model.StageDone {
-				continue
-			}
-			for _, edge := range candidate.Inputs {
-				if affected[edge.From] {
-					if err := s.store.UpdateStageStatus(ctx, candidate.ID, model.StagePending, "upstream feedback"); err != nil {
-						return err
-					}
-					affected[candidate.Name] = true
-					changed = true
-					break
-				}
-			}
-		}
-	}
-	return nil
+	return s.driveRecipe(ctx, sc, stages)
 }
 
 // settleScan finalizes the scan when all stages are terminal.
@@ -319,16 +70,13 @@ func (s *Scheduler) settleScan(ctx context.Context, sc *model.Scan) error {
 	if err != nil {
 		return err
 	}
-	allTerminal, anyFailed, anyDone := true, false, false
+	allTerminal, requiredFailed := true, false
 	for _, st := range stages {
 		if !st.Status.Terminal() {
 			allTerminal = false
 		}
-		if st.Status == model.StageFailed {
-			anyFailed = true
-		}
-		if st.Status == model.StageDone {
-			anyDone = true
+		if stageRequired(st) && statusIsFailure(st.Status) {
+			requiredFailed = true
 		}
 	}
 	if !allTerminal {
@@ -336,21 +84,49 @@ func (s *Scheduler) settleScan(ctx context.Context, sc *model.Scan) error {
 	}
 	status := model.ScanCompleted
 	errMsg := ""
-	if anyFailed && !anyDone {
+	if requiredFailed {
 		status = model.ScanFailed
-		errMsg = "one or more stages failed"
+		errMsg = "one or more required stages failed or were cancelled"
 	}
-	// Compute the final progress snapshot before settling, then finalize
-	// scan status + target set state + progress in one atomic transaction.
-	// The old code did these as three independent writes: a transient DB
-	// error between them left the scan terminal (so ListActiveScans no
-	// longer returned it) but target/progress stale and the completion
-	// event missing, with no recovery path (XL-P1 finding).
+	// Compute the final progress snapshot before settling: the transition,
+	// the target-set state and this snapshot commit in one transaction, and
+	// (on the SettleScanWithEvents path) so does the terminal event — a
+	// reader that sees the scan terminal necessarily sees its terminal event.
 	progress, err := s.finalProgress(ctx, sc.ID)
 	if err != nil {
 		return err
 	}
-	settled, finalProgress, err := s.store.SettleScan(ctx, sc.ID, sc.TargetSetID, model.ScanRunning, status, errMsg, progress)
+	// The terminal payload keeps the current final values of the run: the
+	// final progress snapshot and the settled status/error.
+	terminalPayload := map[string]any{
+		"status":   string(status),
+		"findings": progress.Findings,
+		"done":     progress.Done,
+		"failed":   progress.Failed,
+		"dead":     progress.Dead,
+		"total":    progress.TotalJobs,
+	}
+	eventType := EvScanCompleted
+	if status == model.ScanFailed {
+		terminalPayload["error"] = errMsg
+		eventType = EvScanFailed
+	}
+	terminalEvent := &model.ScanEvent{
+		ScanID: sc.ID, Type: eventType, Payload: terminalPayload, CreatedAt: s.now(),
+	}
+
+	settled := false
+	// Same-commit settlement is the only path: the status CAS, target/
+	// progress writes and the terminal event land in ONE transaction, so a
+	// terminal scan without its terminal event is impossible. If the event
+	// write fails the WHOLE settle rolls back and the next pass retries;
+	// settled=false (another pass won) appends no event.
+	settler, ok := s.store.(terminalEventSettler)
+	if !ok {
+		return fmt.Errorf("store does not support atomic settlement with terminal events")
+	}
+	settled, progress, err = settler.SettleScanWithEvents(ctx, sc.ID, sc.TargetSetID,
+		model.ScanRunning, status, errMsg, progress, []*model.ScanEvent{terminalEvent})
 	if err != nil {
 		return err
 	}
@@ -358,24 +134,19 @@ func (s *Scheduler) settleScan(ctx context.Context, sc *model.Scan) error {
 		// Another pass already settled this scan; nothing more to do.
 		return nil
 	}
-	finalScan, err := s.store.GetScan(ctx, sc.ID)
-	if err != nil {
+	if _, err := s.store.GetScan(ctx, sc.ID); err != nil {
 		return err
 	}
-	_ = finalScan.Progress // finalProgress is the authoritative snapshot
-	_ = s.event(ctx, sc.ID, EvScanCompleted, map[string]any{
-		"status":   string(status),
-		"findings": finalProgress.Findings,
-		"done":     finalProgress.Done,
-		"failed":   finalProgress.Failed,
-		"dead":     finalProgress.Dead,
-		"total":    finalProgress.TotalJobs,
-	})
-	if status == model.ScanFailed {
-		_ = s.event(ctx, sc.ID, EvScanFailed, map[string]any{"error": errMsg})
-	}
+	// fireComplete still runs after the settlement (and its event) commit.
 	s.fireComplete(sc.ID, status)
 	return nil
+}
+
+// terminalEventSettler is the same-transaction settle path: the terminal
+// transition and its terminal event(s) commit together. *storage.Store
+// implements it; every store the scheduler runs against must.
+type terminalEventSettler interface {
+	SettleScanWithEvents(ctx context.Context, scanID, targetSetID string, expected, status model.ScanStatus, errMsg string, progress model.ScanProgress, events []*model.ScanEvent) (bool, model.ScanProgress, error)
 }
 
 // finalProgress computes the terminal progress snapshot for a scan from
@@ -450,6 +221,28 @@ func (s *Scheduler) drainPausing(ctx context.Context, sc *model.Scan, stages []*
 
 // finishCancelling waits for in-flight jobs to settle after cancellation.
 func (s *Scheduler) finishCancelling(ctx context.Context, sc *model.Scan, stages []*model.Stage) error {
+	return s.finishCancellingWith(ctx, sc, stages, cancelFinalize{
+		stageReason: "scan cancelled",
+	})
+}
+
+// cancelFinalize carries the operator-visible strings of a cancellation
+// convergence: the reason stamped on cancelled stage rows, the scan-level
+// error (empty for a user-requested cancel), and the payload of the
+// scan_cancelled event.
+type cancelFinalize struct {
+	stageReason  string
+	scanError    string
+	eventPayload map[string]any
+}
+
+// finishCancellingWith is finishCancelling with the settlement payload made
+// explicit. It re-sweeps late-queued jobs, waits for all non-terminal jobs to
+// drain, marks remaining stages cancelled and finalizes the scan.
+func (s *Scheduler) finishCancellingWith(ctx context.Context, sc *model.Scan, stages []*model.Stage, fin cancelFinalize) error {
+	if fin.stageReason == "" {
+		fin.stageReason = "scan cancelled"
+	}
 	counts, err := s.store.CountJobStatusByScan(ctx, sc.ID)
 	if err != nil {
 		return err
@@ -473,7 +266,7 @@ func (s *Scheduler) finishCancelling(ctx context.Context, sc *model.Scan, stages
 	}
 	for _, st := range stages {
 		if !st.Status.Terminal() {
-			if err := s.store.UpdateStageStatus(ctx, st.ID, model.StageCancelled, "scan cancelled"); err != nil {
+			if err := s.store.UpdateStageStatus(ctx, st.ID, model.StageCancelled, fin.stageReason); err != nil {
 				return err
 			}
 		}
@@ -491,11 +284,11 @@ func (s *Scheduler) finishCancelling(ctx context.Context, sc *model.Scan, stages
 	}); err != nil {
 		return err
 	}
-	updated, err := s.store.UpdateScanStatusIfCurrent(ctx, sc.ID, model.ScanCancelling, model.ScanCancelled, "")
+	updated, err := s.store.UpdateScanStatusIfCurrent(ctx, sc.ID, model.ScanCancelling, model.ScanCancelled, fin.scanError)
 	if err != nil || !updated {
 		return err
 	}
-	return s.event(ctx, sc.ID, EvScanCancelled, nil)
+	return s.event(ctx, sc.ID, EvScanCancelled, fin.eventPayload)
 }
 
 // depsSettled reports whether every input dependency has reached a stable
@@ -539,6 +332,16 @@ func depsFailed(st *model.Stage, byName map[string]*model.Stage) bool {
 // the dependent stage.
 func depTolerated(dep *model.Stage) bool {
 	return dep.Optional || dep.OnFailure == "continue"
+}
+
+// stageRequired distinguishes a phase whose failure must fail the scan, i.e.
+// neither optional nor explicitly on_failure=continue.
+func stageRequired(st *model.Stage) bool {
+	return st != nil && !st.Optional && st.OnFailure != "continue"
+}
+
+func statusIsFailure(status model.StageStatus) bool {
+	return status == model.StageFailed || status == model.StageCancelled
 }
 
 func (s *Scheduler) cancelStage(ctx context.Context, st *model.Stage, reason string) error {

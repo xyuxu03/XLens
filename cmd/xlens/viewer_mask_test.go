@@ -5,7 +5,6 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -20,21 +19,16 @@ import (
 	"github.com/xyuxu/xlens/internal/core/user"
 	"github.com/xyuxu/xlens/internal/scanner/planner"
 	"github.com/xyuxu/xlens/internal/service"
-	"github.com/xyuxu/xlens/internal/storage"
+	"github.com/xyuxu/xlens/internal/storage/storagetest"
 )
 
-// TestViewerSecretMaskingSQLite guards the viewer-role secret masking on the
+// TestViewerSecretMasking guards the viewer-role secret masking on the
 // REST asset surfaces: secret asset values and raw match contexts are masked
 // for viewer JWTs while the static token (agent) and admin JWTs keep
 // cleartext. 批次 4.
-func TestViewerSecretMaskingSQLite(t *testing.T) {
-	dbPath := filepath.Join(t.TempDir(), "masking.db")
+func TestViewerSecretMasking(t *testing.T) {
 	ctx := t.Context()
-	require.NoError(t, storage.Migrate(ctx, dbPath))
-	db, err := storage.Connect(ctx, dbPath)
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = db.Close() })
-	store := storage.NewStore(db)
+	store := storagetest.Open(t)
 
 	tm, err := auth.NewTokenManager([]byte("masking-secret-0123456789abcdef00"), time.Hour, 24*time.Hour)
 	require.NoError(t, err)

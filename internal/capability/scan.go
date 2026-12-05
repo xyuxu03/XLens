@@ -276,6 +276,16 @@ type VulnResult struct {
 	MatcherName string   // 命中的匹配器名称
 	Request     string   // 完整请求转储（截断）
 	Response    string   // 完整响应转储（截断）
+
+	// Optional detail fields for non-nuclei detectors (currently the
+	// takeover capability). The nuclei path leaves them empty; the vuln
+	// reducer persists them as attrs so users see WHY a takeover was
+	// confirmed. Status mirrors the detector's decision ("confirmed").
+	Rule       string
+	Provider   string
+	Confidence string
+	Status     string
+	Evidence   []string
 }
 
 type VulnerabilityScanner interface {

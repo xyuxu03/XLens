@@ -25,12 +25,14 @@ import { Route as AuthenticatedTasksIndexRouteImport } from './routes/_authentic
 import { Route as AuthenticatedTaskNewIndexRouteImport } from './routes/_authenticated/task-new/index'
 import { Route as AuthenticatedSystemSettingsIndexRouteImport } from './routes/_authenticated/system-settings/index'
 import { Route as AuthenticatedSettingsIndexRouteImport } from './routes/_authenticated/settings/index'
+import { Route as AuthenticatedSensitiveRulesIndexRouteImport } from './routes/_authenticated/sensitive-rules/index'
 import { Route as AuthenticatedSchedulesIndexRouteImport } from './routes/_authenticated/schedules/index'
 import { Route as AuthenticatedScansIndexRouteImport } from './routes/_authenticated/scans/index'
 import { Route as AuthenticatedRulesIndexRouteImport } from './routes/_authenticated/rules/index'
 import { Route as AuthenticatedProjectsIndexRouteImport } from './routes/_authenticated/projects/index'
 import { Route as AuthenticatedProfileIndexRouteImport } from './routes/_authenticated/profile/index'
 import { Route as AuthenticatedPoliciesIndexRouteImport } from './routes/_authenticated/policies/index'
+import { Route as AuthenticatedPageWatchesIndexRouteImport } from './routes/_authenticated/page-watches/index'
 import { Route as AuthenticatedMcpIndexRouteImport } from './routes/_authenticated/mcp/index'
 import { Route as AuthenticatedIntelIndexRouteImport } from './routes/_authenticated/intel/index'
 import { Route as AuthenticatedIcpIndexRouteImport } from './routes/_authenticated/icp/index'
@@ -38,7 +40,6 @@ import { Route as AuthenticatedGroupsIndexRouteImport } from './routes/_authenti
 import { Route as AuthenticatedEndpointsIndexRouteImport } from './routes/_authenticated/endpoints/index'
 import { Route as AuthenticatedAssetsIndexRouteImport } from './routes/_authenticated/assets/index'
 import { Route as AuthenticatedAssetSearchIndexRouteImport } from './routes/_authenticated/asset-search/index'
-import { Route as AuthenticatedAiIndexRouteImport } from './routes/_authenticated/ai/index'
 import { Route as AuthenticatedSystemSettingsTabRouteImport } from './routes/_authenticated/system-settings/$tab'
 import { Route as AuthenticatedSettingsUsersRouteImport } from './routes/_authenticated/settings/users'
 import { Route as AuthenticatedSettingsScanRouteImport } from './routes/_authenticated/settings/scan'
@@ -141,6 +142,12 @@ const AuthenticatedSettingsIndexRoute =
     path: '/',
     getParentRoute: () => AuthenticatedSettingsRouteRoute,
   } as any)
+const AuthenticatedSensitiveRulesIndexRoute =
+  AuthenticatedSensitiveRulesIndexRouteImport.update({
+    id: '/sensitive-rules/',
+    path: '/sensitive-rules/',
+    getParentRoute: () => AuthenticatedRouteRoute,
+  } as any)
 const AuthenticatedSchedulesIndexRoute =
   AuthenticatedSchedulesIndexRouteImport.update({
     id: '/schedules/',
@@ -173,6 +180,12 @@ const AuthenticatedPoliciesIndexRoute =
   AuthenticatedPoliciesIndexRouteImport.update({
     id: '/policies/',
     path: '/policies/',
+    getParentRoute: () => AuthenticatedRouteRoute,
+  } as any)
+const AuthenticatedPageWatchesIndexRoute =
+  AuthenticatedPageWatchesIndexRouteImport.update({
+    id: '/page-watches/',
+    path: '/page-watches/',
     getParentRoute: () => AuthenticatedRouteRoute,
   } as any)
 const AuthenticatedMcpIndexRoute = AuthenticatedMcpIndexRouteImport.update({
@@ -214,11 +227,6 @@ const AuthenticatedAssetSearchIndexRoute =
     path: '/asset-search/',
     getParentRoute: () => AuthenticatedRouteRoute,
   } as any)
-const AuthenticatedAiIndexRoute = AuthenticatedAiIndexRouteImport.update({
-  id: '/ai/',
-  path: '/ai/',
-  getParentRoute: () => AuthenticatedRouteRoute,
-} as any)
 const AuthenticatedSystemSettingsTabRoute =
   AuthenticatedSystemSettingsTabRouteImport.update({
     id: '/system-settings/$tab',
@@ -356,7 +364,6 @@ export interface FileRoutesByFullPath {
   '/settings/scan': typeof AuthenticatedSettingsScanRoute
   '/settings/users': typeof AuthenticatedSettingsUsersRoute
   '/system-settings/$tab': typeof AuthenticatedSystemSettingsTabRoute
-  '/ai/': typeof AuthenticatedAiIndexRoute
   '/asset-search/': typeof AuthenticatedAssetSearchIndexRoute
   '/assets/': typeof AuthenticatedAssetsIndexRoute
   '/endpoints/': typeof AuthenticatedEndpointsIndexRoute
@@ -364,12 +371,14 @@ export interface FileRoutesByFullPath {
   '/icp/': typeof AuthenticatedIcpIndexRoute
   '/intel/': typeof AuthenticatedIntelIndexRoute
   '/mcp/': typeof AuthenticatedMcpIndexRoute
+  '/page-watches/': typeof AuthenticatedPageWatchesIndexRoute
   '/policies/': typeof AuthenticatedPoliciesIndexRoute
   '/profile/': typeof AuthenticatedProfileIndexRoute
   '/projects/': typeof AuthenticatedProjectsIndexRoute
   '/rules/': typeof AuthenticatedRulesIndexRoute
   '/scans/': typeof AuthenticatedScansIndexRoute
   '/schedules/': typeof AuthenticatedSchedulesIndexRoute
+  '/sensitive-rules/': typeof AuthenticatedSensitiveRulesIndexRoute
   '/settings/': typeof AuthenticatedSettingsIndexRoute
   '/system-settings/': typeof AuthenticatedSystemSettingsIndexRoute
   '/task-new/': typeof AuthenticatedTaskNewIndexRoute
@@ -404,7 +413,6 @@ export interface FileRoutesByTo {
   '/settings/scan': typeof AuthenticatedSettingsScanRoute
   '/settings/users': typeof AuthenticatedSettingsUsersRoute
   '/system-settings/$tab': typeof AuthenticatedSystemSettingsTabRoute
-  '/ai': typeof AuthenticatedAiIndexRoute
   '/asset-search': typeof AuthenticatedAssetSearchIndexRoute
   '/assets': typeof AuthenticatedAssetsIndexRoute
   '/endpoints': typeof AuthenticatedEndpointsIndexRoute
@@ -412,12 +420,14 @@ export interface FileRoutesByTo {
   '/icp': typeof AuthenticatedIcpIndexRoute
   '/intel': typeof AuthenticatedIntelIndexRoute
   '/mcp': typeof AuthenticatedMcpIndexRoute
+  '/page-watches': typeof AuthenticatedPageWatchesIndexRoute
   '/policies': typeof AuthenticatedPoliciesIndexRoute
   '/profile': typeof AuthenticatedProfileIndexRoute
   '/projects': typeof AuthenticatedProjectsIndexRoute
   '/rules': typeof AuthenticatedRulesIndexRoute
   '/scans': typeof AuthenticatedScansIndexRoute
   '/schedules': typeof AuthenticatedSchedulesIndexRoute
+  '/sensitive-rules': typeof AuthenticatedSensitiveRulesIndexRoute
   '/settings': typeof AuthenticatedSettingsIndexRoute
   '/system-settings': typeof AuthenticatedSystemSettingsIndexRoute
   '/task-new': typeof AuthenticatedTaskNewIndexRoute
@@ -455,7 +465,6 @@ export interface FileRoutesById {
   '/_authenticated/settings/scan': typeof AuthenticatedSettingsScanRoute
   '/_authenticated/settings/users': typeof AuthenticatedSettingsUsersRoute
   '/_authenticated/system-settings/$tab': typeof AuthenticatedSystemSettingsTabRoute
-  '/_authenticated/ai/': typeof AuthenticatedAiIndexRoute
   '/_authenticated/asset-search/': typeof AuthenticatedAssetSearchIndexRoute
   '/_authenticated/assets/': typeof AuthenticatedAssetsIndexRoute
   '/_authenticated/endpoints/': typeof AuthenticatedEndpointsIndexRoute
@@ -463,12 +472,14 @@ export interface FileRoutesById {
   '/_authenticated/icp/': typeof AuthenticatedIcpIndexRoute
   '/_authenticated/intel/': typeof AuthenticatedIntelIndexRoute
   '/_authenticated/mcp/': typeof AuthenticatedMcpIndexRoute
+  '/_authenticated/page-watches/': typeof AuthenticatedPageWatchesIndexRoute
   '/_authenticated/policies/': typeof AuthenticatedPoliciesIndexRoute
   '/_authenticated/profile/': typeof AuthenticatedProfileIndexRoute
   '/_authenticated/projects/': typeof AuthenticatedProjectsIndexRoute
   '/_authenticated/rules/': typeof AuthenticatedRulesIndexRoute
   '/_authenticated/scans/': typeof AuthenticatedScansIndexRoute
   '/_authenticated/schedules/': typeof AuthenticatedSchedulesIndexRoute
+  '/_authenticated/sensitive-rules/': typeof AuthenticatedSensitiveRulesIndexRoute
   '/_authenticated/settings/': typeof AuthenticatedSettingsIndexRoute
   '/_authenticated/system-settings/': typeof AuthenticatedSystemSettingsIndexRoute
   '/_authenticated/task-new/': typeof AuthenticatedTaskNewIndexRoute
@@ -506,7 +517,6 @@ export interface FileRouteTypes {
     | '/settings/scan'
     | '/settings/users'
     | '/system-settings/$tab'
-    | '/ai/'
     | '/asset-search/'
     | '/assets/'
     | '/endpoints/'
@@ -514,12 +524,14 @@ export interface FileRouteTypes {
     | '/icp/'
     | '/intel/'
     | '/mcp/'
+    | '/page-watches/'
     | '/policies/'
     | '/profile/'
     | '/projects/'
     | '/rules/'
     | '/scans/'
     | '/schedules/'
+    | '/sensitive-rules/'
     | '/settings/'
     | '/system-settings/'
     | '/task-new/'
@@ -554,7 +566,6 @@ export interface FileRouteTypes {
     | '/settings/scan'
     | '/settings/users'
     | '/system-settings/$tab'
-    | '/ai'
     | '/asset-search'
     | '/assets'
     | '/endpoints'
@@ -562,12 +573,14 @@ export interface FileRouteTypes {
     | '/icp'
     | '/intel'
     | '/mcp'
+    | '/page-watches'
     | '/policies'
     | '/profile'
     | '/projects'
     | '/rules'
     | '/scans'
     | '/schedules'
+    | '/sensitive-rules'
     | '/settings'
     | '/system-settings'
     | '/task-new'
@@ -604,7 +617,6 @@ export interface FileRouteTypes {
     | '/_authenticated/settings/scan'
     | '/_authenticated/settings/users'
     | '/_authenticated/system-settings/$tab'
-    | '/_authenticated/ai/'
     | '/_authenticated/asset-search/'
     | '/_authenticated/assets/'
     | '/_authenticated/endpoints/'
@@ -612,12 +624,14 @@ export interface FileRouteTypes {
     | '/_authenticated/icp/'
     | '/_authenticated/intel/'
     | '/_authenticated/mcp/'
+    | '/_authenticated/page-watches/'
     | '/_authenticated/policies/'
     | '/_authenticated/profile/'
     | '/_authenticated/projects/'
     | '/_authenticated/rules/'
     | '/_authenticated/scans/'
     | '/_authenticated/schedules/'
+    | '/_authenticated/sensitive-rules/'
     | '/_authenticated/settings/'
     | '/_authenticated/system-settings/'
     | '/_authenticated/task-new/'
@@ -750,6 +764,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedSettingsIndexRouteImport
       parentRoute: typeof AuthenticatedSettingsRouteRoute
     }
+    '/_authenticated/sensitive-rules/': {
+      id: '/_authenticated/sensitive-rules/'
+      path: '/sensitive-rules'
+      fullPath: '/sensitive-rules/'
+      preLoaderRoute: typeof AuthenticatedSensitiveRulesIndexRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
+    }
     '/_authenticated/schedules/': {
       id: '/_authenticated/schedules/'
       path: '/schedules'
@@ -790,6 +811,13 @@ declare module '@tanstack/react-router' {
       path: '/policies'
       fullPath: '/policies/'
       preLoaderRoute: typeof AuthenticatedPoliciesIndexRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
+    }
+    '/_authenticated/page-watches/': {
+      id: '/_authenticated/page-watches/'
+      path: '/page-watches'
+      fullPath: '/page-watches/'
+      preLoaderRoute: typeof AuthenticatedPageWatchesIndexRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
     '/_authenticated/mcp/': {
@@ -839,13 +867,6 @@ declare module '@tanstack/react-router' {
       path: '/asset-search'
       fullPath: '/asset-search/'
       preLoaderRoute: typeof AuthenticatedAssetSearchIndexRouteImport
-      parentRoute: typeof AuthenticatedRouteRoute
-    }
-    '/_authenticated/ai/': {
-      id: '/_authenticated/ai/'
-      path: '/ai'
-      fullPath: '/ai/'
-      preLoaderRoute: typeof AuthenticatedAiIndexRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
     '/_authenticated/system-settings/$tab': {
@@ -1023,7 +1044,6 @@ interface AuthenticatedRouteRouteChildren {
   AuthenticatedScansScanIdRoute: typeof AuthenticatedScansScanIdRoute
   AuthenticatedScansNewRoute: typeof AuthenticatedScansNewRoute
   AuthenticatedSystemSettingsTabRoute: typeof AuthenticatedSystemSettingsTabRoute
-  AuthenticatedAiIndexRoute: typeof AuthenticatedAiIndexRoute
   AuthenticatedAssetSearchIndexRoute: typeof AuthenticatedAssetSearchIndexRoute
   AuthenticatedAssetsIndexRoute: typeof AuthenticatedAssetsIndexRoute
   AuthenticatedEndpointsIndexRoute: typeof AuthenticatedEndpointsIndexRoute
@@ -1031,12 +1051,14 @@ interface AuthenticatedRouteRouteChildren {
   AuthenticatedIcpIndexRoute: typeof AuthenticatedIcpIndexRoute
   AuthenticatedIntelIndexRoute: typeof AuthenticatedIntelIndexRoute
   AuthenticatedMcpIndexRoute: typeof AuthenticatedMcpIndexRoute
+  AuthenticatedPageWatchesIndexRoute: typeof AuthenticatedPageWatchesIndexRoute
   AuthenticatedPoliciesIndexRoute: typeof AuthenticatedPoliciesIndexRoute
   AuthenticatedProfileIndexRoute: typeof AuthenticatedProfileIndexRoute
   AuthenticatedProjectsIndexRoute: typeof AuthenticatedProjectsIndexRoute
   AuthenticatedRulesIndexRoute: typeof AuthenticatedRulesIndexRoute
   AuthenticatedScansIndexRoute: typeof AuthenticatedScansIndexRoute
   AuthenticatedSchedulesIndexRoute: typeof AuthenticatedSchedulesIndexRoute
+  AuthenticatedSensitiveRulesIndexRoute: typeof AuthenticatedSensitiveRulesIndexRoute
   AuthenticatedSystemSettingsIndexRoute: typeof AuthenticatedSystemSettingsIndexRoute
   AuthenticatedTaskNewIndexRoute: typeof AuthenticatedTaskNewIndexRoute
   AuthenticatedTasksIndexRoute: typeof AuthenticatedTasksIndexRoute
@@ -1056,7 +1078,6 @@ const AuthenticatedRouteRouteChildren: AuthenticatedRouteRouteChildren = {
   AuthenticatedScansScanIdRoute: AuthenticatedScansScanIdRoute,
   AuthenticatedScansNewRoute: AuthenticatedScansNewRoute,
   AuthenticatedSystemSettingsTabRoute: AuthenticatedSystemSettingsTabRoute,
-  AuthenticatedAiIndexRoute: AuthenticatedAiIndexRoute,
   AuthenticatedAssetSearchIndexRoute: AuthenticatedAssetSearchIndexRoute,
   AuthenticatedAssetsIndexRoute: AuthenticatedAssetsIndexRoute,
   AuthenticatedEndpointsIndexRoute: AuthenticatedEndpointsIndexRoute,
@@ -1064,12 +1085,14 @@ const AuthenticatedRouteRouteChildren: AuthenticatedRouteRouteChildren = {
   AuthenticatedIcpIndexRoute: AuthenticatedIcpIndexRoute,
   AuthenticatedIntelIndexRoute: AuthenticatedIntelIndexRoute,
   AuthenticatedMcpIndexRoute: AuthenticatedMcpIndexRoute,
+  AuthenticatedPageWatchesIndexRoute: AuthenticatedPageWatchesIndexRoute,
   AuthenticatedPoliciesIndexRoute: AuthenticatedPoliciesIndexRoute,
   AuthenticatedProfileIndexRoute: AuthenticatedProfileIndexRoute,
   AuthenticatedProjectsIndexRoute: AuthenticatedProjectsIndexRoute,
   AuthenticatedRulesIndexRoute: AuthenticatedRulesIndexRoute,
   AuthenticatedScansIndexRoute: AuthenticatedScansIndexRoute,
   AuthenticatedSchedulesIndexRoute: AuthenticatedSchedulesIndexRoute,
+  AuthenticatedSensitiveRulesIndexRoute: AuthenticatedSensitiveRulesIndexRoute,
   AuthenticatedSystemSettingsIndexRoute: AuthenticatedSystemSettingsIndexRoute,
   AuthenticatedTaskNewIndexRoute: AuthenticatedTaskNewIndexRoute,
   AuthenticatedTasksIndexRoute: AuthenticatedTasksIndexRoute,

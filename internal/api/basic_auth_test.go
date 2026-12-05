@@ -1,19 +1,44 @@
 package api
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"testing"
 
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
-
-	"github.com/xyuxu/xlens/internal/config"
 )
 
-func basicAuthTestRouter(cfg config.HTTPAuthConfig) *gin.Engine {
+type gateSettings map[string]string
+
+func (g gateSettings) GetSetting(_ context.Context, key string) (string, bool, error) {
+	value, ok := g[key]
+	return value, ok, nil
+}
+func (g gateSettings) SetSetting(_ context.Context, key, value string) error {
+	g[key] = value
+	return nil
+}
+func (g gateSettings) DeleteSetting(_ context.Context, key string) error {
+	delete(g, key)
+	return nil
+}
+
+type gateUsers struct {
+	count     int
+	usernames map[string]string
+}
+
+func (u gateUsers) CountUsers(context.Context) (int, error) { return u.count, nil }
+func (u gateUsers) BasicAuthPassword(_ context.Context, username, password string) (bool, error) {
+	want, ok := u.usernames[username]
+	return ok && want == password, nil
+}
+
+func basicAuthTestRouter(gate *HTTPAuthGate) *gin.Engine {
 	r := gin.New()
-	r.Use(HTTPBasicAuth(cfg))
+	r.Use(gate.Middleware())
 	r.Any("/*path", func(c *gin.Context) {
 		c.String(http.StatusOK, "ok")
 	})
@@ -31,15 +56,25 @@ func basicAuthRequest(r *gin.Engine, method, path, accept, username, password st
 	return w
 }
 
-func TestHTTPBasicAuthDisabled(t *testing.T) {
-	r := basicAuthTestRouter(config.HTTPAuthConfig{})
+func TestHTTPAuthGateDisabled(t *testing.T) {
+	r := basicAuthTestRouter(NewHTTPAuthGate(gateSettings{}, gateUsers{count: 1}))
 	w := basicAuthRequest(r, http.MethodGet, "/login", "text/html", "", "")
 	require.Equal(t, http.StatusOK, w.Code)
 	require.Empty(t, w.Header().Get("WWW-Authenticate"))
 }
 
-func TestHTTPBasicAuthChallengeAndCredentials(t *testing.T) {
-	r := basicAuthTestRouter(config.HTTPAuthConfig{Enabled: true, Username: "operator", Password: "secret", Realm: "Restricted"})
+func TestHTTPAuthGateFirstBootStaysOpen(t *testing.T) {
+	settings := gateSettings{httpAuthSettingKey: "true"}
+	r := basicAuthTestRouter(NewHTTPAuthGate(settings, gateUsers{count: 0}))
+	w := basicAuthRequest(r, http.MethodGet, "/login", "text/html", "", "")
+	require.Equal(t, http.StatusOK, w.Code)
+}
+
+func TestHTTPAuthGateChallengeAndCredentials(t *testing.T) {
+	settings := gateSettings{httpAuthSettingKey: "true"}
+	users := gateUsers{count: 1, usernames: map[string]string{"operator": "secret"}}
+	gate := NewHTTPAuthGate(settings, users)
+	r := basicAuthTestRouter(gate)
 
 	w := basicAuthRequest(r, http.MethodGet, "/login", "text/html", "", "")
 	require.Equal(t, http.StatusUnauthorized, w.Code)
@@ -53,38 +88,49 @@ func TestHTTPBasicAuthChallengeAndCredentials(t *testing.T) {
 	require.Equal(t, http.StatusOK, w.Code)
 }
 
-func TestHTTPBasicAuthPreservesMCPBearerFlow(t *testing.T) {
-	r := basicAuthTestRouter(config.HTTPAuthConfig{Enabled: true, Username: "operator", Password: "secret"})
+func TestHTTPAuthGatePreservesBearerFlows(t *testing.T) {
+	settings := gateSettings{httpAuthSettingKey: "true"}
+	users := gateUsers{count: 1, usernames: map[string]string{"operator": "secret"}}
+	r := basicAuthTestRouter(NewHTTPAuthGate(settings, users))
 
-	// JSON-RPC and event-stream requests continue to the existing Bearer gate.
 	w := basicAuthRequest(r, http.MethodPost, "/mcp", "application/json", "", "")
 	require.Equal(t, http.StatusOK, w.Code)
 	w = basicAuthRequest(r, http.MethodGet, "/mcp", "text/event-stream", "", "")
 	require.Equal(t, http.StatusOK, w.Code)
-	// The six-tool core endpoint uses the same Bearer gate.
-	w = basicAuthRequest(r, http.MethodPost, "/mcp/core", "application/json", "", "")
-	require.Equal(t, http.StatusOK, w.Code)
-	w = basicAuthRequest(r, http.MethodGet, "/mcp/core", "text/event-stream", "", "")
+
+	w = httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/projects", nil)
+	req.Header.Set("Authorization", "Bearer token")
+	r.ServeHTTP(w, req)
 	require.Equal(t, http.StatusOK, w.Code)
 
-	// A browser opening the SPA route still receives the Basic challenge.
+	// A browser navigation still receives the Basic challenge.
 	w = basicAuthRequest(r, http.MethodGet, "/mcp", "text/html,application/xhtml+xml", "", "")
 	require.Equal(t, http.StatusUnauthorized, w.Code)
-	w = basicAuthRequest(r, http.MethodGet, "/mcp", "text/html,application/xhtml+xml", "operator", "secret")
-	require.Equal(t, http.StatusOK, w.Code)
 }
 
-func TestHTTPBasicAuthAllowsBearerAPIRequest(t *testing.T) {
-	r := basicAuthTestRouter(config.HTTPAuthConfig{Enabled: true, Username: "operator", Password: "secret"})
-	w := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodGet, "/api/v1/projects", nil)
-	req.Header.Set("Authorization", "Bearer existing-session-token")
-	r.ServeHTTP(w, req)
-	require.Equal(t, http.StatusOK, w.Code, "the downstream REST Bearer gate must receive the request")
+func TestHTTPAuthGateBlocksRepeatedFailures(t *testing.T) {
+	settings := gateSettings{httpAuthSettingKey: "true"}
+	users := gateUsers{count: 1, usernames: map[string]string{"operator": "secret"}}
+	r := basicAuthTestRouter(NewHTTPAuthGate(settings, users))
+
+	for i := 0; i < basicFailLimit; i++ {
+		w := basicAuthRequest(r, http.MethodGet, "/login", "text/html", "operator", "wrong")
+		require.Equal(t, http.StatusUnauthorized, w.Code)
+	}
+	w := basicAuthRequest(r, http.MethodGet, "/login", "text/html", "operator", "secret")
+	require.Equal(t, http.StatusTooManyRequests, w.Code)
 }
 
-func TestHTTPBasicAuthRejectsIncompleteRuntimeConfig(t *testing.T) {
-	r := basicAuthTestRouter(config.HTTPAuthConfig{Enabled: true, Username: "operator"})
-	w := basicAuthRequest(r, http.MethodGet, "/", "text/html", "", "")
-	require.Equal(t, http.StatusInternalServerError, w.Code)
+func TestHTTPAuthSettingsToggle(t *testing.T) {
+	settings := gateSettings{}
+	gate := NewHTTPAuthGate(settings, gateUsers{count: 1})
+	require.NoError(t, gate.SetEnabled(context.Background(), true))
+	enabled, err := gate.Enabled(context.Background())
+	require.NoError(t, err)
+	require.True(t, enabled)
+	require.NoError(t, gate.SetEnabled(context.Background(), false))
+	enabled, err = gate.Enabled(context.Background())
+	require.NoError(t, err)
+	require.False(t, enabled)
 }

@@ -16,6 +16,20 @@ type OptionField struct {
 	Desc string
 }
 
+// Diagnostic is a structured validation finding from ValidateOptions —
+// human- and agent-actionable (unknown keys carry candidate suggestions so
+// a typo or a corrected retry can self-correct). The arbitrary-Spec compiler that
+// used to produce Diagnostics was removed with the custom-pipeline surface;
+// option validation is the remaining producer.
+type Diagnostic struct {
+	Severity   string   `json:"severity"` // error|warning
+	Code       string   `json:"code"`
+	Stage      string   `json:"stage,omitempty"`
+	Field      string   `json:"field,omitempty"`
+	Message    string   `json:"message"`
+	Candidates []string `json:"candidates,omitempty"`
+}
+
 // capabilityOptions is the per-capability option whitelist.
 var capabilityOptions = map[string]map[string]OptionField{
 	CapSubdomain: {
@@ -28,9 +42,7 @@ var capabilityOptions = map[string]map[string]OptionField{
 		"drop_wildcard": {Kind: "bool", Desc: "drop wildcard-resolved names"},
 		"cdn_check":     {Kind: "bool", Desc: "annotate CDN-fronted names"},
 	},
-	CapGenerate: {
-		"wordlist": {Kind: "strings", Desc: "inline brute-force words"},
-	},
+	CapGenerate: {},
 	CapPortScan: {
 		"ports":         {Kind: "string", Desc: "ports expression, e.g. 80,443,8000-8100"},
 		"top_ports":     {Kind: "string", Desc: "top-ports shorthand, e.g. 1000"},
@@ -54,6 +66,11 @@ var capabilityOptions = map[string]map[string]OptionField{
 		"known_files":     {Kind: "string", Desc: "robots|sitemap|all|none"},
 		"form_extraction": {Kind: "bool", Desc: "extract form actions as endpoints"},
 	},
+	CapRuntimeCrawl: {
+		"depth":           {Kind: "int", Desc: "max runtime crawl depth"},
+		"rate_limit":      {Kind: "int", Desc: "page visits per second"},
+		"form_extraction": {Kind: "bool", Desc: "extract rendered form actions as endpoints"},
+	},
 	CapAPIExtract: {
 		"openapi":  {Kind: "bool", Desc: "mine OpenAPI specs"},
 		"js":       {Kind: "bool", Desc: "mine JS bundles"},
@@ -68,7 +85,18 @@ var capabilityOptions = map[string]map[string]OptionField{
 	},
 	CapASNResolve: {},
 	CapServiceFP:  {},
-	CapCIDRExpand: {},
+	// brute runs on the platform weak-password dictionary and cautious
+	// engine presets; the opt-in gate lives in the policy
+	// (capability.bruteforce.enabled), not in per-stage options.
+	CapBrute: {},
+	// takeover/url_history run on adapter defaults; the scope/egress
+	// boundary lives in the executor, and public-source budgets are not
+	// user-tunable knobs.
+	CapTakeover:   {},
+	CapURLHistory: {},
+	// sensitive_scan runs the per-project rule snapshot; budgets and rules
+	// are not per-scan knobs (rules change per project, not per pipeline).
+	CapSensitiveScan: {},
 }
 
 // OptionSchema returns the overridable option whitelist for a capability.
@@ -89,7 +117,7 @@ func OptionNames(capability string) []string {
 
 // ValidateOptions checks that every key is whitelisted for the capability and
 // every value matches the declared kind. Unknown keys return candidates for
-// self-correction (human typo / AI retry).
+// self-correction (human typo / corrected retry).
 func ValidateOptions(capability string, opts map[string]any) []Diagnostic {
 	if len(opts) == 0 {
 		return nil

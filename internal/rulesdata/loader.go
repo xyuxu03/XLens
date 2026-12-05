@@ -2,17 +2,20 @@
 // Nuclei seed templates, CDN rules) from the runtime data directory instead
 // of embedding them in the binary.
 //
-// The data layout under <data>/rules/ mirrors the release package:
+// The data layout under <data>/rules/ mirrors the release package and uses
+// four asset categories:
 //
 //	<data>/rules/
-//	  webapp.json           # unified fingerprint corpus (ARL+fscan merged)
-//	  fingerprints.json     # hand-picked fingerprint seeds
-//	  cdn.json              # CDN provider suffix rules
-//	  nuclei/               # *.yaml Nuclei seed templates (XLens curated)
-//	  dicts/                # wordlists
+//	  fingerprints/          # fingerprint corpora
+//	    webapp.json          #   unified fingerprint corpus (ARL+fscan merged)
+//	    fingerprints.json    #   hand-picked fingerprint seeds
+//	  cdn/                   # CDN rules
+//	    cdn.json             #   CDN provider suffix rules
+//	  nuclei/                # full upstream + curated templates (recursive)
+//	  dicts/                 # wordlists
 //	    brute-words.txt      #   subdomain brute wordlist
 //	    fuzz-paths.txt       #   fuzz path wordlist
-//	    dictionaries/        #   username/directory dictionaries (*.txt)
+//	    dictionaries/        #   username/password/directory dictionaries (*.txt)
 //
 // Missing files degrade to empty data sets (logged once at boot) rather than
 // crashing the process: a fresh binary without the data directory still

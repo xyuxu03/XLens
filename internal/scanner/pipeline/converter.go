@@ -2,7 +2,9 @@ package pipeline
 
 import (
 	"encoding/json"
+	"net/http"
 	"net/url"
+	"path"
 	"strconv"
 	"strings"
 
@@ -96,6 +98,7 @@ func init() {
 	register(Converter{Name: "targets_to_probe_urls", From: InputTargets, To: InputProbeTargets, Fn: targetsToProbeURLs})
 	register(Converter{Name: "targets_to_tls_hosts", From: InputTargets, To: InputTLSHosts, Fn: targetsToTLSHosts})
 	register(Converter{Name: "targets_to_crawl_roots", From: InputTargets, To: InputCrawlRoots, Fn: targetsToCrawlRoots})
+	register(Converter{Name: "targets_to_crawl_records", From: InputTargets, To: InputCrawlRecords, Fn: targetsToCrawlRecords})
 	register(Converter{Name: "targets_to_vuln_targets", From: InputTargets, To: InputVulnTargets, Fn: targetsToVulnTargets})
 	register(Converter{Name: "targets_to_fuzz_roots", From: InputTargets, To: InputFuzzRoots, Fn: targetsToFuzzRoots})
 	register(Converter{Name: "subdomain_records_to_resolve_names", From: InputSubdomainRecords, To: InputResolveNames, Fn: subdomainRecordsToResolveNames})
@@ -111,8 +114,13 @@ func init() {
 	register(Converter{Name: "crawl_records_to_vuln_targets", From: InputCrawlRecords, To: InputVulnTargets, Fn: crawlRecordsToVulnTargets})
 	register(Converter{Name: "tls_records_to_resolve_names", From: InputTLSRecords, To: InputResolveNames, Fn: tlsRecordsToResolveNames})
 	register(Converter{Name: "domain_records_to_resolve_names", From: InputDomainRecords, To: InputResolveNames, Fn: domainRecordsToResolveNames})
+	register(Converter{Name: "api_records_to_probe_targets", From: InputDomainRecords, To: InputProbeTargets, Fn: apiRecordsToProbeTargets})
 	register(Converter{Name: "resolve_records_to_probe_targets", From: InputResolveRecords, To: InputProbeTargets, Fn: resolveRecordsToProbeTargets})
 	register(Converter{Name: "resolve_records_to_tls_hosts", From: InputResolveRecords, To: InputTLSHosts, Fn: resolveRecordsToTLSHosts})
+	register(Converter{Name: "archive_records_to_probe_targets", From: InputArchiveRecords, To: InputProbeTargets, Fn: archiveRecordsToProbeTargets})
+	register(Converter{Name: "probe_records_to_sensitive_targets", From: InputProbeRecords, To: InputProbeTargets, Fn: probeRecordsToSensitiveTargets})
+	register(Converter{Name: "crawl_records_to_sensitive_targets", From: InputCrawlRecords, To: InputProbeTargets, Fn: crawlRecordsToSensitiveTargets})
+	register(Converter{Name: "service_records_to_brute_targets", From: InputServiceRecords, To: InputBruteTargets, Fn: serviceRecordsToBruteTargets})
 }
 
 func targetsToResolveNames(items []json.RawMessage) ([]json.RawMessage, error) {
@@ -216,6 +224,28 @@ func targetsToCrawlRoots(items []json.RawMessage) ([]json.RawMessage, error) {
 		case model.TargetDomain, model.TargetSubdomain, model.TargetIP:
 			out = append(out, model.CrawlRoot{URL: hostPortURL("https", t.Value, 443)})
 		}
+	}
+	return encodeAll(out)
+}
+
+// targetsToCrawlRecords is the fixed api_extract pipeline edge. It preserves
+// ONLY explicit URL targets — with their exact path and query — so deterministic
+// JS/API collection never expands a domain into unrequested roots. StatusCode
+// stays zero: this edge carries operator intent to fetch, not a fabricated
+// crawl observation.
+func targetsToCrawlRecords(items []json.RawMessage) ([]json.RawMessage, error) {
+	ts, err := decodeAll[model.Target](items)
+	if err != nil {
+		return nil, err
+	}
+	seen := make(map[string]bool, len(ts))
+	var out []model.CrawlRecord
+	for _, t := range ts {
+		if t.Type != model.TargetURL || t.Value == "" || seen[t.Value] {
+			continue
+		}
+		seen[t.Value] = true
+		out = append(out, model.CrawlRecord{URL: t.Value, Method: http.MethodGet})
 	}
 	return encodeAll(out)
 }
@@ -512,6 +542,76 @@ func domainRecordsToResolveNames(items []json.RawMessage) ([]json.RawMessage, er
 	return encodeAll(out)
 }
 
+// apiRecordProbe is the discriminating shape of one record in the
+// api_extract stage's output bucket. The stage's contract kind is
+// domain_records, but its sink physically emits a MIX of record shapes:
+// EndpointRecord (method+url), JSDocumentResult (url+body_hash),
+// DomainRecord (host) and — when secrets were not pinned off —
+// SecretRecord. The probe struct carries every discriminator field so an
+// Endpoint can be recognized without mistaking the others for one.
+type apiRecordProbe struct {
+	Method   string `json:"method"`
+	URL      string `json:"url"`
+	Host     string `json:"host"`
+	BodyHash string `json:"body_hash"`
+}
+
+// isEndpointRecord reports whether a bucket record is an endpoint candidate:
+// it carries the EndpointRecord's method+url pair and none of the fields that
+// identify a JSDocument (body_hash) or a mined Domain (host).
+func (r apiRecordProbe) isEndpointRecord() bool {
+	return r.Method != "" && r.URL != "" && r.Host == "" && r.BodyHash == ""
+}
+
+// safeEndpointURL validates an endpoint candidate as an execution target:
+// HTTP(S) only, with an authority and WITHOUT embedded credentials — a
+// userinfo component (https://user:pass@host/…) must never become a probe
+// target, neither as an injection channel nor as a leaked secret carrier.
+func safeEndpointURL(raw string) (string, bool) {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || u.Host == "" {
+		return "", false
+	}
+	if u.Scheme != "http" && u.Scheme != "https" {
+		return "", false
+	}
+	if u.User != nil {
+		return "", false
+	}
+	return u.String(), true
+}
+
+// apiRecordsToProbeTargets turns the api_extract stage's endpoint candidates
+// into http_probe liveness targets (the bounded, one-shot api feedback edge).
+// The converter deliberately ignores every non-endpoint record in the bucket
+// — JS documents and mined domains feed resolve via their own converters —
+// and drops empty, non-HTTP(S) and credential-bearing URLs. Dedup is stable
+// on the exact URL string: stage batches can overlap across jobs, and the
+// first-seen order must not depend on map iteration.
+//
+// A bucket with zero endpoint candidates converts to an empty slice, so the
+// scheduler materializes no api_http jobs at all.
+func apiRecordsToProbeTargets(items []json.RawMessage) ([]json.RawMessage, error) {
+	recs, err := decodeAll[apiRecordProbe](items)
+	if err != nil {
+		return nil, err
+	}
+	seen := make(map[string]bool, len(recs))
+	var out []model.ProbeTarget
+	for _, r := range recs {
+		if !r.isEndpointRecord() {
+			continue
+		}
+		u, ok := safeEndpointURL(r.URL)
+		if !ok || seen[u] {
+			continue
+		}
+		seen[u] = true
+		out = append(out, model.ProbeTarget{URL: u})
+	}
+	return encodeAll(out)
+}
+
 func isTLSPort(port int) bool {
 	switch port {
 	case 443, 2083, 2087, 2096, 8443, 9443, 4443, 10443:
@@ -584,6 +684,154 @@ func resolveRecordsToTLSHosts(items []json.RawMessage) ([]json.RawMessage, error
 			continue
 		}
 		out = append(out, model.TLSHost{Host: r.Name, Port: 443})
+	}
+	return encodeAll(out)
+}
+
+// archiveRecordsToProbeTargets maps archived URLs to http_probe targets.
+// The archive stage already normalized and de-duplicated the URLs (adapter),
+// but stage batches can overlap across jobs, so the converter dedupes again
+// on the normalized form. The probe decides liveness — archive URLs are
+// never crawl/vuln targets until they came back alive here.
+func archiveRecordsToProbeTargets(items []json.RawMessage) ([]json.RawMessage, error) {
+	recs, err := decodeAll[model.ArchiveRecord](items)
+	if err != nil {
+		return nil, err
+	}
+	var out []model.ProbeTarget
+	seen := make(map[string]bool, len(recs))
+	for _, r := range recs {
+		u := strings.TrimSpace(r.URL)
+		if u == "" {
+			u = strings.TrimSpace(r.Original)
+		}
+		if u == "" || seen[u] {
+			continue
+		}
+		seen[u] = true
+		out = append(out, model.ProbeTarget{URL: u})
+	}
+	return encodeAll(out)
+}
+
+// sensitiveSkipExtensions lists obviously binary/media asset types that
+// cannot carry text secrets: fetching them would be rejected by the page
+// fetcher (binary content type) and skipped by the engine anyway.
+var sensitiveSkipExtensions = map[string]struct{}{
+	"png": {}, "jpg": {}, "jpeg": {}, "gif": {}, "svg": {}, "ico": {}, "webp": {},
+	"bmp": {}, "tiff": {}, "tif": {}, "avif": {}, "heic": {},
+	"woff": {}, "woff2": {}, "ttf": {}, "eot": {}, "otf": {},
+	"mp4": {}, "mp3": {}, "avi": {}, "mov": {}, "webm": {}, "flv": {}, "wmv": {},
+	"m4a": {}, "aac": {}, "wav": {}, "ogg": {}, "mkv": {},
+	"zip": {}, "gz": {}, "tgz": {}, "tar": {}, "rar": {}, "7z": {}, "bz2": {}, "xz": {},
+}
+
+// sensitiveFetchable reports whether a URL can plausibly carry scannable
+// text: not an obvious media/archive extension.
+func sensitiveFetchable(rawURL string) bool {
+	u, err := url.Parse(strings.TrimSpace(rawURL))
+	if err != nil {
+		return false
+	}
+	ext := strings.TrimPrefix(strings.ToLower(path.Ext(u.Path)), ".")
+	if ext == "" {
+		return true
+	}
+	_, skip := sensitiveSkipExtensions[ext]
+	return !skip
+}
+
+// probeRecordsToSensitiveTargets maps LIVE probe results (a response was
+// received, no 5xx gateway noise) into sensitive-scan targets. Archived
+// URLs reach here only after http_probe confirmed them alive.
+func probeRecordsToSensitiveTargets(items []json.RawMessage) ([]json.RawMessage, error) {
+	recs, err := decodeAll[model.ProbeRecord](items)
+	if err != nil {
+		return nil, err
+	}
+	return sensitiveTargets(func(yield func(url string) bool) {
+		for _, r := range recs {
+			if r.URL == "" || r.StatusCode <= 0 || r.StatusCode >= 500 {
+				continue
+			}
+			if !yield(r.URL) {
+				return
+			}
+		}
+	})
+}
+
+// crawlRecordsToSensitiveTargets maps crawl observations with a live
+// response into sensitive-scan targets (same liveness rule as the crawl
+// roots converter: 401/403 pages kept — their bodies leak secrets too).
+func crawlRecordsToSensitiveTargets(items []json.RawMessage) ([]json.RawMessage, error) {
+	recs, err := decodeAll[model.CrawlRecord](items)
+	if err != nil {
+		return nil, err
+	}
+	return sensitiveTargets(func(yield func(url string) bool) {
+		for _, r := range recs {
+			if r.URL == "" || r.StatusCode <= 0 || r.StatusCode >= 500 {
+				continue
+			}
+			if !yield(r.URL) {
+				return
+			}
+		}
+	})
+}
+
+// sensitiveTargets dedupes candidate URLs and drops non-text asset types.
+func sensitiveTargets(iter func(yield func(url string) bool)) ([]json.RawMessage, error) {
+	var out []model.ProbeTarget
+	seen := map[string]bool{}
+	iter(func(u string) bool {
+		u = strings.TrimSpace(u)
+		if u == "" || seen[u] || !sensitiveFetchable(u) {
+			return true
+		}
+		seen[u] = true
+		out = append(out, model.ProbeTarget{URL: u})
+		return true
+	})
+	return encodeAll(out)
+}
+
+// serviceRecordsToBruteTargets maps identified services into brute targets.
+// fingerprintx's scheme-less "http2" is resolved like the fingerprint reducer
+// does (TLS decides http vs https); records without a protocol or port are
+// dropped, and the (host, port, service) tuple is deduped stably — stage
+// batches can overlap across jobs and the first-seen order must not depend on
+// map iteration. Unmapped service names are carried through: the brute
+// adapter owns the protocol table and skips them with a debug log.
+func serviceRecordsToBruteTargets(items []json.RawMessage) ([]json.RawMessage, error) {
+	recs, err := decodeAll[model.ServiceRecord](items)
+	if err != nil {
+		return nil, err
+	}
+	var out []model.BruteTarget
+	seen := make(map[string]bool, len(recs))
+	for _, r := range recs {
+		if r.IP == "" || r.Port <= 0 {
+			continue
+		}
+		proto := strings.ToLower(strings.TrimSpace(r.Protocol))
+		if proto == "" {
+			continue
+		}
+		if proto == "http2" {
+			if r.TLS {
+				proto = "https"
+			} else {
+				proto = "http"
+			}
+		}
+		key := r.IP + "/" + strconv.Itoa(r.Port) + "/" + proto
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		out = append(out, model.BruteTarget{Host: r.IP, Port: r.Port, Service: proto})
 	}
 	return encodeAll(out)
 }

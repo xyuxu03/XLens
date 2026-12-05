@@ -43,7 +43,7 @@ func TestExtractAuthenticated(t *testing.T) {
 		Origins: []string{origin},
 		Records: []capability.ExtractRecord{{URL: origin + "/openapi.json", Method: "GET"}},
 		OpenAPI: true,
-	}, collect, none, noneD))
+	}, collect, none, noneD, nil))
 	for _, c := range got {
 		require.NotEqual(t, "openapi", c.Source, "unauthenticated fetch must not reach the document")
 	}
@@ -55,7 +55,7 @@ func TestExtractAuthenticated(t *testing.T) {
 		Records: []capability.ExtractRecord{{URL: origin + "/openapi.json", Method: "GET"}},
 		OpenAPI: true,
 		Headers: map[string]string{"Cookie": "session=abc"},
-	}, collect, none, noneD))
+	}, collect, none, noneD, nil))
 	require.NotEmpty(t, got)
 	found := false
 	for _, c := range got {

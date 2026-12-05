@@ -27,7 +27,7 @@ func (r *ICPRepo) CreateICPTask(ctx context.Context, t *icp.Task) error {
 	}
 	res, err := r.db.ExecContext(ctx, `
 INSERT INTO icp_task (id, seq, project_id, name, query, query_type, status, total, record_count, pages, max_pages, error, records_json, created_at, started_at, finished_at)
-SELECT ?, COALESCE(MAX(seq), 0) + 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? FROM icp_task`,
+VALUES ($1, nextval('icp_task_seq_num'), $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)`,
 		t.ID, t.ProjectID, t.Name, t.Query, t.QueryType, string(t.Status), t.Total, t.RecordCount, t.Pages, t.MaxPages, t.Error,
 		marshalRecords(t.Records), formatTime(t.CreatedAt), nullableTime(t.StartedAt), nullableTime(t.FinishedAt))
 	if err != nil {
@@ -36,7 +36,7 @@ SELECT ?, COALESCE(MAX(seq), 0) + 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? FR
 	if n, _ := res.RowsAffected(); n == 0 {
 		return model.ErrConflict
 	}
-	_ = r.db.QueryRowContext(ctx, `SELECT seq FROM icp_task WHERE id = ?`, t.ID).Scan(&t.Seq)
+	_ = r.db.QueryRowContext(ctx, `SELECT seq FROM icp_task WHERE id = $1`, t.ID).Scan(&t.Seq)
 	return nil
 }
 
@@ -69,7 +69,7 @@ func scanICPTask(row *sql.Rows, withRecords bool) (*icp.Task, error) {
 }
 
 func (r *ICPRepo) GetICPTask(ctx context.Context, id string) (*icp.Task, error) {
-	rows, err := r.db.QueryContext(ctx, icpTaskSelectWithRecords+" WHERE id = ?", id)
+	rows, err := r.db.QueryContext(ctx, icpTaskSelectWithRecords+" WHERE id = $1", id)
 	if err != nil {
 		return nil, err
 	}
@@ -84,7 +84,7 @@ func (r *ICPRepo) GetICPTask(ctx context.Context, id string) (*icp.Task, error) 
 }
 
 func (r *ICPRepo) GetICPTaskBySeq(ctx context.Context, seq int) (*icp.Task, error) {
-	rows, err := r.db.QueryContext(ctx, icpTaskSelectWithRecords+" WHERE seq = ?", seq)
+	rows, err := r.db.QueryContext(ctx, icpTaskSelectWithRecords+" WHERE seq = $1", seq)
 	if err != nil {
 		return nil, err
 	}
@@ -101,18 +101,19 @@ func (r *ICPRepo) GetICPTaskBySeq(ctx context.Context, seq int) (*icp.Task, erro
 func (r *ICPRepo) taskWhere(q icp.TaskQuery) (string, []any) {
 	var parts []string
 	args := []any{}
+	arg := func(v any) string {
+		args = append(args, v)
+		return "$" + itoa(len(args))
+	}
 	if q.ProjectID != "" {
-		parts = append(parts, "project_id = ?")
-		args = append(args, q.ProjectID)
+		parts = append(parts, "project_id = "+arg(q.ProjectID))
 	}
 	if q.Status != "" {
-		parts = append(parts, "status = ?")
-		args = append(args, q.Status)
+		parts = append(parts, "status = "+arg(q.Status))
 	}
 	if q.Query != "" {
-		parts = append(parts, "(query LIKE ? OR name LIKE ?)")
 		like := "%" + q.Query + "%"
-		args = append(args, like, like)
+		parts = append(parts, "(query ILIKE "+arg(like)+" OR name ILIKE "+arg(like)+")")
 	}
 	if len(parts) == 0 {
 		return "", nil
@@ -128,8 +129,8 @@ func (r *ICPRepo) ListICPTasks(ctx context.Context, q icp.TaskQuery) ([]*icp.Tas
 		q.Offset = 0
 	}
 	where, args := r.taskWhere(q)
-	query := icpTaskSelect + where + " ORDER BY seq DESC LIMIT ? OFFSET ?"
 	args = append(args, q.Limit, q.Offset)
+	query := icpTaskSelect + where + " ORDER BY seq DESC LIMIT $" + itoa(len(args)-1) + " OFFSET $" + itoa(len(args))
 	rows, err := r.db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, err
@@ -146,9 +147,9 @@ func (r *ICPRepo) CountICPTasks(ctx context.Context, q icp.TaskQuery) (int, erro
 
 func (r *ICPRepo) UpdateICPTask(ctx context.Context, t *icp.Task) error {
 	res, err := r.db.ExecContext(ctx, `
-UPDATE icp_task SET status = ?, total = ?, record_count = ?, pages = ?, max_pages = ?, error = ?, records_json = ?,
-  started_at = ?, finished_at = ?
-WHERE id = ?`,
+UPDATE icp_task SET status = $1, total = $2, record_count = $3, pages = $4, max_pages = $5, error = $6, records_json = $7,
+  started_at = $8, finished_at = $9
+WHERE id = $10`,
 		string(t.Status), t.Total, t.RecordCount, t.Pages, t.MaxPages, t.Error, marshalRecords(t.Records),
 		nullableTime(t.StartedAt), nullableTime(t.FinishedAt), t.ID)
 	if err != nil {
@@ -161,7 +162,7 @@ WHERE id = ?`,
 }
 
 func (r *ICPRepo) DeleteICPTask(ctx context.Context, id string) error {
-	_, err := r.db.ExecContext(ctx, `DELETE FROM icp_task WHERE id = ?`, id)
+	_, err := r.db.ExecContext(ctx, `DELETE FROM icp_task WHERE id = $1`, id)
 	return err
 }
 

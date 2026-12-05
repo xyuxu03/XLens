@@ -1,6 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import {
-  fetchAllAssets,
   fetchAssetTypeCountsFiltered,
   fetchBulkDeleteAssets,
   fetchGetAssetGraph,
@@ -18,66 +17,6 @@ describe('asset API contracts', () => {
   afterEach(() => {
     restoreNetworkMock()
     clearStoredSession()
-  })
-
-  it('iterates every page for a complete export', async () => {
-    const firstPage = Array.from({ length: 1000 }, (_, index) => ({
-      id: `asset-${index}`,
-    })) as Api.Asset.Asset[]
-    let call = 0
-
-    const calls = useNetworkMock(() => {
-      call += 1
-      return {
-        data:
-          call === 1
-            ? { items: firstPage, total: 1002, limit: 1000, offset: 0 }
-            : {
-                items: [{ id: 'asset-1000' }, { id: 'asset-1001' }],
-                total: 1002,
-                limit: 1000,
-                offset: 1000,
-              },
-      }
-    })
-
-    const assets = await fetchAllAssets({
-      project_id: 'project-1',
-      search: 'example',
-    })
-
-    expect(assets).toHaveLength(1002)
-    expect(calls).toHaveLength(2)
-    expect(calls[0]).toMatchObject({
-      url: '/assets',
-      params: {
-        project_id: 'project-1',
-        search: 'example',
-        limit: 1000,
-        offset: 0,
-        with_total: 1,
-      },
-    })
-    expect(calls[1]).toMatchObject({
-      url: '/assets',
-      params: {
-        project_id: 'project-1',
-        search: 'example',
-        limit: 1000,
-        offset: 1000,
-        with_total: 1,
-      },
-    })
-  })
-
-  it('throws instead of exporting partial data when a page fails', async () => {
-    const calls = useNetworkMock(() => ({
-      status: 503,
-      data: { error: 'asset store unavailable' },
-    }))
-
-    await expect(fetchAllAssets()).rejects.toThrow('asset store unavailable')
-    expect(calls).toHaveLength(1)
   })
 
   it('requests a paged asset list with with_total', async () => {

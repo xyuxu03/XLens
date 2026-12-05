@@ -49,6 +49,7 @@ func (JSStaticExtractor) Name() string { return SourceJS }
 
 func (e JSStaticExtractor) Extract(ctx context.Context, client *http.Client, req Request, emit func(Candidate) error) error {
 	seen := map[string]bool{}
+	docs := documentIndex(documentsForRequest(ctx, client, req))
 	for _, r := range req.Records {
 		if ctx.Err() != nil {
 			return ctx.Err()
@@ -56,8 +57,6 @@ func (e JSStaticExtractor) Extract(ctx context.Context, client *http.Client, req
 		if r.URL == "" {
 			continue
 		}
-		// Inline scripts resolve against the page URL. They are the only JS
-		// surface a SPA may expose when its chunks are bundled at runtime.
 		if !seen["inline:"+r.URL] {
 			seen["inline:"+r.URL] = true
 			for _, src := range r.InlineJS {
@@ -73,18 +72,30 @@ func (e JSStaticExtractor) Extract(ctx context.Context, client *http.Client, req
 			continue
 		}
 		seen[r.URL] = true
-		body, _, ok := fetch(ctx, client, r.URL)
+		doc, ok := docs[r.URL]
 		if !ok {
 			continue
 		}
-		for _, cand := range mineJS(string(body), r.URL) {
-			cand.From = r.URL
+		candidates, _ := documentCandidates(doc)
+		for _, cand := range candidates {
 			if err := emit(cand); err != nil {
 				return err
 			}
 		}
 	}
 	return ctx.Err()
+}
+
+type jsDocumentIndex map[string]JSDocument
+
+func documentIndex(docs []JSDocument) jsDocumentIndex {
+	out := make(jsDocumentIndex, len(docs))
+	for _, doc := range docs {
+		if doc.URL != "" {
+			out[doc.URL] = doc
+		}
+	}
+	return out
 }
 
 func queryParams(rawURL string) []Param {

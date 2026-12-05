@@ -6,7 +6,7 @@ import {
 import { apiErrorFromResponse } from './errors'
 import { refreshSession } from './refresh-session'
 
-export interface AuthFetchInit extends RequestInit {
+interface AuthFetchInit extends RequestInit {
   /**
    * Set on endpoints that mint credentials (login/register/refresh) so a 401
    * is returned to the caller instead of triggering a session refresh.

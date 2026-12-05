@@ -1,7 +1,7 @@
 package exec
 
 import (
-	"strings"
+	"encoding/json"
 	"time"
 
 	"github.com/xyuxu/xlens/internal/capability"
@@ -109,23 +109,37 @@ func VulnScanQuery(e policy.ExecutionPolicy, o policy.VulnOptions) capability.Vu
 	}
 }
 
-// GeneratorQuery builds the generate capability query.
-func GeneratorQuery(e policy.ExecutionPolicy, o policy.BruteforceOptions) capability.GeneratorQuery {
-	q := capability.GeneratorQuery{}
-	if o.Wordlist != "" {
-		q.Words = splitComma(o.Wordlist)
+// TakeoverQuery builds the takeover capability query. No policy option
+// object exists for it (the capability option whitelist is empty); the
+// per-request probe timeout is the caller-provided default and the job
+// timeout caps the executor client.
+func TakeoverQuery(e policy.ExecutionPolicy, base capability.TakeoverQuery) capability.TakeoverQuery {
+	q := base
+	if q.RequestTimeout <= 0 {
+		q.RequestTimeout = 15 * time.Second
 	}
-	if e.BatchSize > 0 {
-		q.Limit = e.BatchSize
+	if e.Timeout > 0 && (q.RequestTimeout > e.Timeout || q.RequestTimeout <= 0) {
+		q.RequestTimeout = e.Timeout
 	}
 	return q
 }
 
-// overlayGeneratorOptions applies per-scan bruteforce options (job snapshot):
-// a non-empty override wordlist wins over the platform base.
-func overlayGeneratorOptions(q capability.GeneratorQuery, o policy.BruteforceOptions) capability.GeneratorQuery {
-	if o.Wordlist != "" {
-		q.Words = splitComma(o.Wordlist)
+// URLHistoryQuery builds the url_history capability query. Budgets stay on
+// the adapter defaults (public sources are not per-scan tunable knobs);
+// IncludeSubdomains comes from the base query built at wiring time.
+func URLHistoryQuery(e policy.ExecutionPolicy, base capability.URLHistoryQuery) capability.URLHistoryQuery {
+	return base
+}
+
+// GeneratorQuery builds the generate capability query. The wordlist no longer
+// rides the policy: the dictionary adapter injects the platform
+// "subdomain-brute" dictionary at job start. BruteforceOptions stays in the
+// signature for call-site stability (its remaining fields are owned by the
+// brute-strategy line).
+func GeneratorQuery(e policy.ExecutionPolicy, _ policy.BruteforceOptions) capability.GeneratorQuery {
+	q := capability.GeneratorQuery{}
+	if e.BatchSize > 0 {
+		q.Limit = e.BatchSize
 	}
 	return q
 }
@@ -142,12 +156,11 @@ func ExtractQuery(e policy.ExecutionPolicy, o policy.ExtractOptions) capability.
 	}
 }
 
-// FuzzQuery builds the fuzz capability query. The wordlist is a file path
-// (the adapter handles the embedded-default fallback); threads and max-time
-// come from the FuzzOptions when set.
+// FuzzQuery builds the fuzz capability query. The wordlist is injected by the
+// dictionary adapter (platform "web-dir" dictionary); extensions and the
+// per-root time/thread caps come from the FuzzOptions when set.
 func FuzzQuery(e policy.ExecutionPolicy, o policy.FuzzOptions) capability.FuzzQuery {
 	q := capability.FuzzQuery{
-		Wordlist:   o.Wordlist,
 		Extensions: o.Extensions,
 		Timeout:    e.Timeout,
 	}
@@ -160,14 +173,22 @@ func FuzzQuery(e policy.ExecutionPolicy, o policy.FuzzOptions) capability.FuzzQu
 	return q
 }
 
-func splitComma(s string) []string {
-	var out []string
-	for _, p := range strings.Split(s, ",") {
-		if p = strings.TrimSpace(p); p != "" {
-			out = append(out, p)
-		}
+// BruteQuery builds the brute capability query. The stage is opt-in: an
+// unenabled BruteforceOptions yields an EMPTY query (no velocity defaults).
+// The empty base is not the skip mechanism — targets arrive as stage records;
+// the executor re-checks the per-scan snapshot (capability.bruteforce.enabled)
+// and the adapter's Configured() gate (non-empty weak-password dictionary)
+// before running, and the pipeline template marks the stage Optional so an
+// unwired executor auto-skips.
+func BruteQuery(e policy.ExecutionPolicy, o policy.BruteforceOptions) capability.BruteQuery {
+	if !o.Enabled {
+		return capability.BruteQuery{}
 	}
-	return out
+	return capability.BruteQuery{
+		Timeout:   e.Timeout,
+		Threads:   e.Concurrency,
+		RateLimit: e.QPS,
+	}
 }
 
 // ---------------------------------------------------------------------------
@@ -294,7 +315,17 @@ func overlayVulnOptions(q capability.VulnScanQuery, o policy.VulnOptions) capabi
 	return q
 }
 
-func overlayExtractOptions(q capability.ExtractQuery, o policy.ExtractOptions) capability.ExtractQuery {
+// overlayExtractOptions overlays the stage options snapshot onto the wired
+// base query. The typed policy.ExtractOptions cannot distinguish "absent"
+// from "explicitly false" (Go's zero value), so an explicit {"secrets":false}
+// — what the recon discovery recipes pin on the api stage so sensitive_scan
+// owns secret mining and api_extract does not double-mine — had no effect
+// while the wired base (policy.DefaultExtract, secrets on) stayed on. The
+// raw capability subtree is therefore overlaid a second time, and any
+// EXPLICITLY present bool wins over the base in BOTH directions. A snapshot
+// without the capability node (atomic capability_run) changes nothing: the
+// wired base keeps its defaults.
+func overlayExtractOptions(q capability.ExtractQuery, o policy.ExtractOptions, rawCapability json.RawMessage) capability.ExtractQuery {
 	if o.OpenAPI {
 		q.OpenAPI = true
 	}
@@ -312,6 +343,35 @@ func overlayExtractOptions(q capability.ExtractQuery, o policy.ExtractOptions) c
 	}
 	if o.Secrets {
 		q.Secrets = true
+	}
+	// Raw presence override: keys explicitly present in the snapshot (true
+	// or false) replace the base value. Non-boolean values are ignored —
+	// decoding them as presence would misread malformed snapshots.
+	if len(rawCapability) > 0 {
+		var probe map[string]json.RawMessage
+		if err := json.Unmarshal(rawCapability, &probe); err != nil {
+			return q
+		}
+		for key, rawVal := range probe {
+			var v bool
+			if json.Unmarshal(rawVal, &v) != nil {
+				continue
+			}
+			switch key {
+			case "openapi":
+				q.OpenAPI = v
+			case "graphql":
+				q.GraphQL = v
+			case "js":
+				q.JS = v
+			case "forms":
+				q.Forms = v
+			case "response":
+				q.Response = v
+			case "secrets":
+				q.Secrets = v
+			}
+		}
 	}
 	return q
 }

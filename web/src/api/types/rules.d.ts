@@ -12,7 +12,7 @@ declare namespace Api {
       /** 仅 managed=true 允许编辑、删除和启停。 */
       managed: boolean
       enabled: boolean
-      /** community = 官方 nuclei-templates；custom = 移植或自建，位于 xlens-seeds/ 与 custom/ 目录。 */
+      /** community = 官方 nuclei-templates；custom = 根目录精选模板或 custom/ 下的自建模板。 */
       origin: 'community' | 'custom'
     }
 
@@ -102,20 +102,69 @@ declare namespace Api {
       updated_at: string
     }
 
+    /** 字典类别：entry = 普通词条字典；credential = 弱口令用户名/密码字典。 */
+    type DictionaryKind = 'entry' | 'credential'
+
+    /** credential 字典内条目的分组。 */
+    type DictionaryEntryKind = 'username' | 'password'
+
+    /** 字典卡片：标题/描述均来自后端，前端不做硬编码。 */
     interface Dictionary {
-      name: 'subdomain-brute' | 'file-fuzz'
+      name: string
       title: string
-      count: number
-      custom: boolean
-      size: number
+      description: string
+      kind: DictionaryKind
+      entries: number
+      /** 仅 credential 字典返回。 */
+      usernames?: number
+      /** 仅 credential 字典返回。 */
+      passwords?: number
+      /** 是否偏离内置默认内容。 */
+      modified: boolean
     }
 
-    interface DictionarySource {
-      name: Dictionary['name']
-      content: string
-      custom: boolean
-      size: number
-      count: number
+    interface DictionaryEntriesQuery {
+      name: string
+      /** credential 字典必传。 */
+      kind?: DictionaryEntryKind
+      search?: string
+      offset?: number
+      limit?: number
+    }
+
+    interface DictionaryEntriesPage {
+      items: DictionaryEntry[]
+      total: number
+      offset: number
+      limit: number
+      modified: boolean
+    }
+
+    interface DictionaryEntry {
+      id: number
+      value: string
+      /** 仅 credential 字典返回。 */
+      kind?: DictionaryEntryKind
+    }
+
+    interface DictionaryEntriesWriteRequest {
+      name: string
+      values: string[]
+      /** credential 字典必传。 */
+      kind?: DictionaryEntryKind
+    }
+
+    interface DictionaryEntriesWriteResult {
+      added: number
+      skipped: number
+    }
+
+    interface DictionaryDeleteResult {
+      deleted: number
+    }
+
+    interface DictionaryResetResult {
+      entries: number
     }
 
     interface CDNRule {

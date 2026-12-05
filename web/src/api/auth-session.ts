@@ -5,10 +5,10 @@
  * Keys are intentionally the legacy XLens keys (`token`, `refreshToken`) so a
  * session created before the React migration keeps working.
  */
-export const ACCESS_TOKEN_KEY = 'token'
-export const REFRESH_TOKEN_KEY = 'refreshToken'
+const ACCESS_TOKEN_KEY = 'token'
+const REFRESH_TOKEN_KEY = 'refreshToken'
 
-export interface StoredSession {
+interface StoredSession {
   accessToken: string
   refreshToken: string
 }
@@ -55,10 +55,6 @@ export function clearStoredSession(): void {
 export function getAuthorization(): string | null {
   const { accessToken } = getStoredSession()
   return accessToken ? `Bearer ${accessToken}` : null
-}
-
-export function hasRefreshToken(): boolean {
-  return Boolean(getStoredSession().refreshToken)
 }
 
 /** Subscribe to writes/clears performed by the API layer (refresh/logout). */

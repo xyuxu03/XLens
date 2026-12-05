@@ -1,7 +1,7 @@
 import { ChevronRightIcon } from 'lucide-react'
 import { cn } from '@/lib/utils'
 
-export interface PageBreadcrumb {
+interface PageBreadcrumb {
   label: React.ReactNode
   href?: string
 }

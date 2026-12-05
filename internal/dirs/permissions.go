@@ -13,7 +13,7 @@ type PrivatePermissionIssue struct {
 }
 
 // CheckPrivatePermissions reports existing regular files broader than 0600.
-// Missing paths are ignored because SQLite sidecars may not exist yet.
+// Missing paths are ignored: only existing files can be checked.
 func CheckPrivatePermissions(paths ...string) []PrivatePermissionIssue {
 	if runtime.GOOS == "windows" {
 		return nil

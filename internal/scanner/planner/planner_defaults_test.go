@@ -12,8 +12,8 @@ import (
 )
 
 // TestFillExecutionDefaults covers the gap that made stages unbounded: the
-// curated presets define nine capabilities, so api_extract / asn_resolve /
-// cidr_expand — and every capability under the custom preset — carried
+// curated presets define nine capabilities, so api_extract / asn_resolve —
+// and every capability under the custom preset — carried
 // Timeout=0 (no job deadline) and BatchSize=0 (one giant job per stage).
 func TestFillExecutionDefaults(t *testing.T) {
 	pol := &policy.ScanPolicy{Execution: map[string]policy.ExecutionPolicy{
@@ -50,6 +50,36 @@ func TestFillExecutionDefaultsOnEmptyPolicy(t *testing.T) {
 	for _, name := range []string{"subdomain", "resolve"} {
 		require.Greater(t, pol.Execution[name].Timeout, time.Duration(0), name)
 	}
+}
+
+// TestPlanAPIExtractPipeline pins the fixed on-demand collection entry: the
+// planner accepts only the built-in api_extract template, stamps the target
+// converter into the stage, and overlays secrets=false on the stage snapshot.
+func TestPlanAPIExtractPipeline(t *testing.T) {
+	p := newPlanner()
+	plan, err := p.Plan(Request{
+		ProjectID: "proj_test",
+		Targets:   mustParse(t, "https://app.example.test/static/app.js"),
+		Preset:    policy.PresetNormal,
+		Pipeline:  "api_extract",
+	})
+	require.NoError(t, err)
+	require.Equal(t, "api_extract", plan.Scan.Pipeline)
+	require.Len(t, plan.Stages, 1)
+
+	st := plan.Stages[0]
+	require.Equal(t, pipeline.CapAPIExtract, st.Capability)
+	require.Len(t, st.Inputs, 1)
+	require.Equal(t, pipeline.TargetSetSource, st.Inputs[0].From)
+	require.Equal(t, "targets_to_crawl_records", st.Inputs[0].Convert)
+
+	var snap struct {
+		Timeout    time.Duration  `json:"timeout"`
+		Capability map[string]any `json:"capability"`
+	}
+	require.NoError(t, json.Unmarshal(st.Policy, &snap))
+	require.Greater(t, snap.Timeout, time.Duration(0), "the fixed pipeline gets a bounded execution policy")
+	require.Equal(t, false, snap.Capability["secrets"], "on-demand extraction must not double-mine secrets")
 }
 
 // TestPlanStampsAuthIntoStageSnapshot: project auth material rides every stage
@@ -96,11 +126,17 @@ func TestPlanWithoutAuthHasNoAuthKey(t *testing.T) {
 }
 func TestPlanFillsDefaultsForUncoveredCapabilities(t *testing.T) {
 	p := newPlanner()
+	// A fixed recipe stage pair the curated presets do not cover
+	// (crawl + api_extract) under the custom preset.
+	tmpl := pipeline.Template{Name: "uncovered_pair", Stages: []pipeline.StageTemplate{
+		{Name: "crawl", Capability: pipeline.CapCrawl, Inputs: []pipeline.InputEdge{{From: pipeline.TargetSetSource, Convert: "targets_to_crawl_roots"}}},
+		{Name: "api", Capability: pipeline.CapAPIExtract, Inputs: []pipeline.InputEdge{{From: "crawl"}}},
+	}}
 	plan, err := p.Plan(Request{
 		ProjectID: "proj_test",
 		Targets:   mustParse(t, "example.com"),
 		Preset:    policy.PresetCustom, // no Execution map at all
-		Pipeline:  "api_discovery",     // built-in: crawl + api_extract
+		Template:  &tmpl,
 	})
 	require.NoError(t, err)
 	require.NotEmpty(t, plan.Stages)

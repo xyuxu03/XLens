@@ -18,17 +18,9 @@ export const KIND_LABELS: Record<string, string> = {
   monitor: '资产持续监控',
 }
 
-export type ChangeTone =
-  | 'success'
-  | 'info'
-  | 'warning'
-  | 'destructive'
-  | 'neutral'
+type ChangeTone = 'success' | 'info' | 'warning' | 'destructive' | 'neutral'
 
-export const CHANGE_TYPE_META: Record<
-  string,
-  { label: string; tone: ChangeTone }
-> = {
+const CHANGE_TYPE_META: Record<string, { label: string; tone: ChangeTone }> = {
   new: { label: '新增', tone: 'success' },
   update: { label: '变更', tone: 'info' },
   removed: { label: '消失', tone: 'destructive' },

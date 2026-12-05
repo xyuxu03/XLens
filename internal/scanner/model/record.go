@@ -155,9 +155,45 @@ type VulnTarget struct {
 	Target string `json:"target"`
 }
 
+// ArchiveRecord is one archived URL observation produced by the url_history
+// stage; archive_records_to_probe_targets feeds it into http_probe for a
+// liveness check. Attrs (source/timestamp/status/mime) ride the finding.
+type ArchiveRecord struct {
+	URL       string `json:"url"` // normalized (dedup key); Original kept for provenance
+	Original  string `json:"original,omitempty"`
+	Host      string `json:"host,omitempty"`
+	Source    string `json:"source,omitempty"`
+	Timestamp string `json:"timestamp,omitempty"`
+	Status    string `json:"status,omitempty"`
+	MimeType  string `json:"mime_type,omitempty"`
+}
+
 // FuzzRoot is a live web origin to directory/content-fuzz (one worker pool per
 // root). Mirrors CrawlRoot — a bare URL — but kept distinct so the fuzz
 // executor's decode is typed and the stage edge is explicit.
 type FuzzRoot struct {
 	URL string `json:"url"`
+}
+
+// ServiceRecord is one identified service produced by the service_fingerprint
+// stage. Protocol is the lowercase fingerprintx service name (ssh, mysql,
+// postgresql, http, ...). The optional brute stage consumes these records via
+// service_records_to_brute_targets.
+type ServiceRecord struct {
+	IP        string `json:"ip"`
+	Port      int    `json:"port"`
+	Protocol  string `json:"protocol"`
+	Transport string `json:"transport,omitempty"`
+	TLS       bool   `json:"tls,omitempty"`
+	Version   string `json:"version,omitempty"`
+	Banner    string `json:"banner,omitempty"`
+}
+
+// BruteTarget is one (host, port, service) tuple the brute stage attacks with
+// the weak-password dictionary. Service is the fingerprintx service name the
+// brute adapter maps onto the engine's protocol plugin.
+type BruteTarget struct {
+	Host    string `json:"host"`
+	Port    int    `json:"port"`
+	Service string `json:"service"`
 }

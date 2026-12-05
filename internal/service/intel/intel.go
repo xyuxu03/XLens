@@ -8,7 +8,6 @@ import (
 
 	"github.com/xyuxu/xlens/internal/core/asset"
 	"github.com/xyuxu/xlens/internal/scanner/model"
-	"github.com/xyuxu/xlens/internal/service/contract"
 )
 
 // ---------------------------------------------------------------------------
@@ -16,16 +15,17 @@ import (
 //
 // Agents don't want to page through raw asset lists; they want the attack
 // surface of ONE target, pre-aggregated and ranked. The IntelService answers
-// the four questions an agent actually asks at triage time:
+// the three questions an agent actually asks at triage time:
 //
-//	1. What is this target?            -> TargetCard
-//	2. What's vulnerable here?         -> ListFindings (with next actions)
-//	3. What should I hit first?        -> HighValueTargets
-//	4. Show me endpoints that look X.  -> SearchEndpoints
+//	1. What is this target?       -> TargetCard
+//	2. What's vulnerable here?    -> ListFindings (with next actions)
+//	3. What should I hit first?   -> HighValueTargets
 //
-// All four are read-only queries over the existing asset graph + endpoint
-// table — no scanning, no new storage, just aggregation with reasoning
-// signals (auth flags, severity ranking, curated next-action hints).
+// Endpoint filtering (search_endpoints) lives on the QueryService, which the
+// REST and MCP surfaces query directly. All of these are read-only queries
+// over the existing asset graph + endpoint table — no scanning, no new
+// storage, just aggregation with reasoning signals (auth flags, severity
+// ranking, curated next-action hints).
 // ---------------------------------------------------------------------------
 
 // IntelService aggregates the attack-surface picture for one target.
@@ -229,12 +229,6 @@ func (s *IntelService) HighValueTargets(ctx context.Context, projectID string, l
 		out = out[:limit]
 	}
 	return out, nil
-}
-
-// SearchEndpoints exposes the structured endpoint filter (stage-1 columns)
-// as a single agent-facing query.
-func (s *IntelService) SearchEndpoints(ctx context.Context, q model.EndpointQuery) (*contract.Page[*model.Endpoint], error) {
-	return s.queries.ListEndpointsPage(ctx, q)
 }
 
 // ---------------------------------------------------------------------------

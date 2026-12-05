@@ -9,10 +9,7 @@ export function Logo({
     <img
       src='/images/xlens-icon.png'
       alt='XLens'
-      className={cn(
-        'size-6 shrink-0 rounded-sm bg-white object-contain',
-        className
-      )}
+      className={cn('size-6 shrink-0 object-contain dark:invert', className)}
       {...props}
     />
   )

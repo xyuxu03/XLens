@@ -1,10 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { fetchAIEndpointCandidates } from '../ai'
 import { clearStoredSession } from '../auth-session'
 import {
   fetchAllEndpoints,
   fetchGetEndpoint,
-  fetchListAPIs,
   fetchListEndpointsPaged,
   fetchWebAppAPIs,
 } from '../endpoint'
@@ -107,17 +105,6 @@ describe('endpoint API contracts', () => {
     expect(calls[0]).toMatchObject({ url: '/endpoints/endpoint-1' })
   })
 
-  it('fetches the authoritative API inventory', async () => {
-    const calls = useNetworkMock(() => ({ data: [] }))
-
-    await fetchListAPIs({ project_id: 'project-1', limit: 50 })
-
-    expect(calls[0]).toMatchObject({
-      url: '/apis',
-      params: { project_id: 'project-1', limit: 50 },
-    })
-  })
-
   it('fetches endpoints for one webapp origin', async () => {
     const calls = useNetworkMock(() => ({ data: [] }))
 
@@ -129,24 +116,6 @@ describe('endpoint API contracts', () => {
     expect(calls[0]).toMatchObject({
       url: '/webapp-apis',
       params: { project_id: 'project-1', origin: 'http://example.com' },
-    })
-  })
-
-  it('fetches AI endpoint candidates', async () => {
-    const page: Api.AI.Page<Api.AI.EndpointCandidate> = {
-      items: [],
-      total: 0,
-      offset: 0,
-      limit: 20,
-      has_more: false,
-    }
-    const calls = useNetworkMock(() => ({ data: page }))
-
-    await fetchAIEndpointCandidates({ project_id: 'project-1', limit: 20 })
-
-    expect(calls[0]).toMatchObject({
-      url: '/ai/endpoint-candidates',
-      params: { project_id: 'project-1', limit: 20 },
     })
   })
 })

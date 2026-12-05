@@ -15,7 +15,7 @@ import { Switch } from '@/components/ui/switch'
 import { StatusBadge } from '@/components/shared'
 import { KIND_LABELS, scheduleRuleLabel } from '../utils'
 
-export type ScheduleRowContext = {
+type ScheduleRowContext = {
   canWrite: boolean
   projectName: (projectId: string) => string
   toggleBusyId?: string | null

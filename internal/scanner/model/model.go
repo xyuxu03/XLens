@@ -18,18 +18,6 @@ import (
 // Enums
 // ---------------------------------------------------------------------------
 
-type ExecutionMode string
-
-const (
-	// ExecutionDAG retains the legacy arbitrary dependency-graph behavior for
-	// advanced/custom pipelines and historical scans.
-	ExecutionDAG ExecutionMode = "dag"
-	// ExecutionRecipe runs persisted stages strictly in ordinal order. It is
-	// the product default for recon: one bounded phase at a time, no feedback
-	// re-opening and no unrelated downstream stages starting early.
-	ExecutionRecipe ExecutionMode = "recipe"
-)
-
 type ScanStatus string
 
 const (
@@ -171,14 +159,10 @@ type Scan struct {
 	ScheduleID string `json:"schedule_id,omitempty"`
 	// Name/Targets are read-model decorations from the immutable target set;
 	// they are not duplicated into the scan table.
-	Name          string          `json:"name,omitempty"`
-	Targets       []string        `json:"targets,omitempty"`
-	Pipeline      string          `json:"pipeline"`
-	ExecutionMode ExecutionMode   `json:"execution_mode"`
-	Policy        json.RawMessage `json:"policy_snapshot,omitempty"`
-	// Spec is the resolved pipeline spec snapshot for custom pipelines (ADR
-	// 0010): replay/clone/review without re-resolving a mutable definition.
-	Spec       json.RawMessage `json:"spec_snapshot,omitempty"`
+	Name       string          `json:"name,omitempty"`
+	Targets    []string        `json:"targets,omitempty"`
+	Pipeline   string          `json:"pipeline"`
+	Policy     json.RawMessage `json:"policy_snapshot,omitempty"`
 	Status     ScanStatus      `json:"status"`
 	Progress   ScanProgress    `json:"progress"`
 	Error      string          `json:"error,omitempty"`
@@ -196,26 +180,12 @@ func (s *Scan) ProgressMap() map[string]any {
 
 // StageInput connects a stage to an input source: the scan's target set
 // ("target_set") or an upstream stage name, through an explicit converter
-// (empty = identity, kinds must match). It is self-describing so appended
-// stages carry their own edges (ADR 0004 / 0006).
-//
-// A Feedback edge is only consumed when the stage re-opens for a feedback
-// round (e.g. certificate SANs → DNS re-resolve); it never gates the stage's
-// first materialization and is excluded from Deps.
+// (empty = identity, kinds must match). It is self-describing so persisted
+// stages carry their own edges (ADR 0004 / 0006). Every edge is materialized
+// exactly once via its cursor.
 type StageInput struct {
-	From     string `json:"from"`
-	Convert  string `json:"convert,omitempty"`
-	Feedback bool   `json:"feedback,omitempty"`
-}
-
-// StageFeedback controls a stage's re-evaluation loop (architecture §5.4):
-// when a feedback edge yields new records after the stage settled, the stage
-// re-opens for another round until MaxRounds or Budget (jobs enqueued across
-// feedback rounds) is exhausted.
-type StageFeedback struct {
-	Enabled   bool `json:"enabled"`
-	MaxRounds int  `json:"max_rounds,omitempty"`
-	Budget    int  `json:"budget,omitempty"`
+	From    string `json:"from"`
+	Convert string `json:"convert,omitempty"`
 }
 
 // Stage is one execution of a pipeline node inside a scan. Deps holds the
@@ -226,16 +196,14 @@ type Stage struct {
 	ScanID     string `json:"scan_id"`
 	Name       string `json:"name"`
 	Capability string `json:"capability"`
-	// Ordinal is the stable recipe position (1-based). DAG scans may leave it
-	// zero; recipe scans persist it so restart/recovery never depends on map or
-	// timestamp ordering.
-	Ordinal  int            `json:"ordinal"`
-	Status   StageStatus    `json:"status"`
-	Round    int            `json:"round"`
-	Deps     []string       `json:"deps,omitempty"`
-	Inputs   []StageInput   `json:"inputs,omitempty"`
-	Feedback *StageFeedback `json:"feedback,omitempty"`
-	Optional bool           `json:"optional,omitempty"`
+	// Ordinal is the stable recipe position (1-based). The recipe executor
+	// (the only executor) persists it, so restart/recovery never depends on
+	// map or timestamp ordering.
+	Ordinal  int          `json:"ordinal"`
+	Status   StageStatus  `json:"status"`
+	Deps     []string     `json:"deps,omitempty"`
+	Inputs   []StageInput `json:"inputs,omitempty"`
+	Optional bool         `json:"optional,omitempty"`
 	// OnFailure: "abort" (default) cancels dependents when this stage fails;
 	// "continue" lets dependents run with whatever outputs exist (ADR 0010).
 	OnFailure  string          `json:"on_failure,omitempty"`
@@ -245,7 +213,6 @@ type Stage struct {
 	DoneJobs   int             `json:"done_jobs"`
 	FailedJobs int             `json:"failed_jobs"`
 	Findings   int             `json:"findings"`
-	BudgetUsed int             `json:"budget_used"`
 	Error      string          `json:"error,omitempty"`
 	CreatedAt  time.Time       `json:"created_at"`
 	StartedAt  *time.Time      `json:"started_at,omitempty"`
@@ -335,15 +302,18 @@ const (
 // at a point in time. Assets hold the latest state; observations hold the
 // timeline used for rescan diffing and change detection.
 type Observation struct {
-	ID           string         `json:"id"`
-	ScanID       string         `json:"scan_id"`
-	StageID      string         `json:"stage_id"`
-	Capability   string         `json:"capability"`
-	SubjectType  asset.Type     `json:"subject_type"`
-	SubjectValue string         `json:"subject_value"`
-	State        string         `json:"state"` // open|closed|alive|dead|new|gone|present
-	Attrs        map[string]any `json:"attrs,omitempty"`
-	ObservedAt   time.Time      `json:"observed_at"`
+	ID           string     `json:"id"`
+	ScanID       string     `json:"scan_id"`
+	StageID      string     `json:"stage_id"`
+	Capability   string     `json:"capability"`
+	SubjectType  asset.Type `json:"subject_type"`
+	SubjectValue string     `json:"subject_value"`
+	// State is the observation lifecycle/idempotency discriminator
+	// (open|closed|alive|dead|new|gone|present, or js_body:<sha256> for a
+	// content-addressed JS document version).
+	State      string         `json:"state"`
+	Attrs      map[string]any `json:"attrs,omitempty"`
+	ObservedAt time.Time      `json:"observed_at"`
 }
 
 type Endpoint struct {

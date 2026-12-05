@@ -5,10 +5,6 @@ export function fetchListProxies() {
   return request<Api.Proxy.ProxiesResponse>({ url: '/proxies' })
 }
 
-export function fetchGetProxy(id: string) {
-  return request<Api.Proxy.ProxyItem>({ url: `/proxies/${id}` })
-}
-
 /** Platform default proxy (empty id = none). */
 export function fetchGetDefaultProxy() {
   return request<Api.Proxy.DefaultProxy>({ url: '/settings/proxy-default' })

@@ -19,7 +19,7 @@ func NewSettingsRepo(db *sql.DB) *SettingsRepo { return &SettingsRepo{db: db} }
 // from "no override" — the service layer decides how to treat it).
 func (r *SettingsRepo) GetSetting(ctx context.Context, key string) (value string, set bool, err error) {
 	var v string
-	err = r.db.QueryRowContext(ctx, `SELECT value FROM settings WHERE key = ?`, key).Scan(&v)
+	err = r.db.QueryRowContext(ctx, `SELECT value FROM settings WHERE key = $1`, key).Scan(&v)
 	if err == sql.ErrNoRows {
 		return "", false, nil
 	}
@@ -32,14 +32,14 @@ func (r *SettingsRepo) GetSetting(ctx context.Context, key string) (value string
 // SetSetting upserts the override value for key.
 func (r *SettingsRepo) SetSetting(ctx context.Context, key, value string) error {
 	_, err := r.db.ExecContext(ctx, `
-INSERT INTO settings (key, value, updated_at) VALUES (?, ?, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+INSERT INTO settings (key, value, updated_at) VALUES ($1, $2, $3)
 ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
-		key, value)
+		key, value, formatTime(nowUTC()))
 	return err
 }
 
 // DeleteSetting removes the override for key (yaml fallback resumes).
 func (r *SettingsRepo) DeleteSetting(ctx context.Context, key string) error {
-	_, err := r.db.ExecContext(ctx, `DELETE FROM settings WHERE key = ?`, key)
+	_, err := r.db.ExecContext(ctx, `DELETE FROM settings WHERE key = $1`, key)
 	return err
 }

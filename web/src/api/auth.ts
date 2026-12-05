@@ -1,5 +1,4 @@
 import { request } from './http'
-import { requestRefreshToken } from './refresh-session'
 
 /** Login with a console account. */
 export function fetchLogin(userName: string, password: string) {
@@ -32,12 +31,4 @@ export function fetchRegister(userName: string, password: string) {
 /** Whether a system_admin account already exists. */
 export function fetchSetupStatus() {
   return request<Api.Auth.SetupStatus>({ url: '/auth/setup-status' })
-}
-
-/**
- * Exchange a refresh token for a new pair. Low-level callers usually use the
- * shared session refresh instead; this export preserves the legacy API.
- */
-export function fetchRefreshToken(refreshToken: string) {
-  return requestRefreshToken(refreshToken)
 }

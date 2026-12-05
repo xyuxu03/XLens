@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/xyuxu/xlens/internal/capability"
+	"github.com/xyuxu/xlens/internal/capability/capabilitytest"
 	"github.com/xyuxu/xlens/internal/core/asset"
 	"github.com/xyuxu/xlens/internal/scanner/exec"
 	"github.com/xyuxu/xlens/internal/scanner/model"
@@ -167,7 +168,7 @@ func TestGenerateExecutor(t *testing.T) {
 	store := storagetest.Open(t)
 	storagetest.SeedProject(t, store, "p1")
 	storagetest.SeedScan(t, store, "p1", "s1")
-	gen := &capability.FakeGenerator{Candidates: []string{"a.example.com", "b.example.com"}}
+	gen := &capabilitytest.FakeGenerator{Candidates: []string{"a.example.com", "b.example.com"}}
 	e := exec.Generate(gen, exec.GeneratorQuery(policy.ExecutionPolicy{}, policy.BruteforceOptions{})).WithOutputs(store)
 	job := &model.Job{ScanID: "s1", StageID: "st-s1", Capability: "generate", Inputs: json.RawMessage(`[{"name":"example.com"}]`)}
 
@@ -202,7 +203,7 @@ func TestExecutorRateThrottle(t *testing.T) {
 	for i := range 6 {
 		names = append(names, model.ResolveName{Name: "host" + string(rune('a'+i)) + ".example.com"})
 	}
-	res := &capability.FakeResolver{Results: map[string]capability.ResolveResult{}}
+	res := &capabilitytest.FakeResolver{Results: map[string]capability.ResolveResult{}}
 	e := exec.Resolve(res, exec.ResolveQuery(policy.ExecutionPolicy{}, policy.DNSOptions{})).
 		WithRate(ctl, rate.ClassQPS)
 

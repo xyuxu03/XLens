@@ -34,10 +34,10 @@ func TestFuzzFindsPathsAndSkipsBaseline(t *testing.T) {
 	a := New(Config{Threads: 4, Timeout: 5 * time.Second, MaxRequests: 100}, nil)
 	var got []capability.FuzzResult
 	err := a.Fuzz(context.Background(), capability.FuzzQuery{
-		Roots:    []string{srv.URL},
-		Wordlist: "admin,api,missing",
-		Rate:     4,
-		MaxTime:  5 * time.Second,
+		Roots:   []string{srv.URL},
+		Words:   []string{"admin", "api", "missing"},
+		Rate:    4,
+		MaxTime: 5 * time.Second,
 	}, func(r capability.FuzzResult) error {
 		got = append(got, r)
 		return nil
@@ -62,7 +62,7 @@ func TestFuzzSkipsWildcardResponses(t *testing.T) {
 	a := New(Config{Threads: 4, Timeout: 5 * time.Second, MaxRequests: 100}, nil)
 	count := 0
 	err := a.Fuzz(context.Background(), capability.FuzzQuery{
-		Roots: []string{srv.URL}, Wordlist: "a,b,c,d", Rate: 4, MaxTime: 5 * time.Second,
+		Roots: []string{srv.URL}, Words: []string{"a", "b", "c", "d"}, Rate: 4, MaxTime: 5 * time.Second,
 	}, func(capability.FuzzResult) error {
 		count++
 		return nil
@@ -71,7 +71,7 @@ func TestFuzzSkipsWildcardResponses(t *testing.T) {
 	require.Zero(t, count, "wildcard/catch-all responses must be suppressed")
 }
 
-func TestLoadWordlistInlineAndExtensions(t *testing.T) {
+func TestFuzzQueryWordsFallbackToDefaultWordlist(t *testing.T) {
 	// Install a rule-data loader pointing at the repo's fuzz-paths.txt so
 	// the runtime rule-loading path works in tests.
 	dataDir := t.TempDir()
@@ -81,7 +81,8 @@ func TestLoadWordlistInlineAndExtensions(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(dataDir, "rules", "dicts", "fuzz-paths.txt"), wl, 0o644))
 	SetRuleLoader(rulesdata.New(dataDir, nil))
 
-	require.Equal(t, []string{"a", "b", "c"}, LoadWordlist("a,b,c"))
-	require.NotEmpty(t, LoadWordlist(""))
+	// An empty query wordlist falls back to the embedded seed dictionary;
+	// a non-empty one is used verbatim.
+	require.NotEmpty(t, DefaultWordlist())
 	require.Equal(t, []string{".php", ".bak"}, splitList("php,bak"))
 }

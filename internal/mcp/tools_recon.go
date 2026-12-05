@@ -26,7 +26,7 @@ import (
 	"github.com/xyuxu/xlens/internal/service/scan"
 )
 
-// registerReconTools is the AI-first task surface. It deliberately hides
+// registerReconTools is the recon task surface. It deliberately hides
 // projects, pipelines, stages and policy snapshots behind six semantic tools;
 // the older discover/create/query tools remain available for power users.
 // Every operation still goes through the same service layer as REST.
@@ -322,7 +322,7 @@ func reconRunStatus(ctx context.Context, svc *service.Services, runID string) (m
 	}
 	out := map[string]any{
 		"run_id": detail.ID, "project_id": detail.ProjectID, "name": detail.Name,
-		"status": detail.Status, "execution_mode": detail.ExecutionMode, "progress": detail.Progress,
+		"status": detail.Status, "progress": detail.Progress,
 		"started_at": detail.StartedAt, "finished_at": detail.FinishedAt,
 	}
 	if detail.Error != "" {
@@ -332,7 +332,7 @@ func reconRunStatus(ctx context.Context, svc *service.Services, runID string) (m
 	stageViews := make([]map[string]any, 0, len(detail.Stages))
 	for _, st := range detail.Stages {
 		stageViews = append(stageViews, map[string]any{
-			"name": st.Name, "ordinal": st.Ordinal, "status": st.Status, "round": st.Round,
+			"name": st.Name, "ordinal": st.Ordinal, "status": st.Status,
 			"jobs": st.TotalJobs, "done_jobs": st.DoneJobs, "failed_jobs": st.FailedJobs,
 			"findings": st.Findings, "error": st.Error,
 			"started_at": st.StartedAt, "finished_at": st.FinishedAt,
@@ -353,7 +353,6 @@ func reconRunStatus(ctx context.Context, svc *service.Services, runID string) (m
 	if stats, err := reconSubdomainStats(ctx, svc, detail.ProjectID, detail.ID); err == nil {
 		out["subdomain_stats"] = stats
 	}
-	out["passive_provider_credentials"] = svc.SubfinderConfigured
 	return out, nil
 }
 
@@ -384,7 +383,6 @@ func reconBatchStatus(ctx context.Context, svc *service.Services, runID string) 
 		"scan_ids": view.Batch.ScanIDs, "scans": scans,
 		"started_at": view.Batch.CreatedAt, "finished_at": view.Batch.FinishedAt,
 		"terminal": terminal, "core_done": terminal, "enhancement_done": terminal,
-		"passive_provider_credentials": svc.SubfinderConfigured,
 	}
 	if results != nil {
 		out["asset_counts"] = results.AssetCounts

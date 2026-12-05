@@ -6,24 +6,18 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
-	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 
 	"github.com/xyuxu/xlens/internal/enrich/github"
 	"github.com/xyuxu/xlens/internal/enrich/monitor"
-	"github.com/xyuxu/xlens/internal/storage"
+	"github.com/xyuxu/xlens/internal/storage/storagetest"
 )
 
 func TestIntelMonitorRunDeduplicates(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "test.db")
+	store := storagetest.Open(t)
 	ctx := context.Background()
-	require.NoError(t, storage.Migrate(ctx, path))
-	db, err := storage.Connect(ctx, path)
-	require.NoError(t, err)
-	defer db.Close()
-	store := storage.NewStore(db)
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(map[string]any{

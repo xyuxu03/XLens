@@ -17,7 +17,7 @@ import {
   ShieldAlert,
   type LucideIcon,
 } from 'lucide-react'
-import { downloadCsv } from '@/lib/csv'
+import { SEVERITY_LABELS, SEVERITY_ORDER } from '@/components/shared'
 
 /** 维度筛选字段：attr → `attr_<key>`，status → `status_code`，auth → `auth_required` */
 export type AssetFilterField = {
@@ -271,13 +271,10 @@ export function dimensionCount(
   return dimension.types.reduce((sum, type) => sum + (counts[type] ?? 0), 0)
 }
 
-export const SEVERITY_OPTIONS = [
-  { label: '严重', value: 'critical' },
-  { label: '高危', value: 'high' },
-  { label: '中危', value: 'medium' },
-  { label: '低危', value: 'low' },
-  { label: '信息', value: 'info' },
-]
+export const SEVERITY_OPTIONS = SEVERITY_ORDER.map((severity) => ({
+  label: SEVERITY_LABELS[severity],
+  value: severity,
+}))
 
 export const SINCE_OPTIONS = [
   { label: '不限时间', value: '' },
@@ -308,7 +305,7 @@ export type AssetsSearch = {
   f: string
 }
 
-export type BuildAssetQueryOptions = {
+type BuildAssetQueryOptions = {
   dimension: AssetDimension
   projectId?: string
   search?: string
@@ -448,24 +445,4 @@ export function dimensionIsScannable(dimension: AssetDimension): boolean {
     dimension.types.length > 0 &&
     dimension.types.every((type) => SCANNABLE_TYPES.has(type))
   )
-}
-
-/** 导出当前维度资产为 CSV（含公式中和） */
-export function exportAssetsCsv(
-  assets: Api.Asset.Asset[],
-  dimension: AssetDimension
-) {
-  const rows = assets.map((asset) => [
-    asset.type,
-    asset.value,
-    asset.source ?? '',
-    JSON.stringify(asset.attrs ?? {}),
-    asset.tags?.join(' ') ?? '',
-    asset.first_seen,
-    asset.last_seen,
-  ])
-  downloadCsv(`xlens-assets-${dimension.key}-${Date.now()}.csv`, [
-    ['type', 'value', 'source', 'attrs', 'tags', 'first_seen', 'last_seen'],
-    ...rows,
-  ])
 }

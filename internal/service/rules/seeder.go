@@ -23,22 +23,18 @@ import (
 var seedAssets *rulesdata.Loader
 
 // UseSeedAssets installs the runtime rule-data loader. Called once from
-// cmd/xlens after the data directory is resolved.
+// cmd/xlens after the data directory is resolved; the dictionary catalog's
+// seeds are read through the same loader (DictionaryService.Seed).
 func UseSeedAssets(loader *rulesdata.Loader) { seedAssets = loader }
 
-// SeedBuiltinRuleAssets syncs the bundled wordlists, Nuclei templates and
-// fingerprint rules on every boot. Product-owned namespaces are refreshed on
-// upgrade; custom and community-synced content is never touched.
-//
-// The Nuclei set mixes home-grown exposure checks with signatures translated
-// from the chaitin/xray community PoCs. Xray's YAML DSL is not executable by
-// the embedded Nuclei engine, so only constrained passive checks are ported:
-// single-rule pure-GET probes without writes, payloads or interactsh.
-// Original authors and source links are credited in each template's metadata.
-func SeedBuiltinRuleAssets(ctx context.Context, loader *rulesdata.Loader, dataDir, templateRoot string, cdns *CDNService, fps *FingerprintService) (map[string]int, error) {
+// SeedBuiltinRuleAssets loads bundled rule data on every boot. Nuclei templates
+// already live directly in <data>/rules/nuclei alongside the binary's data
+// bundle, so there is no secondary template namespace or boot-time copy.
+// Dictionary seeding is owned by DictionaryService.Seed.
+func SeedBuiltinRuleAssets(ctx context.Context, loader *rulesdata.Loader, templateRoot string, cdns *CDNService, fps *FingerprintService) (map[string]int, error) {
 	if loader != nil {
 		UseSeedAssets(loader)
-		// The fingerprint package reads webapp.json/fscan.json from the
+		// The fingerprint package reads fingerprints/webapp.json from the
 		// same seed loader; install it so CatalogRules/MatchBuiltin find
 		// the corpora without a separate wiring step.
 		fingerprint.SetRuleLoader(loader)
@@ -46,11 +42,6 @@ func SeedBuiltinRuleAssets(ctx context.Context, loader *rulesdata.Loader, dataDi
 	counts := map[string]int{}
 	var errs []error
 
-	if n, err := seedDictionaries(dataDir); err != nil {
-		errs = append(errs, fmt.Errorf("dictionaries: %w", err))
-	} else {
-		counts["dictionaries"] = n
-	}
 	if n, err := seedNucleiTemplates(templateRoot); err != nil {
 		errs = append(errs, fmt.Errorf("nuclei: %w", err))
 	} else {
@@ -75,7 +66,7 @@ func seedCDNRules(ctx context.Context, svc *CDNService) (int, error) {
 	if svc == nil || seedAssets == nil {
 		return 0, nil
 	}
-	data, err := seedAssets.ReadFile("cdn.json")
+	data, err := seedAssets.ReadFile("cdn", "cdn.json")
 	if err != nil || data == nil {
 		return 0, err
 	}
@@ -86,91 +77,45 @@ func seedCDNRules(ctx context.Context, svc *CDNService) (int, error) {
 	return svc.SeedBuiltin(ctx, rules)
 }
 
-// seedDictionaries rewrites the bundled wordlists on every boot so upgraded
-// binaries push refreshed lists. A same-named operator edit is overwritten —
-// custom lists belong under other filenames.
-func seedDictionaries(dataDir string) (int, error) {
-	if seedAssets == nil {
-		return 0, nil
-	}
-	root := filepath.Join(dataDir, "dictionaries")
-	entries, err := seedAssets.ReadDir("dicts", "dictionaries")
-	if err != nil || entries == nil {
-		return 0, err
-	}
-	if err := os.MkdirAll(root, 0o755); err != nil {
-		return 0, err
-	}
-	store := NewDictionaryStore(root)
-	seeded := 0
-	for _, e := range entries {
-		if e.IsDir() {
-			continue
-		}
-		dst, err := store.path(strings.TrimSuffix(e.Name(), ".txt"))
-		if err != nil {
-			return seeded, err
-		}
-		data, err := seedAssets.ReadFile("dicts", "dictionaries", e.Name())
-		if err != nil {
-			return seeded, err
-		}
-		if err := atomicWriteFile(dst, data, 0o644); err != nil {
-			return seeded, err
-		}
-		seeded++
-	}
-	return seeded, nil
-}
-
-// seedNucleiTemplates rewrites the bundled templates into the xlens-seeds/
-// namespace on every boot, so an upgraded binary pushes refreshed signatures.
-// Operator content under custom/ and synced community templates is untouched.
+// seedNucleiTemplates removes the retired xlens-seeds namespace and counts
+// the valid templates already present in the unified template root. Full
+// upstream templates and the curated self-collected set share this directory;
+// custom/ and community-synced content is never removed or rewritten.
 func seedNucleiTemplates(templateRoot string) (int, error) {
-	if strings.TrimSpace(templateRoot) == "" || seedAssets == nil {
+	if strings.TrimSpace(templateRoot) == "" {
 		return 0, nil
 	}
-	store := NewTemplateStore(templateRoot)
-	entries, err := seedAssets.ReadDir("nuclei")
-	if err != nil || entries == nil {
+	if err := os.RemoveAll(filepath.Join(templateRoot, "xlens-seeds")); err != nil {
 		return 0, err
 	}
-	seeded := 0
-	wanted := make(map[string]struct{}, len(entries))
-	for _, e := range entries {
-		if e.IsDir() {
-			continue
-		}
-		wanted[e.Name()] = struct{}{}
-		data, err := seedAssets.ReadFile("nuclei", e.Name())
+	count := 0
+	err := filepath.WalkDir(templateRoot, func(path string, d os.DirEntry, err error) error {
 		if err != nil {
-			return seeded, err
+			if errors.Is(err, os.ErrNotExist) {
+				return nil
+			}
+			return err
 		}
-		if _, err := store.Import("xlens-seeds/"+e.Name(), data); err != nil {
-			return seeded, err
+		if d.IsDir() || !d.Type().IsRegular() {
+			return nil
 		}
-		seeded++
+		ext := strings.ToLower(filepath.Ext(path))
+		if ext != ".yaml" && ext != ".yml" {
+			return nil
+		}
+		data, err := os.ReadFile(path) // #nosec G304 -- operator-configured template root
+		if err != nil {
+			return err
+		}
+		if _, err := ParseNucleiTemplate(data); err == nil {
+			count++
+		}
+		return nil
+	})
+	if errors.Is(err, os.ErrNotExist) {
+		return 0, nil
 	}
-	// Retired bundled templates must disappear on upgrade; otherwise an old
-	// file (including its stale metadata) keeps loading forever.
-	if names, err := os.ReadDir(filepath.Join(templateRoot, "xlens-seeds")); err == nil {
-		for _, n := range names {
-			if n.IsDir() {
-				continue
-			}
-			ext := strings.ToLower(filepath.Ext(n.Name()))
-			if ext != ".yaml" && ext != ".yml" {
-				continue
-			}
-			if _, ok := wanted[n.Name()]; ok {
-				continue
-			}
-			if err := os.Remove(filepath.Join(templateRoot, "xlens-seeds", n.Name())); err != nil && !errors.Is(err, os.ErrNotExist) {
-				return seeded, err
-			}
-		}
-	}
-	return seeded, nil
+	return count, err
 }
 
 // seedFingerprints imports the bundled rule set on first boot only. After
@@ -189,7 +134,7 @@ func seedFingerprints(ctx context.Context, svc *FingerprintService) (int, error)
 			return 0, nil
 		}
 	}
-	data, err := seedAssets.ReadFile("fingerprints.json")
+	data, err := seedAssets.ReadFile("fingerprints", "fingerprints.json")
 	if err != nil || data == nil {
 		return 0, err
 	}

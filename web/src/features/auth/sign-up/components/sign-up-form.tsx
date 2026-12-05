@@ -4,7 +4,7 @@ import { useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { useNavigate } from '@tanstack/react-router'
 import { fetchRegister } from '@/api'
-import { AlertCircle, Loader2, UserPlus } from 'lucide-react'
+import { AlertCircle, Loader2 } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
@@ -129,8 +129,8 @@ export function SignUpForm({
             </FormItem>
           )}
         />
-        <Button type='submit' className='mt-2' disabled={isLoading}>
-          {isLoading ? <Loader2 className='animate-spin' /> : <UserPlus />}
+        <Button type='submit' className='mt-2 w-full' disabled={isLoading}>
+          {isLoading ? <Loader2 className='animate-spin' /> : null}
           {isLoading ? '正在初始化…' : '创建管理员并进入控制台'}
         </Button>
       </form>

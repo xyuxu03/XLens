@@ -235,6 +235,7 @@ export function ScanDetail() {
                 summary={summaryQuery.data}
                 targets={targetsQuery.data}
                 projectName={projectName}
+                strategyTitle={strategyTitles[scan.pipeline] ?? scan.pipeline}
               />
             </TabsContent>
 

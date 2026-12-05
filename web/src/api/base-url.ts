@@ -14,7 +14,7 @@ function trimTrailingSlash(value: string): string {
   return value.replace(/\/+$/, '')
 }
 
-export function resolveApiBaseURL(): string {
+function resolveApiBaseURL(): string {
   if (import.meta.env.DEV) return API_PREFIX
 
   const configured = trimTrailingSlash(
@@ -25,7 +25,7 @@ export function resolveApiBaseURL(): string {
 
 export const API_BASE_URL = resolveApiBaseURL()
 
-/** Join the api base with a backend path (`/scans`, `/ai/chat`, …). */
+/** Join the api base with a backend path (`/scans`, `/assets`, …). */
 export function apiUrl(
   path: string,
   params?: Record<string, string | number | boolean | null | undefined>

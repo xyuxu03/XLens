@@ -35,7 +35,7 @@ func TestScanQuerySearchAndStrategy(t *testing.T) {
 		}, nil))
 		require.NoError(t, store.CreateScan(ctx, &model.Scan{
 			ID: scanID, ProjectID: pid, TargetSetID: tsID, Pipeline: pipeline,
-			ExecutionMode: model.ExecutionRecipe, Policy: []byte(`{}`),
+			Policy: []byte(`{}`),
 			Status: model.ScanCompleted, CreatedAt: now,
 		}))
 	}
@@ -95,7 +95,7 @@ func TestScanQuerySearchCaseInsensitive(t *testing.T) {
 	}, nil))
 	require.NoError(t, store.CreateScan(ctx, &model.Scan{
 		ID: "sc-ci-" + suffix, ProjectID: pid, TargetSetID: tsID, Pipeline: "DNS",
-		ExecutionMode: model.ExecutionRecipe, Policy: []byte(`{}`),
+		Policy: []byte(`{}`),
 		Status: model.ScanCompleted, CreatedAt: now,
 	}))
 

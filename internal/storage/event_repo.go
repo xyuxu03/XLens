@@ -17,24 +17,45 @@ type EventRepo struct {
 func NewEventRepo(db *sql.DB) *EventRepo { return &EventRepo{db: db} }
 
 func (r *EventRepo) AppendEvent(ctx context.Context, ev *model.ScanEvent) (int64, error) {
-	res, err := r.db.ExecContext(ctx, `
-INSERT INTO scan_event (scan_id, type, payload, created_at)
-VALUES (?, ?, ?, ?)`,
-		ev.ScanID, ev.Type, mustJSON(ev.Payload), formatTime(ev.CreatedAt))
-	if err != nil {
+	var seq int64
+	if err := appendEventTx(ctx, r.db, ev, &seq); err != nil {
 		return 0, err
 	}
-	return res.LastInsertId()
+	return seq, nil
+}
+
+// eventQuerier is satisfied by *sql.DB (autocommit) and *sql.Tx (inside the
+// finding-batch transaction).
+type eventQuerier interface {
+	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
+}
+
+// appendEventTx inserts one scan_event and records the assigned sequence
+// number on the event. Batch appends call it in input order: the BIGSERIAL
+// primary key keeps seq globally monotonic and insertion-ordered, and
+// running inside one transaction makes a batch's whole event group visible
+// atomically to the notification cursor.
+func appendEventTx(ctx context.Context, q eventQuerier, ev *model.ScanEvent, seq *int64) error {
+	err := q.QueryRowContext(ctx, `
+INSERT INTO scan_event (scan_id, type, payload, created_at)
+VALUES ($1, $2, $3, $4)
+RETURNING seq`,
+		ev.ScanID, ev.Type, mustJSON(ev.Payload), formatTime(ev.CreatedAt)).Scan(seq)
+	if err != nil {
+		return err
+	}
+	ev.Seq = *seq
+	return nil
 }
 
 // ListEventsByType returns events of one type after sinceSeq (dense paging
 // over a sparse feed — asset_discovered, M5.1).
 func (r *EventRepo) ListEventsByType(ctx context.Context, scanID string, sinceSeq int64, evType string, limit int) ([]*model.ScanEvent, error) {
-	sqlStr := `SELECT seq, scan_id, type, payload, created_at FROM scan_event WHERE scan_id = ? AND seq > ? AND type = ? ORDER BY seq`
+	sqlStr := `SELECT seq, scan_id, type, payload, created_at FROM scan_event WHERE scan_id = $1 AND seq > $2 AND type = $3 ORDER BY seq`
 	args := []any{scanID, sinceSeq, evType}
 	if limit > 0 {
 		args = append(args, limit)
-		sqlStr += " LIMIT ?"
+		sqlStr += " LIMIT $" + itoa(len(args))
 	}
 	rows, err := r.db.QueryContext(ctx, sqlStr, args...)
 	if err != nil {
@@ -68,11 +89,11 @@ func scanEventRow(row *sql.Rows) (*model.ScanEvent, error) {
 // ListEventsSince returns events across all scans after the global seq cursor
 // (the notification worker feed, M11).
 func (r *EventRepo) ListEventsSince(ctx context.Context, seq int64, limit int) ([]*model.ScanEvent, error) {
-	sqlStr := `SELECT seq, scan_id, type, payload, created_at FROM scan_event WHERE seq > ? ORDER BY seq`
+	sqlStr := `SELECT seq, scan_id, type, payload, created_at FROM scan_event WHERE seq > $1 ORDER BY seq`
 	args := []any{seq}
 	if limit > 0 {
 		args = append(args, limit)
-		sqlStr += " LIMIT ?"
+		sqlStr += " LIMIT $" + itoa(len(args))
 	}
 	rows, err := r.db.QueryContext(ctx, sqlStr, args...)
 	if err != nil {
@@ -104,17 +125,18 @@ func (r *EventRepo) listGlobalEvents(ctx context.Context, beforeSeq, sinceSeq in
 	}
 	where := []string{}
 	args := []any{}
+	arg := func(v any) string {
+		args = append(args, v)
+		return "$" + itoa(len(args))
+	}
 	if beforeSeq > 0 {
-		where = append(where, "seq < ?")
-		args = append(args, beforeSeq)
+		where = append(where, "seq < "+arg(beforeSeq))
 	}
 	if sinceSeq > 0 {
-		where = append(where, "seq > ?")
-		args = append(args, sinceSeq)
+		where = append(where, "seq > "+arg(sinceSeq))
 	}
 	if eventType = strings.TrimSpace(eventType); eventType != "" {
-		where = append(where, "type = ?")
-		args = append(args, eventType)
+		where = append(where, "type = "+arg(eventType))
 	}
 	sqlStr := `SELECT seq, scan_id, type, payload, created_at FROM scan_event`
 	if len(where) > 0 {
@@ -125,8 +147,8 @@ func (r *EventRepo) listGlobalEvents(ctx context.Context, beforeSeq, sinceSeq in
 	} else {
 		sqlStr += " ORDER BY seq"
 	}
-	sqlStr += " LIMIT ?"
 	args = append(args, limit)
+	sqlStr += " LIMIT $" + itoa(len(args))
 	rows, err := r.db.QueryContext(ctx, sqlStr, args...)
 	if err != nil {
 		return nil, err
@@ -135,11 +157,11 @@ func (r *EventRepo) listGlobalEvents(ctx context.Context, beforeSeq, sinceSeq in
 }
 
 func (r *EventRepo) ListEvents(ctx context.Context, scanID string, sinceSeq int64, limit int) ([]*model.ScanEvent, error) {
-	sqlStr := `SELECT seq, scan_id, type, payload, created_at FROM scan_event WHERE scan_id = ? AND seq > ? ORDER BY seq`
+	sqlStr := `SELECT seq, scan_id, type, payload, created_at FROM scan_event WHERE scan_id = $1 AND seq > $2 ORDER BY seq`
 	args := []any{scanID, sinceSeq}
 	if limit > 0 {
 		args = append(args, limit)
-		sqlStr += " LIMIT ?"
+		sqlStr += " LIMIT $" + itoa(len(args))
 	}
 	rows, err := r.db.QueryContext(ctx, sqlStr, args...)
 	if err != nil {
@@ -160,7 +182,7 @@ func (r *EventRepo) ListEvents(ctx context.Context, scanID string, sinceSeq int6
 // PruneEvents deletes events older than the cutoff (scan_event retention,
 // ADR 0007) and returns the number of removed rows.
 func (r *EventRepo) PruneEvents(ctx context.Context, before time.Time) (int64, error) {
-	res, err := r.db.ExecContext(ctx, `DELETE FROM scan_event WHERE created_at < ?`, formatTime(before))
+	res, err := r.db.ExecContext(ctx, `DELETE FROM scan_event WHERE created_at < $1`, formatTime(before))
 	if err != nil {
 		return 0, err
 	}

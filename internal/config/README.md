@@ -18,26 +18,25 @@
 | config.go | `Config` 及全部子结构、`defaults()`、`Load`、`validate`、`EngineConfig.For` |
 | generate.go | `GenerateToken` 与首次运行 `WriteDefault`（含带注释的 YAML 模板） |
 | config_test.go | 默认值、文件覆盖、环境变量覆盖、校验拒绝 |
-| http_auth_test.go | HTTP Basic Auth 配置、必填校验与环境变量覆盖 |
+
 
 ## 对外契约（Use this package）
 
 | 入口 | 行为与语义 |
 |---|---|
-| `Load(path string) (*Config, error)` | `path` 为空时只加载默认值与环境变量；非空时叠加 YAML。环境变量前缀 `XLENS_`，前缀去掉后转小写，`__` 映射为 `.`（如 `XLENS_DATABASE__PATH` → `database.path`）。任何阶段失败都返回带上下文的错误（`load defaults:` / `load <path>:` / `load env:` / `unmarshal:`），校验失败返回具体字段错误 |
+| `Load(path string) (*Config, error)` | `path` 为空时只加载默认值与环境变量；非空时叠加 YAML。环境变量前缀 `XLENS_`，前缀去掉后转小写，`__` 映射为 `.`（如 `XLENS_DATABASE__DSN` → `database.dsn`）。任何阶段失败都返回带上下文的错误（`load defaults:` / `load <path>:` / `load env:` / `unmarshal:`），校验失败返回具体字段错误 |
 | `(*EngineConfig).For(capability string) CapabilityConfig` | 查 `Capabilities[capability]`；其中为 0 的 `Concurrency` / `Timeout` / `MaxAttempts` 分别用 `DefaultConcurrency`、`DefaultTimeout`、`DefaultMaxAttempts` 补齐；未配置的能力返回全默认值。不会修改接收者 |
 | `GenerateToken() (string, error)` | 用 `crypto/rand` 生成 24 字节并编码为 hex 的 token |
 | `WriteDefault(path string) (token string, err error)` | 生成新 token 并以 `O_CREATE|O_EXCL` 原子创建首次运行 YAML（目录 0750、文件 0600，写后 fsync）。目标已存在时返回 OS 错误，不覆盖；写失败清理不完整文件 |
 
 关键默认值（`defaults()`）：`listen=127.0.0.1:8080`、`log.level=info`、`log.format=text`、
-`events.retention_days=30`、`engine.default_concurrency=8`、`engine.default_timeout=15m`、
+`database.dsn=""`（运行模式必须显式设置）、`database.max_open_conns=16`、`database.max_idle_conns=8`、`database.conn_max_lifetime=30m`、`events.retention_days=30`、`engine.default_concurrency=8`、`engine.default_timeout=15m`、
 `engine.default_max_attempts=3`、`policy.default_preset=normal`、`adapters.nuclei.restrict_local_network=true`、
 `adapters.katana.known_files=all`、`adapters.katana.max_pages/max_results=2000`、
 `adapters.katana.max_body_bytes=8 MiB`、`auth.access_ttl=2h`、`auth.refresh_ttl=168h`、
-`http_auth.realm=Restricted`。`adapters.subfinder.sources` 默认是一组无需 API key 的被动源。
+`adapters.subfinder.sources` 默认是一组无需 API key 的被动源。HTTP 认证门禁是运行期设置，不进入配置文件。
 
-`validate()` 的硬性约束：`listen` 非空；`http_auth.enabled=true` 时用户名与密码必填；
-`http_auth.realm` 不得含换行；`events.retention_days >= 0`；`engine.default_concurrency >= 1`；
+`validate()` 的硬性约束：`listen` 非空；`events.retention_days >= 0`；`engine.default_concurrency >= 1`；
 `engine.default_max_attempts >= 1`；`policy.default_preset` 非空；所有 `engine.rate.*` 与
 `engine.capabilities.<name>.concurrency` 不得为负。
 
@@ -57,7 +56,7 @@ map，避免调用方改动污染后续加载。`WriteDefault` 是唯一写文�
 ## 依赖
 
 - 出：无 internal 依赖；使用 `github.com/knadh/koanf`（v2 + confmap/env/file provider + yaml parser）。
-- 入：`cmd/xlens`（`boot` 加载/生成配置）、`internal/api`（`HTTPBasicAuth(cfg config.HTTPAuthConfig)`）。
+- 入：`cmd/xlens`（`boot` 加载/生成配置）、`internal/api`（`HTTPAuthGate` 从设置表读取运行期开关）。
 - 红线：不应 import `internal/storage`、`internal/dirs` 或任何 adapter，保持纯配置层。
 
 ## 失败模式与日志
@@ -70,7 +69,6 @@ map，避免调用方改动污染后续加载。`WriteDefault` 是唯一写文�
 
 - `config_test.go`：`TestLoadDefaults`、`TestNucleiRestrictLocalNetworkOptOut`、
   `TestLoadFileOverride`（含 `Engine.For` 补默认值）、`TestEnvOverride`、`TestValidateRejects`。
-- `http_auth_test.go`：`TestHTTPAuthConfig`、`TestHTTPAuthRequiresCredentialsWhenEnabled`、
   `TestHTTPAuthEnvironmentOverride`。
 - 全部使用临时 YAML 与 `t.Setenv`，无网络依赖。
 
@@ -80,6 +78,7 @@ map，避免调用方改动污染后续加载。`WriteDefault` 是唯一写文�
 - `defaults()` 与 `defaultTemplate` 靠人工同步，没有生成或比对测试。
 - 数据根目录存在两套变量：`cmd/xlens` 显式读 `XLEN_DATA_DIR`，而本包的 `data_dir` 键可由
   `XLENS_DATA_DIR` 覆盖。两者语义不同（前者是目录解析覆盖，后者是配置项），易混淆。
+- SQLite 已移除；`database.dsn` 必须是 PostgreSQL 连接串。
 
 ## 延伸阅读
 

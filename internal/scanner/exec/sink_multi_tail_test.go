@@ -27,7 +27,8 @@ type multiSinkExtractor struct {
 func (m multiSinkExtractor) Extract(_ context.Context, _ capability.ExtractQuery,
 	emitAPI func(capability.ExtractCandidate) error,
 	emitSecret func(capability.SecretResult) error,
-	emitDomain func(capability.DomainResult) error) error {
+	emitDomain func(capability.DomainResult) error,
+	_ func(capability.JSDocumentResult) error) error {
 	for i := 0; i < m.apis; i++ {
 		if err := emitAPI(capability.ExtractCandidate{URL: "http://example.com/api", Method: "GET"}); err != nil {
 			return err
@@ -58,12 +59,12 @@ func TestAPIExtractFlushesEverySinkTailBatch(t *testing.T) {
 	storagetest.SeedProject(t, store, "p1")
 	storagetest.SeedScan(t, store, "p1", "s1")
 	job := &model.Job{
-		ID:         "job-multi-sink",
-		ScanID:     "s1",
-		StageID:    "st-s1",
-		Capability: "api_extract",
-		Inputs:     json.RawMessage(`[{"url":"http://example.com/docs","method":"GET","status_code":200}]`),
-		Policy:     json.RawMessage(`{"timeout":30000000000,"capability":{},"enforcement":{"egress":{"deny_private":false,"deny_metadata":true}}}`),
+		ID:          "job-multi-sink",
+		ScanID:      "s1",
+		StageID:     "st-s1",
+		Capability:  "api_extract",
+		Inputs:      json.RawMessage(`[{"url":"http://example.com/docs","method":"GET","status_code":200}]`),
+		Policy:      json.RawMessage(`{"timeout":30000000000,"capability":{},"enforcement":{"egress":{"deny_private":false,"deny_metadata":true}}}`),
 		MaxAttempts: 1,
 	}
 	created, err := store.EnqueueJob(context.Background(), job)
@@ -108,12 +109,12 @@ func TestAPIExtractFlushesEverySinkAcrossBatchBoundary(t *testing.T) {
 	storagetest.SeedProject(t, store, "p1")
 	storagetest.SeedScan(t, store, "p1", "s1")
 	job := &model.Job{
-		ID:         "job-multi-sink-boundary",
-		ScanID:     "s1",
-		StageID:    "st-s1",
-		Capability: "api_extract",
-		Inputs:     json.RawMessage(`[{"url":"http://example.com/docs","method":"GET","status_code":200}]`),
-		Policy:     json.RawMessage(`{"timeout":120000000000,"capability":{},"enforcement":{"egress":{"deny_private":false,"deny_metadata":true}}}`),
+		ID:          "job-multi-sink-boundary",
+		ScanID:      "s1",
+		StageID:     "st-s1",
+		Capability:  "api_extract",
+		Inputs:      json.RawMessage(`[{"url":"http://example.com/docs","method":"GET","status_code":200}]`),
+		Policy:      json.RawMessage(`{"timeout":120000000000,"capability":{},"enforcement":{"egress":{"deny_private":false,"deny_metadata":true}}}`),
 		MaxAttempts: 1,
 	}
 	created, err := store.EnqueueJob(context.Background(), job)

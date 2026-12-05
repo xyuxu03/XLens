@@ -49,8 +49,8 @@ type Batch struct {
 	FinishedAt  *time.Time `json:"finished_at,omitempty"`
 }
 
-// BatchStore persists batches. It is optional (like PipelineStore) so minimal
-// test stores without batch support still satisfy model.Store.
+// BatchStore persists batches. It is optional so minimal test stores without
+// batch support still satisfy model.Store.
 type BatchStore interface {
 	CreateBatch(ctx context.Context, b *Batch) error
 	GetBatch(ctx context.Context, id string) (*Batch, error)

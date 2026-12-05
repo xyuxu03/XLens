@@ -1,220 +1,136 @@
 package storage
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"errors"
 	"fmt"
-	"io"
 	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"time"
 
-	_ "modernc.org/sqlite" // pure-Go SQLite driver (CGO-free static builds)
+	"github.com/jackc/pgx/v5/pgconn"
+	_ "github.com/jackc/pgx/v5/stdlib" // database/sql driver "pgx" (Connect and migrations)
 )
 
-// Connect opens the embedded SQLite database (the single storage engine,
-// ADR 0007). DSN is a file path (":memory:" for tests). WAL + busy_timeout
-// let the in-process workers/scheduler share the pool; write transactions
-// use BEGIN IMMEDIATE (see migrate.go).
-func Connect(ctx context.Context, path string) (*sql.DB, error) {
-	if path == "" {
-		return nil, fmt.Errorf("database path is empty")
+// ConnectOptions bounds the shared database/sql pool. Zero values keep the
+// production defaults.
+type ConnectOptions struct {
+	MaxOpenConns    int
+	MaxIdleConns    int
+	ConnMaxLifetime time.Duration
+}
+
+// Connect opens the single PostgreSQL database used by XLens. dsn is a
+// libpq/pgx connection string (postgres://... or keyword=value...). The
+// returned *sql.DB is a bounded pool; XLens is a single control-plane process
+// but workers and the scheduler share the pool.
+func Connect(ctx context.Context, dsn string) (*sql.DB, error) {
+	return ConnectWithOptions(ctx, dsn, ConnectOptions{})
+}
+
+// ConnectWithOptions is Connect with an explicit pool configuration.
+func ConnectWithOptions(ctx context.Context, dsn string, opts ConnectOptions) (*sql.DB, error) {
+	if err := validatePostgresDSN(dsn); err != nil {
+		return nil, err
 	}
-	if err := ensureDatabaseFile(path); err != nil {
-		return nil, fmt.Errorf("prepare sqlite file: %w", err)
-	}
-	dsn := buildDSN(path)
-	db, err := sql.Open("sqlite", dsn)
+	db, err := sql.Open("pgx", dsn)
 	if err != nil {
-		return nil, fmt.Errorf("open sqlite: %w", err)
+		return nil, fmt.Errorf("open postgres: %w", err)
 	}
-	// Workers, scheduler and REST share one process; a bounded pool with a
-	// generous busy timeout serializes writers cleanly.
-	db.SetMaxOpenConns(8)
-	db.SetMaxIdleConns(8)
-	db.SetConnMaxLifetime(0)
+	maxOpen := opts.MaxOpenConns
+	if maxOpen <= 0 {
+		maxOpen = 16
+	}
+	maxIdle := opts.MaxIdleConns
+	if maxIdle < 0 {
+		maxIdle = 0
+	} else if maxIdle == 0 {
+		maxIdle = 8
+	}
+	lifetime := opts.ConnMaxLifetime
+	if lifetime <= 0 {
+		lifetime = 30 * time.Minute
+	}
+	db.SetMaxOpenConns(maxOpen)
+	db.SetMaxIdleConns(maxIdle)
+	db.SetConnMaxLifetime(lifetime)
+	db.SetConnMaxIdleTime(5 * time.Minute)
 	pingCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	if err := db.PingContext(pingCtx); err != nil {
 		_ = db.Close()
-		return nil, fmt.Errorf("ping sqlite: %w", err)
+		return nil, fmt.Errorf("ping postgres: %w", err)
 	}
-	if err := verifySQLitePragmas(pingCtx, db, path); err != nil {
+	if err := verifyPostgres(pingCtx, db); err != nil {
 		_ = db.Close()
-		return nil, fmt.Errorf("sqlite pragma self-check: %w", err)
+		return nil, fmt.Errorf("postgres self-check: %w", err)
 	}
 	return db, nil
 }
 
-// ensureDatabaseFile gives program-created databases private permissions from
-// the outset. Existing files are deliberately never chmodded by XLens.
-func ensureDatabaseFile(path string) error {
-	filename, ok := DatabaseFilePath(path)
-	if !ok {
+func validatePostgresDSN(dsn string) error {
+	trimmed := strings.TrimSpace(dsn)
+	if trimmed == "" {
+		return fmt.Errorf("database DSN is empty; set database.dsn / XLENS_DATABASE__DSN to a PostgreSQL connection string")
+	}
+	if strings.HasPrefix(trimmed, "postgres://") || strings.HasPrefix(trimmed, "postgresql://") {
 		return nil
 	}
-	if err := os.MkdirAll(filepath.Dir(filename), 0o750); err != nil {
-		return err
+	// Keyword/value form, e.g. "host=127.0.0.1 port=5432 dbname=xlens".
+	for _, key := range []string{"host=", "dbname=", "user=", "service="} {
+		if strings.Contains(trimmed, key) {
+			return nil
+		}
 	}
-	f, err := os.OpenFile(filename, os.O_CREATE|os.O_RDWR, 0o600)
-	if err != nil {
-		return err
-	}
-	return f.Close()
+	return fmt.Errorf("unsupported database DSN: expected a PostgreSQL connection string (postgres://... or host=...); SQLite file paths are no longer accepted")
 }
 
-// DatabaseFilePath resolves the local file represented by a plain path or
-// file: DSN. It returns false for memory, read-only and non-local databases.
-func DatabaseFilePath(path string) (string, bool) {
-	base, rawQuery, _ := strings.Cut(path, "?")
-	query, _ := url.ParseQuery(rawQuery)
-	if mode := query.Get("mode"); mode == "memory" || mode == "ro" {
-		return "", false
+// verifyPostgres proves the connection is writable (not a hot standby) and
+// that the basic catalog is reachable, instead of treating a successful TCP
+// handshake as readiness.
+func verifyPostgres(ctx context.Context, db *sql.DB) error {
+	var one int
+	if err := db.QueryRowContext(ctx, `SELECT 1`).Scan(&one); err != nil {
+		return fmt.Errorf("select 1: %w", err)
 	}
-	if strings.HasPrefix(base, "file:") {
-		u, err := url.Parse(base)
-		if err != nil || (u.Host != "" && u.Host != "localhost") {
-			return "", false
-		}
-		if u.Path != "" {
-			base = u.Path
-		} else {
-			base = u.Opaque
-		}
-		if decoded, err := url.PathUnescape(base); err == nil {
-			base = decoded
-		}
+	if one != 1 {
+		return fmt.Errorf("select 1 returned %d", one)
 	}
-	if base == "" || base == ":memory:" {
-		return "", false
+	var recovery bool
+	if err := db.QueryRowContext(ctx, `SELECT pg_is_in_recovery()`).Scan(&recovery); err != nil {
+		return fmt.Errorf("pg_is_in_recovery: %w", err)
 	}
-	return base, true
-}
-
-// buildDSN turns a file path into a modernc DSN with the required PRAGMAs.
-// Existing DSN options are preserved, while safety-critical _pragma values are
-// replaced rather than silently discarded or allowed to contradict this list.
-func buildDSN(path string) string {
-	if path == ":memory:" {
-		return "file::memory:?mode=memory&cache=shared" + requiredPragmaQuery()
-	}
-	base := path
-	rawQuery := ""
-	if before, after, ok := strings.Cut(path, "?"); ok {
-		base, rawQuery = before, after
-	}
-	if !strings.HasPrefix(base, "file:") {
-		base = "file:" + base
-	}
-	q, err := url.ParseQuery(rawQuery)
-	if err != nil {
-		q = url.Values{}
-	}
-	q.Del("_pragma")
-	for _, pragma := range requiredPragmas {
-		q.Add("_pragma", pragma)
-	}
-	return base + "?" + q.Encode()
-}
-
-var requiredPragmas = []string{
-	"journal_mode(WAL)",
-	"busy_timeout(10000)",
-	"foreign_keys(1)",
-	"synchronous(NORMAL)",
-}
-
-func requiredPragmaQuery() string {
-	q := url.Values{}
-	for _, pragma := range requiredPragmas {
-		q.Add("_pragma", pragma)
-	}
-	return "&" + q.Encode()
-}
-
-func verifySQLitePragmas(ctx context.Context, db *sql.DB, path string) error {
-	conn, err := db.Conn(ctx)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = conn.Close() }()
-	checks := []struct {
-		name string
-		want int
-	}{
-		{name: "foreign_keys", want: 1},
-		{name: "busy_timeout", want: 10000},
-		{name: "synchronous", want: 1},
-	}
-	for _, check := range checks {
-		var got int
-		if err := conn.QueryRowContext(ctx, "PRAGMA "+check.name).Scan(&got); err != nil {
-			return fmt.Errorf("%s: %w", check.name, err)
-		}
-		if got != check.want {
-			return fmt.Errorf("%s=%d, want %d", check.name, got, check.want)
-		}
-	}
-	// In-memory SQLite cannot use WAL; all file-backed databases must do so.
-	if path != ":memory:" && !strings.Contains(path, "mode=memory") {
-		var journalMode string
-		if err := conn.QueryRowContext(ctx, "PRAGMA journal_mode").Scan(&journalMode); err != nil {
-			return fmt.Errorf("journal_mode: %w", err)
-		}
-		if !strings.EqualFold(journalMode, "wal") {
-			return fmt.Errorf("journal_mode=%s, want wal", journalMode)
-		}
+	if recovery {
+		return fmt.Errorf("database is a read-only replica (pg_is_in_recovery=true); point XLens at the primary")
 	}
 	return nil
 }
 
-// QuickCheck verifies SQLite's structural integrity and returns every failed
-// check row instead of treating a successfully executed query as proof.
-func QuickCheck(ctx context.Context, db *sql.DB) error {
-	rows, err := db.QueryContext(ctx, "PRAGMA quick_check")
-	if err != nil {
-		return fmt.Errorf("quick_check: %w", err)
-	}
-	defer func() { _ = rows.Close() }()
-	var failures []string
-	for rows.Next() {
-		var result string
-		if err := rows.Scan(&result); err != nil {
-			return fmt.Errorf("quick_check scan: %w", err)
-		}
-		if !strings.EqualFold(result, "ok") {
-			failures = append(failures, result)
-		}
-	}
-	if err := rows.Err(); err != nil {
-		return fmt.Errorf("quick_check rows: %w", err)
-	}
-	if len(failures) > 0 {
-		return fmt.Errorf("quick_check failed: %s", strings.Join(failures, "; "))
-	}
-	return nil
-}
-
-// Backup writes a transactionally consistent online snapshot with VACUUM INTO.
-// The destination is new, private, and independently quick_checked before it is
-// reported as successful. An interrupted/failed backup is removed.
-func Backup(ctx context.Context, db *sql.DB, destination string) error {
-	if db == nil {
-		return fmt.Errorf("source database is not configured")
+// Backup writes a transactionally consistent pg_dump custom-format archive.
+// The destination is new and private; an interrupted/failed dump is removed.
+// pg_dump is invoked with an argument vector (never a shell) under a bounded
+// context so an unresponsive server cannot hang the CLI forever.
+func Backup(ctx context.Context, dsn, destination string) error {
+	if err := validatePostgresDSN(dsn); err != nil {
+		return err
 	}
 	if strings.TrimSpace(destination) == "" {
 		return fmt.Errorf("backup destination is empty")
 	}
-	if err := QuickCheck(ctx, db); err != nil {
-		return err
+	destination, err := filepath.Abs(destination)
+	if err != nil {
+		return fmt.Errorf("resolve backup destination: %w", err)
 	}
 	if err := os.MkdirAll(filepath.Dir(destination), 0o750); err != nil {
-		return err
+		return fmt.Errorf("create backup directory: %w", err)
 	}
-	f, err := os.OpenFile(destination, os.O_CREATE|os.O_EXCL|os.O_RDWR, 0o600)
+	// Claim the path atomically so we never overwrite an operator's backup.
+	f, err := os.OpenFile(destination, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 	if err != nil {
 		return fmt.Errorf("create backup: %w", err)
 	}
@@ -228,173 +144,146 @@ func Backup(ctx context.Context, db *sql.DB, destination string) error {
 			_ = os.Remove(destination)
 		}
 	}()
-	conn, err := db.Conn(ctx)
+
+	tool, err := pgToolCommandFor(dsn)
 	if err != nil {
 		return err
 	}
-	defer func() { _ = conn.Close() }()
-	if _, err := conn.ExecContext(ctx, "VACUUM INTO ?", destination); err != nil {
-		return fmt.Errorf("vacuum into: %w", err)
+	dumpCtx, cancel := context.WithTimeout(ctx, 30*time.Minute)
+	defer cancel()
+	cmd := exec.CommandContext(dumpCtx, "pg_dump", // #nosec G204 -- fixed binary; sanitized DSN/path are argument-array values
+		"--format=custom",
+		"--no-owner",
+		"--no-privileges",
+		"--file="+destination,
+		tool.DSN,
+	)
+	cmd.Env = append(tool.Env, "PGCONNECT_TIMEOUT=10")
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	if err := cmd.Run(); err != nil {
+		return fmt.Errorf("pg_dump failed: %w: %s", err, sanitizeCommandOutput(stderr.String(), dsn, tool.Secret))
 	}
-	// VACUUM INTO may apply its own mode after creating the output. This file
-	// was created by us above, so tightening its mode is safe and intentional.
-	if err := os.Chmod(destination, 0o600); err != nil {
-		return err
-	}
-	if err := checkSQLiteFile(ctx, destination); err != nil {
+
+	// Validate the archive before reporting success. pg_restore --list parses
+	// the custom-format table of contents without touching a database.
+	if err := verifyDump(ctx, destination); err != nil {
 		return fmt.Errorf("verify backup: %w", err)
+	}
+	if err := os.Chmod(destination, 0o600); err != nil {
+		return fmt.Errorf("chmod backup: %w", err)
 	}
 	complete = true
 	return nil
 }
 
-func checkSQLiteFile(ctx context.Context, path string) error {
-	db, err := sql.Open("sqlite", buildDSN(path))
-	if err != nil {
-		return err
+func verifyDump(ctx context.Context, path string) error {
+	checkCtx, cancel := context.WithTimeout(ctx, 5*time.Minute)
+	defer cancel()
+	cmd := exec.CommandContext(checkCtx, "pg_restore", "--list", path) // #nosec G204 -- fixed binary; path is an argument
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	if err := cmd.Run(); err != nil {
+		return fmt.Errorf("pg_restore --list: %w: %s", err, sanitizeCommandOutput(stderr.String()))
 	}
-	defer func() { _ = db.Close() }()
-	if err := db.PingContext(ctx); err != nil {
-		return err
-	}
-	return QuickCheck(ctx, db)
+	return nil
 }
 
-// RestoreOffline validates source, copies it to a same-filesystem staging file,
-// quick_checks that file, then atomically replaces path. The caller must hold
-// the data-directory instance lock so no live control plane can use the DB.
-// The previous DB is retained and its path returned for manual rollback.
-func RestoreOffline(ctx context.Context, path, source string) (rollback string, retErr error) {
-	if path == "" || source == "" {
-		return "", fmt.Errorf("database and backup paths are required")
-	}
-	pathAbs, err := filepath.Abs(path)
-	if err != nil {
+// RestoreOffline restores a pg_dump archive into the configured PostgreSQL
+// database. The caller must hold the data-directory instance lock and stop
+// XLens; this function cannot make a running process safe. A pre-restore dump
+// is the caller's rollback artifact (see `xlens restore`).
+func RestoreOffline(ctx context.Context, dsn, source string) (string, error) {
+	if err := validatePostgresDSN(dsn); err != nil {
 		return "", err
+	}
+	if strings.TrimSpace(source) == "" {
+		return "", fmt.Errorf("restore source is empty")
 	}
 	sourceAbs, err := filepath.Abs(source)
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("resolve restore source: %w", err)
 	}
-	if pathAbs == sourceAbs {
-		return "", fmt.Errorf("restore source must differ from the live database")
+	st, err := os.Stat(sourceAbs)
+	if err != nil {
+		return "", fmt.Errorf("restore source: %w", err)
 	}
-	if err := checkSQLiteFile(ctx, sourceAbs); err != nil {
-		return "", fmt.Errorf("source backup: %w", err)
+	if st.IsDir() {
+		return "", fmt.Errorf("restore source must be a pg_dump archive file")
 	}
-	dir := filepath.Dir(pathAbs)
-	if err := os.MkdirAll(dir, 0o750); err != nil {
-		return "", err
+	if err := verifyDump(ctx, sourceAbs); err != nil {
+		return "", fmt.Errorf("source archive: %w", err)
 	}
-	staged, err := os.CreateTemp(dir, ".xlens-restore-*.db")
+
+	tool, err := pgToolCommandFor(dsn)
 	if err != nil {
 		return "", err
 	}
-	stagedPath := staged.Name()
-	if err := staged.Close(); err != nil {
-		_ = os.Remove(stagedPath)
-		return "", err
+	restoreCtx, cancel := context.WithTimeout(ctx, 60*time.Minute)
+	defer cancel()
+	cmd := exec.CommandContext(restoreCtx, "pg_restore", // #nosec G204 -- fixed binary; sanitized DSN/path are argument-array values
+		"--clean",
+		"--if-exists",
+		"--no-owner",
+		"--no-privileges",
+		"--single-transaction",
+		"--dbname="+tool.DSN,
+		sourceAbs,
+	)
+	cmd.Env = append(tool.Env, "PGCONNECT_TIMEOUT=10")
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	if err := cmd.Run(); err != nil {
+		return "", fmt.Errorf("pg_restore failed: %w: %s", err, sanitizeCommandOutput(stderr.String(), dsn, tool.Secret))
 	}
-	defer func() {
-		if retErr != nil {
-			_ = os.Remove(stagedPath)
-		}
-	}()
-	if err := copyPrivateFile(sourceAbs, stagedPath); err != nil {
-		return "", err
-	}
-	if err := checkSQLiteFile(ctx, stagedPath); err != nil {
-		return "", fmt.Errorf("staged restore: %w", err)
-	}
-	_ = os.Remove(stagedPath + "-wal")
-	_ = os.Remove(stagedPath + "-shm")
-
-	if _, err := os.Stat(pathAbs); err == nil {
-		// Flush any committed WAL left by a previous crash before copying the
-		// rollback image or retiring sidecars. The instance lock makes this safe.
-		if err := checkpointSQLiteFile(ctx, pathAbs); err != nil {
-			return "", fmt.Errorf("checkpoint current database: %w", err)
-		}
-		old, err := os.CreateTemp(dir, ".xlens-pre-restore-*.db")
-		if err != nil {
-			return "", err
-		}
-		rollback = old.Name()
-		if err := old.Close(); err != nil {
-			_ = os.Remove(rollback)
-			return "", err
-		}
-		if err := copyPrivateFile(pathAbs, rollback); err != nil {
-			_ = os.Remove(rollback)
-			return "", err
-		}
-	} else if !errors.Is(err, os.ErrNotExist) {
-		return "", err
-	}
-
-	// Old sidecars belong to the replaced inode and must never be replayed on
-	// the restored snapshot.
-	for _, sidecar := range []string{pathAbs + "-wal", pathAbs + "-shm"} {
-		if err := os.Remove(sidecar); err != nil && !errors.Is(err, os.ErrNotExist) {
-			return rollback, err
-		}
-	}
-	if err := os.Rename(stagedPath, pathAbs); err != nil {
-		return rollback, err
-	}
-	if err := checkSQLiteFile(ctx, pathAbs); err != nil {
-		_ = os.Remove(pathAbs)
-		_ = os.Remove(pathAbs + "-wal")
-		_ = os.Remove(pathAbs + "-shm")
-		if rollback != "" {
-			if restoreErr := os.Rename(rollback, pathAbs); restoreErr != nil {
-				return rollback, errors.Join(err, restoreErr)
-			}
-		}
-		return rollback, fmt.Errorf("restored database verification failed; rolled back: %w", err)
-	}
-	return rollback, nil
+	return "", nil
 }
 
-func checkpointSQLiteFile(ctx context.Context, path string) error {
-	db, err := sql.Open("sqlite", buildDSN(path))
-	if err != nil {
-		return err
+// sanitizeCommandOutput keeps external-tool errors useful without dumping an
+// unbounded log, a DSN, or a plaintext password into the CLI. Both the raw and
+// percent-encoded password forms are redacted because tool stderr may echo
+// either representation.
+func sanitizeCommandOutput(s string, secrets ...string) string {
+	s = strings.TrimSpace(s)
+	for _, secret := range secrets {
+		if secret == "" {
+			continue
+		}
+		replacements := []string{secret, "[redacted]"}
+		if escaped := url.QueryEscape(secret); escaped != secret {
+			replacements = append(replacements, escaped, "[redacted]")
+		}
+		if escaped := url.PathEscape(secret); escaped != secret {
+			replacements = append(replacements, escaped, "[redacted]")
+		}
+		s = strings.NewReplacer(replacements...).Replace(s)
 	}
-	defer func() { _ = db.Close() }()
-	if err := db.PingContext(ctx); err != nil {
-		return err
+	if s == "" {
+		return "(no stderr)"
 	}
-	if _, err := db.ExecContext(ctx, "PRAGMA wal_checkpoint(TRUNCATE)"); err != nil {
-		return err
+	const max = 4096
+	if len(s) > max {
+		s = s[:max] + "...(truncated)"
 	}
-	return db.Close()
+	return s
 }
 
-func copyPrivateFile(source, destination string) (retErr error) {
-	in, err := os.Open(source) // #nosec G304 -- operator-selected local backup path
-	if err != nil {
-		return err
+// SQLSTATE helpers. pgx exposes *pgconn.PgError; mapping the two codes XLens
+// cares about keeps service-layer sentinel errors stable across drivers.
+func postgresError(err error) *pgconn.PgError {
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) {
+		return pgErr
 	}
-	defer func() { _ = in.Close() }()
-	out, err := os.OpenFile(destination, os.O_WRONLY|os.O_TRUNC, 0o600)
-	if err != nil {
-		return err
-	}
-	defer func() {
-		_ = out.Close()
-		if retErr != nil {
-			_ = os.Remove(destination)
-		}
-	}()
-	if err := out.Chmod(0o600); err != nil {
-		return err
-	}
-	if _, err := io.Copy(out, in); err != nil {
-		return err
-	}
-	if err := out.Sync(); err != nil {
-		return err
-	}
-	return out.Close()
+	return nil
+}
+
+func isUniqueViolation(err error) bool {
+	pgErr := postgresError(err)
+	return pgErr != nil && pgErr.Code == "23505"
+}
+
+func isForeignKeyViolation(err error) bool {
+	pgErr := postgresError(err)
+	return pgErr != nil && pgErr.Code == "23503"
 }

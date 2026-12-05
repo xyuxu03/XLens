@@ -30,7 +30,6 @@ const (
 
 // Config holds platform defaults; per-query values override them.
 type Config struct {
-	Wordlist   string
 	Extensions string
 	Threads    int
 	Timeout    time.Duration
@@ -60,11 +59,14 @@ func New(cfg Config, log *slog.Logger) *Adapter {
 }
 
 // Configured is always true: the fuzzer is in-process and needs no external
-// binary. The fuzz stage remains opt-in via adapters.fuzz.enabled.
+// binary. The fuzz stage is optional in the discovery strategies; its wordlist
+// rides the query (platform "web-dir" dictionary).
 func (a *Adapter) Configured() bool { return true }
 
 func (a *Adapter) Fuzz(ctx context.Context, q capability.FuzzQuery, emit func(capability.FuzzResult) error) error {
-	words := LoadWordlist(q.Wordlist)
+	// The dictionary rides the query ("web-dir" from the platform dictionary
+	// service); the embedded seed wordlist is only the empty-query fallback.
+	words := q.Words
 	if len(words) == 0 {
 		words = DefaultWordlist()
 	}
@@ -136,7 +138,7 @@ func (a *Adapter) fuzzRoot(ctx context.Context, client *http.Client, root string
 		once     sync.Once
 	)
 	// cancelRoot stops every remaining worker as soon as one worker hits an
-	// emit error (e.g. SQLite write failure or lease fencing rejection).
+	// emit error (e.g. database write failure or lease fencing rejection).
 	// Swallowing emit errors and returning ctx.Err() left the job marked
 	// done with silently incomplete output (XL-P1 finding).
 	fuzzCtx, cancelRoot := context.WithCancel(ctx)

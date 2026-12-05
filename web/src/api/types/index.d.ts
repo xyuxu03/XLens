@@ -6,7 +6,6 @@
  * rewriting every interface reference. tsconfig includes `src`, so all
  * declarations in this folder are part of the program.
  */
-import './ai'
 import './asset'
 import './audit'
 import './auth'
@@ -20,13 +19,13 @@ import './mcp'
 import './meta'
 import './notify'
 import './observation'
-import './pipeline'
+import './pagewatch'
 import './policy'
 import './project'
 import './proxy'
 import './rules'
 import './scan'
 import './schedule'
+import './sensitive'
 import './system'
-import './target'
 import './user'

@@ -55,6 +55,11 @@ type ScanQuery struct {
 }
 
 type ObservationQuery struct {
+	// ProjectID is an optional project scope. When set, the store only
+	// returns observations whose scan belongs to that project (the
+	// observation table itself has no project column). It composes with the
+	// existing filters instead of changing their meaning.
+	ProjectID    string
 	ScanID       string
 	StageID      string
 	Capability   string
@@ -83,9 +88,11 @@ type EndpointQuery struct {
 	// false = public or unknown.
 	AuthRequired *bool
 	// Param matches a parameter name inside the params JSON.
-	Param  string
-	Limit  int
-	Offset int
+	Param string
+	// Confidence filters the evidence class (authoritative/candidate/weak).
+	Confidence string
+	Limit      int
+	Offset     int
 }
 
 // JobCounts is a per-stage job tally used for progress reporting.
@@ -108,7 +115,7 @@ func (c *JobCounts) Active() int { return c.Queued + c.Leased + c.Running }
 // ---------------------------------------------------------------------------
 
 // Store is the complete persistence surface required by the scanner core.
-// Implementation: storage.Store (SQLite). Tests use storage/storagetest.
+// Implementation: storage.Store (PostgreSQL). Tests use storage/storagetest.
 // Project persistence is provided separately by asset.ProjectStore.
 type Store interface {
 	ScanStore
@@ -141,13 +148,14 @@ type ScanStore interface {
 	// overwriting a newer lifecycle transition such as cancel or retry.
 	UpdateScanStatusIfCurrent(ctx context.Context, id string, expected, status ScanStatus, errMsg string) (bool, error)
 	UpdateScanProgress(ctx context.Context, id string, p ScanProgress) error
-	// SettleScan atomically finalizes a scan: CAS scan to terminal status,
-	// marks the target set done, and writes the final progress snapshot in
-	// one transaction. Returns whether this call settled the scan and the
-	// final progress snapshot. The old per-step settle left the scan
-	// terminal but target/progress stale on a mid-sequence DB error, with
-	// no recovery (ListActiveScans no longer returned it).
-	SettleScan(ctx context.Context, scanID, targetSetID string, expected, status ScanStatus, errMsg string, progress ScanProgress) (bool, ScanProgress, error)
+	// SettleScanWithEvents atomically finalizes a scan AND appends its
+	// terminal-event rows: CAS scan to terminal status, marks the target set
+	// done, writes the final progress snapshot and appends the events in one
+	// transaction. Returns whether this call settled the scan and the final
+	// progress snapshot. The status/target/progress writes and the terminal
+	// event become visible atomically, so a reader can never observe a
+	// terminal scan without its terminal event.
+	SettleScanWithEvents(ctx context.Context, scanID, targetSetID string, expected, status ScanStatus, errMsg string, progress ScanProgress, events []*ScanEvent) (bool, ScanProgress, error)
 	// AcquireScheduler serializes one evaluation pass across processes. The
 	// token is unique per pass; ReleaseScheduler is a no-op for stale owners.
 	AcquireScheduler(ctx context.Context, scanID, owner, token string, ttl time.Duration) (bool, error)
@@ -165,9 +173,6 @@ type StageStore interface {
 	ListStages(ctx context.Context, scanID string) ([]*Stage, error)
 	UpdateStageStatus(ctx context.Context, id string, status StageStatus, errMsg string) error
 	UpdateStageProgress(ctx context.Context, id string, total, done, failed, findings int) error
-	// UpdateStageFeedback advances the feedback round and budget counters of a
-	// stage (SAN feedback loop, architecture §5.4).
-	UpdateStageFeedback(ctx context.Context, id string, round, budgetUsed int) error
 }
 
 // JobStore persists the durable job queue and its lease lifecycle.
@@ -204,7 +209,7 @@ type JobStore interface {
 	// RequeueFailedByScan requeues failed/dead jobs of a scan with attempt
 	// reset to 0 (retry_scan semantics, ADR 0006).
 	RequeueFailedByScan(ctx context.Context, scanID string) (int, error)
-	// LeadQueuedCapabilities returns the set of capabilities that currently
+	// ListQueuedCapabilities returns the set of capabilities that currently
 	// have at least one queued job.
 	ListQueuedCapabilities(ctx context.Context) ([]string, error)
 }
@@ -216,9 +221,7 @@ type TargetStore interface {
 	ListTargetSets(ctx context.Context, projectID string, limit int) ([]*TargetSet, error)
 	ListTargets(ctx context.Context, targetSetID string, fromSeq int64, limit int) ([]*Target, error)
 	CountTargetsByType(ctx context.Context, targetSetID string) (map[TargetType]int, error)
-	UpdateTargetState(ctx context.Context, id, state string) error
 	UpdateTargetSetState(ctx context.Context, targetSetID, state string) error
-	AppendTargets(ctx context.Context, targetSetID string, targets []*Target) error
 }
 
 // ObservationStore persists the append-only observation timeline.
@@ -239,11 +242,6 @@ type EndpointStore interface {
 	ListEndpoints(ctx context.Context, q EndpointQuery) ([]*Endpoint, error)
 	// CountEndpoints returns the total for the same query (M5.1).
 	CountEndpoints(ctx context.Context, q EndpointQuery) (int, error)
-	// AI-inferred candidates live in a separate table; only deterministic
-	// parsers write Endpoint facts.
-	UpsertEndpointCandidates(ctx context.Context, c *EndpointCandidate) error
-	ListEndpointCandidates(ctx context.Context, q EndpointCandidateQuery) ([]*EndpointCandidate, error)
-	CountEndpointCandidates(ctx context.Context, q EndpointCandidateQuery) (int, error)
 }
 
 // EventStore persists scan events for replay/audit.

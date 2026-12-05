@@ -1,4 +1,5 @@
-import { Outlet } from '@tanstack/react-router'
+import { useLayoutEffect } from 'react'
+import { Outlet, useRouterState } from '@tanstack/react-router'
 import { getCookie } from '@/lib/cookies'
 import { cn } from '@/lib/utils'
 import { LayoutProvider } from '@/context/layout-provider'
@@ -18,6 +19,18 @@ type AuthenticatedLayoutProps = {
 
 export function AuthenticatedLayout({ children }: AuthenticatedLayoutProps) {
   const defaultOpen = getCookie('sidebar_state') !== 'false'
+  // Follow the committed match, not the pending URL: location.pathname changes
+  // before the next route is ready, which would scroll the outgoing page.
+  const committedPathname = useRouterState({
+    select: (state) => state.matches[state.matches.length - 1]?.pathname,
+  })
+
+  // Reset before paint, after the new match has committed.
+  useLayoutEffect(() => {
+    if (!committedPathname) return
+    window.scrollTo(0, 0)
+  }, [committedPathname])
+
   return (
     <SearchProvider>
       <LayoutProvider>

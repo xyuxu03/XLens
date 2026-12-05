@@ -68,7 +68,7 @@ export function FingerprintsTab({ canWrite }: FingerprintsTabProps) {
   const [searchText, setSearchText] = useState('')
   const [search, setSearch] = useState('')
   const [page, setPage] = useState(0)
-  const [pageSize, setPageSize] = useState(50)
+  const [pageSize, setPageSize] = useState(20)
   const [rowSelection, setRowSelection] = useState<Record<string, boolean>>({})
   const [formOpen, setFormOpen] = useState(false)
   const [editing, setEditing] = useState<Api.Rules.Fingerprint | null>(null)
@@ -416,7 +416,7 @@ export function FingerprintsTab({ canWrite }: FingerprintsTabProps) {
           setPage(next.pageIndex)
           setPageSize(next.pageSize)
         }}
-        pageSizes={[50, 100, 200, 500]}
+        pageSizes={[20, 50, 100, 200, 500]}
         isLoading={fingerprintsQuery.isLoading}
         isFetching={fingerprintsQuery.isFetching}
         error={

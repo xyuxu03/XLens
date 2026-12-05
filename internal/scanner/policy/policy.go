@@ -192,18 +192,27 @@ type VulnOptions struct {
 	TemplateDirs []string `json:"template_dirs,omitempty"`
 }
 
+// BruteforceOptions carries the subdomain brute-strategy switches (the
+// words themselves come from the platform "subdomain-brute" dictionary via
+// the adapter wrapper, never from the per-scan options) and the WEAK-PASSWORD
+// brute opt-in gate consumed by the brute stage. Enabled defaults to false:
+// credential brute-forcing never runs unless a scan policy explicitly turns
+// it on.
 type BruteforceOptions struct {
-	Wordlist     string `json:"wordlist,omitempty"`
-	WordlistFile string `json:"wordlist_file,omitempty"`
-	UseMassdns   bool   `json:"use_massdns,omitempty"`
+	// Enabled opts the scan's brute stage into weak-password brute-forcing
+	// (default false). The dictionary is always the platform "weak-password"
+	// dictionary — non-empty lists only.
+	Enabled    bool `json:"enabled,omitempty"`
+	UseMassdns bool `json:"use_massdns,omitempty"`
 }
 
 // FuzzOptions gates the directory/content fuzz stage (in-process fuzzer). The
 // stage is optional in the web/full discovery strategies; these options
-// override the platform defaults from adapters.fuzz at scan time.
+// override the platform defaults from adapters.fuzz at scan time. The
+// wordlist is not an option: the dictionary adapter injects the platform
+// "web-dir" dictionary (empty query wordlists fall back to the adapter's
+// seed list).
 type FuzzOptions struct {
-	// Wordlist is a file path override (empty = embedded default).
-	Wordlist string `json:"wordlist,omitempty"`
 	// Extensions appended to candidates (e.g. ".php,.bak").
 	Extensions string `json:"extensions,omitempty"`
 	// Threads per root (0 = platform default).
@@ -228,11 +237,9 @@ type ExpansionBudget struct {
 	MaxPrefixes  int   `json:"max_prefixes,omitempty"`
 }
 
-// PipelineOptions controls feedback rounds and lifecycle defaults.
+// PipelineOptions controls lifecycle defaults.
 type PipelineOptions struct {
-	FeedbackMaxRounds int    `json:"feedback_max_rounds,omitempty"`
-	FeedbackBudget    int    `json:"feedback_budget,omitempty"`
-	PauseMode         string `json:"pause_mode,omitempty"`
+	PauseMode string `json:"pause_mode,omitempty"`
 }
 
 // UnmarshalStrict decodes a ScanPolicy override with unknown-field rejection:
@@ -279,6 +286,8 @@ func (p *ScanPolicy) CapabilitySnapshot(capability string) (json.RawMessage, err
 	case "vuln_scan":
 		v = p.Capability.Vuln
 	case "generate":
+		v = p.Capability.Bruteforce
+	case "brute":
 		v = p.Capability.Bruteforce
 	case "api_extract":
 		v = p.Capability.Extract

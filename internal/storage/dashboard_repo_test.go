@@ -3,7 +3,6 @@ package storage_test
 import (
 	"context"
 	"database/sql"
-	"path/filepath"
 	"testing"
 	"time"
 
@@ -13,19 +12,15 @@ import (
 	"github.com/xyuxu/xlens/internal/scanner/model"
 	"github.com/xyuxu/xlens/internal/service/intel"
 	"github.com/xyuxu/xlens/internal/storage"
+	"github.com/xyuxu/xlens/internal/storage/storagetest"
 )
 
 var _ intel.DashboardStore = (*storage.Store)(nil)
 
 func newDashboardStore(t *testing.T) (*storage.Store, *sql.DB, context.Context) {
 	t.Helper()
-	path := filepath.Join(t.TempDir(), "dashboard.db")
-	ctx := context.Background()
-	require.NoError(t, storage.Migrate(ctx, path))
-	db, err := storage.Connect(ctx, path)
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = db.Close() })
-	return storage.NewStore(db), db, ctx
+	st, db := storagetest.OpenWithDB(t)
+	return st, db, context.Background()
 }
 
 func createDashboardProject(t *testing.T, st *storage.Store, ctx context.Context, id string) {
@@ -47,14 +42,14 @@ func putDashboardScan(t *testing.T, st *storage.Store, db *sql.DB, ctx context.C
 		ID: "ts_" + id, ProjectID: projectID, Name: id, Origin: "inline", CreatedAt: createdAt,
 	}, nil))
 	require.NoError(t, st.CreateScan(ctx, &model.Scan{
-		ID: id, ProjectID: projectID, TargetSetID: "ts_" + id, Pipeline: "full_recon",
+		ID: id, ProjectID: projectID, TargetSetID: "ts_" + id, Pipeline: "dns",
 		Status: model.ScanPending, CreatedAt: createdAt,
 	}))
 	var finished any
 	if finishedAt != nil {
 		finished = finishedAt.UTC().Format(time.RFC3339Nano)
 	}
-	_, err := db.ExecContext(ctx, `UPDATE scan SET status = ?, created_at = ?, finished_at = ? WHERE id = ?`,
+	_, err := db.ExecContext(ctx, `UPDATE scan SET status = $1, created_at = $2, finished_at = $3 WHERE id = $4`,
 		string(status), createdAt.UTC().Format(time.RFC3339Nano), finished, id)
 	require.NoError(t, err)
 }

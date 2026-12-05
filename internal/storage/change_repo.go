@@ -20,10 +20,11 @@ func (r *ChangeRepo) UpsertAssetChanges(ctx context.Context, changes []*model.As
 	for _, c := range changes {
 		diffRaw, _ := json.Marshal(c.Diff)
 		res, err := r.db.ExecContext(ctx, `
-INSERT OR IGNORE INTO asset_change (id, project_id, schedule_id, scan_id, asset_type, asset_key, change_type, diff_json, created_at)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+INSERT INTO asset_change (id, project_id, schedule_id, scan_id, asset_type, asset_key, change_type, diff_json, created_at)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+ON CONFLICT DO NOTHING`,
 			c.ID, c.ProjectID, c.ScheduleID, c.ScanID, string(c.AssetType), c.AssetKey,
-			string(c.ChangeType), diffRaw, formatTime(c.CreatedAt))
+			string(c.ChangeType), string(diffRaw), formatTime(c.CreatedAt))
 		if err != nil {
 			return created, err
 		}
@@ -53,7 +54,7 @@ func (r *ChangeRepo) ListAssetChanges(ctx context.Context, scheduleID string, li
 	if limit <= 0 || limit > 2000 {
 		limit = 500
 	}
-	rows, err := r.db.QueryContext(ctx, changeSelect+` WHERE schedule_id = ? ORDER BY created_at DESC LIMIT ?`, scheduleID, limit)
+	rows, err := r.db.QueryContext(ctx, changeSelect+` WHERE schedule_id = $1 ORDER BY created_at DESC LIMIT $2`, scheduleID, limit)
 	if err != nil {
 		return nil, err
 	}

@@ -4,8 +4,6 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
-	"os"
-	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -22,7 +20,6 @@ import (
 )
 
 type Config struct {
-	ProviderConfig string
 	Sources        []string
 	ExcludeSources []string
 	Threads        int
@@ -64,29 +61,6 @@ type subRunner struct {
 
 var silenceOnce sync.Once
 
-// ProvidersConfigured reports whether passive-source API credentials are
-// available: an explicit provider config path or the PD default locations.
-// Without credentials only a handful of credential-free passive sources run
-// and subdomain coverage is weak (surfaced through /capabilities).
-func ProvidersConfigured(providerConfig string) bool {
-	if providerConfig != "" {
-		return true
-	}
-	home, err := os.UserHomeDir()
-	if err == nil {
-		for _, p := range []string{
-			filepath.Join(home, ".config", "projectdiscovery", "provider-config.yaml"),
-			filepath.Join(home, ".config", "projectdiscovery", "provider-config.toml"),
-			"/root/.config/projectdiscovery/provider-config.yaml",
-		} {
-			if _, err := os.Stat(p); err == nil {
-				return true
-			}
-		}
-	}
-	return false
-}
-
 func New(cfg Config, log *slog.Logger) *Adapter {
 	if cfg.Threads == 0 {
 		cfg.Threads = 10
@@ -127,7 +101,6 @@ func (a *Adapter) Enumerate(ctx context.Context, q capability.SubdomainQuery, em
 			Threads:            a.cfg.Threads,
 			Timeout:            a.cfg.TimeoutSec,
 			MaxEnumerationTime: a.cfg.MaxEnumMinutes,
-			ProviderConfig:     a.cfg.ProviderConfig,
 		}
 		if len(sources) > 0 {
 			opts.Sources = goflags.StringSlice(sources)

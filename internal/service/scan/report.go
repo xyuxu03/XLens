@@ -213,10 +213,10 @@ func renderReportMarkdown(rep *ScanReport) ([]byte, error) {
 
 	if len(sc.Stages) > 0 {
 		w("## 阶段\n\n")
-		w("| 阶段 | 能力 | 状态 | 轮次 | 任务 | 失败 | findings |\n|---|---|---|---|---|---|---|\n")
+		w("| 阶段 | 能力 | 状态 | 任务 | 失败 | findings |\n|---|---|---|---|---|---|\n")
 		for _, st := range sc.Stages {
 			w("%s\n", mdRow(st.Name, st.Capability, string(st.Status),
-				fmt.Sprint(st.Round), fmt.Sprintf("%d/%d", st.DoneJobs, st.TotalJobs),
+				fmt.Sprintf("%d/%d", st.DoneJobs, st.TotalJobs),
 				fmt.Sprint(st.FailedJobs), fmt.Sprint(st.Findings)))
 		}
 		w("\n")
@@ -308,8 +308,8 @@ var reportHTMLTemplate = template.Must(template.New("report").Parse(`<!DOCTYPE h
 
 {{if .Stages}}
 <h2>阶段</h2>
-<table><tr><th>阶段</th><th>能力</th><th>状态</th><th>轮次</th><th>任务</th><th>失败</th><th>findings</th></tr>
-{{range .Stages}}<tr><td>{{.Name}}</td><td>{{.Capability}}</td><td>{{.Status}}</td><td>{{.Round}}</td><td>{{.DoneJobs}}/{{.TotalJobs}}</td><td>{{.FailedJobs}}</td><td>{{.Findings}}</td></tr>
+<table><tr><th>阶段</th><th>能力</th><th>状态</th><th>任务</th><th>失败</th><th>findings</th></tr>
+{{range .Stages}}<tr><td>{{.Name}}</td><td>{{.Capability}}</td><td>{{.Status}}</td><td>{{.DoneJobs}}/{{.TotalJobs}}</td><td>{{.FailedJobs}}</td><td>{{.Findings}}</td></tr>
 {{end}}</table>
 {{end}}
 

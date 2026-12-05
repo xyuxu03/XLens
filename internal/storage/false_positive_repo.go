@@ -27,13 +27,13 @@ func scanFalsePositive(row *sql.Rows) (*model.FalsePositive, error) {
 func (r *FalsePositiveRepo) CreateFalsePositive(ctx context.Context, rule *model.FalsePositive) error {
 	_, err := r.db.ExecContext(ctx, `INSERT INTO finding_suppression
 		(id, project_id, template_id, target, matcher, reason, enabled, created_by, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, rule.ID, rule.ProjectID, rule.TemplateID, rule.Target,
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`, rule.ID, rule.ProjectID, rule.TemplateID, rule.Target,
 		rule.Matcher, rule.Reason, rule.Enabled, rule.CreatedBy, formatTime(rule.CreatedAt), formatTime(rule.UpdatedAt))
 	return err
 }
 
 func (r *FalsePositiveRepo) UpdateFalsePositive(ctx context.Context, rule *model.FalsePositive) error {
-	res, err := r.db.ExecContext(ctx, `UPDATE finding_suppression SET project_id = ?, template_id = ?, target = ?, matcher = ?, reason = ?, enabled = ?, updated_at = ? WHERE id = ?`,
+	res, err := r.db.ExecContext(ctx, `UPDATE finding_suppression SET project_id = $1, template_id = $2, target = $3, matcher = $4, reason = $5, enabled = $6, updated_at = $7 WHERE id = $8`,
 		rule.ProjectID, rule.TemplateID, rule.Target, rule.Matcher, rule.Reason, rule.Enabled, formatTime(rule.UpdatedAt), rule.ID)
 	if err != nil {
 		return err
@@ -45,7 +45,7 @@ func (r *FalsePositiveRepo) UpdateFalsePositive(ctx context.Context, rule *model
 }
 
 func (r *FalsePositiveRepo) GetFalsePositive(ctx context.Context, id string) (*model.FalsePositive, error) {
-	rows, err := r.db.QueryContext(ctx, falsePositiveSelect+` WHERE id = ?`, id)
+	rows, err := r.db.QueryContext(ctx, falsePositiveSelect+` WHERE id = $1`, id)
 	if err != nil {
 		return nil, err
 	}
@@ -61,7 +61,7 @@ func (r *FalsePositiveRepo) ListFalsePositives(ctx context.Context) ([]*model.Fa
 }
 
 func (r *FalsePositiveRepo) DeleteFalsePositive(ctx context.Context, id string) error {
-	res, err := r.db.ExecContext(ctx, `DELETE FROM finding_suppression WHERE id = ?`, id)
+	res, err := r.db.ExecContext(ctx, `DELETE FROM finding_suppression WHERE id = $1`, id)
 	if err != nil {
 		return err
 	}

@@ -1,7 +1,7 @@
 import { type LucideIcon } from 'lucide-react'
 import { Card, CardContent } from '@/components/ui/card'
 
-export type DashboardStat = {
+type DashboardStat = {
   key: string
   label: string
   value: number

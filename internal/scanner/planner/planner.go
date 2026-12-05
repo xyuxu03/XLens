@@ -27,17 +27,15 @@ type Request struct {
 	// BatchID groups per-target scans created from one multi-target run.
 	BatchID string
 	// ScheduleID links the scan to its schedule (monitor/cron history).
-	ScheduleID    string
-	Preset        string
-	Pipeline      string
-	ExecutionMode model.ExecutionMode
-	// Template is an explicit pipeline template (ADR 0009 discovery
-	// strategies). When set it takes precedence over Pipeline; the scan's
-	// pipeline field records the template name either way.
+	ScheduleID string
+	Preset     string
+	Pipeline   string
+	// Template is an explicit pipeline template (the fixed discovery
+	// recipes or one of the built-in single-purpose templates). When set it
+	// takes precedence over Pipeline; the scan's pipeline field records the
+	// template name either way. Fixed recipes only — user-defined pipeline
+	// specs are no longer planned.
 	Template *pipeline.Template
-	// Spec is the resolved pipeline spec snapshot (ADR 0010): stamped onto
-	// the scan for replay/clone/review.
-	Spec json.RawMessage
 	// PolicyDefault is a stored project policy overlay. It takes precedence
 	// over the builtin preset but remains below the per-request Override.
 	PolicyDefault *policy.ScanPolicy
@@ -171,23 +169,10 @@ func (p *Planner) Plan(req Request) (*Plan, error) {
 		return nil, err
 	}
 
-	mode := req.ExecutionMode
-	if mode == "" {
-		mode = model.ExecutionDAG
-	}
-	if mode != model.ExecutionDAG && mode != model.ExecutionRecipe {
-		return nil, fmt.Errorf("unknown execution mode %q", mode)
-	}
+	// Every new scan executes as a fixed recipe: stages run in ordinal
+	// order and no phase is ever re-opened.
 	stages := make([]*model.Stage, 0, len(tmpl.Stages))
 	for i, st := range tmpl.Stages {
-		var fb *model.StageFeedback
-		if st.Feedback != nil && st.Feedback.Enabled {
-			fb = &model.StageFeedback{
-				Enabled:   true,
-				MaxRounds: st.Feedback.MaxRounds,
-				Budget:    st.Feedback.Budget,
-			}
-		}
 		stages = append(stages, &model.Stage{
 			ID:         "stage_" + p.newID(),
 			ScanID:     scanID,
@@ -197,7 +182,6 @@ func (p *Planner) Plan(req Request) (*Plan, error) {
 			Status:     model.StagePending,
 			Deps:       depsOf(st),
 			Inputs:     inputsOf(st),
-			Feedback:   fb,
 			Optional:   st.Optional,
 			OnFailure:  st.OnFailure,
 			Batch:      batchFor(pol, st),
@@ -220,17 +204,15 @@ func (p *Planner) Plan(req Request) (*Plan, error) {
 		CreatedAt: now,
 	}
 	scan := &model.Scan{
-		ID:            scanID,
-		ProjectID:     req.ProjectID,
-		TargetSetID:   targetSetID,
-		BatchID:       req.BatchID,
-		ScheduleID:    req.ScheduleID,
-		Pipeline:      tmpl.Name,
-		ExecutionMode: mode,
-		Policy:        snapshot,
-		Spec:          req.Spec,
-		Status:        model.ScanPending,
-		CreatedAt:     now,
+		ID:          scanID,
+		ProjectID:   req.ProjectID,
+		TargetSetID: targetSetID,
+		BatchID:     req.BatchID,
+		ScheduleID:  req.ScheduleID,
+		Pipeline:    tmpl.Name,
+		Policy:      snapshot,
+		Status:      model.ScanPending,
+		CreatedAt:   now,
 	}
 	return &Plan{
 		Scan:      scan,
@@ -300,7 +282,7 @@ func depsOf(st pipeline.StageTemplate) []string {
 	var deps []string
 	seen := map[string]bool{}
 	for _, e := range st.Inputs {
-		if e.Feedback || e.From == pipeline.TargetSetSource || seen[e.From] {
+		if e.From == pipeline.TargetSetSource || seen[e.From] {
 			continue
 		}
 		seen[e.From] = true
@@ -312,7 +294,7 @@ func depsOf(st pipeline.StageTemplate) []string {
 func inputsOf(st pipeline.StageTemplate) []model.StageInput {
 	out := make([]model.StageInput, 0, len(st.Inputs))
 	for _, e := range st.Inputs {
-		out = append(out, model.StageInput{From: e.From, Convert: e.Convert, Feedback: e.Feedback})
+		out = append(out, model.StageInput{From: e.From, Convert: e.Convert})
 	}
 	return out
 }
@@ -423,9 +405,9 @@ func validateExecutionCapabilities(pol *policy.ScanPolicy) error {
 
 // fillExecutionDefaults gives every capability the template uses an execution
 // policy when the resolved preset lacks one. The curated presets cover nine
-// capabilities; api_extract / asn_resolve / cidr_expand — and every capability
-// of a scan run under the custom preset — would otherwise carry Timeout=0 (no
-// job deadline) and BatchSize=0 (one giant job per stage).
+// capabilities; api_extract / asn_resolve — and every capability of a scan run
+// under the custom preset — would otherwise carry Timeout=0 (no job deadline)
+// and BatchSize=0 (one giant job per stage).
 func fillExecutionDefaults(pol *policy.ScanPolicy, tmpl pipeline.Template) {
 	if pol == nil {
 		return

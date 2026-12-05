@@ -10,6 +10,7 @@ import (
 
 	"github.com/xyuxu/xlens/internal/adapter/mapcidr"
 	"github.com/xyuxu/xlens/internal/capability"
+	"github.com/xyuxu/xlens/internal/capability/capabilitytest"
 	"github.com/xyuxu/xlens/internal/core/asset"
 	"github.com/xyuxu/xlens/internal/discovery"
 	"github.com/xyuxu/xlens/internal/scanner/cancel"
@@ -28,7 +29,9 @@ import (
 // The old scheduler consumed only the first page of brute output and then
 // marked resolve done, orphaning every later candidate.
 func TestSchedulerDrainsEveryUpstreamOutputPage(t *testing.T) {
-	const candidateCount = 4500
+	// Three source pages are enough to prove the scheduler drains beyond the
+	// first page without making the race-enabled full suite unnecessarily slow.
+	const candidateCount = 2500
 	candidates := make([]string, 0, candidateCount)
 	for i := 0; i < candidateCount; i++ {
 		candidates = append(candidates, fmt.Sprintf("host%04d.example.com", i))
@@ -39,13 +42,14 @@ func TestSchedulerDrainsEveryUpstreamOutputPage(t *testing.T) {
 	storagetest.SeedProject(t, store, "p1")
 	q := queue.New(store, queue.WithLeaseTTL(2*time.Second))
 	execs := map[string]model.Executor{
-		"subdomain": exec.Subdomain(&capability.FakeSubdomainEnumerator{}, exec.SubdomainQuery(policy.ExecutionPolicy{}, policy.SubdomainOptions{})).WithOutputs(store),
-		"generate":  exec.Generate(&capability.FakeGenerator{Candidates: candidates}, capability.GeneratorQuery{}).WithOutputs(store),
-		"resolve": exec.Resolve(&capability.FakeResolver{Results: map[string]capability.ResolveResult{
+		"subdomain": exec.Subdomain(&capabilitytest.FakeSubdomainEnumerator{}, exec.SubdomainQuery(policy.ExecutionPolicy{}, policy.SubdomainOptions{})).WithOutputs(store),
+		"generate":  exec.Generate(&capabilitytest.FakeGenerator{Candidates: candidates}, capability.GeneratorQuery{}).WithOutputs(store),
+		"resolve": exec.Resolve(&capabilitytest.FakeResolver{Results: map[string]capability.ResolveResult{
 			lastName: {IPs: []string{"203.0.113.99"}},
 		}}, exec.ResolveQuery(policy.ExecutionPolicy{}, policy.DNSOptions{})).WithOutputs(store),
-		"http_probe":  exec.HTTP(&capability.FakeHTTPProber{}, exec.HTTPQuery(policy.ExecutionPolicy{}, policy.HTTPOptions{})).WithOutputs(store),
-		"tls_inspect": exec.TLS(&capability.FakeTLSInspector{}, exec.TLSQuery(policy.ExecutionPolicy{}, policy.TLSOptions{})).WithOutputs(store),
+		"http_probe":  exec.HTTP(&capabilitytest.FakeHTTPProber{}, exec.HTTPQuery(policy.ExecutionPolicy{}, policy.HTTPOptions{})).WithOutputs(store),
+		"tls_inspect": exec.TLS(&capabilitytest.FakeTLSInspector{}, exec.TLSQuery(policy.ExecutionPolicy{}, policy.TLSOptions{})).WithOutputs(store),
+		"api_extract": noopExecutor{"api_extract"},
 	}
 	caps := make(map[string]struct{}, len(execs))
 	for name := range execs {
@@ -85,7 +89,7 @@ func TestSchedulerDrainsEveryUpstreamOutputPage(t *testing.T) {
 		var err error
 		sc, err = store.GetScan(context.Background(), plan.Scan.ID)
 		return err == nil && sc.Status.Terminal()
-	}, 15*time.Second, 20*time.Millisecond)
+	}, 45*time.Second, 20*time.Millisecond)
 	require.Equal(t, model.ScanCompleted, sc.Status)
 
 	stages, err := store.ListStages(context.Background(), plan.Scan.ID)

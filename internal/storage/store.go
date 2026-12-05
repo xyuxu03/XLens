@@ -3,16 +3,19 @@ package storage
 import (
 	"database/sql"
 
-	"github.com/xyuxu/xlens/internal/ai"
 	"github.com/xyuxu/xlens/internal/core/asset"
 	"github.com/xyuxu/xlens/internal/core/audit"
 	"github.com/xyuxu/xlens/internal/core/user"
 	"github.com/xyuxu/xlens/internal/scanner/model"
 )
 
-// Store composes all SQLite repositories into a single persistence facade
+// Store composes all PostgreSQL repositories into a single persistence facade
 // satisfying the asset store interfaces and the scanner core Store.
 type Store struct {
+	// db is the shared pool the transactional finding-batch writer runs on
+	// (upserts over several tables must share one connection/transaction).
+	db *sql.DB
+
 	*ProjectRepo
 	*AssetRepo
 	*ScanRepo
@@ -27,7 +30,6 @@ type Store struct {
 	*OutputRepo
 	*UserRepo
 	*MCPTokenRepo
-	*PipelineRepo
 	*PolicyRepo
 	*ScheduleRepo
 	*NotifyRepo
@@ -39,12 +41,16 @@ type Store struct {
 	*FalsePositiveRepo
 	*ICPRepo
 	*IntelMonitorRepo
-	*AIRepo
+	*PageWatchRepo
+	*FindingRepo
+	*SensitiveRuleRepo
+	*DictionaryRepo
 }
 
 // NewStore builds the composed store over a shared database handle.
 func NewStore(db *sql.DB) *Store {
 	return &Store{
+		db:                db,
 		ProjectRepo:       NewProjectRepo(db),
 		AssetRepo:         NewAssetRepo(db),
 		ScanRepo:          NewScanRepo(db),
@@ -59,7 +65,6 @@ func NewStore(db *sql.DB) *Store {
 		OutputRepo:        NewOutputRepo(db),
 		UserRepo:          NewUserRepo(db),
 		MCPTokenRepo:      NewMCPTokenRepo(db),
-		PipelineRepo:      NewPipelineRepo(db),
 		PolicyRepo:        NewPolicyRepo(db),
 		ScheduleRepo:      NewScheduleRepo(db),
 		NotifyRepo:        NewNotifyRepo(db),
@@ -71,7 +76,10 @@ func NewStore(db *sql.DB) *Store {
 		FalsePositiveRepo: NewFalsePositiveRepo(db),
 		ICPRepo:           NewICPRepo(db),
 		IntelMonitorRepo:  NewIntelMonitorRepo(db),
-		AIRepo:            NewAIRepo(db),
+		PageWatchRepo:     NewPageWatchRepo(db),
+		FindingRepo:       NewFindingRepo(db),
+		SensitiveRuleRepo: NewSensitiveRuleRepo(db),
+		DictionaryRepo:    NewDictionaryRepo(db),
 	}
 }
 
@@ -85,12 +93,11 @@ var (
 	_ model.ChangeStore        = (*Store)(nil)
 	_ model.OutputStore        = (*Store)(nil)
 	_ model.CursorStore        = (*Store)(nil)
-	_ model.PipelineStore      = (*Store)(nil)
 	_ model.PolicyStore        = (*Store)(nil)
 	_ model.FalsePositiveStore = (*Store)(nil)
 	_ model.ScheduleStore      = (*Store)(nil)
 	_ model.NotifyStore        = (*Store)(nil)
 	_ user.MCPTokenStore       = (*Store)(nil)
 	_ audit.Store              = (*Store)(nil)
-	_ ai.Store                 = (*Store)(nil)
+	_ asset.ContentStore       = (*Store)(nil)
 )

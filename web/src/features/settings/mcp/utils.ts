@@ -16,7 +16,7 @@ export const MCP_TAB_LABELS: Record<MCPTab, string> = {
   calls: '调用日志',
 }
 
-export type BadgeVariant = 'default' | 'secondary' | 'destructive' | 'outline'
+type BadgeVariant = 'default' | 'secondary' | 'destructive' | 'outline'
 
 /** 审计动作：MCP 工具调用 */
 export const MCP_CALL_ACTION = 'mcp_tool_call'
@@ -84,7 +84,7 @@ export function tokenToolsLabel(token: Api.MCP.TokenRow): string {
 }
 
 /** 后端 `audit.ToolCallDetail` 的前端镜像（全部字段可选，旧记录可能缺字段） */
-export type MCPCallDetail = {
+type MCPCallDetail = {
   outcome?: string
   duration_ms?: number
   transport?: string
@@ -107,7 +107,7 @@ export function parseCallDetail(detail?: string | null): MCPCallDetail | null {
   }
 }
 
-export const OUTCOME_META: Record<
+const OUTCOME_META: Record<
   string,
   { label: string; variant: BadgeVariant; className?: string }
 > = {

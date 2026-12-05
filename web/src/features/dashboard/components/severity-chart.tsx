@@ -6,7 +6,8 @@ import {
   ResponsiveContainer,
   Tooltip,
 } from 'recharts'
-import { SEVERITY_COLORS, SEVERITY_LABELS, SEVERITY_ORDER } from '../utils'
+import { SEVERITY_LABELS, SEVERITY_ORDER } from '@/components/shared'
+import { SEVERITY_COLORS } from '../utils'
 import { ChartTooltip } from './chart-tooltip'
 
 type SeverityChartProps = {

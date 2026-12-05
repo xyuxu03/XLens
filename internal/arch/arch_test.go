@@ -101,9 +101,6 @@ func TestDependencyDirection(t *testing.T) {
 			name: "api must go through service, not adapters",
 			from: "internal/api",
 			to:   "internal/adapter",
-			// Known P1 violation: rules.go reads the built-in fuzz dictionary.
-			// Sink it into service, then delete this entry.
-			allow: []string{"internal/api/rules.go"},
 		},
 		{
 			name: "api must go through service, not storage",

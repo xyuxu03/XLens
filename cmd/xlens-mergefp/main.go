@@ -5,9 +5,9 @@
 //
 // Usage:
 //
-//	xlens-mergefp -arl internal/core/fingerprint/data/webapp.json \
-//	              -fscan internal/core/fingerprint/data/fscan.json \
-//	              -out internal/core/fingerprint/data/webapp.json
+//	xlens-mergefp -arl <ARL checkout>/backend/app/dicts/webapp.json \
+//	              -fscan internal/rules-data/fingerprints/webapp.json \
+//	              -out internal/rules-data/fingerprints/webapp.json
 //
 // The output is fscan-format ({rules:[{id,name,tags,condition,matchers:[...]}]}).
 // Each ARL product becomes one rule with matchers derived from its html/title/

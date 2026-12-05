@@ -10,7 +10,7 @@ import {
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { Badge } from '@/components/ui/badge'
-import { type Severity, toSeverity } from './severity'
+import { SEVERITY_LABELS, type Severity, toSeverity } from './severity'
 
 const severityStyles = cva('', {
   variants: {
@@ -29,11 +29,11 @@ const severityStyles = cva('', {
 })
 
 const SEVERITY_META: Record<Severity, { label: string; icon: LucideIcon }> = {
-  critical: { label: '严重', icon: OctagonAlertIcon },
-  high: { label: '高危', icon: TriangleAlertIcon },
-  medium: { label: '中危', icon: CircleAlertIcon },
-  low: { label: '低危', icon: CircleMinusIcon },
-  info: { label: '信息', icon: InfoIcon },
+  critical: { label: SEVERITY_LABELS.critical, icon: OctagonAlertIcon },
+  high: { label: SEVERITY_LABELS.high, icon: TriangleAlertIcon },
+  medium: { label: SEVERITY_LABELS.medium, icon: CircleAlertIcon },
+  low: { label: SEVERITY_LABELS.low, icon: CircleMinusIcon },
+  info: { label: SEVERITY_LABELS.info, icon: InfoIcon },
 }
 
 type SeverityBadgeProps = React.ComponentProps<typeof Badge> & {

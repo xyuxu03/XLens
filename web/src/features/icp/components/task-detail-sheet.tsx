@@ -3,6 +3,7 @@ import type { ColumnDef } from '@tanstack/react-table'
 import { fetchExportICPTask } from '@/api'
 import { DownloadIcon } from 'lucide-react'
 import { toast } from 'sonner'
+import { downloadBlob } from '@/lib/download'
 import { formatDateTime, formatDuration } from '@/lib/format'
 import { getErrorMessage } from '@/lib/handle-server-error'
 import { Button } from '@/components/ui/button'
@@ -15,11 +16,7 @@ import {
   StatusBadge,
 } from '@/components/shared'
 import { useICPTask } from '../query'
-import {
-  downloadBlob,
-  ICP_QUERY_TYPE_LABELS,
-  ICP_STATUS_LABELS,
-} from '../utils'
+import { ICP_QUERY_TYPE_LABELS, ICP_STATUS_LABELS } from '../utils'
 
 type TaskDetailSheetProps = {
   task: Api.Enrich.Task | null

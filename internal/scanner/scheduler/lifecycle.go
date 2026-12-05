@@ -5,7 +5,6 @@ import (
 	"fmt"
 
 	"github.com/xyuxu/xlens/internal/scanner/model"
-	"github.com/xyuxu/xlens/internal/scanner/pipeline"
 )
 
 // PauseMode selects pause semantics (ADR 0005).
@@ -141,50 +140,5 @@ func (s *Scheduler) Retry(ctx context.Context, scanID string) error {
 		return fmt.Errorf("%w: scan %s changed before retry", model.ErrInvalidState, scanID)
 	}
 	_ = s.event(ctx, scanID, EvScanResumed, map[string]any{"reason": "retry", "requeued": n})
-	return s.evaluateScan(ctx, scanID)
-}
-
-// AppendStage adds a stage to an active scan (mutable DAG). Deps must
-// already exist among the scan's stages.
-func (s *Scheduler) AppendStage(ctx context.Context, scanID string, st *model.Stage) error {
-	sc, err := s.store.GetScan(ctx, scanID)
-	if err != nil {
-		return err
-	}
-	if sc.Status != model.ScanRunning && sc.Status != model.ScanPending {
-		return fmt.Errorf("%w: scan %s cannot accept stages in status %s", model.ErrInvalidState, scanID, sc.Status)
-	}
-	if st.Capability == "" {
-		return fmt.Errorf("stage capability is required")
-	}
-	if _, ok := pipeline.Capability(st.Capability); !ok {
-		return fmt.Errorf("unknown capability %q", st.Capability)
-	}
-	existing, err := s.store.ListStages(ctx, scanID)
-	if err != nil {
-		return err
-	}
-	names := map[string]bool{}
-	for _, x := range existing {
-		names[x.Name] = true
-	}
-	if st.Name == "" || names[st.Name] {
-		return fmt.Errorf("stage name %q empty or already present", st.Name)
-	}
-	for _, d := range st.Deps {
-		if !names[d] {
-			return fmt.Errorf("stage dep %q not present", d)
-		}
-	}
-	if st.ID == "" {
-		st.ID = "stage_" + s.newID()
-	}
-	st.ScanID = scanID
-	st.Status = model.StagePending
-	st.CreatedAt = s.now()
-	if err := s.store.CreateStage(ctx, st); err != nil {
-		return err
-	}
-	_ = s.event(ctx, scanID, EvStageAppended, map[string]any{"stage": st.Name, "capability": st.Capability})
 	return s.evaluateScan(ctx, scanID)
 }

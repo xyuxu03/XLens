@@ -68,6 +68,43 @@ func TestEnqueueIsIdempotentAndOrderIndependent(t *testing.T) {
 	require.True(t, created)
 }
 
+func TestEnqueueBatchDedupesAndResolvesAttempts(t *testing.T) {
+	store := storagetest.Open(t)
+	storagetest.SeedProject(t, store, "p1")
+	storagetest.SeedScan(t, store, "p1", "s1")
+	q := New(store, WithCapabilityMaxAttempts(map[string]int{"resolve": 5}))
+	ctx := context.Background()
+	specs := []JobSpec{
+		{ScanID: "s1", StageID: "st-s1", Capability: "resolve", InputKind: "resolve_names",
+			Records: []any{model.ResolveName{Name: "a.example.com"}}},
+		{ScanID: "s1", StageID: "st-s1", Capability: "resolve", InputKind: "resolve_names",
+			Records: []any{model.ResolveName{Name: "b.example.com"}}},
+	}
+
+	created, err := q.EnqueueBatch(ctx, specs)
+	require.NoError(t, err)
+	require.Equal(t, 2, created)
+
+	// Replaying the same batch dedupes exactly like Enqueue.
+	created, err = q.EnqueueBatch(ctx, specs)
+	require.NoError(t, err)
+	require.Zero(t, created)
+	ok, err := q.Enqueue(ctx, specs[0])
+	require.NoError(t, err)
+	require.False(t, ok, "single and batch enqueue share the same dedup key")
+
+	jobs, err := store.ListJobsByStage(ctx, "st-s1")
+	require.NoError(t, err)
+	require.Len(t, jobs, 2)
+	for _, j := range jobs {
+		require.Equal(t, 5, j.MaxAttempts, "capability max-attempt fallback must apply")
+	}
+
+	created, err = q.EnqueueBatch(ctx, nil)
+	require.NoError(t, err)
+	require.Zero(t, created, "empty batch is a no-op")
+}
+
 func TestEnqueueValidates(t *testing.T) {
 	q := New(func() *storage.Store {
 		s := storagetest.Open(t)

@@ -24,13 +24,13 @@ func (b *blockingExec) Execute(ctx context.Context, _ *model.Job, _ model.EmitFu
 	return ctx.Err()
 }
 
-// TestDeleteScanAndProjectSQLite covers 批次 4 project/scan deletion:
+// TestDeleteScanAndProject covers 批次 4 project/scan deletion:
 //   - scan delete keeps discovered assets (project asset graph) but wipes
 //     the scan's own records (404 after, observations gone)
 //   - non-terminal scans are rejected with 409 (REST + service guard)
 //   - project delete cascades assets/endpoints/scans/schedules and detaches
 //     (not deletes) the project's notification channels
-func TestDeleteScanAndProjectSQLite(t *testing.T) {
+func TestDeleteScanAndProject(t *testing.T) {
 	rt := newRuntime(t, "secret-token", fakeResolveExecs())
 	auth := map[string]string{"Authorization": "Bearer secret-token"}
 

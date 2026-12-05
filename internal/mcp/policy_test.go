@@ -56,7 +56,7 @@ func decodeCallDetail(t *testing.T, entry *audit.Entry) audit.ToolCallDetail {
 func TestCatalogMatchesRegisteredTools(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	server := NewServer(testServices(storagetest.Open(t)), "test")
+	server := NewServerWithPolicy(testServices(storagetest.Open(t)), "test", nil)
 	clientTransport, serverTransport := sdkmcp.NewInMemoryTransports()
 	serverSession, err := server.Connect(ctx, serverTransport, nil)
 	require.NoError(t, err)
@@ -90,6 +90,45 @@ func TestCatalogMatchesRegisteredTools(t *testing.T) {
 	// Callers cannot mutate the canonical catalog through the returned slice.
 	catalog[0].Name = "drift"
 	require.NotEqual(t, "drift", Catalog()[0].Name)
+}
+
+func TestDeleteProjectRequiresExplicitAuthorization(t *testing.T) {
+	descriptor, ok := LookupTool("delete_project")
+	require.True(t, ok)
+	require.False(t, descriptor.DefaultEnabled, "delete_project must be disabled by default")
+
+	next := func(context.Context, string, sdkmcp.Request) (sdkmcp.Result, error) {
+		return &sdkmcp.CallToolResult{}, nil
+	}
+
+	t.Run("default policy denies", func(t *testing.T) {
+		policy := NewPolicyWithStore(nil, nil)
+		called := false
+		handler := policy.Middleware()(func(ctx context.Context, method string, req sdkmcp.Request) (sdkmcp.Result, error) {
+			called = true
+			return next(ctx, method, req)
+		})
+		_, err := handler(context.Background(), "tools/call", callRequest("delete_project", `{"id":"proj-1"}`))
+		require.ErrorIs(t, err, ErrToolDisabled)
+		require.False(t, called)
+	})
+
+	t.Run("explicit allowed tools permits after enablement", func(t *testing.T) {
+		ctx := context.Background()
+		policy := NewPolicyWithStore(nil, nil)
+		require.NoError(t, policy.SetToolEnabled(ctx, "delete_project", true))
+		principalCtx := auth.WithMCPPrincipal(ctx, &auth.Principal{
+			Kind: user.RoleAdmin, AllowedTools: []string{"delete_project"},
+		})
+		called := false
+		handler := policy.Middleware()(func(ctx context.Context, method string, req sdkmcp.Request) (sdkmcp.Result, error) {
+			called = true
+			return next(ctx, method, req)
+		})
+		_, err := handler(principalCtx, "tools/call", callRequest("delete_project", `{"id":"proj-1"}`))
+		require.NoError(t, err)
+		require.True(t, called)
+	})
 }
 
 func TestPolicyConfigPersistsAcrossInstances(t *testing.T) {

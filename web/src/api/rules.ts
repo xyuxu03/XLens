@@ -106,62 +106,71 @@ export function uploadNucleiTemplates(file: File) {
   )
 }
 
+/** 字典卡片列表：标题/描述/词条数均来自后端。 */
 export function fetchDictionaries() {
   return request<{ items: Api.Rules.Dictionary[] }>({
     url: '/rules/dictionaries',
   })
 }
 
-export function fetchDictionaryPreview(params: {
-  name: string
-  search?: string
-  offset?: number
-  limit?: number
-}) {
-  return request<{
-    items: string[]
-    total: number
-    offset: number
-    limit: number
-    custom: boolean
-  }>({ url: '/rules/dictionaries/preview', params })
-}
-
-export function fetchDictionarySource(name: string) {
-  return request<Api.Rules.DictionarySource>({
-    url: '/rules/dictionaries/content',
-    params: { name },
+export function fetchDictionaryEntries(
+  params: Api.Rules.DictionaryEntriesQuery
+) {
+  return request<Api.Rules.DictionaryEntriesPage>({
+    url: '/rules/dictionaries/entries',
+    params,
   })
 }
 
-export function fetchSaveDictionary(name: string, content: string) {
-  return request<{
-    name: string
-    saved: boolean
-    custom: boolean
-    count: number
-  }>({
-    url: '/rules/dictionaries',
-    method: 'put',
-    data: { name, content },
+export function fetchAddDictionaryEntries(
+  data: Api.Rules.DictionaryEntriesWriteRequest
+) {
+  return request<Api.Rules.DictionaryEntriesWriteResult>({
+    url: '/rules/dictionaries/entries',
+    method: 'post',
+    data,
   })
 }
 
-export function uploadDictionary(name: string, file: File) {
+export function fetchDeleteDictionaryEntries(name: string, ids: number[]) {
+  return request<Api.Rules.DictionaryDeleteResult>({
+    url: '/rules/dictionaries/entries',
+    method: 'delete',
+    params: { name, ids: ids.join(',') },
+  })
+}
+
+/** 追加导入 TXT（逐行词条，≤4MB）；credential 字典需携带 kind。 */
+export function importDictionary(
+  name: string,
+  file: File,
+  kind?: Api.Rules.DictionaryEntryKind
+) {
   const form = new FormData()
   form.append('name', name)
+  if (kind) form.append('kind', kind)
   form.append('file', file)
-  return authFetchJson<{
-    name: string
-    uploaded: boolean
-    custom: boolean
-    count: number
-    size: number
-  }>(apiUrl('/rules/dictionaries/upload'), { method: 'POST', body: form })
+  return authFetchJson<Api.Rules.DictionaryEntriesWriteResult>(
+    apiUrl('/rules/dictionaries/import'),
+    { method: 'POST', body: form }
+  )
 }
 
-export function fetchExportDictionary(name: string) {
-  return authFetchBlob(queryPath('/rules/dictionaries/export', { name }))
+/** 导出字典原文；credential 字典 kind 必传。 */
+export function fetchExportDictionary(
+  name: string,
+  kind?: Api.Rules.DictionaryEntryKind
+) {
+  return authFetchBlob(apiUrl('/rules/dictionaries/export', { name, kind }))
+}
+
+/** 丢弃自定义修改，恢复为内置默认词条。 */
+export function fetchResetDictionary(name: string) {
+  return request<Api.Rules.DictionaryResetResult>({
+    url: '/rules/dictionaries/reset',
+    method: 'post',
+    data: { name },
+  })
 }
 
 /** Fingerprint library (built-in corpus + custom rules), server paged. */
@@ -220,17 +229,6 @@ export function fetchExportFingerprints() {
 }
 
 /** False-positive suppression: observations stay, normal asset queries hide them. */
-export function fetchFalsePositiveBlacklist(params?: {
-  search?: string
-  offset?: number
-  limit?: number
-}) {
-  return request<{ items: Api.Rules.FalsePositive[]; total: number }>({
-    url: '/rules/false-positives',
-    params,
-  })
-}
-
 export function fetchCreateFalsePositive(
   data: Api.Rules.FalsePositiveWriteRequest
 ) {
@@ -238,23 +236,5 @@ export function fetchCreateFalsePositive(
     url: '/rules/false-positives',
     method: 'post',
     data,
-  })
-}
-
-export function fetchUpdateFalsePositive(
-  id: string,
-  data: Api.Rules.FalsePositiveWriteRequest
-) {
-  return request<Api.Rules.FalsePositive>({
-    url: `/rules/false-positives/${encodeURIComponent(id)}`,
-    method: 'put',
-    data,
-  })
-}
-
-export function fetchDeleteFalsePositive(id: string) {
-  return request<{ deleted: boolean }>({
-    url: `/rules/false-positives/${encodeURIComponent(id)}`,
-    method: 'delete',
   })
 }

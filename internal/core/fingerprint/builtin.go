@@ -1,8 +1,8 @@
 // Package fingerprint built-in rules ported from ARL-Next's webapp.json.
 //
-// The webapp.json corpus is loaded from <data>/seeds/webapp.json at runtime
-// (installed by the seed bundle); it is no longer embedded in the binary. A
-// missing file degrades to an empty built-in matcher.
+// The unified corpus is loaded from <data>/rules/fingerprints/webapp.json at
+// runtime (installed by the release rule bundle); it is no longer embedded in
+// the binary. A missing file degrades to an empty built-in matcher.
 package fingerprint
 
 import (
@@ -16,8 +16,8 @@ import (
 )
 
 // arlWebappJSONPath is the rule-data-relative path to the unified fingerprint
-// corpus (ARL+fscan merged into one webapp.json).
-const arlWebappJSONPath = "webapp.json"
+// corpus (ARL+fscan merged into one webapp.json) under fingerprints/.
+const arlWebappJSONPath = "fingerprints/webapp.json"
 
 type arlRule struct {
 	HTML        []string `json:"html"`

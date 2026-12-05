@@ -1,16 +1,21 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { clearStoredSession, setStoredSession } from '../auth-session'
 import {
+  fetchAddDictionaryEntries,
   fetchCreateFingerprint,
+  fetchDeleteDictionaryEntries,
   fetchDeleteFingerprints,
-  fetchDictionaryPreview,
+  fetchDictionaryEntries,
+  fetchDictionaries,
   fetchDownloadNucleiTemplate,
+  fetchExportDictionary,
   fetchNucleiSyncStatus,
   fetchNucleiTemplates,
-  fetchSaveDictionary,
+  fetchResetDictionary,
   fetchSetNucleiTemplateEnabled,
   fetchSyncNucleiTemplates,
   fetchUpdateFingerprint,
+  importDictionary,
   uploadNucleiTemplates,
 } from '../rules'
 import { restoreNetworkMock, useNetworkMock } from './network'
@@ -150,33 +155,128 @@ describe('Nuclei background sync API', () => {
     expect(result).toEqual({ deleted: 2 })
   })
 
-  it('previews and saves dictionaries', async () => {
-    const calls = useNetworkMock(() => ({
-      data: { items: ['www'], total: 1, offset: 0, limit: 100, custom: true },
-    }))
+  it('lists dictionary cards with the new contract', async () => {
+    const cards: Api.Rules.Dictionary[] = [
+      {
+        name: 'dir-scan',
+        title: '子域名爆破字典',
+        description: '内置子域名词根',
+        kind: 'entry',
+        entries: 1200,
+        modified: false,
+      },
+      {
+        name: 'weak-password',
+        title: '弱口令字典',
+        description: '常见账号与口令',
+        kind: 'credential',
+        entries: 3000,
+        usernames: 1000,
+        passwords: 2000,
+        modified: true,
+      },
+    ]
+    const calls = useNetworkMock(() => ({ data: { items: cards } }))
 
-    await fetchDictionaryPreview({
-      name: 'subdomain-brute',
-      search: 'ww',
-      offset: 0,
-      limit: 100,
+    const result = await fetchDictionaries()
+
+    expect(calls[0]).toMatchObject({ url: '/rules/dictionaries' })
+    expect(result.items).toEqual(cards)
+  })
+
+  it('pages dictionary entries and applies writes', async () => {
+    const page: Api.Rules.DictionaryEntriesPage = {
+      items: [{ id: 1, value: 'www', kind: 'username' }],
+      total: 1,
+      offset: 20,
+      limit: 20,
+      modified: true,
+    }
+    const calls = useNetworkMock(() => ({ data: page }))
+
+    const entries = await fetchDictionaryEntries({
+      name: 'weak-password',
+      kind: 'username',
+      search: 'ad',
+      offset: 20,
+      limit: 20,
     })
-    await fetchSaveDictionary('subdomain-brute', 'www\napi')
+    await fetchAddDictionaryEntries({
+      name: 'weak-password',
+      kind: 'username',
+      values: ['admin', 'root'],
+    })
+    await fetchDeleteDictionaryEntries('weak-password', [1, 2, 3])
+    await fetchResetDictionary('weak-password')
 
     expect(calls[0]).toMatchObject({
-      url: '/rules/dictionaries/preview',
+      url: '/rules/dictionaries/entries',
       params: {
-        name: 'subdomain-brute',
-        search: 'ww',
-        offset: 0,
-        limit: 100,
+        name: 'weak-password',
+        kind: 'username',
+        search: 'ad',
+        offset: 20,
+        limit: 20,
       },
     })
+    expect(entries).toEqual(page)
     expect(calls[1]).toMatchObject({
-      url: '/rules/dictionaries',
-      method: 'put',
-      data: { name: 'subdomain-brute', content: 'www\napi' },
+      url: '/rules/dictionaries/entries',
+      method: 'post',
+      data: {
+        name: 'weak-password',
+        kind: 'username',
+        values: ['admin', 'root'],
+      },
     })
+    expect(calls[2]).toMatchObject({
+      url: '/rules/dictionaries/entries',
+      method: 'delete',
+      params: { name: 'weak-password', ids: '1,2,3' },
+    })
+    expect(calls[3]).toMatchObject({
+      url: '/rules/dictionaries/reset',
+      method: 'post',
+      data: { name: 'weak-password' },
+    })
+  })
+
+  it('imports dictionary TXT through multipart and exports the blob', async () => {
+    setStoredSession({ accessToken: 'dict-token', refreshToken: 'refresh' })
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url.includes('/import')) {
+        return new Response(JSON.stringify({ added: 2, skipped: 1 }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        })
+      }
+      return new Response(new Blob(['www\napi']))
+    })
+    vi.stubGlobal('fetch', fetchMock)
+
+    const file = new File(['www\napi'], 'dict.txt', { type: 'text/plain' })
+    const imported = await importDictionary('weak-password', file, 'username')
+    const blob = await fetchExportDictionary('weak-password', 'username')
+
+    expect(imported).toEqual({ added: 2, skipped: 1 })
+    expect(await blob.text()).toBe('www\napi')
+
+    const [importUrl, importInit] = fetchMock.mock.calls[0] as unknown as [
+      string,
+      RequestInit,
+    ]
+    expect(importUrl).toBe('/api/v1/rules/dictionaries/import')
+    expect(importInit.body).toBeInstanceOf(FormData)
+    const form = importInit.body as FormData
+    expect(form.get('name')).toBe('weak-password')
+    expect(form.get('kind')).toBe('username')
+    expect((form.get('file') as File).name).toBe('dict.txt')
+
+    const [exportUrl] = fetchMock.mock.calls[1] as unknown as [string]
+    expect(exportUrl).toBe(
+      '/api/v1/rules/dictionaries/export?name=weak-password&kind=username'
+    )
   })
 
   it('uploads multipart files through authFetch without overriding content-type', async () => {

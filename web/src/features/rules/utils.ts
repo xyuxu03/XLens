@@ -1,23 +1,6 @@
 export const RULES_TABS = ['templates', 'fingerprints', 'dicts'] as const
 export type RulesTab = (typeof RULES_TABS)[number]
 
-export const SEVERITY_ORDER = [
-  'critical',
-  'high',
-  'medium',
-  'low',
-  'info',
-] as const
-
-export const SEVERITY_LABELS: Record<string, string> = {
-  critical: '严重',
-  high: '高危',
-  medium: '中危',
-  low: '低危',
-  info: '信息',
-  unknown: '未知',
-}
-
 export const TEMPLATE_SCOPE_OPTIONS = [
   { value: '', label: '全部来源' },
   { value: 'community', label: '官方模板' },
@@ -88,14 +71,6 @@ http:
         status:
           - 200
 `
-
-export const DICT_NAMES: Array<{
-  value: Api.Rules.Dictionary['name']
-  label: string
-}> = [
-  { value: 'subdomain-brute', label: '子域名爆破字典' },
-  { value: 'file-fuzz', label: '目录/文件 fuzz 字典' },
-]
 
 /** 触发浏览器下载 Blob 并释放 object URL */
 export function saveBlob(blob: Blob, filename: string) {

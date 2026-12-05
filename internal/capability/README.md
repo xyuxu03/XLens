@@ -26,12 +26,22 @@ Web 爬取、漏洞扫描、API/端点提取、路径 fuzz、CIDR 运算、截�
 | `resolve.go` | `ResolveQuery`、`ResolveResult`、`DomainResolver`（含 `IsWildcard`）。 |
 | `generate.go` | `GeneratorQuery`、`SubdomainGenerator`。 |
 | `extract.go` | `ExtractQuery`/`ExtractRecord`/`ExtractParam`/`ExtractCandidate`/`SecretResult`/`DomainResult`、`APIExtractor`。 |
+| `sensitive.go` | `SensitiveQuery`/`SensitiveBody`/`SensitiveScanResult` 等检测契约与 `SensitiveEngine`/`SensitiveEngineProvider`/`SensitiveFetcher(Factory)`。 |
 | `fuzz.go` | `FuzzQuery`、`FuzzResult`、`WebFuzzer`。 |
+| `brute.go` | `BruteTarget`/`BruteQuery`/`BruteResult`、`CredentialBruter`（含 `Configured` 字典门）。 |
 | `cidr.go` | `CIDRTool`：展开/合并/区间/差集/切分/计数。 |
 | `headers.go` | `HeaderPairs`：把认证头 map 渲染为稳定排序的 `Key: Value` 列表。 |
 | `fake.go` | 8 个测试替身：Subdomain/Resolver/Generator/Port/HTTP/ServiceFP/TLS/Fuzzer。 |
+| `sensitive/` | **子包**：敏感检测核心（纯 Go、零外联的纯检测实现）。`Engine`/`NewEngine`/`Limits`（窗口几何与 token 上限见子包 README）、内置+自定义规则（`RuleSpec`/YAML）、关键词预筛、PDF 文本提取，以及 `AsCapabilityEngine` 把不可变快照适配成本包的 `SensitiveEngine` 契约。按 arch 分层它属于 capability 域：service/api 直接消费；页面抓取等网络 I/O 边界仍在 adapter 与 exec 侧，子包自身的全部 I/O 只有进程内正则/ automaton/PDF 解析。 |
 
 ## 对外契约（Use this package）
+
+### 布局说明（根包 vs 子包）
+
+根包继续保持"纯契约、只依赖标准库"；`sensitive/` 是本目录目前唯一的子包，
+属于 capability 域的**纯检测实现**，依赖根包契约 + `internal/extract`（内置规则
+单一来源）+ `internal/core/asset`，不 import 父包以外的任何 `internal/` 上层，
+因此与根包无环。分层测试（`internal/arch`）据此允许 service 层直接引用。
 
 ### 能力名与接口对应
 
@@ -49,9 +59,10 @@ Web 爬取、漏洞扫描、API/端点提取、路径 fuzz、CIDR 运算、截�
 | `asn_resolve` | `ASNResolver` | IP/ASN → `ASNRecord` |
 | `crawl` | `WebCrawler` | `CrawlQuery` → `CrawlResult` |
 | `vuln_scan` | `VulnerabilityScanner` | `VulnScanQuery` → `VulnResult` |
+| `sensitive_scan` | `SensitiveEngine`（经 `SensitiveEngineProvider` 每作业取快照；实现见子包 `sensitive/`） | `SensitiveBody` → `SensitiveScanResult` |
 | `api_extract` | `APIExtractor` | `ExtractQuery` → 三个回调 |
 | `fuzz` | `WebFuzzer` | `FuzzQuery` → `FuzzResult` |
-| `cidr_expand` | `CIDRTool` | 纯函数（无 emit） |
+| `brute` | `CredentialBruter` | `BruteQuery` → `BruteResult`（弱口令命中；`Configured` 反映字典非空） |
 
 `Screenshotter` 不是流水线能力，只被 `internal/service.ScreenshotService` 使用（本机 Chrome，无运行时下载）。
 

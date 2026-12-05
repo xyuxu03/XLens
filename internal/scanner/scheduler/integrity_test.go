@@ -78,14 +78,3 @@ func TestMaterializeUsesStageRetryBudget(t *testing.T) {
 		})
 	}
 }
-
-func TestAppendStageRejectsTerminalScan(t *testing.T) {
-	store := storagetest.Open(t)
-	ctx := context.Background()
-	require.NoError(t, store.CreateProject(ctx, &asset.Project{ID: "p1", Name: "p1", CreatedAt: time.Now()}))
-	require.NoError(t, store.CreateTargetSet(ctx, &model.TargetSet{ID: "ts1", ProjectID: "p1", Name: "ts1", CreatedAt: time.Now()}, nil))
-	require.NoError(t, store.CreateScan(ctx, &model.Scan{ID: "s1", ProjectID: "p1", TargetSetID: "ts1", Pipeline: "test", Status: model.ScanCompleted, CreatedAt: time.Now()}))
-	sch := scheduler.New(store, queue.New(store), scheduler.Config{}, nil)
-	err := sch.AppendStage(ctx, "s1", &model.Stage{Name: "late", Capability: "resolve"})
-	require.ErrorIs(t, err, model.ErrInvalidState)
-}

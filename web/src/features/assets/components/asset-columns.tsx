@@ -13,7 +13,7 @@ import {
 import { SeverityBadge } from '@/components/shared'
 import { type AssetDimension } from '../utils'
 
-export type AssetColumnContext = {
+type AssetColumnContext = {
   onDetail: (asset: Api.Asset.Asset) => void
   onCopy: (asset: Api.Asset.Asset) => void
 }

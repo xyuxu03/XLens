@@ -67,11 +67,6 @@ linters:
           - gosec
           - errcheck
           - depguard
-      # AI runs are background workers by design: the run outlives the request
-      # that started it, so its worker goroutines deliberately detach.
-      - path: ^internal/ai/
-        linters:
-          - contextcheck
       # The execution engine and storage layer own process-scoped resources
       # (nuclei engine, leases, rollback) that must survive the caller's
       # cancellation. Request-path detachment is what contextcheck guards; these

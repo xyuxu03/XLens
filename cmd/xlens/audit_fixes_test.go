@@ -6,7 +6,6 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"path/filepath"
 	"testing"
 	"time"
 
@@ -21,15 +20,15 @@ import (
 	"github.com/xyuxu/xlens/internal/scanner/model"
 	"github.com/xyuxu/xlens/internal/scanner/planner"
 	"github.com/xyuxu/xlens/internal/service"
-	"github.com/xyuxu/xlens/internal/storage"
+	"github.com/xyuxu/xlens/internal/storage/storagetest"
 )
 
-// TestAuditFixesSQLite covers the P1 audit fixes end to end:
+// TestAuditFixes covers the P1 audit fixes end to end:
 //   - lifecycle mismatches map to HTTP 409 (was 500): pausing a completed scan
 //   - strict override decode: a typo'd key fails with 422 instead of being
 //     silently swallowed
 //   - profile handlers require their subject parameter (422)
-func TestAuditFixesSQLite(t *testing.T) {
+func TestAuditFixes(t *testing.T) {
 	rt := newRuntime(t, "secret-token", fakeResolveExecs())
 	authHeader := map[string]string{"Authorization": "Bearer secret-token"}
 
@@ -96,16 +95,11 @@ func TestAuditFixesSQLite(t *testing.T) {
 	require.Contains(t, string(body), `"proxy_configured":false`, "no proxy wired in this runtime")
 }
 
-// TestMCPTokenAndJWTAuthSQLite verifies the MCP gate accepts console JWTs
+// TestMCPTokenAndJWTAuth verifies the MCP gate accepts console JWTs
 // and console-issued MCP tokens ("同一 Bearer").
-func TestMCPTokenAndJWTAuthSQLite(t *testing.T) {
-	dbPath := filepath.Join(t.TempDir(), "mcpauth.db")
+func TestMCPTokenAndJWTAuth(t *testing.T) {
 	ctx := t.Context()
-	require.NoError(t, storage.Migrate(ctx, dbPath))
-	db, err := storage.Connect(ctx, dbPath)
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = db.Close() })
-	store := storage.NewStore(db)
+	store := storagetest.Open(t)
 
 	tm, err := auth.NewTokenManager([]byte("e2e-secret-0123456789abcdef0123456789"), time.Hour, 24*time.Hour)
 	require.NoError(t, err)
@@ -116,7 +110,7 @@ func TestMCPTokenAndJWTAuthSQLite(t *testing.T) {
 	router := gin.New()
 	router.Use(gin.Recovery())
 	api.New(svc, authSvc).Mount(router)
-	mcpHandler := xlmcp.HTTPHandler(svc, "test")
+	mcpHandler := xlmcp.HTTPHandlerWithPolicy(svc, "test", nil)
 	router.Any("/mcp", func(gc *gin.Context) {
 		if !auth.MCPAuthorized(gc.GetHeader("Authorization"), authSvc, nil) {
 			gc.Header("WWW-Authenticate", "Bearer")

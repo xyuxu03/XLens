@@ -44,7 +44,6 @@
 | 文件 | 职责一句 |
 |---|---|
 | policy.go | 项目私有的可复用策略：preset + 严格校验的 overlay，`ScanDefault` 供 `preset=custom:<ref>` 使用。 |
-| pipeline.go | 用户自定义流水线（ADR 0010）：spec 校验/编译、CRUD、按 id/seq/name 解析、YAML 导入导出。 |
 | template.go | 托管 nuclei 模板目录：路径/符号链接防护、1MB 限制、原子写、启停、dry-run 暂存。 |
 | dictionary.go | 自定义字典文件：名称白名单、4MB/10 万行/4096 字节上限、路径防护与原子写。 |
 | false_positive.go | 漏洞误报抑制规则 CRUD 与输入归一化（实际隐藏由存储查询的 `IncludeSuppressed` 生效）。 |
@@ -64,7 +63,6 @@
 |---|---|
 | settings.go | `SettingsStore` KV 接缝、`SettingProxyDefaultID` 键与 `Services.RuntimeSettings()`。 |
 | system.go | 进程/数据库健康、构建与 schema 版本、GitHub release 检查（只读，不自更新）。 |
-| system_backup.go | SQLite 在线备份（`VACUUM INTO`）、备份列举/下载路径校验、恢复暂存与启动时替换/回滚。 |
 | system_disk_linux.go | Linux 下 `statfs` 读取数据盘可用空间。 |
 | system_disk_other.go | 非 Linux 平台返回“磁盘信息不可用”。 |
 
@@ -78,8 +76,8 @@
 
 ### `Services` 与装配
 
-- `New(store, projects, queries, pl, sch, asn, log) *Services` 用一组底层 store 构造服务；`store` 需同时实现 `model.Store` 与 `asset.Store`。可选服务通过类型断言装配：`PipelineService`、`PolicyService`、`ScheduleService`、`BatchService`、`MonitorService`、`ProxyService`、`AuditService`、`DashboardService`、`CDNService`、`FalsePositiveService`、`RuntimeConfigService`。对应字段为 `nil` 表示该存储不支持该能力，调用方必须先判空。
-- `Services` 中的 `Notifications`、`Screenshots`、`System`、`Fingerprints`、`VulnTemplateRoot` 以及能力标志（`SubfinderConfigured`、`VulnConfigured`、`VulnTemplateDirs`、`ProxyConfigured`）由 `cmd/xlens/main.go` 在 `New` 之后注入，`New` 不构造它们。
+- `New(store, projects, queries, pl, sch, asn, log) *Services` 用一组底层 store 构造服务；`store` 需同时实现 `model.Store` 与 `asset.Store`。可选服务通过类型断言装配：`PolicyService`、`ScheduleService`、`BatchService`、`MonitorService`、`ProxyService`、`AuditService`、`DashboardService`、`CDNService`、`FalsePositiveService`、`RuntimeConfigService`。对应字段为 `nil` 表示该存储不支持该能力，调用方必须先判空。自定义 pipeline 服务（ADR 0010）已随可变 DAG 执行路径删除。
+- `Services` 中的 `Notifications`、`Screenshots`、`System`、`Fingerprints`、`VulnTemplateRoot` 以及能力标志（`VulnConfigured`、`VulnTemplateDirs`、`ProxyConfigured`）由 `cmd/xlens/main.go` 在 `New` 之后注入，`New` 不构造它们。
 - `NewEmitFactory(store, projects, findings, log) worker.EmitFactory` 为每个 job 构造绑定 project/scan/stage/scope/egress 的 `merger`，并在入库成功时累加 stage findings、追加 `asset_discovered` 事件。它是 worker 写入资产的接线点，不是第二条扫描链路。
 
 ### 扫描：估算与创建
@@ -129,7 +127,7 @@
 
 ## 状态与生命周期
 
-本包大多数服务无自有状态，状态集中在底层 store。真实运行期状态包括：`FingerprintService` 与 `CDNService` 的 RWMutex 保护的内存规则快照（构造时加载，CRUD 后重载）；`NotificationService.Run(ctx)` 的 15 秒 ticker 与持久化事件游标（由 `cmd/xlens` 以 goroutine 启动，ctx 取消退出）；调度 runner 本身在 `cmd/xlens`（30 秒 tick，启动时补跑过期任务）；`ScreenshotService` 的容量 2 信号量。文件类状态：`<data>/screenshots/<project>/<sha256(assetID)>.png`、`<data>/nuclei-templates` 与同级 `nuclei-templates-disabled`/`nuclei-dry-runs`、`<data>/dictionaries`、`<data>/backups`、`<data>/restore-staging`。本包不拥有数据库连接或 goroutine 的关闭权，均随进程 ctx 退出。
+本包大多数服务无自有状态，状态集中在底层 store。真实运行期状态包括：`FingerprintService` 与 `CDNService` 的 RWMutex 保护的内存规则快照（构造时加载，CRUD 后重载）；`NotificationService.Run(ctx)` 的 15 秒 ticker 与持久化事件游标（由 `cmd/xlens` 以 goroutine 启动，ctx 取消退出）；调度 runner 本身在 `cmd/xlens`（30 秒 tick，启动时补跑过期任务）；`ScreenshotService` 的容量 2 信号量。文件类状态：`<data>/screenshots/<project>/<sha256(assetID)>.png`、`<data>/rules/nuclei` 与同级 `nuclei-disabled`/`nuclei-dry-runs`、`<data>/dictionaries`、`<data>/backups`、`<data>/restore-staging`。本包不拥有数据库连接或 goroutine 的关闭权，均随进程 ctx 退出。
 
 ## 不变量
 
@@ -138,14 +136,14 @@
 3. **公共寻址是双形态但不完全统一**：项目/扫描/批次/流水线接受“纯数字序号或完整 id”，策略按“id 或 name”，调度与通知要求 `sched_`/`ntf_` 前缀 id 或数字序号。判错形态会落到 id 查询或 validation，不能假定所有入口行为一致。
 4. **viewer 脱敏是传输层契约**：service 返回明文资产；REST/MCP 必须按角色调用 `MaskedAssets`/`MaskedObservations`，报告必须传 `WithSecretMasking()`；遗漏即造成 viewer 越权读。
 5. **审计写入不得影响主流程**：`AuditService.Record` 无返回值、nil 安全、使用 `context.Background()` 写入，失败只记 warn；任何调用点不得因审计失败回滚业务。
-6. **可选服务可能为 nil**：`Pipelines`/`Policies`/`Schedules`/`Batches`/`Monitor`/`Notifications`/`Proxies`/`Audit`/`CDNs`/`FalsePositives` 在 store 不支持时为空；传输层已做判空，新调用点必须同样处理。
+6. **可选服务可能为 nil**：`Policies`/`Schedules`/`Batches`/`Monitor`/`Notifications`/`Proxies`/`Audit`/`CDNs`/`FalsePositives` 在 store 不支持时为空；传输层已做判空，新调用点必须同样处理。
 7. **资产写入不走本层**：本包只读资产；唯一写入路径是 `NewEmitFactory` 返回的 merger 闭包。误在 service 里直接 upsert 会绕过范围/去重/观察记录。
 
 ## 依赖
 
-- 出：`internal/core/asset`（项目/资产/查询/脱敏）、`internal/core/audit`、`internal/core/cdn`、`internal/core/fingerprint`；`internal/scanner/model`（store 契约与扫描记录）、`planner`、`scheduler`、`pipeline`、`policy`、`target`、`merger`、`count`、`worker`、`exec`（截图代理守卫）；`internal/discovery`（策略目录）、`internal/capability`（ASN、截图契约）、`internal/cronexpr`、`internal/netx`、`internal/notify`。外部库：`google/uuid`、`gopkg.in/yaml.v3`、`golang.org/x/mod/semver`、`modernc.org/sqlite`（系统备份）。
+- 出：`internal/core/asset`（项目/资产/查询/脱敏）、`internal/core/audit`、`internal/core/cdn`、`internal/core/fingerprint`；`internal/scanner/model`（store 契约与扫描记录）、`planner`、`scheduler`、`pipeline`、`policy`、`target`、`merger`、`count`、`worker`、`exec`（截图代理守卫）；`internal/discovery`（策略目录）、`internal/capability`（ASN、截图契约）、`internal/cronexpr`、`internal/netx`、`internal/notify`。外部库：`google/uuid`、`gopkg.in/yaml.v3`、`golang.org/x/mod/semver`。
 - 入：`cmd/xlens` 装配全部服务、注入适配器并启动调度/通知 goroutine；`internal/api` 与 `internal/mcp` 只通过 `*service.Services` 调用；`internal/scanner/scheduler` 的测试直接使用 `NewEmitFactory`/`NewQueryService` 做集成验证，`internal/storage` 的测试用 `service.DashboardStore` 做接口编译检查。
-- 红线：`internal/service/**` 禁止 import `internal/adapter`；反向也禁止 adapter import service。本包当前不 import `internal/storage`，只依赖 store 接口；测试中 `internal/storage/mem` 是唯一例外。
+- 红线：`internal/service/**` 禁止 import `internal/adapter`；反向也禁止 adapter import service。存储依赖限在 `model.Store`/repository 接缝及 `internal/storage` 的传输类型（如 `storage.FindingTriage`）；测试使用 `internal/storage/storagetest`。
 
 ## 失败模式与日志
 
@@ -155,12 +153,12 @@
 - 通知投递失败：`Warn("notification delivery failed", "channel", ..., "kind", ...)`，单渠道失败不影响其他渠道；事件游标读写失败分别记录 `notify cursor read/write failed`；worker panic 被 recover 为 `notification worker panic`。
 - 审计写入失败：`Warn("audit record failed", "action", ...)`，业务继续。
 - 代理引用失效：`ResolveEffective` 回落到平台默认并 `Warn("project proxy unavailable...")`；代理池删除被项目引用时返回 validation。
-- 系统备份/恢复：路径、大小、SQLite 头、`PRAGMA quick_check`、schema 版本任一失败即拒绝；恢复在启动前执行，失败会从自动 pre-restore 备份回滚。
+- 系统备份/恢复：备份/恢复命令由 `cmd/xlens` 直接调用 `internal/storage`（`pg_dump` 在线备份、离线 `pg_restore`，服务器需停机恢复）；本层不再持有备份逻辑。
 
 ## 测试
 
-- 单元/契约测试：`idref_test.go`、`refseq_internal_test.go`（双寻址）、`auth_test.go`/`auth_preflight_test.go`（auth 与失效探测）、`batch_test.go`、`schedule_test.go`、`monitor_test.go`、`dashboard_test.go`、`diff_test.go`、`policy_test.go`、`pipeline_test.go`、`intel_test.go`、`report_test.go`、`notification_test.go`、`settings_test.go`（含代理池与运行配置）、`scan_proxy_test.go`、`scan_results_test.go`、`template_test.go`、`dictionary_test.go`、`poc_test.go`、`cdn_test.go`、`system_test.go`、`platform_parity_test.go`。
-- 这些测试使用 `internal/storage/mem` 与 `httptest`，不依赖真实网络或外部 PD 二进制；`system_test.go` 会创建临时 SQLite 文件。扫描全链路的端到端覆盖在 `cmd/xlens/e2e_sqlite_test.go` 与 MCP e2e 测试中。
+- 单元/契约测试：`idref_test.go`、`refseq_internal_test.go`（双寻址）、`auth_test.go`/`auth_preflight_test.go`（auth 与失效探测）、`batch_test.go`、`schedule_test.go`、`monitor_test.go`、`dashboard_test.go`、`diff_test.go`、`policy_test.go`、`intel_test.go`、`report_test.go`、`notification_test.go`、`settings_test.go`（含代理池与运行配置）、`scan_proxy_test.go`、`scan_results_test.go`、`template_test.go`、`dictionary_test.go`、`poc_test.go`、`cdn_test.go`、`system_test.go`、`platform_parity_test.go`。
+- 这些测试使用 `internal/storage/storagetest`（隔离 PostgreSQL schema，`XLENS_TEST_DSN` 未设置时显式跳过）与 `httptest`，不依赖真实网络或外部 PD 二进制。扫描全链路的端到端覆盖在 `cmd/xlens/e2e_pg_test.go` 与 MCP e2e 测试中。
 - 无直接单测的入口主要是 `ScanService.Restart/AppendStage`、`MonitorService` 的异常路径、`SystemService` 更新检查的非 200/超大响应路径；建议补错误分支与并发触发（runner + `RunNow`）测试。
 
 ## 已知限制与技术债
@@ -171,7 +169,7 @@
 - **✅ 已修复（W1-B）**：`ScheduleService.Fire` 由 `scan_schedule_active` 部分唯一索引保证"每个调度同时只有一个非终态扫描"；并发触发会返回 `model.ErrScheduleAlreadyRunning`，不再各建一个。
 - **✅ 已修复（W1-C）**：`ScreenshotService.path`、`NewEmitFactory` 已改为传调用方 ctx；`IntelMonitorService` 的通知 goroutine 改用 `context.WithoutCancel`。`AuditService.write` 的分离写入是**有意为之**（nolint 标注）。
 - **✅ 已修复（W3/W4）**：本包已按域拆分为 `contract` / `platform` / `rules` / `project` / `intel` / `scan` / `orchestration` / `notify` 子包，根包只保留 `Services` 聚合与 `New` 装配。
-- **✅ 已修复（W5）**：`internal/storage/mem` 手工内存替身已删除，测试改用 `internal/storage/storagetest`（真实 SQLite）。这一变更暴露并修复了 AI/graph/exec 测试从未创建被引用 project/scan 行的问题。
+- **✅ 已修复（W5）**：`internal/storage/mem` 手工内存替身已删除，测试改用 `internal/storage/storagetest`（真实 PostgreSQL）。这一变更暴露并修复了 graph/exec 测试从未创建被引用 project/scan 行的问题。
 - `New` 不构造 `System`、`Fingerprints`、`Screenshots`、`Notifications`，它们由 `cmd/xlens` 补齐；任何嵌入方必须自行赋值，否则对应接口不可用。
 - `kind=monitor` 的触发语义与 `cron` 相同（`nextFor` 只特判 `once`），差异计算完全在读取时由 `MonitorService` 完成。
 - `IntelService.HighValueTargets` 对最多 1000 个 webapp 逐个调用 `TargetCard`（N+1 查询）；`TargetCard` 的子查询错误被吞掉，可能返回不完整卡片。

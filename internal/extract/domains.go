@@ -67,6 +67,7 @@ func mineDomains(src, fromURL string) []Domain {
 // growing the asset graph beyond what passive sources and brute force found.
 func RunDomains(ctx context.Context, client *http.Client, req Request) []Domain {
 	seen := map[string]bool{}
+	docs := documentIndex(documentsForRequest(ctx, client, req))
 	var out []Domain
 	for _, r := range req.Records {
 		if ctx.Err() != nil {
@@ -82,11 +83,11 @@ func RunDomains(ctx context.Context, client *http.Client, req Request) []Domain 
 			continue
 		}
 		seen[r.URL] = true
-		body, _, ok := fetch(ctx, client, r.URL)
+		doc, ok := docs[r.URL]
 		if !ok {
 			continue
 		}
-		out = append(out, mineDomains(string(body), r.URL)...)
+		out = append(out, mineDomains(string(doc.Body), r.URL)...)
 	}
 	return out
 }

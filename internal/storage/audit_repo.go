@@ -23,7 +23,7 @@ func (r *AuditRepo) RecordAudit(ctx context.Context, e *audit.Entry) error {
 	}
 	_, err := r.db.ExecContext(ctx, `
 INSERT INTO xlens_audit_log (id, created_at, actor, actor_kind, action, object_type, object_id, detail, ip)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
 		e.ID, formatTime(e.CreatedAt), e.Actor, e.ActorKind, e.Action, e.ObjectType, e.ObjectID, e.Detail, e.IP)
 	return err
 }
@@ -39,8 +39,8 @@ func (r *AuditRepo) ListAudit(ctx context.Context, q audit.Query) ([]*audit.Entr
 	// #nosec G202 -- built from constant clauses + bound args only
 	sqlStr := auditSelect + where + ` ORDER BY created_at DESC`
 	if q.Limit > 0 {
-		sqlStr += ` LIMIT ? OFFSET ?`
 		args = append(args, q.Limit, max(q.Offset, 0))
+		sqlStr += ` LIMIT $` + itoa(len(args)-1) + ` OFFSET $` + itoa(len(args))
 	}
 	rows, err := r.db.QueryContext(ctx, sqlStr, args...)
 	if err != nil {
@@ -71,13 +71,15 @@ func (r *AuditRepo) DeleteAudit(ctx context.Context, ids []string) (int64, error
 	if len(ids) == 0 {
 		return 0, nil
 	}
+	ph := make([]string, len(ids))
 	args := make([]any, len(ids))
 	for i, id := range ids {
+		ph[i] = "$" + itoa(i+1)
 		args[i] = id
 	}
 	// Only the placeholder count varies; every ID remains a bound argument.
 	// #nosec G202 -- fixed SQL plus generated placeholders, never raw IDs.
-	res, err := r.db.ExecContext(ctx, `DELETE FROM xlens_audit_log WHERE id IN (`+strings.Repeat(`?,`, len(ids)-1)+`?)`, args...)
+	res, err := r.db.ExecContext(ctx, `DELETE FROM xlens_audit_log WHERE id IN (`+strings.Join(ph, ",")+`)`, args...)
 	if err != nil {
 		return 0, err
 	}
@@ -87,7 +89,7 @@ func (r *AuditRepo) DeleteAudit(ctx context.Context, ids []string) (int64, error
 // PruneAudit deletes entries older than the cutoff (rides the scan-event
 // retention janitor) and returns the removed count.
 func (r *AuditRepo) PruneAudit(ctx context.Context, before time.Time) (int64, error) {
-	res, err := r.db.ExecContext(ctx, `DELETE FROM xlens_audit_log WHERE created_at < ?`, formatTime(before))
+	res, err := r.db.ExecContext(ctx, `DELETE FROM xlens_audit_log WHERE created_at < $1`, formatTime(before))
 	if err != nil {
 		return 0, err
 	}
@@ -99,29 +101,27 @@ func auditWhere(q audit.Query) (string, []any) {
 		clause string
 		args   []any
 	)
+	arg := func(v any) string {
+		args = append(args, v)
+		return "$" + itoa(len(args))
+	}
 	if q.Action != "" {
-		clause += ` AND action = ?`
-		args = append(args, q.Action)
+		clause += ` AND action = ` + arg(q.Action)
 	}
 	if q.Actor != "" {
-		clause += ` AND actor = ?`
-		args = append(args, q.Actor)
+		clause += ` AND actor = ` + arg(q.Actor)
 	}
 	if q.ObjectType != "" {
-		clause += ` AND object_type = ?`
-		args = append(args, q.ObjectType)
+		clause += ` AND object_type = ` + arg(q.ObjectType)
 	}
 	if q.ObjectID != "" {
-		clause += ` AND object_id = ?`
-		args = append(args, q.ObjectID)
+		clause += ` AND object_id = ` + arg(q.ObjectID)
 	}
 	if q.Since != nil {
-		clause += ` AND created_at >= ?`
-		args = append(args, formatTime(*q.Since))
+		clause += ` AND created_at >= ` + arg(*q.Since)
 	}
 	if q.Until != nil {
-		clause += ` AND created_at <= ?`
-		args = append(args, formatTime(*q.Until))
+		clause += ` AND created_at <= ` + arg(*q.Until)
 	}
 	return clause, args
 }

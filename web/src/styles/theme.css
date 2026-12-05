@@ -101,7 +101,6 @@
   /* Sonner 等 portal 组件读取 --font-sans；缺失时会回落到无中文字形的衬线字体 */
   --font-sans: 'Inter', 'Noto Sans SC Variable', system-ui, sans-serif;
   --font-inter: 'Inter', 'Noto Sans SC Variable', system-ui, sans-serif;
-  --font-manrope: 'Manrope', 'Noto Sans SC Variable', system-ui, sans-serif;
 
   --radius-sm: calc(var(--radius) - 4px);
   --radius-md: calc(var(--radius) - 2px);

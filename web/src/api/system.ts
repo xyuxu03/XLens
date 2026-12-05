@@ -17,10 +17,20 @@ export function fetchPolicyPresets() {
   return request<Api.System.PresetList>({ url: '/policies/presets' })
 }
 
-export function fetchSystemHealth() {
-  return request<Api.System.Health>({ url: '/system/health' })
+export function fetchHTTPAuthSettings() {
+  return request<Api.System.HTTPAuthSettings>({
+    url: '/settings/http-auth',
+  })
 }
 
-export function fetchSystemVersion() {
-  return request<Api.System.Version>({ url: '/system/version' })
+export function updateHTTPAuthSettings(enabled: boolean) {
+  return request<Api.System.HTTPAuthSettings>({
+    url: '/settings/http-auth',
+    method: 'put',
+    data: { enabled },
+  })
+}
+
+export function fetchSystemHealth() {
+  return request<Api.System.Health>({ url: '/system/health' })
 }

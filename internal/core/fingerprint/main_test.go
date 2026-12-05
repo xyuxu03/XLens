@@ -11,7 +11,7 @@ import (
 // TestMain installs a rule-data loader pointing at the repository's bundled
 // webapp.json (the unified ARL+fscan fingerprint corpus) so the builtin
 // matcher has data to load during tests. The merged webapp.json lives under
-// internal/rules-data/ relative to the repository root.
+// internal/rules-data/fingerprints/ relative to the repository root.
 func TestMain(m *testing.M) {
 	dataDir, err := os.MkdirTemp("", "xlens-fp-rules-")
 	if err != nil {
@@ -24,13 +24,16 @@ func TestMain(m *testing.M) {
 		panic(err)
 	}
 	// Copy the unified webapp.json from the repository's rules-data directory.
-	src := filepath.Join("..", "..", "rules-data", "webapp.json")
+	src := filepath.Join("..", "..", "rules-data", "fingerprints", "webapp.json")
 	data, err := os.ReadFile(src)
 	if err != nil {
 		// Rule data may be absent in some checkouts; tests that depend on
 		// them will fail with a clear assertion.
 	} else {
-		if err := os.WriteFile(filepath.Join(rulesDir, "webapp.json"), data, 0o644); err != nil {
+		if err := os.MkdirAll(filepath.Join(rulesDir, "fingerprints"), 0o755); err != nil {
+			panic(err)
+		}
+		if err := os.WriteFile(filepath.Join(rulesDir, "fingerprints", "webapp.json"), data, 0o644); err != nil {
 			panic(err)
 		}
 	}

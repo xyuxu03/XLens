@@ -14,7 +14,9 @@ import (
 	"github.com/xyuxu/xlens/internal/cronexpr"
 	"github.com/xyuxu/xlens/internal/discovery"
 	"github.com/xyuxu/xlens/internal/scanner/model"
+	"github.com/xyuxu/xlens/internal/scanner/pipeline"
 	"github.com/xyuxu/xlens/internal/service/contract"
+	"github.com/xyuxu/xlens/internal/service/rules"
 	"github.com/xyuxu/xlens/internal/service/scan"
 )
 
@@ -28,7 +30,7 @@ type ScheduleService struct {
 	now      func() time.Time
 }
 
-// scheduleFireStore is implemented by the SQLite repository. Keeping this as
+// scheduleFireStore is implemented by the storage repository. Keeping this as
 // an optional extension preserves small third-party ScheduleStore test doubles
 // while the production path always uses the pre-create CAS claim.
 type scheduleFireStore interface {
@@ -351,15 +353,24 @@ func (s *ScheduleService) normalize(ctx context.Context, req CreateScheduleReque
 	}
 	// Exactly one scan source.
 	strategy := strings.TrimSpace(req.Strategy)
-	pipeline := strings.TrimSpace(req.Pipeline)
+	pipelineName := strings.TrimSpace(req.Pipeline)
 	switch {
-	case strategy != "" && pipeline != "":
+	case strategy != "" && pipelineName != "":
 		return nil, contract.Invalid("set strategy or pipeline, not both")
-	case strategy == "" && pipeline == "":
+	case strategy == "" && pipelineName == "":
 		return nil, contract.Invalid("strategy or pipeline is required")
 	}
 	if strategy != "" && !discovery.IsStrategy(strategy) {
 		return nil, contract.Invalid(fmt.Sprintf("unknown strategy %q", strategy))
+	}
+	// Pipelines are limited to the product entry-point catalog: custom
+	// pipelines were removed with the mutable-DAG executor and the legacy
+	// multi-stage template names are no longer accepted either, so a
+	// schedule must reference a template that can actually fire.
+	if pipelineName != "" {
+		if _, builtin := pipeline.TemplateByName(pipelineName); !builtin || !rules.IsProductPipeline(pipelineName) {
+			return nil, contract.Invalid(fmt.Sprintf("unknown pipeline %q", pipelineName))
+		}
 	}
 	if len(req.Targets) == 0 {
 		return nil, contract.Invalid("targets is empty")
@@ -376,7 +387,7 @@ func (s *ScheduleService) normalize(ctx context.Context, req CreateScheduleReque
 		Name:      strings.TrimSpace(req.Name),
 		ProjectID: proj.ID,
 		Strategy:  strategy,
-		Pipeline:  pipeline,
+		Pipeline:  pipelineName,
 		Preset:    preset,
 		Targets:   append([]string(nil), req.Targets...),
 		Kind:      kind,
@@ -385,7 +396,7 @@ func (s *ScheduleService) normalize(ctx context.Context, req CreateScheduleReque
 		Enabled:   enabled,
 	}
 	if sc.Name == "" {
-		sc.Name = strategy + pipeline
+		sc.Name = strategy + pipelineName
 	}
 	if enabled {
 		if kind == "once" {

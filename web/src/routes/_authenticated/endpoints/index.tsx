@@ -1,10 +1,8 @@
 import { z } from 'zod'
 import { createFileRoute } from '@tanstack/react-router'
 import { Endpoints } from '@/features/endpoints'
-import { ENDPOINT_TABS } from '@/features/endpoints/utils'
 
 const endpointsSearchSchema = z.object({
-  tab: z.enum(ENDPOINT_TABS).optional().catch('endpoints'),
   project_id: z.string().optional().catch(''),
   q: z.string().optional().catch(''),
   method: z.string().optional().catch(''),

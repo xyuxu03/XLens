@@ -1,10 +1,6 @@
 export const INTEL_TABS = ['github', 'cve', 'monitor'] as const
 export type IntelTab = (typeof INTEL_TABS)[number]
 
-export type IntelSearch = {
-  tab: IntelTab
-}
-
 export const MONITOR_KIND_LABELS: Record<Api.Intel.MonitorKind, string> = {
   github: 'GitHub 泄露',
   cve: 'CVE 漏洞',

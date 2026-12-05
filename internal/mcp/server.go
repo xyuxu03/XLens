@@ -1,16 +1,17 @@
 // Package mcp exposes the XLens service layer over the Model Context
-// Protocol. /mcp/core is the six-tool AI-first task surface; /mcp and stdio
+// Protocol. /mcp/core is the six-tool recon task surface; /mcp and stdio
 // retain the lower-level power-user tools without overlapping wrappers.
 //
 // Design (架构重心转移: 扫描编排 → 情报消费):
 //   - recon_start/wait/status/results + asset_profile/recon_stop are the
 //     default agent workflow; projects, strategies and policies stay internal.
-//   - discover_assets/create_scan remain for explicit strategy/pipeline use.
+//   - discover_assets/create_scan remain for explicit strategy/pipeline use
+//     (built-in templates only — custom pipelines were removed).
 //   - The intel layer (target_card / list_findings / high_value_targets /
 //     search_endpoints) is first-class: agents query the aggregated attack
 //     surface, they don't page raw asset lists.
-//   - Platform management (schedules, notification channels, pipeline CRUD)
-//     stays on REST/console — agents don't need it mid-engagement.
+//   - Platform management (schedules, notification channels) stays on
+//     REST/console — agents don't need it mid-engagement.
 //
 // MCP is a thin service wrapper with exactly the same rights as REST; every
 // scan goes through the same planner→scheduler→queue→worker path, no bypass.
@@ -27,12 +28,6 @@ import (
 
 // ServerName is the server implementation identity.
 const ServerName = "xlens"
-
-// NewServer builds the full power-user MCP server (six AI-first recon tools
-// plus the lower-level project/scan/intel tools) with shared policy.
-func NewServer(svc *service.Services, version string) *mcp.Server {
-	return NewServerWithPolicy(svc, version, nil)
-}
 
 // NewServerWithPolicy builds an MCP server using policy. Pass the same Policy
 // to management routes so runtime, process-local updates are shared; persistent
@@ -52,9 +47,9 @@ func NewServerWithPolicy(svc *service.Services, version string, policy *Policy) 
 	return s
 }
 
-// NewCoreServerWithPolicy builds the intentionally tiny AI-first MCP server:
+// NewCoreServerWithPolicy builds the intentionally tiny recon-task MCP server:
 // only the six recon task tools. It is mounted at /mcp/core; /mcp keeps the
-// full power-user surface for backward compatibility.
+// full power-user surface.
 func NewCoreServerWithPolicy(svc *service.Services, version string, policy *Policy) *mcp.Server {
 	if policy == nil {
 		policy = NewPolicy(svc)
@@ -63,13 +58,6 @@ func NewCoreServerWithPolicy(svc *service.Services, version string, policy *Poli
 	registerReconTools(s, svc)
 	s.AddReceivingMiddleware(policy.Middleware())
 	return s
-}
-
-// HTTPHandler returns the streamable-HTTP MCP handler. It is mounted on the
-// main HTTP server at /mcp behind the same Bearer authentication as REST
-// (architecture §11 / §15.5).
-func HTTPHandler(svc *service.Services, version string) http.Handler {
-	return HTTPHandlerWithPolicy(svc, version, nil)
 }
 
 // HTTPHandlerWithPolicy is HTTPHandler with explicit shared policy injection.
@@ -87,7 +75,7 @@ func HTTPHandlerWithPolicy(svc *service.Services, version string, policy *Policy
 	})
 }
 
-// CoreHTTPHandlerWithPolicy returns the six-tool AI-first handler. Advanced
+// CoreHTTPHandlerWithPolicy returns the six-tool recon-task handler. Advanced
 // project/pipeline/query tools stay on HTTPHandlerWithPolicy (/mcp).
 func CoreHTTPHandlerWithPolicy(svc *service.Services, version string, policy *Policy) http.Handler {
 	if policy == nil {
@@ -99,12 +87,6 @@ func CoreHTTPHandlerWithPolicy(svc *service.Services, version string, policy *Po
 		r = r.WithContext(WithTransport(r.Context(), TransportHTTP))
 		handler.ServeHTTP(w, r)
 	})
-}
-
-// ServeStdio runs the MCP server over stdio (local usage, no authentication
-// per architecture §15.5) until stdin closes.
-func ServeStdio(ctx context.Context, svc *service.Services, version string) error {
-	return ServeStdioWithPolicy(ctx, svc, version, nil)
 }
 
 // ServeStdioWithPolicy is ServeStdio with explicit shared policy injection.

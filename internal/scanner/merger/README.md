@@ -11,7 +11,8 @@ merger 是所有发现的唯一入库路径，顺序固定为：范围与出口�
 
 | 文件 | 职责一句 |
 |---|---|
-| merger.go | `Store` 接口、`Config`、`Merger`、`New`/`WithClock`/`Process`、`upsertEndpoint`、`DefaultState` |
+| merger.go | `Store` 接口、`Config`、`Merger`、`New`/`WithClock`/`Process`、共享的 `accept` 判定门与 `endpointFrom`、`DefaultState` |
+| batch.go | `PrepareBatch`（微批校验+批内合并）、`PreparedBatch`、与单写 upsert 语义一致的 `batchCollector` |
 | scope.go | `Scope`/`NewScope` 与 `Empty`/`InScope`/`Domains`/`CIDRs`/`ContainsPrefix`：域名后缀、CIDR 包含、endpoint 的 “METHOD URL” 解析 |
 | egress.go | `EgressPolicy`/`DefaultEgress`/`Allowed`：allow/deny CIDR、元数据地址、可选私网拒绝 |
 
@@ -19,6 +20,7 @@ merger 是所有发现的唯一入库路径，顺序固定为：范围与出口�
 
 - `New(store Store, cfg Config, log *slog.Logger) *Merger`：`cfg.Egress` 为 nil 时使用 `DefaultEgress()`；`cfg.Enforcement` 为空时取 `Strict`。`Config{ProjectID, ScanID, StageID, Capability, Scope, Enforcement, Egress}`。`Store` 要求 `asset.Store`（`UpsertAsset`/`UpsertEdge`）、`model.EndpointStore`（`UpsertEndpoint`）与 `RecordObservation`。
 - `(*Merger).Process(ctx, f asset.Finding) (bool, error)`：返回 `false, nil` 表示被策略丢弃（非错误）；`true, nil` 表示已入库；存储错误原样返回。判定顺序：先算 `Scope.InScope`；若发现携带 IP 且 `Egress.Allowed` 为 false 且不是“显式在范围内”，则 Warn 日志后丢弃；不在范围内时 `Strict` 丢弃、`Detect` 追加 `out_of_scope` 标签继续。随后 `graph.Ingest` 完成规范化与资产/边 upsert，`TypeEndpoint` 再写端点表，最后写 observation。
+- `(*Merger).PrepareBatch(batch []asset.Finding) (*PreparedBatch, error)`：微批入库的校验与合并阶段（worker emit 缓冲窗口 flush 时调用）——逐条执行与 `Process` 完全相同的 scope/egress/reducer 判定与 Content 证据要求，再把批内同 `(type,value)` 的发现合并成一次 upsert（attrs 右键优先、tags 并集、非空 source 覆盖、first_seen 保留、last_seen 刷新），observation 按 (scan,stage,subject,state) 合并。**不做任何持久化**：调用方用存储层事务化批写面（storage 的 `WriteFindingBatch`，一个 flush 一个 PostgreSQL 事务）或对无批写的 store 顺序回放单条接口。任一发现非法（空 Content 正文、normalize 失败）整个 flush 失败且零写入——全批原子，拒绝半批状态。
 - `NewScope(domains, cidrs []string) (*Scope, error)`：域名小写去尾点，CIDR 解析失败返回错误。`(*Scope).InScope(t asset.Type, value string) bool` 对域名/子域做后缀匹配，对 IP/Port/Service/CIDR 做前缀包含，对 URL/WebApp/Endpoint 先抽主机；`Empty()` 的 scope 允许一切。`ContainsPrefix` 供扫描侧守卫判断 CIDR 是否完整落入范围。
 - `DefaultEgress() *EgressPolicy`：`DenyPrivate=false`、`DenyMetadata=true`。`(*EgressPolicy).Allowed(ip netip.Addr) bool` 顺序为：allow CIDR 命中即允许 → deny CIDR 命中即拒绝 → 元数据地址拒绝 → 可选私网/回环/链路本地/多播/未指定拒绝；nil 策略允许一切。
 
@@ -48,7 +50,7 @@ Scope 的判定细节：只配置域名时，IP/端口/服务不做 CIDR 限制�
 
 `Merger` 是每次扫描/每个作业按 `Config` 构造的短生命周期对象，持有 store、`*asset.Graph`、配置、时钟与 logger；没有 goroutine、定时器或文件。`Scope`/`EgressPolicy` 是不可变值（构造后只读），可在作业间共享。持久状态落在 `asset.Store`、`model.EndpointStore` 与 observation 表。
 
-本包不在 `Merger` 内部加锁：生产路径由 `service.NewEmitFactory` 为每个作业新建一个实例，天然隔离；若调用方共享同一个实例并并发 `Process`，安全性取决于 `Store` 实现（内存实现与 SQLite 仓储各自保证写入安全）。observation 使用随机 UUID，不具备 upsert 幂等性，这也是 `Process` 中途失败后重试会产生额外观察行的原因。
+本包不在 `Merger` 内部加锁：生产路径由 `service.NewEmitFactory` 为每个作业新建一个实例，天然隔离；若调用方共享同一个实例并并发 `Process`，安全性取决于 `Store` 实现（PostgreSQL 仓储保证写入安全）。observation 使用随机 UUID，不具备 upsert 幂等性，这也是 `Process` 中途失败后重试会产生额外观察行的原因。
 
 ## 不变量
 
@@ -64,7 +66,7 @@ Scope 的判定细节：只配置域名时，IP/端口/服务不做 CIDR 限制�
 ## 依赖
 
 - 出：`internal/core/asset`（`Finding`/`Graph.Ingest`/类型常量）、`internal/scanner/model`（`Observation`/`Endpoint`/`EndpointStore`）。
-- 入：`internal/service`（`NewEmitFactory` 为每个作业构造 Merger）、`internal/scanner/exec`（复用 `Scope`/`EgressPolicy`/`DefaultEgress` 做扫描侧守卫）；测试使用 `internal/storage/mem`。
+- 入：`internal/service`（`NewEmitFactory` 为每个作业构造 Merger）、`internal/scanner/exec`（复用 `Scope`/`EgressPolicy`/`DefaultEgress` 做扫描侧守卫）；测试使用 `internal/storage/storagetest`。
 - 红线：depguard 未对本包设专门规则；工程约定是只依赖 core/asset 与 model，不 import 适配器、API/MCP 或 service。当前非测试源码已满足。
 
 ## 失败模式与日志

@@ -8,9 +8,9 @@
 
 本包把 service 层暴露为 gin 上的 `/api/v1` REST 接口，覆盖项目与范围、目标解析预览、策略/流水线/调度/通知、
 扫描与批次生命周期、资产与端点查询、画像、仪表盘、规则库（Nuclei 模板、指纹、CDN、字典、误报）、
-代理池、系统备份与恢复、AI 运行、MCP 令牌与策略以及审计日志。它同时提供三件横切设施：Bearer/JWT 鉴权与
+代理池、系统备份与恢复、MCP 令牌与策略以及审计日志。它同时提供三件横切设施：Bearer/JWT 鉴权与
 viewer 只读约束、登录限流、以及按角色脱敏。本包**不负责**扫描编排、持久化、适配器调用或任何业务状态机；
-这些都在 service/scanner/storage 中。最重要的对外类型是 `Router`，以及 `HTTPBasicAuth`、`SecurityHeaders`、
+这些都在 service/scanner/storage 中。最重要的对外类型是 `Router`，以及 `HTTPAuthGate`、`SecurityHeaders`、
 `LoginRateLimit` 三个 gin 中间件。
 
 ## 文件清单
@@ -18,46 +18,55 @@ viewer 只读约束、登录限流、以及按角色脱敏。本包**不负责**
 | 文件 | 职责一句 |
 |---|---|
 | router.go | `Router` 定义、`Mount` 全部路由装配、`auth`/`requireSystemAdmin` 中间件、审计归因、通用 `bind`/`response`/`mapError`/查询参数辅助、项目/扫描/资产/端点/画像/用户/MCP 管理 handler |
-| basic_auth.go | 可选的 HTTP Basic 前置门（浏览器控制台），对 `Bearer` API/MCP 请求放行 |
+| basic_auth.go | 运行期可开关的 HTTP Basic 前置门（浏览器控制台），账号来自控制台用户表；对 `Bearer` API/MCP 请求放行 |
 | ratelimit.go | `LoginRateLimit`：开放 auth 端点的失败计数与锁定 |
 | security.go | `SecurityHeaders`：CSP、`X-Frame-Options`、`nosniff` 等基线响应头 |
 | dashboard.go | 仪表盘总览与全局事件流；viewer 下对事件 secret 值脱敏 |
-| system.go | 健康/版本/更新检查、SQLite 备份列表/创建/下载/删除/恢复 |
+| system.go | 健康/版本检查（`/system/health`、`/system/version`）；备份/恢复是 CLI 子命令（`backup`/`restore`），不经 REST |
 | runtime_settings.go | `/settings/scan` 扫描运行期配置读写 |
+| worker_settings.go | `/settings/workers` worker 槽位热调（system_admin 专属；GET 报告当前有效槽位 map，PUT 全量替换；不触碰 policy/QPS/PPS） |
 | proxies.go | 出站代理池 CRUD 与平台默认代理 |
 | assets_write.go | 资产标签更新与批量删除；viewer 返回脱敏资产 |
 | screenshot.go | 资产截图捕获与 PNG 读取 |
 | cdn.go | 全局 CDN 规则 CRUD 与测试 |
 | false_positive.go | Nuclei 误报黑名单 CRUD |
-| ai.go | 可选 AI 服务：配置读/写/测试、运行创建与查询、洞察查询；未注入服务时返回 501 |
 | nuclei_sync.go | 从 GitHub 下载官方社区模板 zip 到受管模板根目录 |
 | rules.go | Nuclei 模板索引/CRUD/启停/导出/DryRun、字典读写预览、指纹库导入导出、Zip 解压防穿越 |
+| sensitive.go | `/sensitive/rules`：敏感规则目录 CRUD/启停；project_id 空缺省=全局目录（系统管理员写），项目写 admin，读对所有人开放 |
+| page_watch.go | `/page-watches`：监控 CRUD/启停/观测历史；原始正文与 diff 仅 admin（viewer 拒绝），元数据对所有人开放；`/assets/:id/content` 按资产 body_hash 读取共享正文（默认 UTF-8 文本 JSON，`?download=1` 强制 attachment） |
+| triage.go | `/assets/triage`：通用 finding 人工状态（GET 读 / PUT 写 admin；重扫不重置由 service 保证） |
 
 ## 对外契约（Use this package）
 
 ### 装配与路由
 
-`New(svc *service.Services, authSvc *auth.Service, token string) *Router` 创建路由器；`token` 非空时是
-静态 master/agent 凭据。可选的 `WithAI`、`WithMCPTokens`、`WithMCPPolicy` 分别注入 AI 服务、MCP 令牌服务
-与 MCP 工具策略；未注入时相关端点按各自的未配置分支处理（AI 等返回 501，MCP 令牌服务多为 nil-safe 默认）。
+`New(svc *service.Services, authSvc *auth.Service) *Router` 创建路由器。可选的 `WithMCPTokens`、
+`WithMCPPolicy`、`WithWorkerSettings` 分别注入 MCP 令牌服务、MCP 工具策略与 worker 槽位热调服务；
+未注入时相关端点按各自的未配置分支处理（501 或 nil-safe 默认）。
 `Mount(e *gin.Engine)` 向引擎一次性注册全部路由（重复调用会因重复路由 panic）。`gin.Recovery`、
-`SecurityHeaders`、`HTTPBasicAuth` 由 `cmd/xlens` 在 `Mount` 之前全局安装，`Mount` 内只装
+`SecurityHeaders`、`HTTPAuthGate` 由 `cmd/xlens` 在 `Mount` 之前全局安装，`Mount` 内只装
 `LoginRateLimit` 与 `auth`。
 
 真实路由按下述分组（每个分组只列前缀，不逐条罗列）：
 
 - 开放组 `/api/v1/auth/{login,register,refreshToken,setup-status}`：自带凭据，受 `LoginRateLimit` 保护。
 - 认证组 `/api/v1`（任意已认证主体）：`/projects`、`/targets/parse`、`/policies` 与 `/policies/custom`、
-  `/pipelines` 与 `/pipelines/custom`、`/converters`、`/capabilities`、`/strategies`、`/dashboard/overview`、
+  `/pipelines`（内置目录）、`/converters`、`/capabilities`、`/strategies`、`/dashboard/overview`、
   `/events`、`/system/health`、`/system/version`、`/proxies`（只读）、`/settings/proxy-default`（只读）、
   `/schedules`、`/notifications/events`、`/notifications/channels`、`/discoveries`、`/scans`、`/batches`、
-  `/assets`（含 `/assets/counts`、`/assets/tags`、`/assets/bulk-delete`、`/assets/:id/graph`）、`/urls`、
+  `/assets`（含 `/assets/counts`、`/assets/tags`、`/assets/bulk-delete`、`/assets/:id/graph`、
+  `/assets/:id/content`（按 body_hash 读取共享正文；viewer 拒绝，`?download=1` 强制 attachment）、
+  `/assets/export` 有界流式导出 CSV/JSON/XLSX、`/assets/triage` 通用 finding 人工状态（viewer 只读）；
+  `/sensitive/rules`（敏感规则目录：读对所有人开放；项目写 admin，全局写/启停 system_admin，
+  project_id 空缺省即全局目录）、
+  `/page-watches`（页面/JS 监控 CRUD 与观测历史；原始正文/`diff` 仅 admin，
+  viewer 只能读状态/hash/similarity 元数据）、
   `/endpoints`、`/apis`、`/webapp-apis`、`/profiles/domain`、`/profiles/ip`、`/profiles/cidr`、
-  `/profiles/webapp`、`/profiles/service`、`/auth/getUserInfo`、`/ai/runs`、`/ai/config`、`/ai/insights`、
+  `/profiles/webapp`、`/profiles/service`、`/auth/getUserInfo`、
   `/screenshots`、`/rules/nuclei`、`/rules/fingerprints`、`/rules/false-positives`、
   `/rules/dictionaries`。
 - 管理组 `/api/v1`（仅 `system_admin`）：`/users`、`/mcp/{config,policy,tokens,token}`、
-  `/mcp/tools/:name`、`/audit-logs`、代理池写操作、`/settings/proxy-default`、`/settings/scan`、`/rules/cdns`、
+  `/mcp/tools/:name`、`/audit-logs`、代理池写操作、`/settings/proxy-default`、`/settings/scan`、`/settings/workers`、`/rules/cdns`、
   `/system/update-check`、`/system/backups`、`/system/restore`。
 
 ### 鉴权语义
@@ -85,7 +94,7 @@ viewer 只读约束、登录限流、以及按角色脱敏。本包**不负责**
 
 ## 状态与生命周期
 
-`Router` 持有 `svc`、`ai`、`authSvc`、`mcpTokens`、`mcpPolicy`、`token` 六个只读引用，构造后不再变更。
+`Router` 持有 `svc`、`authSvc`、`mcpTokens`、`mcpPolicy` 等只读引用   ，构造后不再变更。
 `Mount` 每次调用创建一份 `attemptLimiter`（内存 map，10 次失败/5 分钟窗口、锁定 5 分钟，按用户名/邮箱
 优先、回退客户端 IP），随引擎生命周期存活。`rules.go` 另有一个包级 `templateCache`（互斥锁保护的模板索引），
 被所有 `Router` 实例共享；`nuclei_sync.go` 有包级 `nucleiSyncMutex` 防止并发同步。本包不启动 goroutine，
@@ -105,17 +114,18 @@ viewer 只读约束、登录限流、以及按角色脱敏。本包**不负责**
 - 出：`internal/service`（唯一业务入口）、`internal/auth`（JWT/Principal/MCPTokenService）、
   `internal/config`（仅 `HTTPAuthConfig`）、`internal/core/{asset,audit,user,cdn,fingerprint}`（查询模型与审计）、
   `internal/scanner/model`（错误哨兵与端点模型）、`internal/notify`（通知渠道类型）、
-  `internal/ai`（AI 路由）、`internal/mcp`（MCP `Policy` 共享）、`internal/discovery` 与
-  `internal/scanner/policy`（规则页的目录/预设展示）、`internal/adapter/httpfuzz`（内置 fuzz 字典，**违例**）。
+  `internal/mcp`（MCP `Policy` 共享）、`internal/discovery` 与
+  `internal/scanner/policy`（规则页的目录/预设展示）、`internal/service/rules`（内置 fuzz 字典）等。
 - 入：`cmd/xlens` 装配 `Router` 并挂载；`internal/mcp` 不反向依赖本包。
-- 红线：`.golangci.yml` 的 `api-mcp-thin` 明确禁止 adapter/storage。`rules.go` 对 `httpfuzz` 的 import
-  是 P1 违例；`rules.go` 对 `discovery`、`scanner/policy` 的直接引用虽未被规则禁止，但同样绕过了 service。
+- 红线：`api-mcp-thin`（depguard 与 `internal/arch` 测试）明确禁止 adapter/storage。api 不得直接 import
+  任何 adapter；`rules.go` 对 `discovery`、`scanner/policy` 的直接引用虽未被规则禁止，但同样绕过了 service。
 
 ## 失败模式与日志
 
 - service 返回 sentinel 错误时按 `mapError` 转 HTTP 状态；未知错误会把原始错误文本放进 `{"error": ...}`
   返回 500，可能暴露内部细节。
-- 可选服务未注入：AI、截图、系统、CDN/误报/指纹等 handler 返回 501；MCP 令牌服务为 nil 时多数方法
+- 可选服务未注入：截图、系统、CDN/误报/指纹、敏感规则（`/sensitive/rules`）、
+  页面监控与 triage（`/page-watches`、`/assets/triage`）等 handler 返回 501；MCP 令牌服务为 nil 时多数方法
   走 nil-safe 默认，不会 503（与 `WithMCPTokens` 注释中“503”的说法不符），但 `IssueWithOptions` 在传入
   过期时间时会先解引用 `s.now()`，缺少 nil 保护。
 - 写入类 handler 在成功后调用 `recordAudit`，登录/注册用 `recordAuditAs` 记录成功与失败；

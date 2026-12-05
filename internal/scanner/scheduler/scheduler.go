@@ -1,6 +1,6 @@
-// Package scheduler drives scans: stage dependency fan-in, batch slicing,
-// feedback loops and the lifecycle (pause/resume/cancel/retry/append_stage).
-// It is the control-plane state machine; it never executes jobs itself.
+// Package scheduler drives scans: recipe phases in ordinal order, batch
+// slicing and the lifecycle (pause/resume/cancel/retry). It is the
+// control-plane state machine; it never executes jobs itself.
 package scheduler
 
 import (
@@ -24,7 +24,9 @@ const (
 	DefaultBatchSize        = 100
 )
 
+// ---------------------------------------------------------------------------
 // Event types appended to the scan event log.
+// ---------------------------------------------------------------------------
 const (
 	EvScanStarted    = "scan_started"
 	EvScanCompleted  = "scan_completed"
@@ -36,8 +38,6 @@ const (
 	EvStageDone      = "stage_done"
 	EvStageFailed    = "stage_failed"
 	EvStageCancelled = "stage_cancelled"
-	EvStageAppended  = "stage_appended"
-	EvStageFeedback  = "stage_feedback"
 	EvJobsEnqueued   = "jobs_enqueued"
 	// EvAssetDiscovered is the domain event appended by the merger/emit
 	// path when a finding is ingested (ADR 0009 discovery timeline).
@@ -122,10 +122,10 @@ func (s *Scheduler) WithCancels(r *cancel.Registry) *Scheduler { s.cancelReg = r
 // WithCapabilities injects the set of capabilities that have an executor
 // wired (from the execs map). Optional stages whose capability is not in this
 // set are auto-skipped at materialization so an unwired optional stage (e.g.
-// fuzz when the in-process fuzzer is disabled) never hangs the scan. nil or
-// empty = all
+// fuzz when the in-process fuzzer is disabled) never hangs the scan. nil =
+// all
 // capabilities are available (backward-compatible with tests that don't set
-// it).
+// it; an injected empty set means no capability is available).
 func (s *Scheduler) WithCapabilities(caps map[string]struct{}) *Scheduler {
 	s.availableCaps = caps
 	return s
@@ -177,7 +177,7 @@ func (s *Scheduler) Run(ctx context.Context) error {
 	}
 }
 
-// WakeScan triggers immediate evaluation of one scan (used after append_stage,
+// WakeScan triggers immediate evaluation of one scan (used after scan creation,
 // resume, retry, or throttled finding events). The wake is funneled through
 // the single Run loop so evaluations never race (concurrent evaluate calls
 // otherwise emit duplicate scan_started / stage_started events).

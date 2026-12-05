@@ -9,15 +9,40 @@ import (
 	"github.com/xyuxu/xlens/internal/service/contract"
 )
 
-// QueryService reads assets, graphs and endpoints.
+const (
+	// observationDefaultLimit is used when the caller omits a page size.
+	observationDefaultLimit = 500
+	// observationMaxLimit bounds memory for project-wide coverage reads.
+	observationMaxLimit = 2000
+)
+
+// QueryService reads assets, graphs, endpoints and observations.
 type QueryService struct {
-	assets    asset.QueryStore
-	endpoints model.EndpointStore
+	assets       asset.QueryStore
+	endpoints    model.EndpointStore
+	observations model.ObservationStore
 }
 
-// NewQueryService builds a QueryService.
+// NewQueryService builds a QueryService. The model.Store already exposes the
+// observation timeline; no second storage abstraction is introduced.
 func NewQueryService(queries asset.QueryStore, store model.Store) *QueryService {
-	return &QueryService{assets: queries, endpoints: store}
+	return &QueryService{assets: queries, endpoints: store, observations: store}
+}
+
+// ListObservations returns a bounded page of the observation timeline. A
+// ProjectID scopes the read to one project (enforced in storage); Limit and
+// Offset are clamped here so an agent cannot request an unbounded timeline.
+func (s *QueryService) ListObservations(ctx context.Context, q model.ObservationQuery) ([]*model.Observation, error) {
+	if q.Limit <= 0 {
+		q.Limit = observationDefaultLimit
+	}
+	if q.Limit > observationMaxLimit {
+		q.Limit = observationMaxLimit
+	}
+	if q.Offset < 0 {
+		q.Offset = 0
+	}
+	return s.observations.ListObservations(ctx, q)
 }
 
 // ListAssets lists assets of a project with optional filters.
@@ -71,29 +96,6 @@ func (s *QueryService) CountAssetsByTypeQuery(ctx context.Context, q asset.Asset
 // CountEndpoints returns the total number of endpoints matching the query.
 func (s *QueryService) CountEndpoints(ctx context.Context, q model.EndpointQuery) (int, error) {
 	return s.endpoints.CountEndpoints(ctx, q)
-}
-
-// ListEndpointCandidates lists AI-inferred endpoint candidates (never asset
-// facts). Promoted candidates carry the deterministic endpoint id.
-func (s *QueryService) ListEndpointCandidates(ctx context.Context, q model.EndpointCandidateQuery) (*contract.Page[*model.EndpointCandidate], error) {
-	if q.Limit <= 0 || q.Limit > 200 {
-		q.Limit = 50
-	}
-	if q.Offset < 0 {
-		q.Offset = 0
-	}
-	items, err := s.endpoints.ListEndpointCandidates(ctx, q)
-	if err != nil {
-		return nil, err
-	}
-	total, err := s.endpoints.CountEndpointCandidates(ctx, q)
-	if err != nil {
-		return nil, err
-	}
-	if items == nil {
-		items = []*model.EndpointCandidate{}
-	}
-	return &contract.Page[*model.EndpointCandidate]{Items: items, Total: total, Offset: q.Offset, Limit: q.Limit, HasMore: q.Offset+len(items) < total}, nil
 }
 
 // CountAssetsByType returns per-type totals (asset overview cards).
@@ -169,20 +171,14 @@ func (s *QueryService) ListURLs(ctx context.Context, projectID string, limit int
 // ListAPIs returns authoritative endpoints (openapi / graphql sources) of a
 // project — the closest thing to a "full API inventory" (architecture §9).
 func (s *QueryService) ListAPIs(ctx context.Context, projectID string, limit int) ([]*model.Endpoint, error) {
-	all, err := s.ListEndpoints(ctx, model.EndpointQuery{ProjectID: projectID, Limit: 1000})
-	if err != nil {
-		return nil, err
+	if limit <= 0 || limit > 1000 {
+		limit = 500
 	}
-	var out []*model.Endpoint
-	for _, e := range all {
-		if e.Confidence == "authoritative" {
-			out = append(out, e)
-		}
-	}
-	if limit > 0 && len(out) > limit {
-		out = out[:limit]
-	}
-	return out, nil
+	return s.endpoints.ListEndpoints(ctx, model.EndpointQuery{
+		ProjectID:  projectID,
+		Confidence: "authoritative",
+		Limit:      limit,
+	})
 }
 
 // WebAppAPIs returns the endpoints belonging to one webapp origin.

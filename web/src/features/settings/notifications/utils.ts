@@ -29,7 +29,7 @@ export const KIND_DESCRIPTIONS: Record<string, string> = {
   telegram: 'Telegram Bot 推送到指定会话。',
 }
 
-export type ConfigField = {
+type ConfigField = {
   key: string
   label: string
   placeholder?: string

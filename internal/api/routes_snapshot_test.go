@@ -46,5 +46,5 @@ func TestRouteTableSnapshot(t *testing.T) {
 	want, err := os.ReadFile(goldenPath)
 	require.NoError(t, err, "run `go test ./internal/api -run TestRouteTableSnapshot -update` to create it")
 	require.Equal(t, string(want), rendered, "route table changed; regenerate the golden file if intentional")
-	require.GreaterOrEqual(t, len(got), 200, "the suite is supposed to cover ~207 routes")
+	require.GreaterOrEqual(t, len(got), 195, "the suite is supposed to cover ~195 routes")
 }

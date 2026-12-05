@@ -9,7 +9,7 @@ import (
 // defaultTemplate is the commented first-run config written to the config
 // directory when no config file exists. Keep keys in sync with defaults().
 const defaultTemplate = `# XLens 配置（首次启动自动生成）
-# 位置优先级：--config > <config 目录>/config.yaml > 运行目录 config.yaml（兼容旧 xlens.yaml）
+# 位置优先级：--config > <config 目录>/config.yaml > 运行目录 config.yaml
 # 运行目录（config/data/logs/cache）默认就在可执行文件所在目录下，
 # 自包含、可整体搬迁。仅当该目录不可写时才回退到平台标准位置；
 # 也可用 --data-dir / XLEN_DATA_DIR / 下方 data_dir 显式指定。
@@ -20,14 +20,6 @@ listen: "127.0.0.1:8080"
 # 首次部署：打开 Web 控制台注册第一个管理员账号（system_admin 存在后
 # 注册接口自动关闭）。Agent 访问请在控制台「设置 → MCP」签发 MCP token。
 
-# 可选：控制台与未认证请求的 HTTP Basic Auth（默认关闭，REST/MCP Bearer 不变）。
-# 公网部署必须在 HTTPS 反向代理后使用；密码也可用 XLENS_HTTP_AUTH__PASSWORD。
-# http_auth:
-#   enabled: true
-#   username: "operator"
-#   password: "replace-with-a-strong-password"
-#   realm: "Restricted"
-
 # 运行根目录：留空 = 可执行文件所在目录（config/data/logs/cache 全在其下）；
 # 填写则收拢到该路径，例如 data_dir: "./data" 或 "/opt/xlens"
 # data_dir: "./data"
@@ -36,9 +28,14 @@ log:
   level: "info"
   format: "json"   # json | text
 
-# 数据库：内嵌 SQLite（唯一存储引擎），默认位于 <data 目录>/xlens.db
+# 数据库：PostgreSQL 是唯一生产存储引擎（单进程 + 单实例 PG）。
+# DSN 也可用环境变量 XLENS_DATABASE__DSN 提供；不要提交真实密码。
+# 本地开发示例：postgres://xlens:xlens@127.0.0.1:5432/xlens?sslmode=disable
 # database:
-#   path: "./data/xlens.db"
+#   dsn: "postgres://xlens:xlens@127.0.0.1:5432/xlens?sslmode=disable"
+#   max_open_conns: 16
+#   max_idle_conns: 8
+#   conn_max_lifetime: 30m
 
 # 出站代理与流量捕获已改为平台配置（无 yaml）：代理池在「设置 → 代理」
 # 页面增删并设平台默认；项目在 egress_policy.proxy_id 选择代理

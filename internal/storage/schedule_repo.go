@@ -13,7 +13,7 @@ import (
 // ErrScheduleNotFound is returned when a schedule does not exist.
 var ErrScheduleNotFound = errors.New("schedule not found")
 
-// ScheduleRepo persists periodic scan schedules in SQLite.
+// ScheduleRepo persists periodic scan schedules in PostgreSQL.
 type ScheduleRepo struct {
 	db *sql.DB
 }
@@ -48,18 +48,18 @@ func (r *ScheduleRepo) CreateSchedule(ctx context.Context, s *model.Schedule) er
 	_, err := r.db.ExecContext(ctx, `
 INSERT INTO scan_schedule (id, seq, name, project_id, strategy, pipeline, preset, targets, kind, run_at, cron, enabled,
     created_by, created_at, updated_at, last_run_at, next_run_at, last_scan_id, run_count, last_error)
-SELECT ?, COALESCE(MAX(seq), 0) + 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? FROM scan_schedule`,
+VALUES ($1, nextval('scan_schedule_seq_num'), $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19)`,
 		s.ID, s.Name, s.ProjectID, s.Strategy, s.Pipeline, s.Preset, string(targets), s.Kind, nullableTime(s.RunAt), s.Cron, s.Enabled,
 		s.CreatedBy, formatTime(s.CreatedAt), formatTime(s.UpdatedAt),
 		nullableTime(s.LastRunAt), nullableTime(s.NextRunAt), s.LastScanID, s.RunCount, s.LastError)
 	if err != nil {
 		return err
 	}
-	return r.db.QueryRowContext(ctx, `SELECT seq FROM scan_schedule WHERE id = ?`, s.ID).Scan(&s.Seq)
+	return r.db.QueryRowContext(ctx, `SELECT seq FROM scan_schedule WHERE id = $1`, s.ID).Scan(&s.Seq)
 }
 
 func (r *ScheduleRepo) GetSchedule(ctx context.Context, id string) (*model.Schedule, error) {
-	rows, err := r.db.QueryContext(ctx, scheduleSelect+` WHERE id = ?`, id)
+	rows, err := r.db.QueryContext(ctx, scheduleSelect+` WHERE id = $1`, id)
 	if err != nil {
 		return nil, err
 	}
@@ -67,7 +67,7 @@ func (r *ScheduleRepo) GetSchedule(ctx context.Context, id string) (*model.Sched
 }
 
 func (r *ScheduleRepo) GetScheduleBySeq(ctx context.Context, seq int) (*model.Schedule, error) {
-	rows, err := r.db.QueryContext(ctx, scheduleSelect+` WHERE seq = ?`, seq)
+	rows, err := r.db.QueryContext(ctx, scheduleSelect+` WHERE seq = $1`, seq)
 	if err != nil {
 		return nil, err
 	}
@@ -78,7 +78,7 @@ func (r *ScheduleRepo) ListSchedules(ctx context.Context, projectID string) ([]*
 	q := scheduleSelect
 	args := []any{}
 	if projectID != "" {
-		q += ` WHERE project_id = ?`
+		q += ` WHERE project_id = $1`
 		args = append(args, projectID)
 	}
 	q += ` ORDER BY seq`
@@ -90,7 +90,7 @@ func (r *ScheduleRepo) ListSchedules(ctx context.Context, projectID string) ([]*
 }
 
 func (r *ScheduleRepo) ListDueSchedules(ctx context.Context, now time.Time) ([]*model.Schedule, error) {
-	rows, err := r.db.QueryContext(ctx, scheduleSelect+` WHERE enabled = 1 AND next_run_at IS NOT NULL AND next_run_at <= ? ORDER BY next_run_at`, formatTime(now))
+	rows, err := r.db.QueryContext(ctx, scheduleSelect+` WHERE enabled = TRUE AND next_run_at IS NOT NULL AND next_run_at <= $1 ORDER BY next_run_at`, formatTime(now))
 	if err != nil {
 		return nil, err
 	}
@@ -112,9 +112,9 @@ func (r *ScheduleRepo) ListIncompleteSchedules(ctx context.Context) ([]*model.Sc
 func (r *ScheduleRepo) UpdateSchedule(ctx context.Context, s *model.Schedule) error {
 	targets, _ := json.Marshal(s.Targets)
 	res, err := r.db.ExecContext(ctx, `
-UPDATE scan_schedule SET name = ?, project_id = ?, strategy = ?, pipeline = ?, preset = ?, targets = ?,
-    kind = ?, run_at = ?, cron = ?, enabled = ?, updated_at = ?, next_run_at = ?
-WHERE id = ?`,
+UPDATE scan_schedule SET name = $1, project_id = $2, strategy = $3, pipeline = $4, preset = $5, targets = $6,
+    kind = $7, run_at = $8, cron = $9, enabled = $10, updated_at = $11, next_run_at = $12
+WHERE id = $13`,
 		s.Name, s.ProjectID, s.Strategy, s.Pipeline, s.Preset, string(targets), s.Kind, nullableTime(s.RunAt), s.Cron, s.Enabled,
 		formatTime(s.UpdatedAt), nullableTime(s.NextRunAt), s.ID)
 	if err != nil {
@@ -132,9 +132,9 @@ WHERE id = ?`,
 
 func (r *ScheduleRepo) RecordRun(ctx context.Context, id string, lastRun time.Time, nextRun *time.Time, scanID, errMsg string) error {
 	_, err := r.db.ExecContext(ctx, `
-UPDATE scan_schedule SET last_run_at = ?, next_run_at = ?, last_scan_id = ?, last_error = ?,
-    enabled = CASE WHEN kind = 'once' THEN 0 ELSE enabled END,
-    run_count = run_count + 1, updated_at = ? WHERE id = ?`,
+UPDATE scan_schedule SET last_run_at = $1, next_run_at = $2, last_scan_id = $3, last_error = $4,
+    enabled = CASE WHEN kind = 'once' THEN FALSE ELSE enabled END,
+    run_count = run_count + 1, updated_at = $5 WHERE id = $6`,
 		formatTime(lastRun), nullableTime(nextRun), scanID, errMsg, formatTime(nowUTC()), id)
 	return err
 }
@@ -144,10 +144,10 @@ UPDATE scan_schedule SET last_run_at = ?, next_run_at = ?, last_scan_id = ?, las
 // version, so concurrent runners cannot both create a scan for the same fire.
 func (r *ScheduleRepo) ClaimScheduleRun(ctx context.Context, id string, expectedRunCount int, expectedNext *time.Time, lastRun time.Time, nextRun *time.Time) (bool, error) {
 	res, err := r.db.ExecContext(ctx, `
-UPDATE scan_schedule SET last_run_at = ?, next_run_at = ?, last_scan_id = '', last_error = '',
-    enabled = CASE WHEN kind = 'once' THEN 0 ELSE enabled END,
-    run_count = run_count + 1, updated_at = ?
-WHERE id = ? AND run_count = ? AND next_run_at IS ?`,
+UPDATE scan_schedule SET last_run_at = $1, next_run_at = $2, last_scan_id = '', last_error = '',
+    enabled = CASE WHEN kind = 'once' THEN FALSE ELSE enabled END,
+    run_count = run_count + 1, updated_at = $3
+WHERE id = $4 AND run_count = $5 AND next_run_at IS NOT DISTINCT FROM $6`,
 		formatTime(lastRun), nullableTime(nextRun), formatTime(nowUTC()), id, expectedRunCount, nullableTime(expectedNext))
 	if err != nil {
 		return false, err
@@ -159,8 +159,8 @@ WHERE id = ? AND run_count = ? AND next_run_at IS ?`,
 // CompleteScheduleRun attaches the outcome only to the claimed generation.
 func (r *ScheduleRepo) CompleteScheduleRun(ctx context.Context, id string, runCount int, scanID, errMsg string) (bool, error) {
 	res, err := r.db.ExecContext(ctx, `
-UPDATE scan_schedule SET last_scan_id = ?, last_error = ?, updated_at = ?
-WHERE id = ? AND run_count = ?`,
+UPDATE scan_schedule SET last_scan_id = $1, last_error = $2, updated_at = $3
+WHERE id = $4 AND run_count = $5`,
 		scanID, errMsg, formatTime(nowUTC()), id, runCount)
 	if err != nil {
 		return false, err
@@ -170,7 +170,7 @@ WHERE id = ? AND run_count = ?`,
 }
 
 func (r *ScheduleRepo) SetScheduleEnabled(ctx context.Context, id string, enabled bool, nextRun *time.Time) error {
-	res, err := r.db.ExecContext(ctx, `UPDATE scan_schedule SET enabled = ?, next_run_at = ?, updated_at = ? WHERE id = ?`,
+	res, err := r.db.ExecContext(ctx, `UPDATE scan_schedule SET enabled = $1, next_run_at = $2, updated_at = $3 WHERE id = $4`,
 		enabled, nullableTime(nextRun), formatTime(nowUTC()), id)
 	if err != nil {
 		return err
@@ -186,7 +186,7 @@ func (r *ScheduleRepo) SetScheduleEnabled(ctx context.Context, id string, enable
 }
 
 func (r *ScheduleRepo) DeleteSchedule(ctx context.Context, id string) error {
-	res, err := r.db.ExecContext(ctx, `DELETE FROM scan_schedule WHERE id = ?`, id)
+	res, err := r.db.ExecContext(ctx, `DELETE FROM scan_schedule WHERE id = $1`, id)
 	if err != nil {
 		return err
 	}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/xyuxu/xlens/internal/core/asset"
@@ -19,68 +20,81 @@ func NewAssetRepo(db *sql.DB) *AssetRepo { return &AssetRepo{db: db} }
 // UpsertAsset merges the finding into the latest asset state. The merge
 // semantics mirror the PG-era implementation exactly: attrs/tags merge
 // right-wins-per-key (shallow), non-empty source fields win, first_seen is
-// kept, last_seen is refreshed. Done inside BEGIN IMMEDIATE so read-merge-
-// write is atomic under the single-writer model.
+// kept, last_seen is refreshed. Done inside a transaction with a row lock so
+// read-merge-write is atomic across concurrent writers.
 func (r *AssetRepo) UpsertAsset(ctx context.Context, a *asset.Asset) error {
+	return withTx(ctx, r.db, func(conn *sql.Tx) error {
+		return upsertAssetTx(ctx, conn, a)
+	})
+}
+
+// upsertAssetTx is the transaction-scoped read-merge-write shared by the
+// single-finding path and the finding-batch writer (one flushed batch = one
+// PostgreSQL transaction).
+func upsertAssetTx(ctx context.Context, conn *sql.Tx, a *asset.Asset) error {
 	tags := a.Tags
 	if tags == nil {
 		tags = []string{}
 	}
-	return immediateTx(ctx, r.db, func(conn *sql.Conn) error {
-		var attrsRaw, tagsRaw []byte
-		var source, sourceScanID string
-		err := conn.QueryRowContext(ctx, `
-SELECT attrs, tags, source, source_scan_id FROM asset WHERE project_id = ? AND type = ? AND value = ?`,
-			a.ProjectID, string(a.Type), a.Value).Scan(&attrsRaw, &tagsRaw, &source, &sourceScanID)
-		switch {
-		case isNoRows(err):
-			_, err := conn.ExecContext(ctx, `
+	var attrsRaw, tagsRaw []byte
+	var source, sourceScanID string
+	err := conn.QueryRowContext(ctx, `
+SELECT attrs, tags, source, source_scan_id FROM asset WHERE project_id = $1 AND type = $2 AND value = $3`,
+		a.ProjectID, string(a.Type), a.Value).Scan(&attrsRaw, &tagsRaw, &source, &sourceScanID)
+	switch {
+	case isNoRows(err):
+		_, err := conn.ExecContext(ctx, `
 INSERT INTO asset (id, project_id, type, value, attrs, tags, source, source_scan_id, first_seen, last_seen)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-				a.ID, a.ProjectID, string(a.Type), a.Value, mustJSON(a.Attrs), mustJSON(tags),
-				a.Source, a.SourceScanID, formatTime(a.FirstSeen), formatTime(a.LastSeen))
-			return err
-		case err != nil:
-			return err
-		}
-
-		mergedAttrs := mergeAttrs(attrs(attrsRaw), a.Attrs)
-		mergedTags := mergeTags(stringSlice(tagsRaw), tags)
-		if a.Source != "" {
-			source = a.Source
-		}
-		if a.SourceScanID != "" {
-			sourceScanID = a.SourceScanID
-		}
-		_, err = conn.ExecContext(ctx, `
-UPDATE asset SET attrs = ?, tags = ?, source = ?, source_scan_id = ?, last_seen = ?
-WHERE project_id = ? AND type = ? AND value = ?`,
-			mustJSON(mergedAttrs), mustJSON(mergedTags), source, sourceScanID, formatTime(a.LastSeen),
-			a.ProjectID, string(a.Type), a.Value)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
+			a.ID, a.ProjectID, string(a.Type), a.Value, mustJSON(a.Attrs), mustJSON(tags),
+			a.Source, a.SourceScanID, formatTime(a.FirstSeen), formatTime(a.LastSeen))
 		return err
-	})
+	case err != nil:
+		return err
+	}
+
+	mergedAttrs := mergeAttrs(attrs(attrsRaw), a.Attrs)
+	mergedTags := mergeTags(stringSlice(tagsRaw), tags)
+	if a.Source != "" {
+		source = a.Source
+	}
+	if a.SourceScanID != "" {
+		sourceScanID = a.SourceScanID
+	}
+	_, err = conn.ExecContext(ctx, `
+UPDATE asset SET attrs = $1, tags = $2, source = $3, source_scan_id = $4, last_seen = $5
+WHERE project_id = $6 AND type = $7 AND value = $8`,
+		mustJSON(mergedAttrs), mustJSON(mergedTags), source, sourceScanID, formatTime(a.LastSeen),
+		a.ProjectID, string(a.Type), a.Value)
+	return err
 }
 
 // UpsertEdge merges edge attrs (right-wins-per-key) and refreshes last_seen.
 func (r *AssetRepo) UpsertEdge(ctx context.Context, e *asset.Edge) error {
-	return immediateTx(ctx, r.db, func(conn *sql.Conn) error {
-		var attrsRaw []byte
-		err := conn.QueryRowContext(ctx, `SELECT attrs FROM edge WHERE id = ?`, e.ID).Scan(&attrsRaw)
-		switch {
-		case isNoRows(err):
-			_, err := conn.ExecContext(ctx, `
-INSERT INTO edge (id, project_id, src_id, dst_id, relation, attrs, first_seen, last_seen)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-				e.ID, e.ProjectID, e.SrcID, e.DstID, string(e.Relation), mustJSON(e.Attrs),
-				formatTime(e.FirstSeen), formatTime(e.LastSeen))
-			return err
-		case err != nil:
-			return err
-		}
-		_, err = conn.ExecContext(ctx, `UPDATE edge SET attrs = ?, last_seen = ? WHERE id = ?`,
-			mustJSON(mergeAttrs(attrs(attrsRaw), e.Attrs)), formatTime(e.LastSeen), e.ID)
-		return err
+	return withTx(ctx, r.db, func(conn *sql.Tx) error {
+		return upsertEdgeTx(ctx, conn, e)
 	})
+}
+
+// upsertEdgeTx is the transaction-scoped read-merge-write shared by the
+// single-finding path and the finding-batch writer.
+func upsertEdgeTx(ctx context.Context, conn *sql.Tx, e *asset.Edge) error {
+	var attrsRaw []byte
+	err := conn.QueryRowContext(ctx, `SELECT attrs FROM edge WHERE id = $1`, e.ID).Scan(&attrsRaw)
+	switch {
+	case isNoRows(err):
+		_, err := conn.ExecContext(ctx, `
+INSERT INTO edge (id, project_id, src_id, dst_id, relation, attrs, first_seen, last_seen)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+			e.ID, e.ProjectID, e.SrcID, e.DstID, string(e.Relation), mustJSON(e.Attrs),
+			formatTime(e.FirstSeen), formatTime(e.LastSeen))
+		return err
+	case err != nil:
+		return err
+	}
+	_, err = conn.ExecContext(ctx, `UPDATE edge SET attrs = $1, last_seen = $2 WHERE id = $3`,
+		mustJSON(mergeAttrs(attrs(attrsRaw), e.Attrs)), formatTime(e.LastSeen), e.ID)
+	return err
 }
 
 // mergeAttrs merges src into dst; src keys win (PG "attrs || excluded.attrs").
@@ -132,7 +146,7 @@ func scanAsset(row *sql.Rows) (*asset.Asset, error) {
 }
 
 func (r *AssetRepo) GetAsset(ctx context.Context, id string) (*asset.Asset, error) {
-	rows, err := r.db.QueryContext(ctx, assetSelect+" WHERE id = ?", id)
+	rows, err := r.db.QueryContext(ctx, assetSelect+" WHERE id = $1", id)
 	if err != nil {
 		return nil, err
 	}
@@ -151,55 +165,55 @@ func (r *AssetRepo) GetAsset(ctx context.Context, id string) (*asset.Asset, erro
 func assetWhere(q asset.AssetQuery) ([]string, []any) {
 	var where []string
 	var args []any
-	add := func(clause string, vals ...any) {
-		where = append(where, clause)
-		args = append(args, vals...)
+	arg := func(v any) string {
+		args = append(args, v)
+		return "$" + itoa(len(args))
 	}
+	add := func(clause string) { where = append(where, clause) }
 	if !q.IncludeSuppressed {
 		add(`NOT EXISTS (
 			SELECT 1 FROM finding_suppression fs
-			WHERE fs.enabled = 1
+			WHERE fs.enabled = TRUE
 			  AND (fs.project_id = '' OR fs.project_id = asset.project_id)
-			  AND fs.template_id = json_extract(asset.attrs, '$.template_id')
-			  AND (fs.matcher = '' OR fs.matcher = json_extract(asset.attrs, '$.matcher'))
-			  AND (fs.target = '' OR instr(asset.value, fs.target) > 0
-			       OR instr(COALESCE(json_extract(asset.attrs, '$.matched_url'), ''), fs.target) > 0)
+			  AND fs.template_id = asset.attrs->>'template_id'
+			  AND (fs.matcher = '' OR fs.matcher = asset.attrs->>'matcher')
+			  AND (fs.target = '' OR strpos(asset.value, fs.target) > 0
+			       OR strpos(COALESCE(asset.attrs->>'matched_url', ''), fs.target) > 0)
 		)`)
 	}
 	if q.ProjectID != "" {
-		add("project_id = ?", q.ProjectID)
+		add("project_id = " + arg(q.ProjectID))
 	}
 	if len(q.IDs) > 0 {
 		ph := make([]string, len(q.IDs))
 		for i, id := range q.IDs {
-			ph[i] = "?"
-			args = append(args, id)
+			ph[i] = arg(id)
 		}
 		add("id IN (" + strings.Join(ph, ",") + ")")
 	}
 	if len(q.Types) > 0 {
 		ph := make([]string, len(q.Types))
 		for i, t := range q.Types {
-			ph[i] = "?"
-			args = append(args, string(t))
+			ph[i] = arg(string(t))
 		}
 		add("type IN (" + strings.Join(ph, ",") + ")")
 	}
 	if q.Tag != "" {
-		add("EXISTS (SELECT 1 FROM json_each(tags) WHERE value = ?)", q.Tag)
+		add("EXISTS (SELECT 1 FROM jsonb_array_elements_text(tags) AS t(tag_value) WHERE tag_value = " + arg(q.Tag) + ")")
 	}
 	if q.ScanID != "" {
-		add("EXISTS (SELECT 1 FROM observation o WHERE o.scan_id = ? AND o.subject_type = asset.type AND o.subject_value = asset.value)", q.ScanID)
+		add("EXISTS (SELECT 1 FROM observation o WHERE o.scan_id = " + arg(q.ScanID) + " AND o.subject_type = asset.type AND o.subject_value = asset.value)")
 	}
 	if q.Search != "" {
 		// Fuzzy search across the asset value, its JSON attributes (title,
 		// technologies, server, ...) and tags, so one box covers the common
-		// "where is this string" question.
+		// "where is this string" question. ILIKE preserves the historical
+		// case-insensitive LIKE semantics for ASCII.
 		like := "%" + q.Search + "%"
-		add("(value LIKE ? OR attrs LIKE ? OR tags LIKE ?)", like, like, like)
+		add("(value ILIKE " + arg(like) + " OR attrs::text ILIKE " + arg(like) + " OR tags::text ILIKE " + arg(like) + ")")
 	}
 	if q.Source != "" {
-		add("source = ?", q.Source)
+		add("source = " + arg(q.Source))
 	}
 	keys := make([]string, 0, len(q.Attrs))
 	for key := range q.Attrs {
@@ -211,24 +225,22 @@ func assetWhere(q asset.AssetQuery) ([]string, []any) {
 		if value == "" || !asset.AttrFilterAllowed(key) {
 			continue
 		}
-		add("CAST(json_extract(attrs, '$."+key+"') AS TEXT) LIKE ? ESCAPE '\\'", "%"+likeEscape(value)+"%")
+		add("(attrs ->> '" + key + "') ILIKE " + arg("%"+likeEscape(value)+"%") + " ESCAPE '\\'")
 	}
 	if len(q.StatusCodes) > 0 {
 		ph := make([]string, len(q.StatusCodes))
 		vals := make([]any, len(q.StatusCodes))
 		for i, code := range q.StatusCodes {
-			ph[i] = "?"
-			vals[i] = code
+			vals[i] = strconv.Itoa(code)
+		}
+		for i := range vals {
+			ph[i] = arg(vals[i])
 		}
 		in := strings.Join(ph, ",")
-		add("(json_extract(attrs, '$.status_code') IN ("+in+") OR json_extract(attrs, '$.status') IN ("+in+"))", append(vals, vals...)...)
+		add("((attrs ->> 'status_code') IN (" + in + ") OR (attrs ->> 'status') IN (" + in + "))")
 	}
 	if q.AuthRequired != nil {
-		v := 0
-		if *q.AuthRequired {
-			v = 1
-		}
-		add("json_extract(attrs, '$.auth_required') = ?", v)
+		add("COALESCE((attrs ->> 'auth_required')::boolean, FALSE) = " + arg(*q.AuthRequired))
 	}
 	if q.Severity != "" {
 		sevs := strings.Split(q.Severity, ",")
@@ -238,18 +250,17 @@ func assetWhere(q asset.AssetQuery) ([]string, []any) {
 			if s == "" {
 				continue
 			}
-			orClauses = append(orClauses, "json_extract(attrs, '$.severity') = ?")
-			args = append(args, s)
+			orClauses = append(orClauses, "(attrs ->> 'severity') = "+arg(s))
 		}
 		if len(orClauses) > 0 {
 			add("(" + strings.Join(orClauses, " OR ") + ")")
 		}
 	}
 	if q.Since != nil {
-		add("first_seen >= ?", formatTime(*q.Since))
+		add("first_seen >= " + arg(*q.Since))
 	}
 	if q.LastSeenSince != nil {
-		add("last_seen >= ?", formatTime(*q.LastSeenSince))
+		add("last_seen >= " + arg(*q.LastSeenSince))
 	}
 	return where, args
 }
@@ -279,7 +290,7 @@ func (r *AssetRepo) CountAssetsByType(ctx context.Context, projectID string) (ma
 	sqlStr := "SELECT type, count(*) FROM asset"
 	args := []any{}
 	if projectID != "" {
-		sqlStr += " WHERE project_id = ?"
+		sqlStr += " WHERE project_id = $1"
 		args = append(args, projectID)
 	}
 	sqlStr += " GROUP BY type"
@@ -335,11 +346,11 @@ func (r *AssetRepo) ListAssets(ctx context.Context, q asset.AssetQuery) ([]*asse
 	sqlStr += " ORDER BY value"
 	if q.Limit > 0 {
 		args = append(args, q.Limit)
-		sqlStr += " LIMIT ?"
+		sqlStr += " LIMIT $" + itoa(len(args))
 	}
 	if q.Offset > 0 {
 		args = append(args, q.Offset)
-		sqlStr += " OFFSET ?"
+		sqlStr += " OFFSET $" + itoa(len(args))
 	}
 	rows, err := r.db.QueryContext(ctx, sqlStr, args...)
 	if err != nil {
@@ -351,7 +362,7 @@ func (r *AssetRepo) ListAssets(ctx context.Context, q asset.AssetQuery) ([]*asse
 func (r *AssetRepo) ListAssetEdges(ctx context.Context, assetID string) ([]*asset.Edge, []*asset.Asset, error) {
 	rows, err := r.db.QueryContext(ctx, `
 SELECT id, project_id, src_id, dst_id, relation, attrs, first_seen, last_seen
-FROM edge WHERE src_id = ? OR dst_id = ? ORDER BY relation`, assetID, assetID)
+FROM edge WHERE src_id = $1 OR dst_id = $2 ORDER BY relation`, assetID, assetID)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -377,7 +388,7 @@ FROM edge WHERE src_id = ? OR dst_id = ? ORDER BY relation`, assetID, assetID)
 	rows2, err := r.db.QueryContext(ctx, `
 SELECT DISTINCT a.id, a.project_id, a.type, a.value, a.attrs, a.tags, a.source, a.source_scan_id, a.first_seen, a.last_seen
 FROM asset a JOIN edge e ON (e.src_id = a.id OR e.dst_id = a.id)
-WHERE e.src_id = ? OR e.dst_id = ?`, assetID, assetID)
+WHERE e.src_id = $1 OR e.dst_id = $2`, assetID, assetID)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -411,7 +422,7 @@ func (r *AssetRepo) UpdateAssetTags(ctx context.Context, id string, add, remove 
 	for t := range set {
 		tags = append(tags, t)
 	}
-	if _, err := r.db.ExecContext(ctx, `UPDATE asset SET tags = ? WHERE id = ?`, mustJSON(tags), id); err != nil {
+	if _, err := r.db.ExecContext(ctx, `UPDATE asset SET tags = $1 WHERE id = $2`, mustJSON(tags), id); err != nil {
 		return nil, err
 	}
 	a.Tags = tags
@@ -426,15 +437,15 @@ func (r *AssetRepo) DeleteAssets(ctx context.Context, ids []string) (int, error)
 	ph := make([]string, len(ids))
 	args := make([]any, len(ids))
 	for i, id := range ids {
-		ph[i] = "?"
+		ph[i] = "$" + itoa(i+1)
 		args[i] = id
 	}
 	in := strings.Join(ph, ",")
-	// the edge statement references the id list twice (src + dst)
-	edgeArgs := append(append([]any{}, args...), args...)
 	n := 0
-	err := immediateTx(ctx, r.db, func(conn *sql.Conn) error {
-		if _, err := conn.ExecContext(ctx, `DELETE FROM edge WHERE src_id IN (`+in+`) OR dst_id IN (`+in+`)`, edgeArgs...); err != nil { //nolint:gosec // placeholders only
+	err := withTx(ctx, r.db, func(conn *sql.Tx) error {
+		// Both IN lists reuse the same $n placeholders, so the argument
+		// vector is passed once.
+		if _, err := conn.ExecContext(ctx, `DELETE FROM edge WHERE src_id IN (`+in+`) OR dst_id IN (`+in+`)`, args...); err != nil { //nolint:gosec // placeholders only
 			return err
 		}
 		res, err := conn.ExecContext(ctx, `DELETE FROM asset WHERE id IN (`+in+`)`, args...) //nolint:gosec // placeholders only

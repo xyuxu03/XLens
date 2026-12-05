@@ -7,10 +7,11 @@ import (
 	"encoding/json"
 	"net"
 	"net/http"
-	"net/netip"
 	"net/http/httptest"
-	"sync"
+	"net/netip"
+	"os"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -82,12 +83,21 @@ func TestExtractZipSkipsNonTemplateYAML(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	extracted, err := extractZipTemplates(reader, t.TempDir())
+	root := t.TempDir()
+	extracted, err := extractZipTemplates(reader, root)
 	if err != nil {
 		t.Fatalf("non-template YAML must not abort the sync: %v", err)
 	}
 	if extracted != 1 {
 		t.Fatalf("extracted = %d, want 1", extracted)
+	}
+	// The archive wrapper directory is stripped: the unified root contains
+	// http/... directly, not nuclei-templates-main/http/....
+	if _, err := os.Stat(root + "/http/sync-test.yaml"); err != nil {
+		t.Fatalf("template was not stored at unified root: %v", err)
+	}
+	if _, err := os.Stat(root + "/nuclei-templates-main"); !os.IsNotExist(err) {
+		t.Fatalf("archive wrapper directory must not be preserved")
 	}
 }
 

@@ -1,7 +1,6 @@
 package httpfuzz
 
 import (
-	"os"
 	"strings"
 	"sync"
 
@@ -10,8 +9,9 @@ import (
 
 // wordlist.txt is the directory/content fuzzing wordlist (~1.3k entries,
 // sourced from ARL's file_top_2000 dictionary). It is loaded from
-// <data>/seeds/wordlist.txt at runtime; it is no longer embedded. A missing
-// file degrades to an empty wordlist (fuzz is skipped).
+// <data>/rules/dicts/fuzz-paths.txt at runtime; it is no longer embedded.
+// It is the ADAPTER fallback only: the platform "web-dir" dictionary rides
+// the query (FuzzQuery.Words) and wins whenever it is non-empty.
 
 const wordlistSeedPath = "dicts/fuzz-paths.txt"
 
@@ -58,42 +58,11 @@ func parseWordlist(raw string) []string {
 	return out
 }
 
-// DefaultWordlist returns a copy of the common-paths wordlist.
+// DefaultWordlist returns a copy of the common-paths wordlist — the fallback
+// for queries without dictionary words.
 func DefaultWordlist() []string {
 	words := loadWordlist()
 	out := make([]string, len(words))
 	copy(out, words)
 	return out
-}
-
-// LoadWordlist resolves the query wordlist. The value may be a file path
-// (operator-managed dictionary) or an inline comma/whitespace separated list;
-// empty or unreadable input falls back to the seed wordlist.
-func LoadWordlist(spec string) []string {
-	spec = strings.TrimSpace(spec)
-	if spec == "" {
-		return DefaultWordlist()
-	}
-	if fi, err := os.Stat(spec); err == nil && !fi.IsDir() {
-		raw, err := os.ReadFile(spec) // #nosec G304 -- operator-configured wordlist
-		if err == nil {
-			if words := parseWordlist(string(raw)); len(words) > 0 {
-				return words
-			}
-		}
-	}
-	if strings.ContainsAny(spec, ",\n \t") {
-		var out []string
-		for _, f := range strings.FieldsFunc(spec, func(r rune) bool {
-			return r == ',' || r == '\n' || r == ' ' || r == '\t'
-		}) {
-			if f = strings.TrimSpace(f); f != "" && !strings.HasPrefix(f, "#") {
-				out = append(out, f)
-			}
-		}
-		if len(out) > 0 {
-			return out
-		}
-	}
-	return DefaultWordlist()
 }

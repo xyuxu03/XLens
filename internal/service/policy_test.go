@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -74,7 +75,9 @@ func TestPolicyServiceCRUDAndScanDefault(t *testing.T) {
 	})
 	require.NoError(t, err)
 	require.Equal(t, created.ID, updated.ID)
-	require.True(t, updated.CreatedAt.Equal(createdAt), "update keeps created_at")
+	// TIMESTAMPTZ stores microsecond precision; the in-memory create result
+	// may still carry the original nanosecond component.
+	require.WithinDuration(t, createdAt, updated.CreatedAt, time.Microsecond, "update keeps created_at")
 	require.Equal(t, "renamed", updated.Name)
 	_, err = svc.Get(ctx, "proj_a", "careful")
 	require.ErrorIs(t, err, model.ErrNotFound)

@@ -1,11 +1,7 @@
 import { downloadCsv } from '@/lib/csv'
 
-export const ENDPOINT_TABS = ['endpoints', 'apis', 'candidates'] as const
-export type EndpointTab = (typeof ENDPOINT_TABS)[number]
-
 /** 端点页 URL search（与路由 zod schema 保持一致） */
 export type EndpointsSearch = {
-  tab: EndpointTab
   project_id: string
   q: string
   method: string
@@ -71,10 +67,10 @@ export function paramPreview(
     )
 }
 
-/** 生成可复现的 cURL 命令（candidate 的 URL 可能是相对路径） */
+/** 生成可复现的 cURL 命令 */
 export function buildEndpointCurl(
   endpoint: Pick<
-    Api.Endpoint.Endpoint | Api.AI.EndpointCandidate,
+    Api.Endpoint.Endpoint,
     'method' | 'url' | 'params' | 'auth_required'
   >
 ): string {

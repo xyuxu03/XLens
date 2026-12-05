@@ -6,7 +6,7 @@ import (
 	"encoding/json"
 	"strings"
 
-	"github.com/xyuxu/xlens/internal/ai"
+	"github.com/xyuxu/xlens/internal/core/asset"
 	"github.com/xyuxu/xlens/internal/scanner/model"
 )
 
@@ -18,31 +18,34 @@ type EndpointRepo struct {
 func NewEndpointRepo(db *sql.DB) *EndpointRepo { return &EndpointRepo{db: db} }
 
 func (r *EndpointRepo) UpsertEndpoint(ctx context.Context, e *model.Endpoint) error {
+	return withTx(ctx, r.db, func(tx *sql.Tx) error {
+		return upsertEndpointTx(ctx, tx, e)
+	})
+}
+
+// upsertEndpointTx is the endpoint upsert shared by the single-finding path
+// and the finding-batch writer (one flushed batch = one transaction).
+func upsertEndpointTx(ctx context.Context, tx *sql.Tx, e *model.Endpoint) error {
 	params := e.Params
 	if params == nil {
 		params = []model.Param{}
 	}
-	if normalized, ok := ai.NormalizeEndpointURL(e.URL); ok {
+	if normalized, err := asset.NormalizeURL(e.URL); err == nil {
 		e.URL = normalized
 	}
 	e.Method = strings.ToUpper(strings.TrimSpace(e.Method))
 	from := strings.TrimSpace(e.From)
-	if normalized, ok := ai.NormalizeEndpointURL(from); ok {
+	if normalized, err := asset.NormalizeURL(from); err == nil {
 		from = normalized
 	}
-	tx, err := r.db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = tx.Rollback() }()
-	_, err = tx.ExecContext(ctx, `
+	if _, err := tx.ExecContext(ctx, `
 INSERT INTO endpoint (id, project_id, method, url, params, content_type, status_code, auth_required, source, confidence, from_url, first_seen, last_seen)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
 ON CONFLICT (project_id, method, url) DO UPDATE SET
-    params = CASE WHEN CAST(excluded.params AS TEXT) = '[]' AND CAST(endpoint.params AS TEXT) <> '[]' THEN endpoint.params ELSE excluded.params END,
+    params = CASE WHEN excluded.params = '[]'::jsonb AND endpoint.params <> '[]'::jsonb THEN endpoint.params ELSE excluded.params END,
     content_type = CASE WHEN excluded.content_type = '' THEN endpoint.content_type ELSE excluded.content_type END,
     status_code = CASE WHEN excluded.status_code = 0 THEN endpoint.status_code ELSE excluded.status_code END,
-    auth_required = CASE WHEN endpoint.auth_required = 1 THEN endpoint.auth_required ELSE excluded.auth_required END,
+    auth_required = CASE WHEN endpoint.auth_required THEN endpoint.auth_required ELSE excluded.auth_required END,
     source = CASE
         WHEN excluded.source = '' THEN endpoint.source
         WHEN endpoint.confidence = 'authoritative' AND excluded.confidence <> 'authoritative' THEN endpoint.source
@@ -55,36 +58,10 @@ ON CONFLICT (project_id, method, url) DO UPDATE SET
     from_url = CASE WHEN excluded.from_url = '' THEN endpoint.from_url ELSE excluded.from_url END,
     last_seen = excluded.last_seen`,
 		e.ID, e.ProjectID, e.Method, e.URL, mustJSON(params), e.ContentType, e.StatusCode, e.AuthRequired,
-		e.Source, e.Confidence, from, formatTime(e.FirstSeen), formatTime(e.LastSeen))
-	if err != nil {
+		e.Source, e.Confidence, from, formatTime(e.FirstSeen), formatTime(e.LastSeen)); err != nil {
 		return err
 	}
-	// Classify evidence explicitly. A matching source is same_evidence; a
-	// different non-empty deterministic parser source is independent evidence.
-	// A missing source never promotes an AI candidate.
-	if from != "" {
-		if _, err := tx.ExecContext(ctx, `
-UPDATE ai_endpoint_candidate
-SET promoted_endpoint_id = (SELECT id FROM endpoint WHERE project_id = ? AND method = ? AND url = ?),
-    verification = 'same_evidence', updated_at = ?
-WHERE project_id = ? AND method = ? AND url = ? AND promoted_endpoint_id = '' AND (
-    from_url = ?
-    OR EXISTS (SELECT 1 FROM ai_endpoint_candidate_observation o
-               WHERE o.candidate_id = ai_endpoint_candidate.id AND o.from_url = ?)
-)`,
-			e.ProjectID, e.Method, e.URL, formatTime(e.LastSeen), e.ProjectID, e.Method, e.URL, from, from); err != nil {
-			return err
-		}
-		if _, err := tx.ExecContext(ctx, `
-UPDATE ai_endpoint_candidate
-SET promoted_endpoint_id = (SELECT id FROM endpoint WHERE project_id = ? AND method = ? AND url = ?),
-    verification = 'independently_reproduced', updated_at = ?
-WHERE project_id = ? AND method = ? AND url = ? AND promoted_endpoint_id = ''`,
-			e.ProjectID, e.Method, e.URL, formatTime(e.LastSeen), e.ProjectID, e.Method, e.URL); err != nil {
-			return err
-		}
-	}
-	return tx.Commit()
+	return nil
 }
 
 const endpointSelect = `SELECT id, project_id, method, url, params, content_type, status_code, auth_required, source, confidence, from_url, first_seen, last_seen FROM endpoint`
@@ -105,7 +82,7 @@ func scanEndpoint(row *sql.Rows) (*model.Endpoint, error) {
 }
 
 func (r *EndpointRepo) GetEndpoint(ctx context.Context, id string) (*model.Endpoint, error) {
-	rows, err := r.db.QueryContext(ctx, endpointSelect+" WHERE id = ?", id)
+	rows, err := r.db.QueryContext(ctx, endpointSelect+" WHERE id = $1", id)
 	if err != nil {
 		return nil, err
 	}
@@ -124,45 +101,45 @@ func (r *EndpointRepo) GetEndpoint(ctx context.Context, id string) (*model.Endpo
 func endpointWhere(q model.EndpointQuery) (string, []any) {
 	var where []string
 	var args []any
-	add := func(clause string, vals ...any) {
-		args = append(args, vals...)
-		where = append(where, clause)
+	arg := func(v any) string {
+		args = append(args, v)
+		return "$" + itoa(len(args))
 	}
+	add := func(clause string) { where = append(where, clause) }
 	if q.ProjectID != "" {
-		add("project_id = ?", q.ProjectID)
+		add("project_id = " + arg(q.ProjectID))
 	}
 	if q.Method != "" {
-		add("method = ?", strings.ToUpper(q.Method))
+		add("method = " + arg(strings.ToUpper(q.Method)))
 	}
 	if q.Source != "" {
-		add("source = ?", q.Source)
+		add("source = " + arg(q.Source))
+	}
+	if q.Confidence != "" {
+		add("confidence = " + arg(q.Confidence))
 	}
 	if q.Search != "" {
-		add("url LIKE ?", "%"+q.Search+"%")
+		add("url ILIKE " + arg("%"+q.Search+"%"))
 	}
 	if q.Host != "" {
 		// scheme://host prefix; covers http/https, optional port, optional path.
 		host := q.Host
-		add("url LIKE ? OR url LIKE ? OR url LIKE ? OR url LIKE ?",
-			"http://"+host+"/%", "https://"+host+"/%", "http://"+host+":%", "https://"+host+":%")
+		add("url ILIKE " + arg("http://"+host+"/%") + " OR url ILIKE " + arg("https://"+host+"/%") +
+			" OR url ILIKE " + arg("http://"+host+":%") + " OR url ILIKE " + arg("https://"+host+":%"))
 	}
 	if q.Path != "" {
-		add("url LIKE ?", "%"+q.Path+"%")
+		add("url ILIKE " + arg("%"+q.Path+"%"))
 	}
 	if q.StatusCode != 0 {
-		add("status_code = ?", q.StatusCode)
+		add("status_code = " + arg(q.StatusCode))
 	}
 	if q.AuthRequired != nil {
-		if *q.AuthRequired {
-			add("auth_required = 1")
-		} else {
-			add("auth_required = 0")
-		}
+		add("auth_required = " + arg(*q.AuthRequired))
 	}
 	if q.Param != "" {
 		// params is a JSON array like [{"name":"id","in":"query"}]; a substring
 		// match on the name field is sufficient and keeps the query indexable.
-		add("params LIKE ?", `%"name":"`+q.Param+`"%`)
+		add("params::text ILIKE " + arg(`%"name":"`+q.Param+`"%`))
 	}
 	if len(where) == 0 {
 		return "", nil
@@ -189,11 +166,11 @@ func (r *EndpointRepo) ListEndpoints(ctx context.Context, q model.EndpointQuery)
 	sqlStr += " ORDER BY url"
 	if q.Limit > 0 {
 		args = append(args, q.Limit)
-		sqlStr += " LIMIT ?"
+		sqlStr += " LIMIT $" + itoa(len(args))
 	}
 	if q.Offset > 0 {
 		args = append(args, q.Offset)
-		sqlStr += " OFFSET ?"
+		sqlStr += " OFFSET $" + itoa(len(args))
 	}
 	rows, err := r.db.QueryContext(ctx, sqlStr, args...)
 	if err != nil {

@@ -72,7 +72,7 @@ func findProvider(t *testing.T, svc *CDNService, provider string) *cdn.Rule {
 // the same validation the REST create path applies.
 func TestBundledCDNSeedIsValid(t *testing.T) {
 	// seedAssets is installed by TestMain; it points at the repo's seeds.
-	data, err := seedAssets.ReadFile("cdn.json")
+	data, err := seedAssets.ReadFile("cdn", "cdn.json")
 	require.NoError(t, err)
 
 	var presets []cdn.Rule

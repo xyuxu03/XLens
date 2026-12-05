@@ -12,18 +12,14 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/gin-gonic/gin"
 
-	// TODO(W3): sink the built-in fuzz dictionary behind service so the API
-	// layer stops reaching into an adapter. Tracked as the one known api-mcp-thin
-	// violation (see docs module map / internal/api/README.md).
-	"github.com/xyuxu/xlens/internal/adapter/httpfuzz" //nolint:depguard
 	"github.com/xyuxu/xlens/internal/core/fingerprint"
-	"github.com/xyuxu/xlens/internal/discovery"
 	"github.com/xyuxu/xlens/internal/scanner/model"
 	"github.com/xyuxu/xlens/internal/scanner/policy"
 	"github.com/xyuxu/xlens/internal/service/contract"
@@ -48,7 +44,7 @@ type nucleiTemplate struct {
 	Enabled     bool     `json:"enabled"`
 	// Origin splits the managed root into the two UI collections:
 	// "community" is the official nuclei-templates archive, "custom" is a
-	// ported/self-authored template under xlens-seeds/ or custom/.
+	// root-level curated file or a user template under custom/.
 	Origin string `json:"origin"`
 }
 
@@ -64,8 +60,8 @@ func normalizeTemplateName(name string) string {
 }
 
 // templateOrigin classifies an indexed file by where it lives under the
-// managed root. Official syncs keep the archive layout, while seeds and
-// user-created templates use the xlens-seeds/ and custom/ prefixes.
+// managed root. Official syncs keep the archive layout; root-level curated
+// files and user-created templates under custom/ are marked custom.
 func templateOrigin(path, managedRoot, disabledRoot string, forceManaged bool) string {
 	base := ""
 	if managedRoot != "" && rules.PathWithin(managedRoot, path) {
@@ -80,12 +76,11 @@ func templateOrigin(path, managedRoot, disabledRoot string, forceManaged bool) s
 	if err != nil {
 		return "community"
 	}
-	switch strings.Split(filepath.ToSlash(rel), "/")[0] {
-	case "xlens-seeds", "custom":
+	parts := strings.Split(filepath.ToSlash(rel), "/")
+	if len(parts) == 1 || parts[0] == "custom" {
 		return "custom"
-	default:
-		return "community"
 	}
+	return "community"
 }
 
 var templateCache struct {
@@ -101,7 +96,7 @@ func (r *Router) templateStore() *rules.TemplateStore {
 }
 
 func (r *Router) templateReadRoots() []string {
-	roots := append([]string(nil), r.svc.VulnTemplateDirs...)
+	_, roots := r.svc.VulnRuntime()
 	if disabled := r.templateStore().DisabledRoot(); disabled != "" {
 		roots = append(roots, disabled)
 	}
@@ -111,18 +106,7 @@ func (r *Router) templateReadRoots() []string {
 func (r *Router) refreshNucleiRuntime() ([]nucleiTemplate, error) {
 	// Add the managed root before rebuilding: on a template-less boot the newly
 	// created file would otherwise be absent from this first index pass.
-	if r.svc.VulnTemplateRoot != "" {
-		found := false
-		for _, dir := range r.svc.VulnTemplateDirs {
-			if filepath.Clean(dir) == filepath.Clean(r.svc.VulnTemplateRoot) {
-				found = true
-				break
-			}
-		}
-		if !found {
-			r.svc.VulnTemplateDirs = append(r.svc.VulnTemplateDirs, r.svc.VulnTemplateRoot)
-		}
-	}
+	r.svc.EnsureVulnTemplateDir(r.svc.VulnTemplateRoot)
 	items, err := r.loadNucleiTemplates(true)
 	active := 0
 	for _, item := range items {
@@ -130,7 +114,7 @@ func (r *Router) refreshNucleiRuntime() ([]nucleiTemplate, error) {
 			active++
 		}
 	}
-	r.svc.VulnConfigured = active > 0
+	r.svc.SetVulnConfigured(active > 0)
 	return items, err
 }
 
@@ -138,7 +122,7 @@ func (r *Router) refreshNucleiRuntime() ([]nucleiTemplate, error) {
 // Disabled managed files are indexed separately so the UI can restore them;
 // their data sibling directory is never passed to the scanner.
 func (r *Router) loadNucleiTemplates(refresh bool) ([]nucleiTemplate, error) {
-	dirs := append([]string(nil), r.svc.VulnTemplateDirs...)
+	_, dirs := r.svc.VulnRuntime()
 	managedRoot := r.svc.VulnTemplateRoot
 	disabledRoot := r.templateStore().DisabledRoot()
 	key := strings.Join(dirs, "|") + "|managed=" + managedRoot
@@ -314,8 +298,9 @@ func (r *Router) nucleiTemplateStats(c *gin.Context) {
 		active++
 		bySeverity[t.Severity]++
 	}
+	_, templateDirs := r.svc.VulnRuntime()
 	c.JSON(http.StatusOK, gin.H{
-		"total": active, "dirs": r.svc.VulnTemplateDirs, "by_severity": bySeverity,
+		"total": active, "dirs": templateDirs, "by_severity": bySeverity,
 		"managed": managed, "disabled": disabled, "custom": custom, "community": community,
 	})
 }
@@ -551,7 +536,8 @@ func (r *Router) dryRunNucleiTemplate(c *gin.Context) {
 		c.JSON(http.StatusUnprocessableEntity, gin.H{"error": "disabled templates cannot be dry-run; enable the template first"})
 		return
 	}
-	raw, _, err := rules.ReadTemplateFile(r.svc.VulnTemplateDirs, req.Path)
+	_, vulnTemplateDirs := r.svc.VulnRuntime()
+	raw, _, err := rules.ReadTemplateFile(vulnTemplateDirs, req.Path)
 	if err != nil {
 		ruleMutationError(c, err)
 		return
@@ -597,130 +583,94 @@ func (r *Router) dryRunNucleiTemplate(c *gin.Context) {
 }
 
 // ---------------------------------------------------------------------------
-// 文本字典：内置默认 + data/dictionaries/<name>.txt 自定义覆盖。
+// 字典（固定三类，PostgreSQL 词条制）：卡片 / 词条分页 / 词条增删 /
+// TXT 追加导入 / 导出 / 重置为种子。子域名爆破与 Web 目录 fuzz 的扫描消费
+// 只读数据库词条（经 DictionaryService 注入），不存在文件覆盖语义。
 // ---------------------------------------------------------------------------
 
-var ruleDictionaries = map[string]struct {
-	Title string
-	Load  func() []string
-}{
-	"subdomain-brute": {"子域名爆破字典", discovery.DefaultBruteWords},
-	"file-fuzz":       {"目录/文件 fuzz 字典", httpfuzz.DefaultWordlist},
-}
-
-func (r *Router) dictionaryStore() *rules.DictionaryStore {
-	root := ""
-	if r.svc.VulnTemplateRoot != "" {
-		root = filepath.Join(filepath.Dir(filepath.Clean(r.svc.VulnTemplateRoot)), "dictionaries")
+func (r *Router) dictionariesReady(c *gin.Context) bool {
+	if r.svc.Dictionaries == nil {
+		c.JSON(http.StatusNotImplemented, gin.H{"error": "dictionary store not configured"})
+		return false
 	}
-	return rules.NewDictionaryStore(root)
-}
-
-func (r *Router) dictionaryText(name string) ([]byte, bool, error) {
-	definition, ok := ruleDictionaries[name]
-	if !ok {
-		return nil, false, os.ErrNotExist
-	}
-	data, custom, err := r.dictionaryStore().Read(name)
-	if err != nil {
-		return nil, false, err
-	}
-	if custom {
-		return data, true, nil
-	}
-	words := definition.Load()
-	if len(words) == 0 {
-		return []byte{}, false, nil
-	}
-	return []byte(strings.Join(words, "\n") + "\n"), false, nil
+	return true
 }
 
 func (r *Router) listDictionaries(c *gin.Context) {
-	out := []gin.H{}
-	for name, d := range ruleDictionaries {
-		data, custom, err := r.dictionaryText(name)
-		if err != nil {
-			ruleMutationError(c, err)
-			return
-		}
-		out = append(out, gin.H{
-			"name": name, "title": d.Title, "count": len(rules.DictionaryLines(data)),
-			"custom": custom, "size": len(data),
-		})
+	if !r.dictionariesReady(c) {
+		return
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i]["name"].(string) < out[j]["name"].(string) })
-	c.JSON(http.StatusOK, gin.H{"items": out})
+	cards, err := r.svc.Dictionaries.List(c.Request.Context())
+	response(c, gin.H{"items": cards}, err, http.StatusOK)
 }
 
-func (r *Router) previewDictionary(c *gin.Context) {
-	name := c.Query("name")
-	if _, ok := ruleDictionaries[name]; !ok {
-		c.JSON(http.StatusNotFound, gin.H{"error": "unknown dictionary"})
+func (r *Router) listDictionaryEntries(c *gin.Context) {
+	if !r.dictionariesReady(c) {
 		return
 	}
-	data, custom, err := r.dictionaryText(name)
-	if err != nil {
-		ruleMutationError(c, err)
+	offset, ok := boundedIntQuery(c, "offset", 0, 0, 0)
+	if !ok {
 		return
 	}
-	words := rules.DictionaryLines(data)
-	search := strings.ToLower(strings.TrimSpace(c.Query("search")))
-	filtered := make([]string, 0, len(words))
-	for _, w := range words {
-		if search != "" && !strings.Contains(strings.ToLower(w), search) {
-			continue
-		}
-		filtered = append(filtered, w)
+	limit, ok := boundedIntQuery(c, "limit", 100, 1, 1000)
+	if !ok {
+		return
 	}
-	total := len(filtered)
-	offset := intQuery(c, "offset", 0)
-	limit := intQuery(c, "limit", 100)
-	start, end, limit := pageBounds(total, offset, limit, 100, 500)
-	c.JSON(http.StatusOK, gin.H{"items": filtered[start:end], "total": total, "offset": start, "limit": limit, "custom": custom})
+	page, err := r.svc.Dictionaries.Entries(c.Request.Context(),
+		c.Query("name"), c.Query("kind"), strings.TrimSpace(c.Query("search")), offset, limit)
+	response(c, page, err, http.StatusOK)
 }
 
-func (r *Router) dictionarySource(c *gin.Context) {
-	name := c.Query("name")
-	if _, ok := ruleDictionaries[name]; !ok {
-		c.JSON(http.StatusNotFound, gin.H{"error": "unknown dictionary"})
+func (r *Router) appendDictionaryEntries(c *gin.Context) {
+	if !r.dictionariesReady(c) {
 		return
 	}
-	data, custom, err := r.dictionaryText(name)
-	if err != nil {
-		ruleMutationError(c, err)
-		return
-	}
-	c.JSON(http.StatusOK, gin.H{"name": name, "content": string(data), "custom": custom, "size": len(data), "count": len(rules.DictionaryLines(data))})
-}
-
-func (r *Router) saveDictionary(c *gin.Context) {
-	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 26<<20)
 	var req struct {
-		Name    string `json:"name"`
-		Content string `json:"content"`
+		Name   string   `json:"name"`
+		Kind   string   `json:"kind"`
+		Values []string `json:"values"`
 	}
 	if !bind(c, &req) {
 		return
 	}
-	if _, ok := ruleDictionaries[req.Name]; !ok {
-		c.JSON(http.StatusNotFound, gin.H{"error": "unknown dictionary"})
-		return
-	}
-	if err := r.dictionaryStore().Save(req.Name, []byte(req.Content)); err != nil {
-		ruleMutationError(c, err)
-		return
-	}
-	c.JSON(http.StatusOK, gin.H{"name": req.Name, "saved": true, "custom": true, "count": len(rules.DictionaryLines([]byte(req.Content)))})
+	added, skipped, err := r.svc.Dictionaries.Append(c.Request.Context(), req.Name, req.Kind, req.Values)
+	response(c, gin.H{"added": added, "skipped": skipped}, err, http.StatusOK)
 }
 
-func (r *Router) uploadDictionary(c *gin.Context) {
+func (r *Router) deleteDictionaryEntries(c *gin.Context) {
+	if !r.dictionariesReady(c) {
+		return
+	}
+	name := c.Query("name")
+	rawIDs := strings.Split(strings.TrimSpace(c.Query("ids")), ",")
+	ids := make([]int64, 0, len(rawIDs))
+	for _, raw := range rawIDs {
+		raw = strings.TrimSpace(raw)
+		if raw == "" {
+			continue
+		}
+		id, err := strconv.ParseInt(raw, 10, 64)
+		if err != nil || id <= 0 {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "ids must be a comma-separated list of positive integers"})
+			return
+		}
+		ids = append(ids, id)
+	}
+	deleted, err := r.svc.Dictionaries.Delete(c.Request.Context(), name, ids)
+	response(c, gin.H{"deleted": deleted}, err, http.StatusOK)
+}
+
+func (r *Router) importDictionary(c *gin.Context) {
+	if !r.dictionariesReady(c) {
+		return
+	}
 	name := c.PostForm("name")
 	if name == "" {
 		name = c.Query("name")
 	}
-	if _, ok := ruleDictionaries[name]; !ok {
-		c.JSON(http.StatusNotFound, gin.H{"error": "unknown dictionary"})
-		return
+	kind := c.PostForm("kind")
+	if kind == "" {
+		kind = c.Query("kind")
 	}
 	fh, err := c.FormFile("file")
 	if err != nil {
@@ -731,42 +681,67 @@ func (r *Router) uploadDictionary(c *gin.Context) {
 		c.JSON(http.StatusRequestEntityTooLarge, gin.H{"error": "dictionary exceeds the 4MB limit"})
 		return
 	}
+	if ext := strings.ToLower(filepath.Ext(fh.Filename)); ext != ".txt" {
+		c.JSON(http.StatusUnprocessableEntity, gin.H{"error": "only .txt imports are supported"})
+		return
+	}
 	src, err := fh.Open()
 	if err != nil {
-		ruleMutationError(c, err)
+		response(c, nil, err, http.StatusOK)
 		return
 	}
 	defer func() { _ = src.Close() }()
 	data, err := io.ReadAll(io.LimitReader(src, rules.MaxDictionaryBytes+1))
 	if err != nil {
-		ruleMutationError(c, err)
+		response(c, nil, err, http.StatusOK)
 		return
 	}
-	if err := r.dictionaryStore().Save(name, data); err != nil {
-		ruleMutationError(c, err)
-		return
-	}
-	c.JSON(http.StatusOK, gin.H{"name": name, "uploaded": true, "custom": true, "count": len(rules.DictionaryLines(data)), "size": len(data)})
+	added, skipped, err := r.svc.Dictionaries.ImportAppend(c.Request.Context(), name, kind, data)
+	response(c, gin.H{"added": added, "skipped": skipped}, err, http.StatusOK)
 }
 
 func (r *Router) exportDictionary(c *gin.Context) {
+	if !r.dictionariesReady(c) {
+		return
+	}
 	name := c.Query("name")
-	if _, ok := ruleDictionaries[name]; !ok {
-		c.JSON(http.StatusNotFound, gin.H{"error": "unknown dictionary"})
-		return
-	}
-	data, _, err := r.dictionaryText(name)
+	lines, err := r.svc.Dictionaries.Export(c.Request.Context(), name, c.Query("kind"))
 	if err != nil {
-		ruleMutationError(c, err)
+		response(c, nil, err, http.StatusOK)
 		return
 	}
-	c.Header("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": name + ".txt"}))
+	// The credential halves export with a distinguishing filename (the kind
+	// is validated by Export); wordlists export under the dictionary name.
+	filename := name
+	if def, ok := rules.DictionaryDefByName(name); ok && def.Family == rules.DictionaryFamilyCredential {
+		filename = name + "-" + strings.ToLower(strings.TrimSpace(c.Query("kind")))
+	}
+	var buf bytes.Buffer
+	for _, line := range lines {
+		buf.WriteString(line)
+		buf.WriteByte('\n')
+	}
+	c.Header("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": filename + ".txt"}))
 	c.Header("X-Content-Type-Options", "nosniff")
-	c.Data(http.StatusOK, "text/plain; charset=utf-8", data)
+	c.Data(http.StatusOK, "text/plain; charset=utf-8", buf.Bytes())
+}
+
+func (r *Router) resetDictionary(c *gin.Context) {
+	if !r.dictionariesReady(c) {
+		return
+	}
+	var req struct {
+		Name string `json:"name"`
+	}
+	if !bind(c, &req) {
+		return
+	}
+	entries, err := r.svc.Dictionaries.Reset(c.Request.Context(), req.Name)
+	response(c, gin.H{"entries": entries}, err, http.StatusOK)
 }
 
 // ---------------------------------------------------------------------------
-// 模板上传管理：官方 release zip / 单个 YAML → <data>/nuclei-templates。
+// 模板上传管理：官方 release zip / 单个 YAML → <data>/rules/nuclei。
 // ---------------------------------------------------------------------------
 
 func (r *Router) uploadNucleiTemplates(c *gin.Context) {
@@ -806,7 +781,7 @@ func (r *Router) uploadNucleiTemplates(c *gin.Context) {
 		}
 	case ".yaml", ".yml":
 		if fh.Size > rules.MaxNucleiTemplateBytes {
-			c.JSON(http.StatusRequestEntityTooLarge, gin.H{"error": "a single template must be <= 1MB"})
+			c.JSON(http.StatusRequestEntityTooLarge, gin.H{"error": "a single template must be <= 16MB"})
 			return
 		}
 		src, err := fh.Open()
@@ -842,7 +817,8 @@ func (r *Router) uploadNucleiTemplates(c *gin.Context) {
 			active++
 		}
 	}
-	c.JSON(http.StatusOK, gin.H{"extracted": extracted, "total": active, "dirs": r.svc.VulnTemplateDirs})
+	_, templateDirs := r.svc.VulnRuntime()
+	c.JSON(http.StatusOK, gin.H{"extracted": extracted, "total": active, "dirs": templateDirs})
 }
 
 // extractZipTemplates writes only YAML entries, defending against zip-slip,
@@ -859,6 +835,16 @@ func extractZipTemplates(zr *zip.Reader, root string) (int, error) {
 			continue
 		}
 		name := filepath.ToSlash(f.Name)
+		// GitHub archives wrap every entry in nuclei-templates-<ref>/. Store
+		// templates directly under the unified root instead of adding another
+		// nesting level on every sync.
+		parts := strings.Split(name, "/")
+		if len(parts) > 1 && strings.HasPrefix(parts[0], "nuclei-templates") {
+			name = strings.Join(parts[1:], "/")
+		}
+		if name == "" {
+			continue
+		}
 		if strings.HasPrefix(name, "/") || strings.Contains(name, ":") || strings.Contains(name, `\`) {
 			return extracted, fmt.Errorf("%w: unsafe entry path %s", rules.ErrRulePath, f.Name)
 		}

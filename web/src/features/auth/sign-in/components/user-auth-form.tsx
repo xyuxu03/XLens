@@ -4,7 +4,7 @@ import { useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { useNavigate } from '@tanstack/react-router'
 import { fetchLogin } from '@/api'
-import { AlertCircle, Loader2, LogIn } from 'lucide-react'
+import { AlertCircle, Loader2 } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
@@ -116,8 +116,8 @@ export function UserAuthForm({
             </FormItem>
           )}
         />
-        <Button type='submit' className='mt-2' disabled={isLoading}>
-          {isLoading ? <Loader2 className='animate-spin' /> : <LogIn />}
+        <Button type='submit' className='mt-2 w-full' disabled={isLoading}>
+          {isLoading ? <Loader2 className='animate-spin' /> : null}
           {isLoading ? '正在登录…' : '登录'}
         </Button>
       </form>

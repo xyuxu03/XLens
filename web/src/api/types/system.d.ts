@@ -25,6 +25,10 @@ declare namespace Api {
     interface PresetList {
       presets: PresetDetail[]
     }
+    interface HTTPAuthSettings {
+      enabled: boolean
+    }
+
     interface Health {
       version: string
       uptime_seconds: number

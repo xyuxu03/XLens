@@ -105,6 +105,34 @@ func (s *Service) Initialized(ctx context.Context) (bool, error) {
 	return s.users.HasSystemAdmin(ctx)
 }
 
+// BasicAuthPassword verifies an operator username/password without minting a
+// session. The HTTP Basic gate uses the same account table and password hashes
+// as the console login, so credentials are managed in exactly one place.
+func (s *Service) BasicAuthPassword(ctx context.Context, username, password string) (bool, error) {
+	username = strings.ToLower(strings.TrimSpace(username))
+	if username == "" || password == "" {
+		return false, nil
+	}
+	u, err := s.users.GetUserByName(ctx, username)
+	if err != nil {
+		if errors.Is(err, user.ErrNotFound) {
+			return false, nil
+		}
+		return false, err
+	}
+	if u.Disabled || !VerifyPassword(u.PasswordHash, password) {
+		return false, nil
+	}
+	return true, nil
+}
+
+// CountUsers reports whether the bootstrap console account exists. The HTTP
+// Basic gate must stay open while the table is empty, otherwise the first
+// registration can never be reached.
+func (s *Service) CountUsers(ctx context.Context) (int, error) {
+	return s.users.CountUsers(ctx)
+}
+
 // Login verifies credentials and mints a session. It also touches the
 // user's last-login timestamp.
 func (s *Service) Login(ctx context.Context, username, password string) (*Session, error) {

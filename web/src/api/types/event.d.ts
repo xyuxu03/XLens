@@ -5,7 +5,7 @@ declare namespace Api {
    * scan event stream (SSE replay, scan_event table)
    */
   namespace Event {
-    /** scan event types (15, scheduler + discovery domain events ADR 0009) */
+    /** scan event types (12, scheduler + discovery domain events ADR 0009) */
     type ScanEventType =
       | 'scan_started'
       | 'scan_completed'
@@ -17,8 +17,6 @@ declare namespace Api {
       | 'stage_done'
       | 'stage_failed'
       | 'stage_cancelled'
-      | 'stage_appended'
-      | 'stage_feedback'
       | 'jobs_enqueued'
       | 'asset_discovered'
 

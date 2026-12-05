@@ -30,7 +30,7 @@ function statusText(
 }
 
 /**
- * MCP 中心：把 XLens 能力以 Model Context Protocol 暴露给 AI 客户端。
+ * MCP 中心：把 XLens 能力以 Model Context Protocol 暴露给外部自动化客户端。
  * 四个 Tab（接入 / 密钥管理 / 工具策略 / 调用日志）与 URL `tab` 同步。
  */
 export function SettingsMCP() {
@@ -72,7 +72,7 @@ export function SettingsMCP() {
   return (
     <SettingsSection
       title='MCP 中心'
-      description='把 XLens 的资产、扫描与项目管理能力以 Model Context Protocol 暴露给 AI 客户端；在此开关服务、签发 Token 并审计每一次工具调用。'
+      description='把 XLens 的资产、扫描与项目管理能力以 Model Context Protocol 暴露给外部自动化客户端；在此开关服务、签发 Token 并审计每一次工具调用。'
       actions={
         <>
           <span className='flex items-center gap-1.5 text-xs text-muted-foreground'>

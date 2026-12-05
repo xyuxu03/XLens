@@ -8,8 +8,8 @@ import (
 )
 
 // driveRecipe executes one persisted phase at a time in stable ordinal order.
-// Unlike the legacy DAG path it never re-opens feedback edges and never starts
-// sibling stages early. Jobs within the active phase still run concurrently.
+// It is the only execution path: no scan re-opens a phase and sibling stages
+// never start early. Jobs within the active phase still run concurrently.
 func (s *Scheduler) driveRecipe(ctx context.Context, sc *model.Scan, stages []*model.Stage) error {
 	maxPasses := len(stages)*2 + 2
 	for pass := 0; pass < maxPasses; pass++ {
@@ -89,12 +89,13 @@ func (s *Scheduler) driveRecipe(ctx context.Context, sc *model.Scan, stages []*m
 			return s.reportProgress(ctx, sc.ID)
 		}
 		status, errMsg, typ := model.StageDone, "", EvStageDone
-		if current.Status != model.StageRunning {
+		switch {
+		case current.Status != model.StageRunning:
 			status, errMsg, typ = model.StageFailed, "invalid recipe phase status", EvStageFailed
-		} else if counts.Dead > 0 {
+		case counts.Dead > 0:
 			status, errMsg, typ = model.StageFailed, "one or more jobs exhausted leases", EvStageFailed
-		} else if counts.Failed > 0 && counts.Done == 0 {
-			status, errMsg, typ = model.StageFailed, "all jobs failed", EvStageFailed
+		case counts.Failed > 0:
+			status, errMsg, typ = model.StageFailed, "one or more jobs failed", EvStageFailed
 		}
 		if err := s.store.UpdateStageStatus(ctx, current.ID, status, errMsg); err != nil {
 			return err

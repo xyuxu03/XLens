@@ -58,7 +58,7 @@ func registerProjectTools(s *mcp.Server, svc *service.Services) {
 //
 // The two entry points are deliberately few and semantic:
 //   - discover_assets: the one-button recon (targets + strategy); prefer this.
-//   - create_scan: explicit pipeline (builtin or custom name) for power users.
+//   - create_scan: explicit built-in pipeline template for power users.
 func registerScanTools(s *mcp.Server, svc *service.Services) {
 	scans := svc.Scans
 
@@ -69,7 +69,7 @@ func registerScanTools(s *mcp.Server, svc *service.Services) {
 		Name      string                 `json:"name,omitempty"`
 		Confirm   bool                   `json:"confirm,omitempty" jsonschema:"set true to confirm an over-budget expansion estimate"`
 		Preset    string                 `json:"preset,omitempty" jsonschema:"stealth|normal|aggressive|custom"`
-		Params    *rules.DiscoveryParams `json:"params,omitempty" jsonschema:"advanced: max_rounds, max_jobs_per_stage, tags (vuln: nuclei tags, default curated unauth/exposure), severities, no_brute, dast"`
+		Params    *rules.DiscoveryParams `json:"params,omitempty" jsonschema:"advanced: tags, severities, no_brute, dast (vuln: nuclei tags/severities and DAST crawl)"`
 	}
 	mcp.AddTool(s, catalogTool("discover_assets"),
 		func(ctx context.Context, req *mcp.CallToolRequest, in discoverAssetsIn) (*mcp.CallToolResult, any, error) {
@@ -90,7 +90,7 @@ func registerScanTools(s *mcp.Server, svc *service.Services) {
 	type createScanIn struct {
 		ProjectID string          `json:"project_id" jsonschema:"full id (proj_<uuid>) or its public seq number (e.g. \"1\")"`
 		Targets   []string        `json:"targets" jsonschema:"raw targets (domains, subdomains, IPs, CIDRs, ranges, ASN, URLs)"`
-		Pipeline  string          `json:"pipeline,omitempty" jsonschema:"builtin pipeline (dns|port_scan|http_probe|tls_inspect|crawl|vulnerability_scan|fuzz|service_scan|…) or a custom pipeline name"`
+		Pipeline  string          `json:"pipeline,omitempty" jsonschema:"builtin pipeline template (dns|port_scan|http_probe|tls_inspect|crawl|vulnerability_scan|fuzz|service_scan|…); custom pipelines no longer exist"`
 		Preset    string          `json:"preset,omitempty" jsonschema:"stealth|normal|aggressive|custom"`
 		Name      string          `json:"name,omitempty"`
 		Confirm   bool            `json:"confirm,omitempty" jsonschema:"set true to confirm an over-budget expansion estimate"`

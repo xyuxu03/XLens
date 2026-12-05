@@ -15,7 +15,7 @@ import { FilterBar } from '@/components/shared'
 
 const ALL_VALUE = '__all__'
 
-export type ScansFilterValues = {
+type ScansFilterValues = {
   projectId: string
   strategy: string
   q: string

@@ -41,7 +41,12 @@ import {
 } from '@/components/ui/select'
 import { ConfirmDialog } from '@/components/confirm-dialog'
 import { ServerDataTable } from '@/components/data-table/server-data-table'
-import { SeverityBadge } from '@/components/shared'
+import {
+  SEVERITY_LABELS,
+  SEVERITY_ORDER,
+  SeverityBadge,
+  StatusBadge,
+} from '@/components/shared'
 import {
   useNucleiStats,
   useRuleProjects,
@@ -49,8 +54,6 @@ import {
   useTemplates,
 } from '../query'
 import {
-  SEVERITY_LABELS,
-  SEVERITY_ORDER,
   TEMPLATE_SCOPE_OPTIONS,
   TEMPLATE_STATUS_OPTIONS,
   templateFilename,
@@ -324,16 +327,7 @@ export function TemplatesTab({ canWrite }: TemplatesTabProps) {
       header: '状态',
       enableSorting: false,
       cell: ({ row }) => (
-        <Badge
-          variant='outline'
-          className={
-            row.original.enabled
-              ? 'border-success/25 bg-success/10 text-xs text-success'
-              : 'bg-muted text-xs text-muted-foreground'
-          }
-        >
-          {row.original.enabled ? '启用' : '禁用'}
-        </Badge>
+        <StatusBadge status={row.original.enabled ? 'enabled' : 'disabled'} />
       ),
       meta: { className: 'w-20' },
     },

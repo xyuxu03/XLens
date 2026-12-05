@@ -3,72 +3,55 @@ package platform
 import (
 	"context"
 	"database/sql"
-
 	"path/filepath"
 	"runtime"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
+
+	"github.com/xyuxu/xlens/internal/core/asset"
+	"github.com/xyuxu/xlens/internal/scanner/model"
+	"github.com/xyuxu/xlens/internal/storage/storagetest"
 )
 
-const systemTestSchemaVersion = 20
-
-func newSystemTestService(t *testing.T) (*SystemService, string) {
+// newSystemTestService builds the system service over a real migrated
+// PostgreSQL test store and seeds one project + scan + stage so raw job
+// rows can be inserted for the health counters.
+func newSystemTestService(t *testing.T) (*SystemService, *sql.DB) {
 	t.Helper()
+	store, db := storagetest.OpenWithDB(t)
+	ctx := context.Background()
+	now := time.Now().UTC()
+	require.NoError(t, store.CreateProject(ctx, &asset.Project{ID: "p1", Name: "sys", CreatedAt: now}))
+	require.NoError(t, store.CreateScanAggregate(ctx,
+		&model.TargetSet{ID: "ts1", ProjectID: "p1", Name: "sys", Origin: "inline", CreatedAt: now},
+		nil,
+		&model.Scan{ID: "scan-sys", ProjectID: "p1", TargetSetID: "ts1", Pipeline: "dns", Status: model.ScanCompleted, CreatedAt: now},
+		[]*model.Stage{{ID: "st1", ScanID: "scan-sys", Name: "resolve", Capability: "resolve", Status: model.StageDone, CreatedAt: now}},
+	))
 	dataDir := t.TempDir()
-	dbPath := filepath.Join(dataDir, "xlens.db")
-	db, err := sql.Open("sqlite", dbPath)
-	require.NoError(t, err)
-	_, err = db.Exec(`
-CREATE TABLE goose_db_version (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
-  version_id INTEGER NOT NULL,
-  is_applied INTEGER NOT NULL,
-  tstamp TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-);
-CREATE TABLE scan (id TEXT PRIMARY KEY, status TEXT NOT NULL);
-CREATE TABLE job (id TEXT PRIMARY KEY, status TEXT NOT NULL);
-CREATE TABLE system_test_value (value TEXT NOT NULL);
-`)
-	require.NoError(t, err)
-	_, err = db.Exec(`INSERT INTO goose_db_version(version_id, is_applied) VALUES(?, 1)`, systemTestSchemaVersion)
-	require.NoError(t, err)
+	svc := NewSystemService(db, filepath.Join(dataDir, "xlens.db"), dataDir, "1.2.3")
 	t.Cleanup(func() { _ = db.Close() })
-	return NewSystemService(db, dbPath, dataDir, "1.2.3"), dbPath
+	return svc, db
 }
 
-func createSystemCandidate(t *testing.T, path string, schemaVersion int, value string) {
+func insertJob(t *testing.T, db *sql.DB, id, status string) {
 	t.Helper()
-	db, err := sql.Open("sqlite", path)
+	_, err := db.Exec(`INSERT INTO job (id, dedup_key, scan_id, stage_id, capability, status, created_at)
+VALUES ($1, 'sys-`+id+`', 'scan-sys', 'st1', 'resolve', $2, $3)`, id, status, time.Now().UTC().Format(time.RFC3339Nano))
 	require.NoError(t, err)
-	_, err = db.Exec(`
-CREATE TABLE goose_db_version (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
-  version_id INTEGER NOT NULL,
-  is_applied INTEGER NOT NULL,
-  tstamp TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-);
-CREATE TABLE system_test_value (value TEXT NOT NULL);
-`)
-	require.NoError(t, err)
-	_, err = db.Exec(`INSERT INTO goose_db_version(version_id, is_applied) VALUES(?, 1)`, schemaVersion)
-	require.NoError(t, err)
-	_, err = db.Exec(`INSERT INTO system_test_value(value) VALUES(?)`, value)
-	require.NoError(t, err)
-	require.NoError(t, db.Close())
 }
 
 func TestSystemHealthAndVersion(t *testing.T) {
-	svc, _ := newSystemTestService(t)
+	svc, db := newSystemTestService(t)
 	svc.WithVulnConfigured(true)
 	ctx := context.Background()
-	for _, status := range []string{"running", "completed", "paused"} {
-		_, err := svc.db.Exec(`INSERT INTO scan(id, status) VALUES(?, ?)`, "scan-"+status, status)
-		require.NoError(t, err)
-	}
-	for _, status := range []string{"queued", "running", "failed", "dead", "leased"} {
-		_, err := svc.db.Exec(`INSERT INTO job(id, status) VALUES(?, ?)`, "job-"+status, status)
-		require.NoError(t, err)
+	_, err := db.Exec(`UPDATE scan SET status = 'running' WHERE id = 'scan-sys'`)
+	require.NoError(t, err)
+
+	for _, status := range []string{"queued", "leased", "running", "failed", "dead"} {
+		insertJob(t, db, "job-"+status, status)
 	}
 
 	health, err := svc.Health(ctx)
@@ -88,11 +71,15 @@ func TestSystemHealthAndVersion(t *testing.T) {
 		require.Positive(t, health.Disk.AvailableBytes)
 	}
 
+	// The schema version must mirror the live goose migration state.
+	var liveVersion int64
+	require.NoError(t, db.QueryRowContext(ctx, `
+SELECT COALESCE(MAX(version_id), 0) FROM goose_db_version WHERE is_applied = TRUE`).Scan(&liveVersion))
 	version, err := svc.Version(ctx)
 	require.NoError(t, err)
 	require.Equal(t, "1.2.3", version.Version)
 	require.Equal(t, runtime.Version(), version.GoVersion)
 	require.Equal(t, runtime.GOOS, version.GOOS)
 	require.Equal(t, runtime.GOARCH, version.GOARCH)
-	require.Equal(t, int64(systemTestSchemaVersion), version.SchemaVersion)
+	require.Equal(t, liveVersion, version.SchemaVersion)
 }

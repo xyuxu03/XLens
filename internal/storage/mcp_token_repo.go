@@ -10,7 +10,7 @@ import (
 	"github.com/xyuxu/xlens/internal/core/user"
 )
 
-// MCPTokenRepo persists console-issued MCP agent credentials in SQLite.
+// MCPTokenRepo persists console-issued MCP agent credentials in PostgreSQL.
 // Only the SHA-256 hash is stored — the plaintext never touches the database.
 type MCPTokenRepo struct {
 	db *sql.DB
@@ -21,7 +21,7 @@ func NewMCPTokenRepo(db *sql.DB) *MCPTokenRepo { return &MCPTokenRepo{db: db} }
 func (r *MCPTokenRepo) CreateMCPToken(ctx context.Context, id, name, tokenHash string, createdAt time.Time) error {
 	_, err := r.db.ExecContext(ctx, `
 INSERT INTO xlens_mcp_token (id, name, token_hash, created_at)
-VALUES (?, ?, ?, ?)`,
+VALUES ($1, $2, $3, $4)`,
 		id, name, tokenHash, formatTime(createdAt))
 	return err
 }
@@ -56,7 +56,7 @@ func (r *MCPTokenRepo) ListMCPTokens(ctx context.Context) ([]*user.MCPToken, err
 }
 
 func (r *MCPTokenRepo) DeleteMCPToken(ctx context.Context, id string) error {
-	res, err := r.db.ExecContext(ctx, `DELETE FROM xlens_mcp_token WHERE id = ?`, id)
+	res, err := r.db.ExecContext(ctx, `DELETE FROM xlens_mcp_token WHERE id = $1`, id)
 	if err != nil {
 		return err
 	}
@@ -74,7 +74,7 @@ func (r *MCPTokenRepo) DeleteMCPToken(ctx context.Context, id string) error {
 // an error (the token may have been revoked between authenticate and touch).
 func (r *MCPTokenRepo) TouchMCPToken(ctx context.Context, tokenHash string, at time.Time) error {
 	_, err := r.db.ExecContext(ctx,
-		`UPDATE xlens_mcp_token SET last_used_at = ? WHERE token_hash = ?`, formatTime(at), tokenHash)
+		`UPDATE xlens_mcp_token SET last_used_at = $1 WHERE token_hash = $2`, formatTime(at), tokenHash)
 	return err
 }
 
@@ -87,7 +87,7 @@ func (r *MCPTokenRepo) CountMCPTokens(ctx context.Context) (int, error) {
 // ValidateMCPToken resolves a plaintext token to its name/hash row. It is the
 // gate's lookup path: hash once, then seek by the unique hash index.
 func (r *MCPTokenRepo) ValidateMCPToken(ctx context.Context, tokenHash string) (*user.MCPToken, error) {
-	rows, err := r.db.QueryContext(ctx, mcpTokenSelect+" WHERE token_hash = ?", tokenHash)
+	rows, err := r.db.QueryContext(ctx, mcpTokenSelect+" WHERE token_hash = $1", tokenHash)
 	if err != nil {
 		return nil, err
 	}
@@ -110,7 +110,7 @@ func (r *MCPTokenRepo) UpdateMCPTokenPolicy(ctx context.Context, id string, allo
 		}
 		allowed = string(raw)
 	}
-	res, err := r.db.ExecContext(ctx, `UPDATE xlens_mcp_token SET allowed_tools = ?, expires_at = ?, disabled = ? WHERE id = ?`, allowed, nullableTime(expiresAt), disabled, id)
+	res, err := r.db.ExecContext(ctx, `UPDATE xlens_mcp_token SET allowed_tools = $1, expires_at = $2, disabled = $3 WHERE id = $4`, allowed, nullableTime(expiresAt), disabled, id)
 	if err != nil {
 		return err
 	}
@@ -133,29 +133,29 @@ func (r *MCPTokenRepo) PatchMCPTokenPolicy(ctx context.Context, id string, allow
 		if err != nil {
 			return err
 		}
-		set = append(set, "allowed_tools = ?")
 		args = append(args, string(raw))
+		set = append(set, "allowed_tools = $"+itoa(len(args)))
 	}
 	if expiresAt != nil {
-		set = append(set, "expires_at = ?")
-		args = append(args, nullableTime(expiresAt))
+		args = append(args, expiresAt)
+		set = append(set, "expires_at = $"+itoa(len(args)))
 	}
 	if disabled != nil {
-		set = append(set, "disabled = ?")
 		args = append(args, *disabled)
+		set = append(set, "disabled = $"+itoa(len(args)))
 	}
 	if len(set) == 0 {
 		// Nothing to update; verify the token exists so the caller gets
 		// the right error rather than a silent 200.
 		var dummy string
-		err := r.db.QueryRowContext(ctx, `SELECT id FROM xlens_mcp_token WHERE id = ?`, id).Scan(&dummy)
+		err := r.db.QueryRowContext(ctx, `SELECT id FROM xlens_mcp_token WHERE id = $1`, id).Scan(&dummy)
 		if err != nil {
 			return user.ErrMCPTokenNotFound
 		}
 		return nil
 	}
 	args = append(args, id)
-	q := `UPDATE xlens_mcp_token SET ` + strings.Join(set, ", ") + ` WHERE id = ?`
+	q := `UPDATE xlens_mcp_token SET ` + strings.Join(set, ", ") + ` WHERE id = $` + itoa(len(args))
 	res, err := r.db.ExecContext(ctx, q, args...)
 	if err != nil {
 		return err

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { DownloadIcon, RefreshCwIcon, SparklesIcon, XIcon } from 'lucide-react'
+import { DownloadIcon, RefreshCwIcon, XIcon } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import {
@@ -32,7 +32,6 @@ type EndpointFiltersProps = {
   onReset: () => void
   onRefresh: () => void
   onExport: () => void
-  onAI: () => void
 }
 
 /** 端点筛选：项目、搜索（防抖）、方法、来源、状态码、认证 */
@@ -45,7 +44,6 @@ export function EndpointFilters({
   onReset,
   onRefresh,
   onExport,
-  onAI,
 }: EndpointFiltersProps) {
   const [search, setSearch] = useState(values.q)
   const [prevQ, setPrevQ] = useState(values.q)
@@ -181,10 +179,6 @@ export function EndpointFilters({
         >
           <DownloadIcon />
           {exporting ? '导出中…' : '导出 CSV'}
-        </Button>
-        <Button type='button' variant='outline' size='sm' onClick={onAI}>
-          <SparklesIcon />
-          AI 分析
         </Button>
         <Button
           type='button'

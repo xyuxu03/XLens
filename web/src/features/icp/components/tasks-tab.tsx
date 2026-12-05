@@ -15,6 +15,7 @@ import {
   RotateCwIcon,
 } from 'lucide-react'
 import { toast } from 'sonner'
+import { downloadBlob } from '@/lib/download'
 import { formatDateTime, formatDuration } from '@/lib/format'
 import { getErrorMessage } from '@/lib/handle-server-error'
 import { Button } from '@/components/ui/button'
@@ -37,11 +38,7 @@ import {
 import { ConfirmDialog } from '@/components/confirm-dialog'
 import { ServerDataTable } from '@/components/data-table/server-data-table'
 import { BulkActionBar, StatusBadge } from '@/components/shared'
-import {
-  downloadBlob,
-  ICP_STATUS_LABELS,
-  ICP_QUERY_TYPE_LABELS,
-} from '../utils'
+import { ICP_STATUS_LABELS, ICP_QUERY_TYPE_LABELS } from '../utils'
 import { TaskDetailSheet } from './task-detail-sheet'
 import { TaskFormDialog } from './task-form-dialog'
 

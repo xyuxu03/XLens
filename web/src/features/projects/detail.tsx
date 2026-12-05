@@ -8,7 +8,6 @@ import { Button } from '@/components/ui/button'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Main } from '@/components/layout/main'
 import { PageHeader, QueryState } from '@/components/shared'
-import { ProjectAssetsTab } from './components/detail/project-assets-tab'
 import { ProjectConfigTab } from './components/detail/project-config-tab'
 import { ProjectOverviewTab } from './components/detail/project-overview-tab'
 import { ProjectScansTab } from './components/detail/project-scans-tab'
@@ -16,7 +15,7 @@ import { useProjectDetail, useProxyOptions } from './query'
 
 const route = getRouteApi('/_authenticated/projects/$projectId')
 
-type ProjectDetailTab = 'overview' | 'assets' | 'scans' | 'config'
+type ProjectDetailTab = 'overview' | 'scans' | 'config'
 
 export function ProjectDetail() {
   const { projectId } = route.useParams()
@@ -120,7 +119,6 @@ export function ProjectDetail() {
           <Tabs value={activeTab} onValueChange={(tab) => setTab(tab)}>
             <TabsList>
               <TabsTrigger value='overview'>概览</TabsTrigger>
-              <TabsTrigger value='assets'>资产</TabsTrigger>
               <TabsTrigger value='scans'>扫描任务</TabsTrigger>
               {canWrite && <TabsTrigger value='config'>项目配置</TabsTrigger>}
             </TabsList>
@@ -138,9 +136,6 @@ export function ProjectDetail() {
                 proxyLabel={projectProxyLabel}
                 hasAuth={Boolean(project.config?.auth)}
               />
-            </TabsContent>
-            <TabsContent value='assets' className='mt-4'>
-              <ProjectAssetsTab project={project} />
             </TabsContent>
             <TabsContent value='scans' className='mt-4'>
               <ProjectScansTab projectId={project.id} />

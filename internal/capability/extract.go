@@ -59,6 +59,38 @@ type ExtractCandidate struct {
 	From        string         `json:"from,omitempty"`
 }
 
+// JSDocumentResult is one JavaScript response fetched by api_extract. Body is
+// the raw response bytes and BodyHash is its lowercase SHA-256 digest. Body is
+// intentionally excluded from JSON: the reducer attaches it to FindingContent
+// so the normal merger persists it in the shared content_blob store.
+type JSDocumentResult struct {
+	URL         string   `json:"url"`
+	ContentType string   `json:"content_type,omitempty"`
+	StatusCode  int      `json:"status_code,omitempty"`
+	BodyHash    string   `json:"body_hash"`
+	Size        int      `json:"size"`
+	Body        []byte   `json:"-"`
+	Diagnostics []string `json:"diagnostics,omitempty"`
+	// Parser coverage counts are deterministic metadata, not guesses about
+	// dynamic expressions. DynamicCalls records calls deliberately not mined.
+	StaticCalls  int `json:"static_calls,omitempty"`
+	DynamicCalls int `json:"dynamic_calls,omitempty"`
+	Candidates   int `json:"candidates,omitempty"`
+}
+
+// ContentEvidence is the optional raw-evidence payload attached to a
+// finding (the sensitive scan's page body). It is an in-memory-only field:
+// the merger persists it into the shared content_blob store and strips it
+// from the persisted asset/observation JSON — assets carry body_hash only.
+type ContentEvidence struct {
+	// Hash is the lowercase SHA-256 hex digest of Body.
+	Hash string
+	// ContentType is the fetch-time content type (PDF magic included).
+	ContentType string
+	// Body is the RAW evidence bytes (never a lossy string conversion).
+	Body []byte
+}
+
 // SecretResult is one mined secret: Kind names the rule (aws-access-key-id,
 // private-key-block, jwt, internal-url…), Value is the raw match, From is
 // the asset URL it was mined from, Context the surrounding snippet.
@@ -70,6 +102,22 @@ type SecretResult struct {
 	// Confidence/Risk annotate the candidate (high|medium|low); see extract.
 	Confidence string `json:"confidence,omitempty"`
 	Risk       string `json:"risk,omitempty"`
+
+	// --- sensitive_scan provenance (empty on the api_extract path) ---
+	// Source overrides the reducer's source label ("sensitive_scan").
+	Source string `json:"source,omitempty"`
+	// RuleID repeats Kind for the sensitive path (attrs["rule_id"]).
+	RuleID string `json:"rule_id,omitempty"`
+	// Severity is the rule's severity tier (info..critical).
+	Severity string `json:"severity,omitempty"`
+	// EvidenceHash is the stable content-hash of (rule, secret).
+	EvidenceHash string `json:"evidence_hash,omitempty"`
+	// BodyHash is the SHA-256 of the evidence body (content_blob key).
+	BodyHash string `json:"body_hash,omitempty"`
+	// DetectorSource names the rule provider (builtin | custom).
+	DetectorSource string `json:"detector_source,omitempty"`
+	// Content carries the raw page body evidence for the blob store.
+	Content *ContentEvidence `json:"-"`
 }
 
 // DomainResult is one subdomain candidate mined from JS/HTML bodies (the
@@ -85,6 +133,8 @@ type DomainResult struct {
 // APIExtractor mines endpoint/API candidates (M6 extractor registry) and,
 // when the query gates secrets on, secret candidates from the same bodies.
 // Domain candidates are always mined alongside (JS subdomain harvesting).
+// Every fetched JavaScript response is also emitted as a document result;
+// endpoint/secret/domain mining consumes those same bytes without refetching.
 type APIExtractor interface {
-	Extract(ctx context.Context, q ExtractQuery, endpoints func(ExtractCandidate) error, secrets func(SecretResult) error, domains func(DomainResult) error) error
+	Extract(ctx context.Context, q ExtractQuery, endpoints func(ExtractCandidate) error, secrets func(SecretResult) error, domains func(DomainResult) error, documents func(JSDocumentResult) error) error
 }

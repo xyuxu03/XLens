@@ -3,7 +3,6 @@ package storage_test
 import (
 	"context"
 	"fmt"
-	"path/filepath"
 	"testing"
 	"time"
 
@@ -13,19 +12,14 @@ import (
 	"github.com/xyuxu/xlens/internal/core/user"
 	"github.com/xyuxu/xlens/internal/scanner/model"
 	"github.com/xyuxu/xlens/internal/storage"
+	"github.com/xyuxu/xlens/internal/storage/storagetest"
 )
 
-// Each test gets a fresh SQLite file: no shared state, no DSN gating — the
-// conformance suite always runs (embedded engine, ADR 0007).
+// Each test gets a fresh PostgreSQL schema. XLENS_TEST_DSN is required;
+// without it every integration test skips explicitly.
 func newStore(t *testing.T) (*storage.Store, context.Context) {
 	t.Helper()
-	path := filepath.Join(t.TempDir(), "test.db")
-	ctx := context.Background()
-	require.NoError(t, storage.Migrate(ctx, path))
-	db, err := storage.Connect(ctx, path)
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = db.Close() })
-	return storage.NewStore(db), ctx
+	return storagetest.Open(t), context.Background()
 }
 
 const testScopeCIDR = "10.0.0.0/8"
@@ -107,7 +101,6 @@ func TestScanStageTargetRoundtrip(t *testing.T) {
 	require.Len(t, list, 2)
 	require.Equal(t, "scanme.sh", list[0].Value)
 
-	require.NoError(t, st.UpdateTargetState(ctx, targets[0].ID, model.TargetStateDone))
 	one, err := st.ListTargets(ctx, tsID, 1, 10)
 	require.NoError(t, err)
 	require.Len(t, one, 1)
@@ -115,7 +108,7 @@ func TestScanStageTargetRoundtrip(t *testing.T) {
 
 	scanID := fmt.Sprintf("sc-%d", suffix)
 	require.NoError(t, st.CreateScan(ctx, &model.Scan{
-		ID: scanID, ProjectID: pid, TargetSetID: tsID, Pipeline: "dns", ExecutionMode: model.ExecutionRecipe,
+		ID: scanID, ProjectID: pid, TargetSetID: tsID, Pipeline: "dns",
 		Policy: []byte(`{"name":"normal"}`), Status: model.ScanPending, CreatedAt: now,
 	}))
 	require.NoError(t, st.UpdateScanStatus(ctx, scanID, model.ScanRunning, ""))
@@ -123,7 +116,6 @@ func TestScanStageTargetRoundtrip(t *testing.T) {
 	s, err := st.GetScan(ctx, scanID)
 	require.NoError(t, err)
 	require.Equal(t, model.ScanRunning, s.Status)
-	require.Equal(t, model.ExecutionRecipe, s.ExecutionMode)
 	require.NotNil(t, s.StartedAt)
 	require.Equal(t, 1, s.Progress.Done)
 
@@ -145,7 +137,7 @@ func TestScanStageTargetRoundtrip(t *testing.T) {
 	require.GreaterOrEqual(t, len(active), 1)
 }
 
-func TestStageFeedbackRoundtrip(t *testing.T) {
+func TestStageInputsRoundtrip(t *testing.T) {
 	st, ctx := newStore(t)
 	suffix := time.Now().UnixNano()
 	pid := fmt.Sprintf("p-%d", suffix)
@@ -154,48 +146,24 @@ func TestStageFeedbackRoundtrip(t *testing.T) {
 	tsID := fmt.Sprintf("ts-%d", suffix)
 	require.NoError(t, st.CreateTargetSet(ctx, &model.TargetSet{ID: tsID, ProjectID: pid, Name: "x", Origin: "inline", Count: 0, CreatedAt: now}, nil))
 	scanID := fmt.Sprintf("sc-%d", suffix)
-	require.NoError(t, st.CreateScan(ctx, &model.Scan{ID: scanID, ProjectID: pid, TargetSetID: tsID, Pipeline: "full_recon", Status: model.ScanRunning, CreatedAt: now}))
+	require.NoError(t, st.CreateScan(ctx, &model.Scan{ID: scanID, ProjectID: pid, TargetSetID: tsID, Pipeline: "dns", Status: model.ScanRunning, CreatedAt: now}))
 
 	stageID := fmt.Sprintf("stg-%d", suffix)
 	stage := &model.Stage{
 		ID: stageID, ScanID: scanID, Name: "resolve", Capability: "resolve", Status: model.StagePending, CreatedAt: now,
-		Deps:     []string{"subdomain"},
-		Inputs:   []model.StageInput{{From: "subdomain", Convert: "subdomain_records_to_resolve_names"}, {From: "tls", Convert: "tls_records_to_resolve_names", Feedback: true}},
-		Feedback: &model.StageFeedback{Enabled: true, MaxRounds: 2, Budget: 5000},
+		Deps:   []string{"subdomain"},
+		Inputs: []model.StageInput{{From: "subdomain", Convert: "subdomain_records_to_resolve_names"}},
 	}
 	require.NoError(t, st.CreateStage(ctx, stage))
 
-	// Roundtrip: feedback policy and marked feedback edge persist.
 	got, err := st.GetStage(ctx, stageID)
 	require.NoError(t, err)
-	require.NotNil(t, got.Feedback)
-	require.True(t, got.Feedback.Enabled)
-	require.Equal(t, 2, got.Feedback.MaxRounds)
-	require.Equal(t, 5000, got.Feedback.Budget)
-	require.Len(t, got.Inputs, 2)
-	require.False(t, got.Inputs[0].Feedback)
-	require.True(t, got.Inputs[1].Feedback)
-
-	// Feedback counters advance.
-	require.NoError(t, st.UpdateStageFeedback(ctx, stageID, 1, 42))
-	got, err = st.GetStage(ctx, stageID)
-	require.NoError(t, err)
-	require.Equal(t, 1, got.Round)
-	require.Equal(t, 42, got.BudgetUsed)
+	require.Equal(t, []model.StageInput{{From: "subdomain", Convert: "subdomain_records_to_resolve_names"}}, got.Inputs)
+	require.Equal(t, []string{"subdomain"}, got.Deps)
 
 	listed, err := st.ListStages(ctx, scanID)
 	require.NoError(t, err)
 	require.Len(t, listed, 1)
-	require.NotNil(t, listed[0].Feedback)
-
-	// Stages without feedback persist nil.
-	plainID := fmt.Sprintf("stg-%d-plain", suffix)
-	require.NoError(t, st.CreateStage(ctx, &model.Stage{
-		ID: plainID, ScanID: scanID, Name: "tls", Capability: "tls_inspect", Status: model.StagePending, CreatedAt: now,
-	}))
-	plain, err := st.GetStage(ctx, plainID)
-	require.NoError(t, err)
-	require.Nil(t, plain.Feedback)
 }
 
 func TestJobQueueLeaseAndReaper(t *testing.T) {
@@ -341,6 +309,13 @@ func TestObservationEndpointEvent(t *testing.T) {
 	require.Equal(t, "authoritative", eps[0].Confidence)
 	require.Equal(t, "openapi", eps[0].Source)
 	require.Equal(t, "application/json", eps[0].ContentType)
+
+	eps, err = st.ListEndpoints(ctx, model.EndpointQuery{ProjectID: pid, Confidence: "authoritative"})
+	require.NoError(t, err)
+	require.Len(t, eps, 1)
+	eps, err = st.ListEndpoints(ctx, model.EndpointQuery{ProjectID: pid, Confidence: "weak"})
+	require.NoError(t, err)
+	require.Empty(t, eps)
 
 	seq1, err := st.AppendEvent(ctx, &model.ScanEvent{ScanID: scanID, Type: "scan.started", CreatedAt: now})
 	require.NoError(t, err)

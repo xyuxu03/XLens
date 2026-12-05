@@ -43,6 +43,17 @@ func catchAllOrigin(ctx context.Context, origin, proxyURL string, headers map[st
 	if os.Getenv("XLENS_WAF_PROBE") == "off" {
 		return false
 	}
+	client := newProbeClient(proxyURL, timeout)
+	// The probe reads only a body prefix; release the idle keep-alive
+	// connection instead of leaving it open for the process lifetime.
+	defer client.CloseIdleConnections()
+	return probeCatchAll(ctx, client, origin, headers)
+}
+
+// newProbeClient builds the HTTP client (and its transport) once per probe
+// sweep. Creating a client per origin leaked an idle connection per origin;
+// callers own closing it via CloseIdleConnections.
+func newProbeClient(proxyURL string, timeout time.Duration) *http.Client {
 	client := &http.Client{Timeout: timeout}
 	if tr, err := proxyTransport(proxyURL); err == nil {
 		client.Transport = tr
@@ -51,6 +62,10 @@ func catchAllOrigin(ctx context.Context, origin, proxyURL string, headers map[st
 		// probe only compares response bodies, it does not trust the cert.
 		client.Transport = &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true}} // #nosec G402
 	}
+	return client
+}
+
+func probeCatchAll(ctx context.Context, client *http.Client, origin string, headers map[string]string) bool {
 	p1 := strings.TrimRight(origin, "/") + "/" + randHex(16)
 	p2 := strings.TrimRight(origin, "/") + "/" + randHex(16)
 	r1, err := fetchSignature(ctx, client, p1, headers)

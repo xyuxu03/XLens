@@ -5,34 +5,29 @@ import "fmt"
 // TargetSetSource is the pseudo-stage name for the scan's target set.
 const TargetSetSource = "target_set"
 
-// FeedbackPolicy controls an optional feedback loop on a stage.
-type FeedbackPolicy struct {
-	Enabled   bool `json:"enabled" yaml:"enabled"`
-	MaxRounds int  `json:"max_rounds,omitempty" yaml:"max_rounds,omitempty"`
-	Budget    int  `json:"budget,omitempty" yaml:"budget,omitempty"`
-}
-
 // InputEdge connects a stage input to a source (the target set or an upstream
 // stage) through an explicit converter. An empty Convert means identity, which
 // requires the source record kind to equal the capability's input kind.
-//
-// A Feedback edge may reference a stage declared LATER in the template (e.g.
-// resolve ← tls SANs): it is only consumed on feedback re-opens, never gates
-// the first materialization, and is excluded from stage Deps.
 type InputEdge struct {
-	From     string `json:"from" yaml:"from"`
-	Convert  string `json:"convert,omitempty" yaml:"convert,omitempty"`
-	Feedback bool   `json:"feedback,omitempty" yaml:"feedback,omitempty"`
+	From    string `json:"from" yaml:"from"`
+	Convert string `json:"convert,omitempty" yaml:"convert,omitempty"`
 }
+
+// OnFailure policies per stage (abort = current semantics; continue = the
+// stage's dependents run with whatever its outputs are). The constants live
+// next to the StageTemplate field they annotate.
+const (
+	OnFailureAbort    = "abort"
+	OnFailureContinue = "continue"
+)
 
 // StageTemplate is one node of a pipeline template.
 type StageTemplate struct {
-	Name       string          `json:"name" yaml:"name"`
-	Capability string          `json:"capability" yaml:"capability"`
-	Inputs     []InputEdge     `json:"inputs" yaml:"inputs"`
-	Batch      int             `json:"batch,omitempty" yaml:"batch,omitempty"`
-	Optional   bool            `json:"optional,omitempty" yaml:"optional,omitempty"`
-	Feedback   *FeedbackPolicy `json:"feedback,omitempty" yaml:"feedback,omitempty"`
+	Name       string      `json:"name" yaml:"name"`
+	Capability string      `json:"capability" yaml:"capability"`
+	Inputs     []InputEdge `json:"inputs" yaml:"inputs"`
+	Batch      int         `json:"batch,omitempty" yaml:"batch,omitempty"`
+	Optional   bool        `json:"optional,omitempty" yaml:"optional,omitempty"`
 	// OnFailure: "abort" (default, deps fail → downstream cancelled) or
 	// "continue" (deps may fail without cancelling this stage's dependents).
 	OnFailure string `json:"on_failure,omitempty" yaml:"on_failure,omitempty"`
@@ -94,6 +89,15 @@ var templates = map[string]Template{
 			{Name: "crawl", Capability: CapCrawl, Inputs: []InputEdge{{From: TargetSetSource, Convert: "targets_to_crawl_roots"}}},
 		},
 	},
+	// runtime_crawl is the optional browser-backed complement to katana's
+	// standard crawler. It shares the typed crawl record/reducer path but has
+	// its own capability identity for coverage and deployment gating.
+	"runtime_crawl": {
+		Name: "runtime_crawl",
+		Stages: []StageTemplate{
+			{Name: "runtime", Capability: CapRuntimeCrawl, Inputs: []InputEdge{{From: TargetSetSource, Convert: "targets_to_crawl_roots"}}},
+		},
+	},
 	"port_scan": {
 		Name: "port_scan",
 		Stages: []StageTemplate{
@@ -105,59 +109,28 @@ var templates = map[string]Template{
 		Stages: []StageTemplate{
 			{Name: "port", Capability: CapPortScan, Inputs: []InputEdge{{From: TargetSetSource, Convert: "targets_to_port_targets"}}},
 			{Name: "fingerprint", Capability: CapServiceFP, Inputs: []InputEdge{{From: "port"}}},
+			// brute is opt-in: Optional (auto-skipped when no executor is
+			// wired) and additionally gated by the per-scan policy
+			// (capability.bruteforce.enabled) plus the non-empty weak-password
+			// dictionary inside the executor.
+			{Name: "brute", Capability: CapBrute, Optional: true,
+				Inputs: []InputEdge{{From: "fingerprint", Convert: "service_records_to_brute_targets"}}},
 			{Name: "http", Capability: CapHTTPProbe, Inputs: []InputEdge{{From: "port", Convert: "port_records_to_probe_targets"}}},
 			{Name: "tls", Capability: CapTLSInspect, Inputs: []InputEdge{{From: "port", Convert: "port_records_to_tls_hosts"}}},
 		},
 	},
-	"discovery": {
-		Name: "discovery",
+	// weak_password is the focused weak-password pipeline: port discovery →
+	// service fingerprinting → optional credential brute on the identified
+	// services. Same brute gating as the service_scan stage.
+	"weak_password": {
+		Name:        "weak_password",
+		Title:       "Weak password",
+		Description: "Discover open ports, fingerprint the services and brute-force them with the platform weak-password dictionary.",
 		Stages: []StageTemplate{
-			{Name: "subdomain", Capability: CapSubdomain, Inputs: []InputEdge{{From: TargetSetSource}}},
-			{Name: "resolve", Capability: CapResolve, Inputs: []InputEdge{{From: "subdomain", Convert: "subdomain_records_to_resolve_names"}}},
-			{Name: "asn", Capability: CapASNResolve, Optional: true, Inputs: []InputEdge{{From: "resolve", Convert: "resolve_records_to_asn_targets"}}},
-		},
-	},
-	"web_discovery": {
-		Name: "web_discovery",
-		Stages: []StageTemplate{
-			{Name: "http", Capability: CapHTTPProbe, Inputs: []InputEdge{{From: TargetSetSource, Convert: "targets_to_probe_targets"}}},
-			{Name: "tls", Capability: CapTLSInspect, Inputs: []InputEdge{{From: "http", Convert: "probe_records_to_tls_hosts"}}},
-			{Name: "crawl", Capability: CapCrawl, Optional: true, Inputs: []InputEdge{{From: "http", Convert: "probe_records_to_crawl_roots"}}},
-		},
-	},
-	"api_discovery": {
-		Name: "api_discovery",
-		Stages: []StageTemplate{
-			{Name: "crawl", Capability: CapCrawl, Inputs: []InputEdge{{From: TargetSetSource, Convert: "targets_to_crawl_roots"}}},
-			{Name: "api", Capability: CapAPIExtract, Inputs: []InputEdge{{From: "crawl"}}},
-		},
-	},
-	"full_recon": {
-		Name: "full_recon",
-		Stages: []StageTemplate{
-			{Name: "subdomain", Capability: CapSubdomain, Inputs: []InputEdge{{From: TargetSetSource}}},
-			{Name: "resolve", Capability: CapResolve,
-				Inputs: []InputEdge{
-					{From: "subdomain", Convert: "subdomain_records_to_resolve_names"},
-					{From: "tls", Convert: "tls_records_to_resolve_names", Feedback: true},
-				},
-				Feedback: &FeedbackPolicy{Enabled: true, MaxRounds: 2, Budget: 5000}},
-			{Name: "port", Capability: CapPortScan, Inputs: []InputEdge{{From: "resolve", Convert: "resolve_records_to_port_targets"}}},
+			{Name: "port", Capability: CapPortScan, Inputs: []InputEdge{{From: TargetSetSource, Convert: "targets_to_port_targets"}}},
 			{Name: "fingerprint", Capability: CapServiceFP, Inputs: []InputEdge{{From: "port"}}},
-			{Name: "http", Capability: CapHTTPProbe, Inputs: []InputEdge{{From: "port", Convert: "port_records_to_probe_targets"}}},
-			{Name: "tls", Capability: CapTLSInspect, Inputs: []InputEdge{{From: "port", Convert: "port_records_to_tls_hosts"}}},
-			{Name: "crawl", Capability: CapCrawl, Optional: true, Inputs: []InputEdge{{From: "http", Convert: "probe_records_to_crawl_roots"}}},
-			{Name: "api", Capability: CapAPIExtract, Optional: true, Inputs: []InputEdge{{From: "crawl"}}},
-		},
-	},
-	"api_discovery_full": {
-		Name: "api_discovery_full",
-		Stages: []StageTemplate{
-			{Name: "http", Capability: CapHTTPProbe, Inputs: []InputEdge{{From: TargetSetSource, Convert: "targets_to_probe_targets"}}},
-			{Name: "crawl", Capability: CapCrawl, Inputs: []InputEdge{
-				{From: "http", Convert: "probe_records_to_crawl_roots"},
-			}},
-			{Name: "api", Capability: CapAPIExtract, Inputs: []InputEdge{{From: "crawl"}}},
+			{Name: "brute", Capability: CapBrute, Optional: true,
+				Inputs: []InputEdge{{From: "fingerprint", Convert: "service_records_to_brute_targets"}}},
 		},
 	},
 	"vulnerability_scan": {
@@ -170,6 +143,34 @@ var templates = map[string]Template{
 		Name: "fuzz",
 		Stages: []StageTemplate{
 			{Name: "fuzz", Capability: CapFuzz, Inputs: []InputEdge{{From: TargetSetSource, Convert: "targets_to_fuzz_roots"}}},
+		},
+	},
+	// api_extract is the deterministic on-demand JS/API collection pipeline:
+	// explicit URL targets become crawl records directly, with no discovery or
+	// crawl stage and no second execution chain. secrets=false keeps secret
+	// mining owned by sensitive_scan.
+	"api_extract": {
+		Name:        "api_extract",
+		Title:       "API extraction",
+		Description: "Collect endpoints and JavaScript documents from explicit URL targets without discovery.",
+		Stages: []StageTemplate{{
+			Name: "api", Capability: CapAPIExtract,
+			Inputs:  []InputEdge{{From: TargetSetSource, Convert: "targets_to_crawl_records"}},
+			Options: map[string]any{"secrets": false},
+		}},
+	},
+	// page_watch is the runner-internal fixed pipeline: the page-watch
+	// scheduler creates these scans through scan.ScanService (never a
+	// second execution path) with the watch URL as the sole target. The
+	// identity TargetSetSource edge keeps the URL exactly as the watch
+	// normalized it — no discovery, probe or crawl stage intervenes. It is
+	// deliberately NOT part of any discovery strategy.
+	"page_watch": {
+		Name:        "page_watch",
+		Title:       "Page watch",
+		Description: "Fetch the original target URLs through the guarded client and record them into the page-watch history (runner-internal).",
+		Stages: []StageTemplate{
+			{Name: "page_fetch", Capability: CapPageFetch, Inputs: []InputEdge{{From: TargetSetSource}}},
 		},
 	},
 }
@@ -190,7 +191,7 @@ func TemplateNames() []string {
 }
 
 // ValidateTemplate checks capabilities, converters and edge kind compatibility.
-// Feedback edges may reference stages declared later in the template.
+// Every input must come from the target set or an already-declared stage.
 func ValidateTemplate(t Template) error {
 	if t.Name == "" {
 		return fmt.Errorf("template has no name")
@@ -214,14 +215,11 @@ func ValidateTemplate(t Template) error {
 		if len(st.Inputs) == 0 {
 			return fmt.Errorf("template %q stage %q: no inputs", t.Name, st.Name)
 		}
-		hasFeedbackEdge := false
 		for _, e := range st.Inputs {
-			if e.Feedback {
-				hasFeedbackEdge = true
-			} else if e.From != TargetSetSource && !seen[e.From] {
+			if e.From != TargetSetSource && !seen[e.From] {
 				return fmt.Errorf("template %q stage %q: input from %q is not an upstream stage", t.Name, st.Name, e.From)
 			}
-			fromKind, err := sourceKind(t, e.From, seen, all)
+			fromKind, err := sourceKind(t, e.From)
 			if err != nil {
 				return fmt.Errorf("template %q stage %q: %w", t.Name, st.Name, err)
 			}
@@ -245,40 +243,15 @@ func ValidateTemplate(t Template) error {
 					t.Name, st.Name, e.Convert, cv.To, info.Contract.Input)
 			}
 		}
-		if st.Feedback != nil && st.Feedback.Enabled && !hasFeedbackEdge {
-			return fmt.Errorf("template %q stage %q: feedback enabled but no feedback edge", t.Name, st.Name)
-		}
-		if hasFeedbackEdge && (st.Feedback == nil || !st.Feedback.Enabled) {
-			return fmt.Errorf("template %q stage %q: feedback edge without feedback policy", t.Name, st.Name)
-		}
 		seen[st.Name] = true
 	}
 	return nil
 }
 
-// sourceKind resolves the record kind a source produces. Feedback edges may
-// reference stages not yet seen (forward reference), validated against all.
-func sourceKind(t Template, from string, seen, all map[string]bool) (InputKind, error) {
+// sourceKind resolves the record kind a source produces.
+func sourceKind(t Template, from string) (InputKind, error) {
 	if from == TargetSetSource {
 		return InputTargets, nil
-	}
-	if !seen[from] {
-		if !all[from] {
-			return "", fmt.Errorf("input from %q is not a stage of the template", from)
-		}
-		// Forward reference: only legal on a feedback edge (checked by caller
-		// via hasFeedbackEdge; the kind still must resolve).
-		for _, st := range t.Stages {
-			if st.Name != from {
-				continue
-			}
-			info, _ := Capability(st.Capability)
-			if info.Contract.Output == "" {
-				return "", fmt.Errorf("upstream stage %q produces no record output", from)
-			}
-			return info.Contract.Output, nil
-		}
-		return "", fmt.Errorf("unknown input source %q", from)
 	}
 	for _, st := range t.Stages {
 		if st.Name != from {

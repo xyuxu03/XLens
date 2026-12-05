@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/xyuxu/xlens/internal/capability"
+	"github.com/xyuxu/xlens/internal/capability/capabilitytest"
 	"github.com/xyuxu/xlens/internal/core/asset"
 	"github.com/xyuxu/xlens/internal/scanner/exec"
 	"github.com/xyuxu/xlens/internal/scanner/merger"
@@ -29,7 +30,7 @@ func TestResolveExecutorEndToEnd(t *testing.T) {
 	store := storagetest.Open(t)
 	storagetest.SeedProject(t, store, "p1")
 	storagetest.SeedScan(t, store, "p1", "s1")
-	ex := exec.Resolve(&capability.FakeResolver{Results: map[string]capability.ResolveResult{
+	ex := exec.Resolve(&capabilitytest.FakeResolver{Results: map[string]capability.ResolveResult{
 		"a.example.com": {IPs: []string{"8.8.8.8"}, CNAME: "cdn.example.net"},
 	}}, capability.ResolveQuery{})
 	job := &model.Job{Inputs: json.RawMessage(`[{"name":"a.example.com"}]`)}

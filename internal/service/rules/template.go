@@ -15,7 +15,11 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-const MaxNucleiTemplateBytes = 1 << 20
+// MaxNucleiTemplateBytes bounds one parsed/indexed template. The upstream
+// WordPress plugin detection template is ~10MB, so a 1MB ceiling silently
+// drops valid upstream templates. 16MiB keeps the full catalog readable while
+// still bounding per-file memory use.
+const MaxNucleiTemplateBytes = 16 << 20
 
 var (
 	// ErrRulePath marks path traversal, symlink escapes and non-regular files.
@@ -42,6 +46,13 @@ type TemplateStore struct {
 	root string
 }
 
+// disabledRootName / dryRunRootName are sibling directories of the template
+// root where disabled templates are quarantined and dry-run scratch lives.
+const (
+	disabledRootName = "nuclei-disabled"
+	dryRunRootName   = "nuclei-dry-runs"
+)
+
 func NewTemplateStore(root string) *TemplateStore {
 	if strings.TrimSpace(root) == "" {
 		return &TemplateStore{}
@@ -59,14 +70,14 @@ func (s *TemplateStore) DisabledRoot() string {
 	if s.root == "" || s.root == "." {
 		return ""
 	}
-	return filepath.Join(filepath.Dir(s.root), "nuclei-templates-disabled")
+	return filepath.Join(filepath.Dir(s.root), disabledRootName)
 }
 
 func (s *TemplateStore) DryRunRoot() string {
 	if s.root == "" || s.root == "." {
 		return ""
 	}
-	return filepath.Join(filepath.Dir(s.root), "nuclei-dry-runs")
+	return filepath.Join(filepath.Dir(s.root), dryRunRootName)
 }
 
 // PathWithin performs lexical containment only. File operations additionally
@@ -283,7 +294,7 @@ func ParseNucleiTemplate(data []byte) (TemplateMetadata, error) {
 		} `yaml:"info"`
 	}
 	if len(data) > MaxNucleiTemplateBytes {
-		return TemplateMetadata{}, contract.Invalid("nuclei template exceeds the 1MB limit")
+		return TemplateMetadata{}, contract.Invalid("nuclei template exceeds the 16MB limit")
 	}
 	if !utf8.Valid(data) || bytes.IndexByte(data, 0) >= 0 {
 		return TemplateMetadata{}, contract.Invalid("nuclei template must be UTF-8 text without NUL bytes")
@@ -364,7 +375,7 @@ func ReadTemplateFile(roots []string, path string) ([]byte, string, error) {
 			return nil, root, err
 		}
 		if info.Size() > MaxNucleiTemplateBytes {
-			return nil, root, contract.Invalid("nuclei template exceeds the 1MB editable limit")
+			return nil, root, contract.Invalid("nuclei template exceeds the 16MB editable limit")
 		}
 		data, err := os.ReadFile(resolved) // #nosec G304 -- resolveExisting confines this path
 		return data, root, err
@@ -396,7 +407,7 @@ func (s *TemplateStore) ReadManaged(path string) ([]byte, error) {
 		return nil, err
 	}
 	if info.Size() > MaxNucleiTemplateBytes {
-		return nil, contract.Invalid("nuclei template exceeds the 1MB editable limit")
+		return nil, contract.Invalid("nuclei template exceeds the 16MB editable limit")
 	}
 	return os.ReadFile(resolved) // #nosec G304 -- managedExisting confines this path
 }

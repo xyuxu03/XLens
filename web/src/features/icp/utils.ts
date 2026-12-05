@@ -59,16 +59,6 @@ export function clearRecentQueries(): void {
   localStorage.removeItem(RECENT_KEY)
 }
 
-/** 触发浏览器下载一个 Blob */
-export function downloadBlob(blob: Blob, filename: string): void {
-  const url = URL.createObjectURL(blob)
-  const anchor = document.createElement('a')
-  anchor.href = url
-  anchor.download = filename
-  anchor.click()
-  URL.revokeObjectURL(url)
-}
-
 /** 备案记录 → CSV 行（单元格由 csvCell 统一中和） */
 export function icpRecordCsvRows(records: Api.Enrich.ICPRecord[]): unknown[][] {
   return [

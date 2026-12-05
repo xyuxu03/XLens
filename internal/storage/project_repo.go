@@ -24,12 +24,11 @@ func (r *ProjectRepo) CreateProject(ctx context.Context, p *asset.Project) error
 	if cidrs == nil {
 		cidrs = []string{}
 	}
-	// seq is assigned atomically from the table max (INSERT…SELECT on the
-	// same table is single-statement-atomic under the SQLite single writer;
-	// same pattern as scans, migration 0005).
+	// seq comes from a PostgreSQL sequence: concurrency-safe without a table
+	// scan or an application-level write lock.
 	res, err := r.db.ExecContext(ctx, `
 INSERT INTO project (seq, id, name, scope_domains, scope_cidrs, egress_policy, config, created_at)
-SELECT COALESCE(MAX(seq), 0) + 1, ?, ?, ?, ?, ?, ?, ? FROM project`,
+VALUES (nextval('project_seq_num'), $1, $2, $3, $4, $5, $6, $7)`,
 		p.ID, p.Name, mustJSON(domains), mustJSON(cidrs), mustJSON(p.EgressPolicy), mustJSON(p.Config), formatTime(p.CreatedAt))
 	if isUniqueViolation(err) {
 		return model.ErrConflict
@@ -41,7 +40,7 @@ SELECT COALESCE(MAX(seq), 0) + 1, ?, ?, ?, ?, ?, ?, ? FROM project`,
 		return nil // duplicate id: idempotent create
 	}
 	// Read back the assigned seq for the caller/UI.
-	_ = r.db.QueryRowContext(ctx, `SELECT seq FROM project WHERE id = ?`, p.ID).Scan(&p.Seq)
+	_ = r.db.QueryRowContext(ctx, `SELECT seq FROM project WHERE id = $1`, p.ID).Scan(&p.Seq)
 	return nil
 }
 
@@ -63,7 +62,7 @@ func scanProject(row *sql.Rows) (*asset.Project, error) {
 }
 
 func (r *ProjectRepo) GetProject(ctx context.Context, id string) (*asset.Project, error) {
-	rows, err := r.db.QueryContext(ctx, projectSelect+" WHERE id = ?", id)
+	rows, err := r.db.QueryContext(ctx, projectSelect+" WHERE id = $1", id)
 	if err != nil {
 		return nil, err
 	}
@@ -78,7 +77,7 @@ func (r *ProjectRepo) GetProject(ctx context.Context, id string) (*asset.Project
 }
 
 func (r *ProjectRepo) GetProjectBySeq(ctx context.Context, seq int) (*asset.Project, error) {
-	rows, err := r.db.QueryContext(ctx, projectSelect+" WHERE seq = ?", seq)
+	rows, err := r.db.QueryContext(ctx, projectSelect+" WHERE seq = $1", seq)
 	if err != nil {
 		return nil, err
 	}
@@ -99,7 +98,7 @@ func (r *ProjectRepo) UpdateProjectScope(ctx context.Context, id string, domains
 	if cidrs == nil {
 		cidrs = []string{}
 	}
-	res, err := r.db.ExecContext(ctx, `UPDATE project SET scope_domains = ?, scope_cidrs = ? WHERE id = ?`,
+	res, err := r.db.ExecContext(ctx, `UPDATE project SET scope_domains = $1, scope_cidrs = $2 WHERE id = $3`,
 		mustJSON(domains), mustJSON(cidrs), id)
 	if err != nil {
 		return err
@@ -111,7 +110,7 @@ func (r *ProjectRepo) UpdateProjectScope(ctx context.Context, id string, domains
 }
 
 func (r *ProjectRepo) UpdateProjectEgress(ctx context.Context, id string, egress map[string]any) error {
-	res, err := r.db.ExecContext(ctx, `UPDATE project SET egress_policy = ? WHERE id = ?`, mustJSON(egress), id)
+	res, err := r.db.ExecContext(ctx, `UPDATE project SET egress_policy = $1 WHERE id = $2`, mustJSON(egress), id)
 	if err != nil {
 		return err
 	}
@@ -122,7 +121,7 @@ func (r *ProjectRepo) UpdateProjectEgress(ctx context.Context, id string, egress
 }
 
 func (r *ProjectRepo) UpdateProjectConfig(ctx context.Context, id string, config map[string]any) error {
-	res, err := r.db.ExecContext(ctx, `UPDATE project SET config = ? WHERE id = ?`, mustJSON(config), id)
+	res, err := r.db.ExecContext(ctx, `UPDATE project SET config = $1 WHERE id = $2`, mustJSON(config), id)
 	if err != nil {
 		return err
 	}
@@ -141,36 +140,45 @@ func (r *ProjectRepo) ListProjects(ctx context.Context) ([]*asset.Project, error
 }
 
 // DeleteProject removes a project atomically with its active-scan guard and
-// notification detachment. CreateScanAggregate also uses BEGIN IMMEDIATE, so
-// creation and deletion are serialized by the same SQLite write lock: a new
-// scan either makes this delete fail with 409, or its insert fails after the
-// project has been removed.
+// notification detachment. The project row is locked FOR UPDATE so a
+// concurrent CreateScanAggregate (whose FK check takes a KEY SHARE lock)
+// cannot interleave: creation either finishes first (delete returns 409) or
+// deletion finishes first (creation fails on the missing project).
 func (r *ProjectRepo) DeleteProject(ctx context.Context, id string) error {
 	return r.DeleteProjectAtomic(ctx, id)
 }
 
 // DeleteProjectAtomic is the service-facing name for the transactional delete.
 func (r *ProjectRepo) DeleteProjectAtomic(ctx context.Context, id string) error {
-	return immediateTx(ctx, r.db, func(conn *sql.Conn) error {
+	return withTx(ctx, r.db, func(conn *sql.Tx) error {
+		// Take an exclusive row lock on the project. CreateScanAggregate's
+		// target_set/scan inserts acquire a FK KEY SHARE lock on this row,
+		// so creation and deletion are linearizable: whichever transaction
+		// gets the project row first wins, and the other sees the resulting
+		// state (active scan => ErrInvalidState, or missing FK => failure).
+		var locked string
+		if err := conn.QueryRowContext(ctx, `SELECT id FROM project WHERE id = $1 FOR UPDATE`, id).Scan(&locked); err != nil {
+			if isNoRows(err) {
+				return model.ErrNotFound
+			}
+			return err
+		}
 		var active int
-		if err := conn.QueryRowContext(ctx, `SELECT count(*) FROM scan WHERE project_id = ? AND status IN ('pending','running','pausing','cancelling')`, id).Scan(&active); err != nil {
+		if err := conn.QueryRowContext(ctx, `SELECT count(*) FROM scan WHERE project_id = $1 AND status IN ('pending','running','pausing','cancelling')`, id).Scan(&active); err != nil {
 			return err
 		}
 		if active > 0 {
 			return fmt.Errorf("%w: project has an active scan; cancel it first", model.ErrInvalidState)
 		}
-		if _, err := conn.ExecContext(ctx, `UPDATE notification_channel SET project_id = '' WHERE project_id = ?`, id); err != nil {
-			return err
-		}
-		if _, err := conn.ExecContext(ctx, `DELETE FROM ai_chat_message WHERE project_id = ?`, id); err != nil {
+		if _, err := conn.ExecContext(ctx, `UPDATE notification_channel SET project_id = '' WHERE project_id = $1`, id); err != nil {
 			return err
 		}
 		res, err := conn.ExecContext(ctx, `
 DELETE FROM project
-WHERE id = ?
+WHERE id = $1
   AND NOT EXISTS (
       SELECT 1 FROM scan
-      WHERE project_id = ? AND status IN ('pending','running','pausing','cancelling')
+      WHERE project_id = $2 AND status IN ('pending','running','pausing','cancelling')
   )`, id, id)
 		if err != nil {
 			return err

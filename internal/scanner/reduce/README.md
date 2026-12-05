@@ -17,7 +17,7 @@ reduce 是 Contract / Converter / Reducer 三个类型化接缝中的第三个�
 ## 对外契约（Use this package）
 
 - `type Reducer func(result any) []asset.Finding`；`Register(capabilityName string, r Reducer)` 写入包级 map；`For(capabilityName string) (Reducer, bool)` 查询。两者设计为 `init` 阶段一次性使用，map 无锁。
-- 注册的能力名与 exec 的 sink 调用一一对应：`subdomain`、`resolve`、`port_scan`、`http_probe`、`tls_inspect`、`service_fingerprint`、`crawl`、`vuln_scan`、`asn_resolve`、`generate`（有意返回 nil，候选需经 resolve 验证）、`api_extract`、`secret_extract`、`domain_extract`、`fuzz`。
+- 注册的能力名与 exec 的 sink 调用一一对应：`subdomain`、`resolve`、`port_scan`、`http_probe`、`tls_inspect`、`service_fingerprint`、`crawl`、`vuln_scan`、`asn_resolve`、`generate`（有意返回 nil，候选需经 resolve 验证）、`api_extract`、`secret_extract`、`domain_extract`、`fuzz`、`takeover`、`url_history`、`sensitive_scan`、`page_fetch`。
 - `SetTechnologyMatcher(fn func(map[string]any) []string)`：把用户指纹规则库接入 `HTTP` reducer，命中项与内建技术识别合并去重。`SetCDNMatcher(matcher cdn.MatchFunc)`：把用户 CDN 快照接入 `Resolve` 与 `HTTP`，作为内建检测的补充/兜底。二者必须在并发扫描开始前完成。
 - 导出 reducer 函数各自处理一种结果类型：`Resolve` 丢弃通配符与无答案名称；`HTTP` 处理重定向归因、从 A/AAAA 推导 service、技术/CDN 资产；`Port`/`Fingerprint` 生成 `Reversed` 的 `listens_on` 边；`Vuln` 生成 `template@host` 键与 `has_vuln` 反向边；`Fuzz`/`APIExtract` 产出 candidate 置信度的 Endpoint。
 

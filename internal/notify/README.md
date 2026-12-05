@@ -5,7 +5,7 @@
 
 ## Summary
 
-`internal/notify` 把一条已渲染的通知投递到六种外部渠道：通用签名 Webhook、飞书、钉钉、企业微信、Server酱与 Telegram。对外入口是 `Send`（按 kind 分派）、`ValidateConfig`（创建/更新渠道时校验配置键）与 `Message`（统一消息模型及 `Text`/`Markdown` 渲染）。渠道配置一律是 `map[string]any`，值必须是字符串；每种 kind 的必填/可选键由 `configSpecs` 单点定义，避免校验与发送逻辑漂移。
+`internal/notify` 把一条已渲染的通知投递到七种外部渠道：通用签名 Webhook、飞书、钉钉、企业微信、Server酱、Telegram 与 WPS。对外入口是 `Send`（按 kind 分派）、`ValidateConfig`（创建/更新渠道时校验配置键）与 `Message`（统一消息模型及 `Text`/`Markdown` 渲染）。渠道配置一律是 `map[string]any`，值必须是字符串；每种 kind 的必填/可选键由 `configSpecs` 单点定义，避免校验与发送逻辑漂移。
 
 本包**不负责**决定何时发送、订阅哪些事件、失败重试或记录投递游标；`NotificationService` 从全局事件流读取事件后调用 `notify.Send`。
 
@@ -26,7 +26,7 @@
   - `wecom`：必填 `webhook_url`；
   - `serverchan`：必填 `key`；
   - `telegram`：必填 `bot_token`、`chat_id`；
-  - `wps`：必填 `url`，可选 `secret`、`key`（WPS 协作 webhook 机器人，markdown 载荷 + 签名头）；配置 `key` 后控制台展示入站回调地址，群 @机器人 可触发 AI 扫描。
+  - `wps`：必填 `url`，可选 `secret`、`key`（WPS 协作 webhook 机器人，markdown 载荷 + 签名头）；配置 `key` 后控制台展示入站回调地址，群 @机器人 可触发扫描任务。
 - `Send(ctx, hc *http.Client, kind string, cfg map[string]any, msg Message) error`：`hc == nil` 时使用 `http.DefaultClient`；未知 kind 返回错误；HTTP 状态非 2xx 时读取最多 512 字节响应体并返回 `channel returned <code>: <body>`。请求绑定 `ctx`，取消会中止投递；本函数不重试、不超时（由传入 client/ctx 控制）。
 - `Message{Event, Title, Lines, URL}`：`Text()` 输出 `Title` + 逐行 `Lines` + 可选 `URL`；`Markdown()` 输出加粗标题、`- ` 列表项与 `[查看详情](URL)`。
 - `sendWebhook`：把 `Message` 序列化为 JSON POST 到 `url`；始终带 `X-XLens-Event: <event>`；配置 `secret` 时附加 `X-XLens-Signature: sha256=<hex(HMAC-SHA256(secret, body))>`，接收方应对原始 body 重新计算。

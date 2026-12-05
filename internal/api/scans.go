@@ -199,14 +199,6 @@ func (r *Router) deleteScan(c *gin.Context) {
 	c.JSON(http.StatusNoContent, nil)
 }
 
-func (r *Router) appendStage(c *gin.Context) {
-	var st model.Stage
-	if !bind(c, &st) {
-		return
-	}
-	response(c, gin.H{"status": "appended"}, r.svc.Scans.AppendStage(c.Request.Context(), c.Param("id"), &st), http.StatusCreated)
-}
-
 func (r *Router) scanResults(c *gin.Context) {
 	limit, ok := boundedIntQuery(c, "limit", 500, 1, 1000)
 	if !ok {

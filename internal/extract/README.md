@@ -1,7 +1,7 @@
 # internal/extract — 端点/API 提取器注册表
 
 > 分层与依赖红线见 [docs/module-map.md](../../docs/module-map.md)；仓库总览见 [README.md](../../README.md)。
-> 本包是纯 Go（无 PD）：只用 `net/http` 抓取、`golang.org/x/net/html` 解析，不 import 任何 `internal/...` 包。
+> 本包是纯 Go（无 PD）：只用 `net/http` 抓取、`golang.org/x/net/html` 解析、`golang.org/x/net/publicsuffix` 做同站判断，不 import 任何 `internal/...` 包。
 
 ## Summary
 
@@ -20,7 +20,7 @@ GraphQL introspection、katana 记录、JS 静态分析、HTML 表单、JSON 响
 | `katana.go` | `KatanaExtractor`（爬取记录）、`JSStaticExtractor`（fetch/axios/XHR/API 路径字面量）。 |
 | `form.go` / `response.go` | HTML `<form>` 解析；JSON 响应记为 weak 候选。 |
 | `site.go` | `DiscoverSiteRecords`：抓 live 根页，产出页面记录（含内联 JS）与脚本记录。 |
-| `secrets.go` / `domains.go` | `RunSecrets` 挖 secret；`RunDomains` 挖子域候选。 |
+| `secrets.go` / `domains.go` | `RunSecrets` 挖 secret；`RunDomains` 挖子域候选。`secrets.go` 还是内置 secret 规则目录的**单一来源**（`SecretRuleSpec` + `BuiltInSecretRules`），`internal/capability/sensitive` 与 JS 挖掘共用同一份编译。 |
 
 ## 对外契约（Use this package）
 
@@ -42,8 +42,9 @@ GraphQL introspection、katana 记录、JS 静态分析、HTML 表单、JSON 响
 ### 合并去重：`Merge(in []Candidate) []Candidate`
 
 1. `Method` 去空白并大写，空值补 `GET`；`URL` 去空白，空或不含 `://` 的候选丢弃。
-2. 以 `(Method, URL)` 去重——只做 trim，**不做 URL 规范化**。
-3. 同键保留置信度更高者（`authoritative > candidate > weak`），合并参数（键为 `lower(In)+":"+lower(Name)`，先出现者优先），`From` 为空时继承被淘汰者；输出按 `URL`、再按 `Method` 排序。
+2. 去重前对绝对 URL 做保守 `canonicalizeURL`：scheme/host 小写、去 fragment、去默认 `80/443` 端口、空 path 归一为 `/`、query 按 key 排序但保留同 key 的值顺序与所有值；不删除参数、不折叠动态 ID、不把实际路径改成伪路由。userinfo 不进入输出（避免凭据泄漏），无法解析的 URL 保持原样。
+3. 以 `(Method, canonical URL)` 去重。
+4. 同键保留置信度更高者（`authoritative > candidate > weak`），合并参数（键为 `lower(In)+":"+lower(Name)`，先出现者优先），`From` 为空时继承被淘汰者；输出按 `URL`、再按 `Method` 排序。
 
 `ConfidenceAuthoritative`/`ConfidenceCandidate`/`ConfidenceWeak` 与 `SourceOpenAPI`/`SourceGraphQL`/
 `SourceKatana`/`SourceJS`/`SourceForm`/`SourceResponse`（另有未被注册的 `SourceManual`）是跨层词表；
@@ -55,7 +56,7 @@ storage 的 `endpoint.confidence` 会再次执行同一阶梯合并。
   只保留 ≥3 个 label 的主机名并过滤常见假阳性，结果经反馈边回到 resolve。
 - OpenAPI 探测 `/openapi.json`、`/swagger.json`、`/swagger/v1/swagger.json`、`/api/openapi.json`、`/api/swagger.json`、`/v3/api-docs` 与 `/docs`、`/redoc`、`/api-docs`、`/swagger` 内嵌引用；每 origin
   命中首个 spec 即停，仅解析 `paths`，`servers[0].url` 作 base。
-- GraphQL 把 query/mutation/subscription 类型名作为 body 参数；JS 解析 `fetch`/`axios.*`/`$.ajax`/`XHR.open` 与 API 路径字面量并丢弃跨源 URL；Form 优先用 `Record.Forms`，非 GET 参数 `In=body`；Response 只把 JSON
+- GraphQL 把 query/mutation/subscription 类型名作为 body 参数；JS 解析 `fetch`/`axios.*`/`$.ajax`/`XHR.open` 与 API 路径字面量。相对引用仍以 JS 文件 origin 解析；显式 absolute HTTP(S) 引用按同站策略保留（精确 IP/localhost，或同一 eTLD+1 及其子域），真正的第三方/跨注册域丢弃；Form 优先用 `Record.Forms`，非 GET 参数 `In=body`；Response 只把 JSON
   记为 weak，顶层对象键（<32 个）作为 `In: "response"` 参数。
 
 ## 状态与生命周期
@@ -67,14 +68,14 @@ storage 的 `endpoint.confidence` 会再次执行同一阶梯合并。
 
 1. **注册键等于 Source 常量**：`Name()` 必须返回 `Source*`，否则 `Run` 的固定顺序找不到它。
 2. **`Run` 固定顺序、katana 常开**：顺序影响合并的“先出现者优先”；提取器错误不致命，只有 `ctx` 取消才提前结束。
-3. **候选 URL 必须绝对**：`Merge` 丢弃不含 `://` 的候选；去重键是 `(Method, 原样 URL)`。
+3. **候选 URL 必须绝对**：`Merge` 丢弃不含 `://` 的候选；去重键是 `(Method, canonical URL)`，canonical 只做安全、幂等的等价收敛。
 4. **置信度阶梯固定**：只有 openapi/graphql 可 authoritative，response 只能 weak。
-5. **JS 跨源丢弃、secret 原文不脱敏**：`mineJS` 只保留同源引用；`Secret.Value` 保留原始匹配，
+5. **JS 同站保留、第三方丢弃、secret 原文不脱敏**：`mineJS` 对显式 absolute HTTP(S) 引用只保留同站（精确 IP/localhost 或同一 eTLD+1 及其子域）目标；`Secret.Value` 保留原始匹配，
    展示层用 `asset.MaskSecretValue`。
 
 ## 依赖
 
-- 出：标准库 + `golang.org/x/net/html`，无 `internal/...` 依赖；入：仅 `internal/adapter/apiextract`（生产路径）。
+- 出：标准库 + `golang.org/x/net/html`、`golang.org/x/net/publicsuffix`（同站判断），无 `internal/...` 依赖；入：仅 `internal/adapter/apiextract`（生产路径）。
 - 红线：不得 import ProjectDiscovery；保持纯 Go，不引入浏览器/PD 引擎。
 
 ## 失败模式与日志
@@ -84,12 +85,13 @@ storage 的 `endpoint.confidence` 会再次执行同一阶梯合并。
 ## 测试
 
 - `extract_test.go`：`httptest` 夹具含 OpenAPI、docs、JS bundle、表单、GraphQL、JSON API，验证提取与 `Merge`。
-- `secrets_test.go` / `site_test.go`：secret 规则、去重、截断与页面/脚本/内联 JS 产出。全部本地，无真实网络。
+- `secrets_test.go` / `site_test.go`：secret 规则、去重、截断与页面/脚本/内联 JS 产出。`secrets_spec_test.go` 护栏共享目录（id 唯一、严重度合法、关键词小写、模式不匹配空串、编译结果与目录逐条一致；`ScoreSecret` 导出契约）。全部本地，无真实网络。
 
 ## 已知限制与技术债
 
 - `SourceManual` 已声明但无实现；`merger` 另用字面量 `"manual"`，口径不一致（现状）。
-- `Merge` 不规范化 URL，等价端点可能以不同键并存；OpenAPI 只探测固定路径且每 origin 只取一个 spec。
+- `Merge` 的 URL 规范化是保守的：不 clean `..` 路径、不折叠动态 ID、不合并不同 query 值；userinfo 会被丢弃。OpenAPI 只探测固定路径且每 origin 只取一个 spec。
+- JS 同站策略按 eTLD+1 判断，因此同一注册域下的兄弟子域会被保留（即使命名像第三方）；IP/localhost 只做精确匹配。
 - JS/表单/secret 均为启发式，存在误报，混淆代码召回有限；GraphQL 不展开字段级参数；抓取不做重试。
 
 ## 延伸阅读

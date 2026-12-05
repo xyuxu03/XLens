@@ -21,7 +21,6 @@ type Config struct {
 	Engine   EngineConfig   `koanf:"engine"`
 	Policy   PolicyConfig   `koanf:"policy"`
 	Auth     AuthConfig     `koanf:"auth"`
-	HTTPAuth HTTPAuthConfig `koanf:"http_auth"`
 	Adapters AdaptersConfig `koanf:"adapters"`
 	Enrich   EnrichConfig   `koanf:"enrich"`
 	Notify   NotifyConfig   `koanf:"notify"`
@@ -73,7 +72,7 @@ type NotifyConfig struct {
 }
 
 // EventsConfig holds scan_event retention. Events are diagnostic/replay
-// data; retention bounds table growth in the embedded SQLite file (ADR 0007).
+// data; retention bounds table growth in the PostgreSQL database (ADR 0007).
 type EventsConfig struct {
 	// RetentionDays deletes scan events older than N days (boot + every 6h);
 	// 0 keeps events forever.
@@ -92,48 +91,22 @@ type AuthConfig struct {
 	RefreshTTL time.Duration `koanf:"refresh_ttl"`
 }
 
-// HTTPAuthConfig adds an optional HTTP Basic authentication gate in front of
-// the console and unauthenticated REST requests. Bearer-authenticated API and
-// MCP requests keep their existing gates. Use HTTPS on public deployments.
-type HTTPAuthConfig struct {
-	Enabled  bool   `koanf:"enabled"`
-	Username string `koanf:"username"`
-	Password string `koanf:"password"`
-	Realm    string `koanf:"realm"`
-}
-
 type AdaptersConfig struct {
 	Subfinder SubfinderConfig `koanf:"subfinder"`
 	DNSX      DNSXConfig      `koanf:"dnsx"`
 	Nuclei    NucleiConfig    `koanf:"nuclei"`
 	Katana    KatanaConfig    `koanf:"katana"`
 	Naabu     NaabuConfig     `koanf:"naabu"`
-	Brute     BruteConfig     `koanf:"brute"`
-	Fuzz      FuzzConfig      `koanf:"fuzz"`
-}
-
-// BruteConfig controls the active subdomain bruteforce wordlist: empty path
-// = the embedded curated set (discovery.DefaultBruteWords).
-type BruteConfig struct {
-	Wordlist string `koanf:"wordlist"`
-}
-
-// FuzzConfig only allows a custom wordlist. Everything else is fixed by the
-// built-in directory-discovery profile: one level, 1.3k embedded words,
-// 20 workers, 10s request timeout, 2000 candidates per root, soft-404
-// calibration. Operators choose a strategy, not a pile of fuzz knobs.
-type FuzzConfig struct {
-	// Wordlist is an optional custom wordlist path; empty = embedded default.
-	Wordlist string `koanf:"wordlist"`
 }
 
 type NucleiConfig struct {
 	// TemplateDirs are the nuclei template directories (each loaded
 	// recursively, so a full nuclei-templates checkout with http/ dns/ dast/
 	// ... subdirs works as-is). Empty = the default convention path
-	// <data>/nuclei-templates/. If the resolved directories hold no
-	// templates, vuln_scan is disabled (vuln_configured=false) instead of
-	// silently returning zero findings.
+	// <data>/rules/nuclei/ (the release places the complete upstream catalog
+	// and curated templates directly there). If the resolved
+	// directories hold no templates, vuln_scan is disabled
+	// (vuln_configured=false) instead of silently returning zero findings.
 	TemplateDirs         []string      `koanf:"template_dirs"`
 	Severities           string        `koanf:"severities"`
 	Tags                 []string      `koanf:"tags"`
@@ -183,7 +156,6 @@ type NaabuConfig struct {
 }
 
 type SubfinderConfig struct {
-	ProviderConfig string   `koanf:"provider_config"`
 	Sources        []string `koanf:"sources"`
 	ExcludeSources []string `koanf:"exclude_sources"`
 }
@@ -210,9 +182,17 @@ type LogConfig struct {
 }
 
 type DatabaseConfig struct {
-	// Path is the SQLite database file. Empty resolves to <data dir>/xlens.db
-	// at boot (ADR 0007: embedded SQLite is the single storage engine).
-	Path string `koanf:"path"`
+	// DSN is the PostgreSQL connection string. XLens has exactly one
+	// production database; SQLite file paths are no longer accepted here.
+	// Example: postgres://xlens:secret@127.0.0.1:5432/xlens?sslmode=disable
+	DSN string `koanf:"dsn"`
+	// MaxOpenConns bounds the shared database/sql pool (default 16).
+	MaxOpenConns int `koanf:"max_open_conns"`
+	// MaxIdleConns keeps warm connections for the workers/scheduler (default 8).
+	MaxIdleConns int `koanf:"max_idle_conns"`
+	// ConnMaxLifetime recycles connections so server-side failover is honored
+	// (default 30m).
+	ConnMaxLifetime time.Duration `koanf:"conn_max_lifetime"`
 }
 
 type EngineConfig struct {
@@ -251,7 +231,10 @@ func defaults() map[string]any {
 		"data_dir":                            "", // empty = executable-side ./{config,data,logs,cache}
 		"log.level":                           "info",
 		"log.format":                          "text",
-		"database.path":                       "",
+		"database.dsn":                        "",
+		"database.max_open_conns":             16,
+		"database.max_idle_conns":             8,
+		"database.conn_max_lifetime":          30 * time.Minute,
 		"events.retention_days":               30,
 		"engine.default_concurrency":          8,
 		"engine.default_timeout":              15 * time.Minute,
@@ -271,7 +254,6 @@ func defaults() map[string]any {
 		"adapters.katana.max_pages":           2000,
 		"adapters.katana.max_results":         2000,
 		"adapters.katana.max_body_bytes":      int64(8 << 20),
-		"adapters.fuzz.wordlist":              "",
 		// DNS resolution tuning. bulk_concurrency caps concurrent DNS queries
 		// in the bulk accelerator across ALL resolve jobs; 256 is a safe
 		// default for the China-first public resolver pool (plain UDP/53).
@@ -288,9 +270,6 @@ func defaults() map[string]any {
 		"enrich.icp.max_attempts":        8,
 		"enrich.icp.use_local_ipv6":      false,
 		// Default free passive subdomain sources (no API key required).
-		// These run even without a provider-config, restoring subdomain
-		// recall to ARL-class levels. Paid sources (fofa/quake/zoomeye/
-		// hunter) are NOT included — add them via provider-config if needed.
 		"adapters.subfinder.sources": []string{
 			"crtsh", "alienvault", "certspotter", "rapiddns",
 			"hackertarget", "waybackarchive", "commoncrawl",
@@ -302,10 +281,6 @@ func defaults() map[string]any {
 		"auth.jwt_secret":                        "",
 		"auth.access_ttl":                        2 * time.Hour,
 		"auth.refresh_ttl":                       7 * 24 * time.Hour,
-		"http_auth.enabled":                      false,
-		"http_auth.username":                     "",
-		"http_auth.password":                     "",
-		"http_auth.realm":                        "Restricted",
 	}
 }
 
@@ -340,13 +315,17 @@ func (c *Config) validate() error {
 	if c.Listen == "" {
 		return fmt.Errorf("listen is empty")
 	}
-	if c.HTTPAuth.Enabled && (c.HTTPAuth.Username == "" || c.HTTPAuth.Password == "") {
-		return fmt.Errorf("http_auth.username and http_auth.password are required when http_auth.enabled is true")
+	// database.dsn may be empty for `version`/`usage`; operational modes
+	// reject it with a clear message before connecting.
+	if c.Database.MaxOpenConns < 0 {
+		return fmt.Errorf("database.max_open_conns must be >= 0")
 	}
-	if strings.ContainsAny(c.HTTPAuth.Realm, "\r\n") {
-		return fmt.Errorf("http_auth.realm must not contain newlines")
+	if c.Database.MaxIdleConns < 0 {
+		return fmt.Errorf("database.max_idle_conns must be >= 0")
 	}
-	// database.path may be empty: boot resolves it to <data>/xlens.db.
+	if c.Database.ConnMaxLifetime < 0 {
+		return fmt.Errorf("database.conn_max_lifetime must be >= 0")
+	}
 	if c.Events.RetentionDays < 0 {
 		return fmt.Errorf("events.retention_days must be >= 0")
 	}

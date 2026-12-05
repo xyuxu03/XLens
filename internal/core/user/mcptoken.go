@@ -1,7 +1,7 @@
 // Package user defines the XLens account model, its roles, the persisted
 // MCP agent credentials, and the persistence contracts consumed by the auth
 // service (REST login/registration, MCP token issuance) and the CLI user
-// manager. The storage layer provides SQLite and in-memory implementations.
+// manager. The storage layer provides the PostgreSQL implementation.
 package user
 
 import (
@@ -70,14 +70,4 @@ func NewMCPToken() (plaintext, hash string, err error) {
 func HashMCPToken(token string) string {
 	sum := sha256.Sum256([]byte(token))
 	return hex.EncodeToString(sum[:])
-}
-
-// IsMCPTokenHash reports whether s looks like a stored token hash (64 hex
-// chars) — used by the in-memory store to keep lookups simple.
-func IsMCPTokenHash(s string) bool {
-	if len(s) != 64 {
-		return false
-	}
-	_, err := hex.DecodeString(s)
-	return err == nil
 }

@@ -12,15 +12,16 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/xyuxu/xlens/internal/capability"
+	"github.com/xyuxu/xlens/internal/capability/capabilitytest"
 	"github.com/xyuxu/xlens/internal/scanner/exec"
 	"github.com/xyuxu/xlens/internal/scanner/model"
 	"github.com/xyuxu/xlens/internal/scanner/policy"
 )
 
 // TestMCPClientFullLoop runs an in-process MCP client against the
-// streamable-HTTP transport served by the full in-process runtime (embedded
-// SQLite). Covers the focused 21-tool surface: 建项目 → 发现 → 等待 → 情报查询
-// (资产/端点/画像/目标卡) → 取消。
+// streamable-HTTP transport served by the full in-process runtime (live
+// PostgreSQL storage). Covers the power-user tool surface: 建项目 → 发现 → 等待
+// → 情报查询 (资产/端点/画像/目标卡) → 取消。
 func TestMCPClientFullLoop(t *testing.T) {
 	rt := newRuntime(t, "", mcpScanExecs())
 
@@ -55,7 +56,6 @@ func TestMCPClientFullLoop(t *testing.T) {
 	require.NotEmpty(t, call("list_strategies", map[string]any{}))
 	caps := obj(call("list_capabilities", map[string]any{}))
 	require.Contains(t, caps, "vuln_configured", "readiness flags exposed")
-	require.Contains(t, caps, "subfinder_providers_configured")
 	require.NotEmpty(t, call("list_pipelines", map[string]any{}))
 
 	// 3. discover_assets on the subdomain strategy (the one-button entry).
@@ -164,7 +164,7 @@ func TestMCPListToolsReturnObjects(t *testing.T) {
 	}
 }
 
-// TestMCPToolCount guards the intentional tool surface: six AI-first recon
+// TestMCPToolCount guards the intentional tool surface: six high-level recon
 // task tools plus the lower-level power-user tools. New management or
 // overlapping wrappers do not belong here; push them to REST.
 func TestMCPToolCount(t *testing.T) {
@@ -188,13 +188,12 @@ func TestMCPToolCount(t *testing.T) {
 		"recon_start", "recon_wait", "recon_status", "recon_results", "asset_profile", "recon_stop",
 		"create_project", "list_projects", "delete_project",
 		"discover_assets", "create_scan", "capability_run", "get_scan", "list_scans", "cancel_scan",
-		"wait_scan", "search_assets", "get_asset_overview", "get_asset_graph", "get_profile", "search_endpoints", "search_ai_candidates",
-		"probe_js_api",
+		"wait_scan", "search_assets", "get_asset_overview", "get_asset_graph", "get_profile", "search_endpoints",
 		"get_target_card", "list_findings", "list_high_value_targets", "lookup_icp", "search_github_leaks", "search_cve",
 		"list_intel_monitors", "run_intel_monitor", "intel_monitor_results",
 		"list_strategies", "list_capabilities", "list_pipelines", "list_proxies",
 	}
-	require.ElementsMatch(t, want, names, "MCP surface must stay at the six AI-first tools plus the lower-level power-user tools")
+	require.ElementsMatch(t, want, names, "MCP surface must stay at the six recon task tools plus the lower-level power-user tools")
 }
 
 func TestMCPCapabilityRun(t *testing.T) {
@@ -232,7 +231,7 @@ func TestMCPCapabilityRun(t *testing.T) {
 // project, strategy or pipeline knowledge is required from the agent.
 func TestMCPReconAIFirstFlow(t *testing.T) {
 	execs := mcpScanExecs()
-	execs["http_probe"] = exec.HTTP(&capability.FakeHTTPProber{}, exec.HTTPQuery(policy.ExecutionPolicy{}, policy.HTTPOptions{}))
+	execs["http_probe"] = exec.HTTP(&capabilitytest.FakeHTTPProber{}, exec.HTTPQuery(policy.ExecutionPolicy{}, policy.HTTPOptions{}))
 	rt := newRuntime(t, "", execs)
 	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 	defer cancel()
@@ -277,8 +276,9 @@ func TestMCPReconAIFirstFlow(t *testing.T) {
 	require.NotNil(t, profile)
 }
 
-// TestMCPCoreSurfaceOnlySix guards the default AI-first endpoint: it exposes
-// exactly the six recon task tools, while /mcp keeps the power-user surface.
+// TestMCPCoreSurfaceOnlySix guards the default automation endpoint: it
+// exposes exactly the six recon task tools, while /mcp keeps the
+// power-user surface.
 func TestMCPCoreSurfaceOnlySix(t *testing.T) {
 	rt := newRuntime(t, "", mcpScanExecs())
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
@@ -300,19 +300,19 @@ func TestMCPCoreSurfaceOnlySix(t *testing.T) {
 
 func mcpScanExecs() map[string]model.Executor {
 	return map[string]model.Executor{
-		"subdomain": exec.Subdomain(&capability.FakeSubdomainEnumerator{
+		"subdomain": exec.Subdomain(&capabilitytest.FakeSubdomainEnumerator{
 			Results: []capability.Subdomain{{Host: "mcp.example.com", Source: "fake"}},
 		}, exec.SubdomainQuery(policy.ExecutionPolicy{}, policy.SubdomainOptions{})),
-		"generate": exec.Generate(&capability.FakeGenerator{
+		"generate": exec.Generate(&capabilitytest.FakeGenerator{
 			Candidates: []string{"brute.mcp.example.com"},
 		}, exec.GeneratorQuery(policy.ExecutionPolicy{}, policy.BruteforceOptions{})),
-		"resolve": exec.Resolve(&capability.FakeResolver{
+		"resolve": exec.Resolve(&capabilitytest.FakeResolver{
 			Results: map[string]capability.ResolveResult{
 				"mcp.example.com": {IPs: []string{"203.0.113.20"}},
 			},
 		}, exec.ResolveQuery(policy.ExecutionPolicy{}, policy.DNSOptions{})),
 		// tls_inspect is in the subdomain strategy chain; the fake emits nothing.
-		"tls_inspect": exec.TLS(&capability.FakeTLSInspector{}, exec.TLSQuery(policy.ExecutionPolicy{}, policy.TLSOptions{})),
+		"tls_inspect": exec.TLS(&capabilitytest.FakeTLSInspector{}, exec.TLSQuery(policy.ExecutionPolicy{}, policy.TLSOptions{})),
 		"asn_resolve": exec.ASN(fakeASNResolver{}),
 	}
 }

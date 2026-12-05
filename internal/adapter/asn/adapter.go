@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"net/netip"
 	"strconv"
 	"strings"
@@ -21,6 +22,18 @@ type Config struct {
 	Resolvers        []string
 	Timeout          time.Duration
 	QueriesPerMinute float64
+	// PrefixSourceURL overrides the announced-prefixes data source (the
+	// fixed RIPEstat data API by default). Empty keeps the default; the
+	// override exists for tests and self-hosted mirrors, never to widen the
+	// scan boundary — the fetch is a plain data-plane HTTPS query performed
+	// outside any project scope/proxy decision.
+	PrefixSourceURL string
+	// HTTPTimeout bounds one announced-prefixes fetch; <=0 uses the default.
+	HTTPTimeout time.Duration
+	// HTTPClient replaces the announced-prefixes HTTP client (tests inject
+	// one bound to a httptest server). nil builds a direct client with
+	// HTTPTimeout.
+	HTTPClient *http.Client
 }
 
 type Adapter struct {
@@ -30,6 +43,10 @@ type Adapter struct {
 	mu       sync.Mutex
 	ipCache  map[string]cachedASN
 	asnCache map[uint32]cachedASN
+	// announcedPrefixes fetches the prefix list an AS announces (the fixed
+	// public data source; see prefixes.go). It is a field so tests can pin
+	// the HTTP behavior without network.
+	announcedPrefixes func(ctx context.Context, asn uint32) ([]string, error)
 }
 
 type cachedASN struct {
@@ -60,38 +77,40 @@ func New(cfg Config, log *slog.Logger) (*Adapter, error) {
 	if err != nil {
 		return nil, fmt.Errorf("create dns client: %w", err)
 	}
-	return &Adapter{
-		log: log,
-		lookup: func(ctx context.Context, name string) ([]string, error) {
-			type out struct {
-				txt []string
-				err error
-			}
-			ch := make(chan out, 1)
-			go func() {
-				defer func() {
-					if r := recover(); r != nil {
-						ch <- out{nil, fmt.Errorf("asn dns panic: %v", r)}
-					}
-				}()
-				data, err := client.QueryMultiple(name)
-				if err != nil {
-					ch <- out{nil, err}
-					return
-				}
-				ch <- out{data.TXT, nil}
-			}()
-			select {
-			case o := <-ch:
-				return o.txt, o.err
-			case <-ctx.Done():
-				return nil, ctx.Err()
-			}
-		},
+	ad := &Adapter{
+		log:      log,
 		limiter:  rate.NewLimiter(rate.Limit(cfg.QueriesPerMinute/60.0), 1),
 		ipCache:  map[string]cachedASN{},
 		asnCache: map[uint32]cachedASN{},
-	}, nil
+	}
+	ad.lookup = func(ctx context.Context, name string) ([]string, error) {
+		type out struct {
+			txt []string
+			err error
+		}
+		ch := make(chan out, 1)
+		go func() {
+			defer func() {
+				if r := recover(); r != nil {
+					ch <- out{nil, fmt.Errorf("asn dns panic: %v", r)}
+				}
+			}()
+			data, err := client.QueryMultiple(name)
+			if err != nil {
+				ch <- out{nil, err}
+				return
+			}
+			ch <- out{data.TXT, nil}
+		}()
+		select {
+		case o := <-ch:
+			return o.txt, o.err
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+	ad.announcedPrefixes = newPrefixFetcher(cfg)
+	return ad, nil
 }
 
 func (a *Adapter) ResolveIP(ctx context.Context, ip string) (*capability.ASNRecord, error) {
@@ -127,6 +146,14 @@ func (a *Adapter) ResolveIP(ctx context.Context, ip string) (*capability.ASNReco
 	return rec, nil
 }
 
+// ResolveASN returns an AS's metadata (Team Cymru TXT: Org/Country) composed
+// with the prefixes the AS announces (the fixed public data source in
+// prefixes.go). The prefix list is the primary payload — internal/service's
+// expandASNs turns it into CIDR targets — so a prefixes-source failure is a
+// hard, descriptive error, never an empty success. The Cymru metadata stays
+// best-effort: a metadata outage degrades Org/Country to empty (warn-logged)
+// instead of voiding a perfectly good prefix list. Results are cached for
+// 24h; failures are never cached.
 func (a *Adapter) ResolveASN(ctx context.Context, asn uint32) (*capability.ASNRecord, error) {
 	a.mu.Lock()
 	if c, ok := a.asnCache[asn]; ok && time.Now().Before(c.expireAt) {
@@ -138,18 +165,31 @@ func (a *Adapter) ResolveASN(ctx context.Context, asn uint32) (*capability.ASNRe
 	if err := a.limiter.Wait(ctx); err != nil {
 		return nil, err
 	}
-	probe := fmt.Sprintf("as%d.asn.cymru.com", asn)
-	txts, err := a.lookup(ctx, probe)
+
+	// One limiter token covers the whole resolution (the prefixes fetch and
+	// the metadata TXT query are two lookups of the same logical query).
+	prefixes, err := a.announcedPrefixes(ctx, asn)
 	if err != nil {
 		return nil, err
 	}
-	if len(txts) == 0 {
-		return nil, fmt.Errorf("no record for AS%d", asn)
+	rec := &capability.ASNRecord{ASN: asn, Prefixes: prefixes}
+
+	probe := fmt.Sprintf("as%d.asn.cymru.com", asn)
+	txts, err := a.lookup(ctx, probe)
+	switch {
+	case err != nil:
+		a.log.Warn("asn metadata lookup failed; prefixes only", "asn", asn, "err", err)
+	case len(txts) == 0:
+		a.log.Warn("asn metadata record missing", "asn", asn)
+	default:
+		if meta := parseASNTXT(txts[0], asn); meta != nil {
+			rec.Country = meta.Country
+			rec.Org = meta.Org
+		} else {
+			a.log.Warn("bad asn metadata record", "asn", asn)
+		}
 	}
-	rec := parseASNTXT(txts[0], asn)
-	if rec == nil {
-		return nil, fmt.Errorf("bad asn record %q for AS%d", txts[0], asn)
-	}
+
 	a.mu.Lock()
 	a.asnCache[asn] = cachedASN{record: rec, expireAt: time.Now().Add(24 * time.Hour)}
 	a.mu.Unlock()

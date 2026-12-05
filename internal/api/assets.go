@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/gin-gonic/gin"
 	"github.com/xyuxu/xlens/internal/core/asset"
@@ -148,6 +149,93 @@ func (r *Router) getAsset(c *gin.Context) {
 	response(c, a, err, http.StatusOK)
 }
 
+// getAssetContent handles GET /assets/:id/content — the raw evidence body
+// addressed by the asset's attrs.body_hash (secret/sensitive findings).
+//
+// Two response modes:
+//   - default: JSON {content_type, encoding, body} for UTF-8 text only;
+//   - ?download=1: the raw bytes as an attachment (never inline), so an
+//     HTML/JS evidence body cannot execute in the console origin.
+//
+// Viewers are refused: bodies routinely carry credentials, sessions or PII.
+// The asset lookup pins the content to an existing asset id; an optional
+// project_id query adds explicit project isolation (a mismatch is a 404 so
+// cross-project existence is not observable).
+func (r *Router) getAssetContent(c *gin.Context) {
+	if r.svc.Findings == nil {
+		c.JSON(http.StatusNotImplemented, gin.H{"error": "content store not configured"})
+		return
+	}
+	if !watchableBodyVisible(c) {
+		return
+	}
+	a, err := r.svc.Queries.GetAsset(c.Request.Context(), c.Param("id"))
+	if err != nil {
+		response(c, nil, err, http.StatusOK)
+		return
+	}
+	if a == nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "asset not found"})
+		return
+	}
+	if raw := strings.TrimSpace(c.Query("project_id")); raw != "" {
+		projectID := raw
+		if resolved, rerr := r.svc.Projects.ResolveID(c.Request.Context(), raw); rerr == nil && resolved != "" {
+			projectID = resolved
+		}
+		if a.ProjectID != projectID {
+			c.JSON(http.StatusNotFound, gin.H{"error": "asset not found"})
+			return
+		}
+	}
+	hash, _ := a.Attrs["body_hash"].(string)
+	hash = strings.TrimSpace(hash)
+	if hash == "" {
+		c.JSON(http.StatusNotFound, gin.H{"error": "asset content not found"})
+		return
+	}
+	blob, err := r.svc.Findings.GetContentBlob(c.Request.Context(), hash)
+	if err != nil {
+		response(c, nil, mapFindingError(err), http.StatusOK)
+		return
+	}
+	if blob == nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "asset content not found"})
+		return
+	}
+	// Never let an evidence body be sniffed or rendered inline: HTML/JS must
+	// not execute in the console origin, even when the stored content type
+	// claims text/html.
+	c.Header("X-Content-Type-Options", "nosniff")
+	if raw := strings.ToLower(strings.TrimSpace(c.Query("download"))); raw == "1" || raw == "true" {
+		// The hash is hex; strip quote/CR/LF defensively anyway so a
+		// tampered blob cannot inject a header.
+		filename := "asset-" + strings.Map(func(r rune) rune {
+			switch r {
+			case '"', '\\', '\r', '\n':
+				return -1
+			}
+			return r
+		}, hash)
+		c.Header("Content-Disposition", `attachment; filename="`+filename+`"`)
+		c.Data(http.StatusOK, "application/octet-stream", blob.Body)
+		return
+	}
+	if !utf8.Valid(blob.Body) {
+		c.JSON(http.StatusUnsupportedMediaType, gin.H{"error": "asset content is not valid UTF-8 text; use ?download=1 for raw bytes"})
+		return
+	}
+	contentType := strings.TrimSpace(blob.ContentType)
+	if contentType == "" {
+		contentType = "text/plain; charset=utf-8"
+	}
+	c.JSON(http.StatusOK, gin.H{
+		"content_type": contentType,
+		"encoding":     "utf-8",
+		"body":         string(blob.Body),
+	})
+}
+
 func (r *Router) getAssetGraph(c *gin.Context) {
 	g, err := r.svc.Queries.GetAssetGraph(c.Request.Context(), c.Param("id"))
 	if err == nil && g != nil && secretHidden(c) {
@@ -180,15 +268,16 @@ func (r *Router) listEndpoints(c *gin.Context) {
 		return
 	}
 	q := model.EndpointQuery{
-		ProjectID: r.resolvePID(c),
-		Method:    c.Query("method"),
-		Search:    c.Query("search"),
-		Source:    c.Query("source"),
-		Host:      c.Query("host"),
-		Path:      c.Query("path"),
-		Param:     c.Query("param"),
-		Limit:     limit,
-		Offset:    offset,
+		ProjectID:  r.resolvePID(c),
+		Method:     c.Query("method"),
+		Search:     c.Query("search"),
+		Source:     c.Query("source"),
+		Host:       c.Query("host"),
+		Path:       c.Query("path"),
+		Param:      c.Query("param"),
+		Confidence: c.Query("confidence"),
+		Limit:      limit,
+		Offset:     offset,
 	}
 	if sc := c.Query("status"); sc != "" {
 		n, err := strconv.Atoi(sc)

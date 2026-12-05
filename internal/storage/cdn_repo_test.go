@@ -12,7 +12,9 @@ import (
 
 func TestCDNRepoCRUD(t *testing.T) {
 	store, ctx := newStore(t)
-	now := time.Now().UTC()
+	// TIMESTAMPTZ has microsecond precision; truncate the fixture so the
+	// round-trip comparison is exact.
+	now := time.Now().UTC().Truncate(time.Microsecond)
 	rule := &cdn.Rule{
 		ID: "cdn-test", Provider: " Example CDN ",
 		CIDRs: []string{"203.0.113.8/24"}, CNAMESuffixes: []string{".CDN.Example.NET."},

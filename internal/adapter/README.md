@@ -7,6 +7,14 @@
 
 本目录把 ProjectDiscovery 及其它第三方引擎封装成 `internal/capability` 里定义的项目无关能力契约：子域枚举、DNS 解析、子域变异、端口扫描、服务指纹、HTTP 探测、TLS 采集、爬取、漏洞扫描、API 提取、目录 fuzz、CIDR 计算与 ASN 查询。适配器负责把能力查询翻译成引擎参数、把引擎回调归一化成 `capability.*` 结构体，并把错误/降级行为收敛在这一层。
 
+> **敏感检测核心已不在本目录**：纯 Go、零外联的检测引擎
+> （`Engine`/`NewEngine`/`Scan`、内置+自定义规则目录、关键词预筛、PDF 文本提取）
+> 属于 capability 域的**纯检测实现**，位于
+> `internal/capability/sensitive`（service/api 可直接消费，见 internal/arch 分层测试）。
+> 本层保留的边界不变：页面**抓取**等网络 I/O 仍在 `pagefetch` 适配器与
+> `scanner/exec` 执行器侧，`sensitive_scan` 的有界正文获取通过
+> `capability.SensitiveFetcher` 注入，与迁移前完全一致。
+
 它不负责计划与调度（`internal/scanner/planner`、`scheduler`）、不负责范围与限速裁决（`internal/scanner/exec` 的 guard 与 `rate`）、不负责结果入库（`internal/scanner/reduce`/`merger`），也不把任何 PD 类型暴露给上层。对外最重要的形态是：每个适配器一个 `New(...)` 构造器，外加一个 `internal/capability` 接口实现。
 
 在主链路中，适配器位于 `worker → exec → adapter` 的最末端：`internal/scanner/exec` 的能力构造器（如 `exec.Resolve`）持有能力接口，真正的引擎实例由 `cmd/xlens` 注入。`mapcidr` 是例外，它实现 `capability.CIDRTool`，由 `planner.New(mapcidr.New())` 在规划阶段使用。
@@ -18,7 +26,6 @@
 | adapterpool/ | 按 options 哈希缓存并独占复用重型 runner 的泛型池 |
 | subfinder/ | `capability.SubdomainEnumerator`：被动词典子域枚举 |
 | dnsx/ | `capability.DomainResolver`：DNS 解析、CDN/通配符判定、可选 bulkdns 加速 |
-| alterx/ | `capability.SubdomainGenerator`：字典拼接 + 子域变异 |
 | naabu/ | `capability.PortScanner`：端口扫描（connect/SYN） |
 | fingerprintx/ | `capability.ServiceFingerprinter`：非 HTTP 服务协议识别 |
 | httpx/ | `capability.HTTPProber`：HTTP 探测与技术/响应头采集 |
@@ -27,16 +34,17 @@
 | nuclei/ | `capability.VulnerabilityScanner`：模板化漏洞扫描 |
 | apiextract/ | `capability.APIExtractor`：OpenAPI/GraphQL/JS 端点提取 |
 | httpfuzz/ | `capability.WebFuzzer`：进程内目录/内容 fuzz |
+| brutusx/ | `capability.CredentialBruter`：弱口令字典爆破（praetorian-inc/brutus 引擎，fingerprintx 服务名 → brutus 协议映射） |
 | mapcidr/ | `capability.CIDRTool`：CIDR 展开、合并、拆分、相减与计数 |
 | asn/ | `capability.ASNResolver`：基于 Team Cymru TXT 的 IP/ASN 查询 |
 | bulkdns/ | 大 batch DNS 加速器（DoH 优先），不实现能力接口，供 dnsx 调用 |
-| dictionary/ | 托管字典覆盖层，包装 `SubdomainGenerator` 与 `WebFuzzer` |
+| dictionary/ | 平台字典注入层：`Brute` 纯 Go 子域爆破生成器（word×root）+ `Generator`/`Fuzzer` 把 PostgreSQL 字典词条注入查询 |
 
 ## 对外契约（Use this package）
 
 ### 公共 Adapter 形态
 
-- 构造器统一为 `New(cfg Config, log *slog.Logger) *Adapter`（`dnsx`、`asn`、`tlsx` 额外返回 `error`，`mapcidr`、`alterx` 无 Config）。`Config` 零值由构造器补齐默认值；`log == nil` 时回退 `slog.Default()`。
+- 构造器统一为 `New(cfg Config, log *slog.Logger) *Adapter`（`dnsx`、`asn`、`tlsx` 额外返回 `error`，`mapcidr` 无 Config）。`Config` 零值由构造器补齐默认值；`log == nil` 时回退 `slog.Default()`。
 - 对外只暴露能力接口方法（如 `Enumerate`、`Resolve`、`Scan`、`Fingerprint`、`Generate`、`Expand`），参数与返回值全部是 `capability` 类型或基础类型。PD 的 runner、`Options`、结果结构体只作为未导出字段存在。
 - 能力方法都接收 `emit func(capability.X) error`；emit 返回错误时必须停止后续发射并把它作为方法返回值，ctx 取消时优先返回 `ctx.Err()`。
 - 多数适配器在包级 `sync.Once` 中把 `gologger` 调到 `levels.LevelError`，避免 PD 引擎向 stderr 输出。
@@ -47,7 +55,7 @@
 |---|---|---|
 | `SubdomainEnumerator` | `Enumerate(ctx, SubdomainQuery, emit)` | subfinder |
 | `DomainResolver` | `Resolve` / `IsWildcard` | dnsx |
-| `SubdomainGenerator` | `Generate(ctx, GeneratorQuery, emit)` | alterx（dictionary 包装） |
+| `SubdomainGenerator` | `Generate(ctx, GeneratorQuery, emit)` | dictionary（纯 Go word×root） |
 | `PortScanner` | `Scan(ctx, PortScanQuery, emit)` | naabu |
 | `ServiceFingerprinter` | `Fingerprint(ctx, FingerprintQuery, emit)` | fingerprintx |
 | `HTTPProber` | `Probe(ctx, ProbeQuery, emit)` | httpx |
@@ -72,7 +80,7 @@
 
 ## 状态与生命周期
 
-适配器实例由 `buildExecutors` 创建一次并随进程存活。持有运行期状态的有：`subfinder`（adapterpool + 每 job 独占 runner）、`dnsx`（base client、client pool、10 分钟通配符缓存、bulk 加速器、可选 CDN matcher）、`asn`（限速器 + 24 小时 IP/ASN 缓存）、`alterx`（gologger 级别）、`naabu`/`fingerprintx`（每 job 临时创建引擎并在结束时 `Close`）。`nuclei` 通过 `buildExecutors` 返回的 `closers` 关闭。适配器本身没有关闭方法；进程退出依靠 ctx 取消与 `defer Close()`。
+适配器实例由 `buildExecutors` 创建一次并随进程存活。持有运行期状态的有：`subfinder`（adapterpool + 每 job 独占 runner）、`dnsx`（base client、client pool、10 分钟通配符缓存、bulk 加速器、可选 CDN matcher）、`asn`（限速器 + 24 小时 IP/ASN 缓存）、`naabu`/`fingerprintx`（每 job 临时创建引擎并在结束时 `Close`）。`nuclei` 通过 `buildExecutors` 返回的 `closers` 关闭。适配器本身没有关闭方法；进程退出依靠 ctx 取消与 `defer Close()`。
 
 ## 不变量
 
@@ -101,11 +109,10 @@
 - `mapcidr/adapter_test.go`：纯逻辑覆盖 Expand/Coalesce/Range/Subtract/Split。
 - `dnsx/accel_test.go`、`cdn_test.go`、`resolvers_test.go`：用假加速器、假 CDN matcher 与临时 resolv.conf，不依赖公网。
 - `subfinder/timeout_test.go`：只测 `sourceTimeout` 边界。
-- `alterx/behavior_probe_test.go`、`samples_test.go`：字典与变异边界，无网络。
 - `naabu/adapter_test.go`：`resolvePortTargets` 的解析与名称保留。
 - `fingerprintx/adapter_test.go`：本地假 SSH listener；`TestFingerprintSSH` 可用 `-skip` 跳过网络监听。
 - `bulkdns/bulkdns_test.go`：`httptest` 假 DoH，校验并发上限与失败切换。
-- 缺失：`asn`、`dictionary` 无直接测试。建议补 ASN TXT 解析（尤其 `ResolveASN` 的 Prefixes）与字典文件覆盖。
+- 缺失：`asn` 无直接测试。建议补 ASN TXT 解析（尤其 `ResolveASN` 的 Prefixes）。`dictionary` 已有注入层测试（`dictionary/dictionary_test.go`）。
 
 ## 已知限制与技术债
 
@@ -113,7 +120,7 @@
 - `dnsx.Adapter.SetMatcher` 存在但 `cmd/xlens` 只调用了 `reduce.SetCDNMatcher`；自定义 CDN 规则目前只在 reducer 生效，dnsx 自身的 `SetMatcher` 未被装配（疑似遗漏，若装配会造成双重判定，但结果一致）。
 - `adapterpool` 的 `sync.Pool` 没有容量上限，key 随选项组合增多时会累积空闲 runner；当前 key 的取值空间有限，暂未造成问题。
 - `fingerprintx` 在 worker panic 时返回 `ctx.Err()`，若 ctx 未取消则得到 nil，panic 被吞掉只留日志；调用方无法感知这次失败。建议改为返回显式错误。
-- `dictionary.Fuzzer.Configured` 在仓库内没有调用方，当前是死代码。
+- `dictionary.Fuzzer.Configured` 仍保留转发语义（httpfuzz 恒可用），当前无调用方；注入层测试覆盖了它。
 - `asn.ResolveASN` 解析 Team Cymru ASN TXT 时没有填充 `Prefixes`，而 `internal/service/scan.go` 的 `expandASNs` 依赖 `rec.Prefixes` 展开 CIDR；按现状 ASN 目标可能展开为空，属于疑似缺陷，需以实际 TXT 返回核对后再修。
 
 ## 延伸阅读

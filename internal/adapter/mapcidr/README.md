@@ -7,7 +7,7 @@
 
 本包把 `github.com/projectdiscovery/mapcidr` 封装成 `capability.CIDRTool`，提供 CIDR 展开、IP 合并、区间转 CIDR、CIDR 相减、拆分与地址计数。调用方是 `internal/scanner/planner`：`planner.New(mapcidr.New())` 在规划阶段用 `Estimate`/`ShardCIDR` 估算与切分扩张目标，避免把超大网段直接塞给运行时。
 
-它不负责目标解析与分类（`internal/scanner/target`）、不负责调度或执行（没有 `scheduler`/`pipeline` 的 executor）、不负责把展开结果落库。对外符号：`New() *Adapter` 与六个方法。注意：pipeline 中虽定义了 `cidr_expand` 能力名，但当前没有对应 executor，本包也不实现 `Scan`。
+它不负责目标解析与分类（`internal/scanner/target`）、不负责调度或执行（没有 `scheduler`/`pipeline` 的 executor）、不负责把展开结果落库。对外符号：`New() *Adapter` 与六个方法。本包不实现 `Scan`（目标展开由 planner 在物化时直接调用 `CIDRTool`）。
 
 ## 文件清单
 
@@ -62,7 +62,7 @@
 
 ## 已知限制与技术债
 
-- `internal/scanner/pipeline` 定义了 `CapCIDRExpand` 能力，但没有 `exec` executor；本包只被 planner 用于规划期展开。若未来把 `cidr_expand` 作为独立阶段调度，需要新增 `exec` 构造器并确认不会与 planner 的展开重复。
+- 本包只被 planner 用于规划期展开（`ip_range`/`cidr` 目标在物化时展开为 CIDR 分片），不作为扫描能力调度。
 - `Expand` 对 `limit <= 0` 完全放开，调用方必须自己保证传入有限网段或正数 limit。
 - 依赖 PD 的 mapcidr 库；虽然本包只输出字符串，但仍是 PD 依赖，不能把本包引入 `internal/core` 或 `internal/capability`。
 

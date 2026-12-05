@@ -4,6 +4,7 @@ import {
   getStoredSession,
   setStoredSession,
 } from '../auth-session'
+import { http } from '../http'
 import { fetchListScans } from '../scan'
 import { headerOf, restoreNetworkMock, useNetworkMock } from './network'
 
@@ -20,6 +21,10 @@ describe('axios 401 refresh', () => {
     restoreNetworkMock()
     vi.unstubAllGlobals()
     clearStoredSession()
+  })
+
+  it('mounts the shared axios instance on the same-origin /api/v1 base', () => {
+    expect(http.defaults.baseURL).toBe('/api/v1')
   })
 
   it('shares one refresh across concurrent 401s and replays them', async () => {

@@ -1,110 +1,201 @@
-# XLens 部署与运维
+# XLens 部署与运维（PostgreSQL 单库）
+
+> 架构：单进程 XLens + 单实例 PostgreSQL。PostgreSQL 是唯一生产数据库；
+> **不支持 SQLite/PG 双运行**，不提供多节点协调，运行时不依赖 Redis/MongoDB。
+> `data/` 只保存规则、模板、日志、`auth-secret`、备份和本地密钥；业务状态全部在 PostgreSQL。
+>
+> 服务运行只需要 PostgreSQL；`xlens backup` / `xlens restore` 额外需要宿主机的
+> `pg_dump` / `pg_restore`（仅这两个命令需要）。可选截图能力需要 Chrome/Chromium，
+> 但未安装只影响截图，不影响扫描主流程。
+
+## 前置条件
+
+- Linux amd64（静态纯 Go 二进制，`CGO_ENABLED=0` 构建，不依赖 cgo）。
+- PostgreSQL 14+（推荐 16/18），已创建独立数据库与账号。
+- 宿主机或可连通的 PostgreSQL 客户端工具 `pg_dump` / `pg_restore`
+  （仅备份/恢复命令需要；运行服务本身不调用它们）。
+- 一个可写的便携根目录（二进制所在目录），用于 `config/`、`data/`、`logs/`、
+  `cache/`、`auth-secret`、备份和实例锁。数据库并发由 PostgreSQL 负责；本地文件
+  并发仍由 `data/.xlens.lock` 的 flock 保护。
+- 可选：Chrome/Chromium（页面截图）；Nuclei 模板与规则数据（缺失时启动告警、相应能力降级）。
+
+最小初始化示例（在 PostgreSQL 主机执行）：
+
+```sql
+CREATE ROLE xlens LOGIN PASSWORD 'replace-me';
+CREATE DATABASE xlens OWNER xlens;
+```
+
+DSN 示例：
+
+```text
+postgres://xlens:replace-me@127.0.0.1:5432/xlens?sslmode=disable
+```
+
+公网/跨主机部署请启用 TLS（`sslmode=require` 或 `verify-full`），并限制
+数据库只允许 XLens 主机访问。XLens 启动时会拒绝连接到只读副本
+（`pg_is_in_recovery=true`）。
 
 ## 交付包结构
 
+```text
+xlens-vX.Y.Z-linux-amd64/
+├── xlens                    # 唯一二进制（内嵌 Vue 控制台 + PostgreSQL 迁移）
+└── data/
+    ├── config.example.yaml  # 配置示例（复制/改名后修改监听地址、DSN 等）
+    └── rules/               # 规则资产四分类：
+        ├── fingerprints/    #   指纹语料（webapp.json、fingerprints.json）
+        ├── cdn/             #   CDN 供应商后缀规则（cdn.json）
+        ├── dicts/           #   字典（brute-words、fuzz-paths、dictionaries/）
+        └── nuclei/          #   完整上游 nuclei-templates + 精选模板（含 dast/）
 ```
-xlens-vX.Y.Z-linux-amd64.tar.gz
-└── xlens-vX.Y.Z-linux-amd64/
-    ├── xlens                    # 二进制（内嵌 Vue 控制台 + DB 迁移）
-    ├── config.yaml              # 预置配置（监听地址、端口、模板路径等）
-    ├── data/
-    │   ├── rules/               # 指纹语料、字典、Nuclei 种子模板、暴力词表
-    │   └── nuclei-templates/    # 固定版本官方 Nuclei 模板（离线可用）
-    ├── xlens.service             # systemd 单元
-    ├── install.sh               # 可选：安装到 /opt/xlens + 权限收紧
-    └── INSTALL.md               # 本文档
-```
 
-**二进制内嵌**：Vue 控制台（`go:embed`）、SQLite 迁移 SQL。这些是程序自管理的一部分，不适合外置。
+不提供 `/opt`、`/var/lib` 或 systemd 安装。解压后复制
+`data/config.example.yaml` 为配置文件，修改 DSN 后直接运行 `./xlens` 即可。
 
-**外置数据**：指纹/字典/Nuclei 种子/词表在 `data/rules/`；官方 Nuclei 模板在 `data/nuclei-templates/`。程序启动时从 `<data>/rules/` 加载规则数据并灌入数据库；缺失时降级为空数据集（程序照常启动，内置规则为空）。
+**二进制内嵌**：Vue 控制台、PostgreSQL goose 迁移 SQL。
+**外置数据**：规则/模板在 `data/`；数据库在 PostgreSQL。
 
-## 安装
-
-### 方式一：install.sh（推荐，生产部署）
+## 便携启动
 
 ```bash
 tar xzf xlens-vX.Y.Z-linux-amd64.tar.gz
 cd xlens-vX.Y.Z-linux-amd64
-sudo ./install.sh
+cp data/config.example.yaml config.yaml
+# 修改 config.yaml 的 database.dsn，或设置 XLENS_DATABASE__DSN
+./xlens web
 ```
 
-`install.sh` 做的事：
-1. 拷贝二进制到 `/opt/xlens/xlens`
-2. 拷贝 `data/` 到 `/var/lib/xlens/`，权限收紧为 0600
-3. 拷贝 `config.yaml` 到 `/var/lib/xlens/config/config.yaml`
-4. 安装 systemd 单元到 `/etc/systemd/system/xlens.service`
-5. `systemctl daemon-reload && systemctl enable xlens`
+不需要创建系统用户，不写 `/opt` 或 `/var/lib`。默认以二进制所在目录为根：
 
-### 方式二：手动安装
+```text
+<root>/
+├── xlens
+├── config.yaml
+├── data/        # rules + 运行期 auth-secret/lock
+├── logs/
+└── cache/
+```
+
+`config.yaml` 中的 `database.dsn` 与 `XLENS_DATABASE__DSN` 等价，环境变量优先。
+`data/rules/nuclei/` 直接递归加载完整模板，不需要启动时复制。
+
+启动顺序：
+1. 读取 `<data>/config/config.yaml` 与 `XLENS_DATABASE__DSN`；
+2. 获取 `<data>/.xlens.lock`（防止同一数据目录启动两个进程）；
+3. 连接 PostgreSQL（拒绝只读副本），执行 goose 迁移（`migrations_pg`）；
+4. 从 `<data>/rules/` 加载规则并灌入数据库；
+5. 直接递归加载 `<data>/rules/nuclei/` 中的完整上游模板与精选模板，不再复制到
+   独立的种子目录（运行期还会生成引擎缓存 `data/cache/nuclei/`）；
+6. 启动 Web 控制台 / 后台任务。
+
+**首次登录**：打开 `http://<listen>/`，注册第一个账号（自动
+`system_admin`）；之后注册接口关闭，后续账号由管理员在控制台创建。
+
+## 健康检查
+
+默认监听 `127.0.0.1:8080`（以 `config.yaml` / `--host/--port` 为准）：
 
 ```bash
-sudo mkdir -p /opt/xlens /var/lib/xlens
-sudo cp xlens /opt/xlens/xlens
-sudo cp -r data /var/lib/xlens/
-sudo cp config.yaml /var/lib/xlens/config/config.yaml
-sudo cp xlens.service /etc/systemd/system/
-sudo systemctl daemon-reload
-sudo systemctl enable xlens
+curl -fsS http://127.0.0.1:8080/health          # liveness：进程 + HTTP loop
+curl -fsS http://127.0.0.1:8080/health/ready    # readiness：调度器 + 数据库
+curl -fsS http://127.0.0.1:8080/api/v1/health   # 与 /health/ready 相同
 ```
 
-## 首次启动
+`/health` 只证明进程存活；`/health/ready` 与 `/api/v1/health` 会在 2s 超时内
+查询真实数据库并检查调度器是否在运行。非 loopback 监听且账号系统不可用时，
+服务会拒绝启动而不是进入半可用状态。
+
+## 数据库迁移
+
+正常升级只需启动新二进制，迁移自动执行；也可单独执行：
 
 ```bash
-sudo systemctl start xlens
+./xlens migrate --data-dir .
 ```
-
-1. 程序读取 `/var/lib/xlens/config/config.yaml`，初始化 SQLite 数据库（`/var/lib/xlens/xlens.db`）。
-2. 自动运行数据库迁移。
-3. 从 `/var/lib/xlens/data/rules/` 加载规则数据（指纹、字典、Nuclei 种子）灌入数据库。
-4. 加载 `/var/lib/xlens/data/nuclei-templates/` 下的官方 Nuclei 模板。
-5. 启动 Web 控制台，监听 `config.yaml` 中 `listen` 指定的地址。
-
-**首次登录**：打开浏览器访问 `http://<listen地址>/`，注册第一个管理员账号（自动获得 `system_admin` 角色）。首个账号注册后，注册接口自动关闭——后续账号由 `system_admin` 在控制台「设置 → 用户」创建。
-
-> **注意**：XLens 不再使用"启动日志 master token"机制。认证完全基于账号系统（JWT）+ MCP Token（控制台签发）。
-
-## 配置
-
-配置文件位于 `/var/lib/xlens/config/config.yaml`（从交付包的 `config.yaml` 拷贝）。关键字段：
-
-```yaml
-listen: "127.0.0.1:8080"        # 监听地址；公网部署必须用 HTTPS 反代
-
-# 种子数据目录：<data>/rules/（指纹、字典、Nuclei 种子）
-# 缺失时程序照常启动但内置规则为空
-
-adapters:
-  nuclei:
-    template_dirs: []           # 留空 = 默认 <data>/nuclei-templates/
-```
-
-**安全默认**：`listen` 默认 `127.0.0.1:8080`（仅 loopback）。改为非 loopback 地址时，如果没有可用账号认证，程序拒绝启动。
 
 ## 在线备份
 
 ```bash
-/opt/xlens/xlens backup --data-dir /var/lib/xlens \
-  --output /var/lib/xlens/backups/xlens-$(date -u +%Y%m%d-%H%M%S).db
+./xlens backup --data-dir . \
+  --output data/backups/xlens-$(date -u +%Y%m%d-%H%M%S).dump
 ```
 
-备份使用 `VACUUM INTO` 生成一致性快照，服务保持运行。备份文件以 0600 创建并验证后才报告成功。
+`pg_dump` 以 `--format=custom --no-owner --no-privileges` 运行，参数数组
+直接传给进程（不经过 shell），30 分钟超时；完成后用
+`pg_restore --list` 解析校验。备份文件以 0600 创建，且不会覆盖已存在的路径
+（`O_EXCL`）；失败会自动删除半份文件。
 
-## 停止、恢复、升级
+凭据安全：DSN 中的密码会被移出 argv，通过 `PGPASSWORD` 环境变量传给
+`pg_dump`/`pg_restore`；不会写入临时密码文件，工具 stderr 在返回前会
+同时脱敏原始/URL 编码形式的密码。
+
+也可直接使用 PostgreSQL 工具（例如由 DBA 统一备份）：
 
 ```bash
-sudo systemctl stop xlens
-/opt/xlens/xlens restore --data-dir /var/lib/xlens \
-  --input /var/lib/xlens/backups/xlens-YYYYMMDD-HHMMSS.db
-/opt/xlens/xlens migrate --data-dir /var/lib/xlens
-sudo systemctl start xlens
+pg_dump --format=custom --no-owner --no-privileges \
+  --file=/backup/xlens.dump "$XLENS_DATABASE__DSN"
 ```
 
-**升级流程**：在线备份 → 停止服务 → 替换二进制 + data/ → `xlens migrate` → 启动并检查 `/health/ready`。
+## 停服恢复
+
+```bash
+# 先停止正在运行的 xlens 进程
+
+# 自动先做一份 pre-restore 备份，再执行恢复
+./xlens restore --data-dir . \
+  --input data/backups/xlens-YYYYMMDD-HHMMSS.dump
+
+./xlens web
+```
+
+`restore` 需要数据目录实例锁，服务未停止会失败。`pg_restore` 使用
+`--clean --if-exists --no-owner --no-privileges --single-transaction`，60
+分钟超时；命令失败会输出明确 stderr。恢复前生成的
+`xlens-pre-restore-*.dump` 是回滚工件；恢复失败时保留该文件，可再次
+`restore`。
+
+## 升级与回滚
+
+升级：
+1. `./xlens backup --output data/backups/...`（在线，先留好回滚点）；
+2. 停止 xlens 进程；
+3. 替换二进制与 `data/rules/`，保留 `config.yaml`；
+4. `./xlens migrate --data-dir .`；
+5. `./xlens web`；
+6. 检查 `/health` 与 `/health/ready`。
+
+回滚：
+1. 停止 xlens 进程；
+2. 用 `./xlens restore --input <升级前备份>` 恢复数据库（会再生成一份 pre-restore 备份）；
+3. 换回旧二进制与旧 `data/rules/`；
+4. `./xlens web` 并检查健康接口。
+
+数据库迁移是向后兼容的增量 schema；若迁移失败，服务不会在“半连接”
+状态启动（连接/迁移错误直接退出）。
+
+## 文件权限
+
+- 便携目录建议只给运行账号可写：`chmod 0750 <root>`。
+- `config.yaml` 与 `data/auth-secret`：`0600`（含 DSN/账号 secret）。
+- `data/rules/`：目录 `0755`、文件 `0644`（规则不是 secret）。
+- `data/backups/*.dump`、`data/.xlens.lock`：`0600`。
+- 既有敏感文件权限过宽时启动只告警，不会自动 chmod；请手工收紧。
 
 ## 故障处理
 
-- **端口占用/数据库 PRAGMA 自检失败**：启动返回非零，检查 `journalctl -u xlens`。
-- **后台任务未在 15 秒内停止**：停机报告失败，不伪装正常停止。
-- **种子目录缺失**：程序照常启动但日志告警；内置规则为空，需从控制台手动导入或同步。
-- **Nuclei 模板缺失**：`vuln_scan` 能力自动禁用，日志 `nuclei has NO templates — vuln_scan is disabled`。
+- **`database.dsn is required`**：设置 `database.dsn` 或
+  `XLENS_DATABASE__DSN`；XLens 不接受 SQLite 文件路径。
+- **`load worker settings:` 启动失败**：`settings` 表中的 `engine.workers`
+  损坏或越界；修复/删除该行后重启（不会静默回退默认值）。
+- **连接失败 / 只读副本**：检查 DSN、防火墙、`pg_is_in_recovery()`；
+  只读副本会被拒绝启动。
+- **迁移失败**：查看 `logs/xlens.log`，确认数据库账号有 DDL 权限；
+  修复后重试，已成功的 goose 版本不会重复执行。
+- **备份失败**：确认 `pg_dump` 在 PATH 中、DSN 可连、目标目录可写；
+  失败不会留下半份备份，也不会覆盖已有文件。
+- **恢复失败**：保留 `xlens-pre-restore-*.dump`，必要时再次 `restore`。
+- **权限错误**：确认 `config.yaml` 与 `data/auth-secret` 为 `0600`，且运行账号可写根目录。
+- **规则/模板缺失**：程序照常启动但日志告警，相应能力降级。
+- **截图失败**：安装 Chrome/Chromium 后重试；未安装不影响扫描。
+- **端口占用**：启动非零退出，查看日志。

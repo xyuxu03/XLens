@@ -28,7 +28,7 @@ http:
 
 func TestTemplateStoreLifecycleAndFullSource(t *testing.T) {
 	dataDir := t.TempDir()
-	store := rules.NewTemplateStore(filepath.Join(dataDir, "nuclei-templates"))
+	store := rules.NewTemplateStore(filepath.Join(dataDir, "nuclei"))
 	path, meta, err := store.Create("custom/probe.yaml", []byte(manageableTemplate))
 	if err != nil {
 		t.Fatal(err)
@@ -78,7 +78,7 @@ func TestTemplateStoreLifecycleAndFullSource(t *testing.T) {
 
 func TestTemplateStoreRejectsTraversalReadOnlyAndSymlink(t *testing.T) {
 	dataDir := t.TempDir()
-	managedRoot := filepath.Join(dataDir, "nuclei-templates")
+	managedRoot := filepath.Join(dataDir, "nuclei")
 	externalRoot := filepath.Join(dataDir, "community")
 	if err := os.MkdirAll(externalRoot, 0o755); err != nil {
 		t.Fatal(err)
@@ -112,7 +112,7 @@ func TestTemplateStoreRejectsTraversalReadOnlyAndSymlink(t *testing.T) {
 
 func TestTemplateDryRunUsesManagedStagingDirectory(t *testing.T) {
 	dataDir := t.TempDir()
-	store := rules.NewTemplateStore(filepath.Join(dataDir, "nuclei-templates"))
+	store := rules.NewTemplateStore(filepath.Join(dataDir, "nuclei"))
 	dir, err := store.StageDryRun([]byte(manageableTemplate))
 	if err != nil {
 		t.Fatal(err)

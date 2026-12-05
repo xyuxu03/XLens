@@ -1,82 +1,52 @@
-package storage
+package storage_test
 
 import (
 	"context"
 	"os"
+	"os/exec"
 	"path/filepath"
-	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
+	"github.com/xyuxu/xlens/internal/storage"
+	"github.com/xyuxu/xlens/internal/storage/storagetest"
 )
 
-func TestConnectMergesRequiredPragmasIntoDSN(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "custom.db")
-	dsn := path + "?mode=rwc&cache=shared&_pragma=foreign_keys(0)&_pragma=busy_timeout(1)"
-	merged := buildDSN(dsn)
-	require.Contains(t, merged, "cache=shared")
-	require.NotContains(t, merged, "foreign_keys%280%29")
-	require.Equal(t, 1, strings.Count(merged, "foreign_keys%281%29"))
-
-	db, err := Connect(context.Background(), dsn)
-	require.NoError(t, err)
-	defer db.Close()
-	require.NoError(t, verifySQLitePragmas(context.Background(), db, dsn))
-	info, err := os.Stat(path)
-	require.NoError(t, err)
-	require.Zero(t, info.Mode().Perm()&0o077)
+func TestConnectRejectsSQLitePath(t *testing.T) {
+	_, err := storage.Connect(context.Background(), filepath.Join(t.TempDir(), "xlens.db"))
+	require.ErrorContains(t, err, "PostgreSQL")
+	_, err = storage.Connect(context.Background(), "")
+	require.ErrorContains(t, err, "database DSN is empty")
 }
 
-func TestProgramCreatedDatabaseIsPrivate(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "private.db")
-	db, err := Connect(context.Background(), path)
+func TestBackupCreatesVerifiedPrivateArchive(t *testing.T) {
+	if _, err := exec.LookPath("pg_dump"); err != nil {
+		t.Skip("pg_dump is not installed; backup integration test skipped")
+	}
+	if _, err := exec.LookPath("pg_restore"); err != nil {
+		t.Skip("pg_restore is not installed; backup integration test skipped")
+	}
+	_, db, dsn := storagetest.OpenWithDSN(t)
+	require.NoError(t, db.PingContext(context.Background()))
+
+	destination := filepath.Join(t.TempDir(), "backups", "xlens.dump")
+	require.NoError(t, storage.Backup(context.Background(), dsn, destination))
+	info, err := os.Stat(destination)
 	require.NoError(t, err)
-	require.NoError(t, db.Close())
-	info, err := os.Stat(path)
-	require.NoError(t, err)
-	require.Zero(t, info.Mode().Perm()&0o077)
+	require.Zero(t, info.Mode().Perm()&0o077, "backup must be private")
+	require.Positive(t, info.Size())
+
+	// A second backup to the same path must not overwrite the first.
+	require.Error(t, storage.Backup(context.Background(), dsn, destination))
 }
 
-func TestBackupAndStagedRestore(t *testing.T) {
-	ctx := context.Background()
-	dir := t.TempDir()
-	sourcePath := filepath.Join(dir, "source.db")
-	require.NoError(t, Migrate(ctx, sourcePath))
-	db, err := Connect(ctx, sourcePath)
-	require.NoError(t, err)
-	_, err = db.ExecContext(ctx, `CREATE TABLE restore_marker(value TEXT NOT NULL)`)
-	require.NoError(t, err)
-	_, err = db.ExecContext(ctx, `INSERT INTO restore_marker(value) VALUES('from-backup')`)
-	require.NoError(t, err)
+func TestRestoreRejectsMissingSource(t *testing.T) {
+	_, err := storage.RestoreOffline(context.Background(), "postgres://xlens@127.0.0.1:1/xlens", filepath.Join(t.TempDir(), "missing.dump"))
+	require.ErrorContains(t, err, "restore source")
+}
 
-	backupPath := filepath.Join(dir, "backups", "xlens.db")
-	require.NoError(t, Backup(ctx, db, backupPath))
-	info, err := os.Stat(backupPath)
-	require.NoError(t, err)
-	require.Zero(t, info.Mode().Perm()&0o077)
-	_, err = db.ExecContext(ctx, `UPDATE restore_marker SET value='after-backup'`)
-	require.NoError(t, err)
-	require.NoError(t, db.Close())
-
-	livePath := filepath.Join(dir, "live.db")
-	require.NoError(t, Migrate(ctx, livePath))
-	live, err := Connect(ctx, livePath)
-	require.NoError(t, err)
-	_, err = live.ExecContext(ctx, `CREATE TABLE restore_marker(value TEXT NOT NULL)`)
-	require.NoError(t, err)
-	_, err = live.ExecContext(ctx, `INSERT INTO restore_marker(value) VALUES('old-live')`)
-	require.NoError(t, err)
-	require.NoError(t, live.Close())
-
-	rollback, err := RestoreOffline(ctx, livePath, backupPath)
-	require.NoError(t, err)
-	require.NotEmpty(t, rollback)
-	require.FileExists(t, rollback)
-	restored, err := Connect(ctx, livePath)
-	require.NoError(t, err)
-	defer restored.Close()
-	var marker string
-	require.NoError(t, restored.QueryRowContext(ctx, `SELECT value FROM restore_marker`).Scan(&marker))
-	require.Equal(t, "from-backup", marker)
-	require.NoError(t, QuickCheck(ctx, restored))
+func TestRestoreRejectsSQLiteDSN(t *testing.T) {
+	_, err := storage.RestoreOffline(context.Background(), "/tmp/xlens.db", "/tmp/whatever.dump")
+	require.ErrorContains(t, err, "PostgreSQL")
 }

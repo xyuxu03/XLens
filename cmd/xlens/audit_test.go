@@ -5,7 +5,6 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -21,21 +20,16 @@ import (
 	"github.com/xyuxu/xlens/internal/scanner/planner"
 	"github.com/xyuxu/xlens/internal/service"
 	"github.com/xyuxu/xlens/internal/service/notify"
-	"github.com/xyuxu/xlens/internal/storage"
+	"github.com/xyuxu/xlens/internal/storage/storagetest"
 )
 
-// TestAuditLogSQLite guards the 批次 5 audit trail end to end: login
+// TestAuditLog guards the 批次 5 audit trail end to end: login
 // success/failure, user creation, MCP token issuance, scope updates (service
 // level, actor propagated from the request context), deletions and channel
 // CRUD all leave records; the read surface is system_admin-only and filterable.
-func TestAuditLogSQLite(t *testing.T) {
-	dbPath := filepath.Join(t.TempDir(), "audit.db")
+func TestAuditLog(t *testing.T) {
 	ctx := t.Context()
-	require.NoError(t, storage.Migrate(ctx, dbPath))
-	db, err := storage.Connect(ctx, dbPath)
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = db.Close() })
-	store := storage.NewStore(db)
+	store := storagetest.Open(t)
 
 	tm, err := auth.NewTokenManager([]byte("audit-secret-0123456789abcdef001"), time.Hour, 24*time.Hour)
 	require.NoError(t, err)

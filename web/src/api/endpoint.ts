@@ -1,10 +1,5 @@
 import { request } from './http'
 
-/** List endpoints / APIs (GET /endpoints) — bare array. */
-export function fetchListEndpoints(params?: Api.Endpoint.EndpointQuery) {
-  return request<Api.Endpoint.Endpoint[]>({ url: '/endpoints', params })
-}
-
 /** Paged endpoints (`with_total=1`) for server-driven UI paging. */
 export function fetchListEndpointsPaged(params?: Api.Endpoint.EndpointQuery) {
   return request<Api.Endpoint.EndpointsPage>({
@@ -33,22 +28,6 @@ export async function fetchAllEndpoints(
       return items
     offset += page.items.length
   }
-}
-
-/** Crawled URLs (GET /urls). */
-export function fetchListURLs(params?: {
-  project_id?: string
-  limit?: number
-}) {
-  return request<Api.Asset.Asset[]>({ url: '/urls', params })
-}
-
-/** Authoritative API inventory (openapi / graphql sources). */
-export function fetchListAPIs(params?: {
-  project_id?: string
-  limit?: number
-}) {
-  return request<Api.Endpoint.Endpoint[]>({ url: '/apis', params })
 }
 
 /** Endpoints belonging to one webapp origin. */

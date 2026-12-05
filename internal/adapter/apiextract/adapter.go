@@ -96,7 +96,7 @@ func (a *Adapter) clientFor(proxyURL string, headers map[string]string) (*http.C
 	return newClient(a.cfg.Timeout, headerTransport{base: base, headers: headers}), nil
 }
 
-func (a *Adapter) Extract(ctx context.Context, q capability.ExtractQuery, endpoints func(capability.ExtractCandidate) error, secrets func(capability.SecretResult) error, domains func(capability.DomainResult) error) error {
+func (a *Adapter) Extract(ctx context.Context, q capability.ExtractQuery, endpoints func(capability.ExtractCandidate) error, secrets func(capability.SecretResult) error, domains func(capability.DomainResult) error, documents func(capability.JSDocumentResult) error) error {
 	client, err := a.clientFor(q.Proxy, q.Headers)
 	if err != nil {
 		return err
@@ -129,6 +129,19 @@ func (a *Adapter) Extract(ctx context.Context, q capability.ExtractQuery, endpoi
 	if len(req.Sites) > 0 {
 		discovered := extract.DiscoverSiteRecords(ctx, client, req.Sites, extract.DefaultMaxScriptsPerSite)
 		req.Records = mergeExtractRecords(req.Records, discovered)
+	}
+	req.Documents = extract.FetchJSDocuments(ctx, client, req, a.cfg.MaxBodySize)
+	if documents != nil {
+		for _, doc := range req.Documents {
+			if err := documents(capability.JSDocumentResult{
+				URL: doc.URL, ContentType: doc.ContentType, StatusCode: doc.StatusCode,
+				BodyHash: doc.BodyHash, Size: doc.Size, Body: doc.Body,
+				Diagnostics: doc.Parse.Diagnostics, StaticCalls: doc.Parse.StaticCalls,
+				DynamicCalls: doc.Parse.DynamicCalls, Candidates: doc.Parse.Candidates,
+			}); err != nil {
+				return err
+			}
+		}
 	}
 	for _, c := range extract.Run(ctx, client, req, gates) {
 		if err := endpoints(toCandidate(c)); err != nil {
