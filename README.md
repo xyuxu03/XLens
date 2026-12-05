@@ -4,12 +4,12 @@
 
 子域、DNS、端口、HTTP/TLS、浏览器运行时、Endpoint/API、指纹、弱口令与漏洞模板统一进入同一套扫描链路；结果以资产、关系、Observation 和 Endpoint 持久化，并通过 MCP 直接交给上游 AI Agent 消费。
 
-[![Release](https://img.shields.io/badge/release-v1.0.0-4c6bff?style=flat-square)](https://github.com/xyuxu23/XLens/releases)
+[![Release](https://img.shields.io/badge/release-v1.0.0-4c6bff?style=flat-square)](https://github.com/xyuxu03/XLens/releases)
 [![Go](https://img.shields.io/badge/Go-1.27-00ADD8?style=flat-square&logo=go)](https://go.dev/)
 [![PostgreSQL](https://img.shields.io/badge/PostgreSQL-14%2B-4169E1?style=flat-square&logo=postgresql)](https://www.postgresql.org/)
 [![Vue](https://img.shields.io/badge/Vue-3-42b883?style=flat-square&logo=vuedotjs)](https://vuejs.org/)
 [![MCP](https://img.shields.io/badge/MCP-ready-blueviolet?style=flat-square)](https://modelcontextprotocol.io/)
-[![Deploy](https://img.shields.io/badge/deploy-single%20binary-2ea44f?style=flat-square)](https://github.com/xyuxu23/XLens/releases/latest)
+[![Deploy](https://img.shields.io/badge/deploy-single%20binary-2ea44f?style=flat-square)](https://github.com/xyuxu03/XLens/releases/latest)
 
 > [!WARNING]
 > 本项目仅限安全研究、红蓝对抗与**获得明确授权**的资产排查。使用者必须遵守所在地法律法规及目标系统的授权范围。开发者不对任何未授权使用承担责任。
@@ -52,7 +52,7 @@ XLens 不内置 AI 模型，也不做通用 Agent Runtime。它负责确定性�
 
 ### 运行发布版
 
-从 [Releases](https://github.com/xyuxu23/XLens/releases/latest) 下载便携包：
+从 [Releases](https://github.com/xyuxu03/XLens/releases/latest) 下载便携包：
 
 ```bash
 tar xzf xlens-1.0.0-linux-amd64.tar.gz
