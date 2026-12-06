@@ -56,4 +56,4 @@ make release-pkg        # 发布包：二进制 + config.yaml + rules + systemd 
 ```
 
 - `bench/`：`xlens-bench` 公开接口基准（对运行中的实例，dev-only）。
-- 部署、在线备份/恢复、升级回滚与 systemd 单元见 [deploy/README.md](deploy/README.md)。
+- 部署、在线备份/恢复、升级回滚与 systemd 单元见 [deploy/README.md](../deploy/README.md)。

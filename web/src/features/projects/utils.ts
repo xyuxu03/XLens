@@ -54,7 +54,7 @@ export function projectScopeList(
 /**
  * 跨模块页面的目标路由（/scans/new、/assets、/schedules、/scans/:id）尚未
  * 注册到 routeTree，先以字符串形式导航。与 layout 导航切片的 NavUrl 同一
- * 手法：并入 LinkProps['to'] 让类型检查通过，接线后由主代理统一收紧。
+ * 手法：并入 LinkProps['to'] 让类型检查通过。路由注册后应统一收紧，
  * 不要扩大该类型的使用范围。
  */
 type StringRoute = LinkProps['to'] | (string & {})

@@ -11,8 +11,8 @@ type BaseNavItem = {
   roles?: string[]
 }
 
-// 新页面路由可能尚未注册到 routeTree，先用字符串配置（由 navigation
-// 配置统一收敛，主代理完成路由接线后可收紧为 LinkProps['to']）。
+// 新页面路由可能尚未注册到 routeTree，先用字符串配置。路由接线完成后，
+// 再由 navigation 配置统一收紧为 LinkProps['to']。
 type NavUrl = LinkProps['to'] | (string & {})
 
 /** 应用首页（导航「总览」）的目标路由 */

@@ -161,15 +161,22 @@
 - 这些测试使用 `internal/storage/storagetest`（隔离 PostgreSQL schema，未设仓库根 `.xlens-test-dsn` 时显式跳过）与 `httptest`，不依赖真实网络或外部 PD 二进制。扫描全链路的端到端覆盖在 `cmd/xlens/e2e_pg_test.go` 与 MCP e2e 测试中。
 - 无直接单测的入口主要是 `ScanService.Restart/AppendStage`、`MonitorService` 的异常路径、`SystemService` 更新检查的非 200/超大响应路径；建议补错误分支与并发触发（runner + `RunNow`）测试。
 
+## 当前实现
+
+- 扫描创建通过 `store.CreateScanAggregate` 在单个事务中写入 target set、scan 和
+  stages，中途失败不会留下不完整记录。
+- `scan_schedule_active` 部分唯一索引保证同一调度同时只有一个非终态扫描；并发
+  触发返回 `model.ErrScheduleAlreadyRunning`。
+- `ScreenshotService.path` 与 `NewEmitFactory` 使用调用方 context。
+  `IntelMonitorService` 的通知 goroutine 使用 `context.WithoutCancel`。
+  `AuditService.write` 的分离写入是有意设计，代码中以 nolint 标注。
+- 本包按域拆分为 `contract`、`platform`、`rules`、`project`、`intel`、`scan`、
+  `orchestration` 和 `notify` 子包，根包只保留 `Services` 聚合与 `New` 装配。
+- 测试使用 `internal/storage/storagetest` 连接真实 PostgreSQL。graph/exec 测试
+  会先创建被引用的 project 和 scan 行。
+
 ## 已知限制与技术债
 
-> 架构治理（W1–W5）已修复的项以 **✅ 已修复** 标注，保留记录以便追溯。
-
-- **✅ 已修复（W1-A）**：`ScanService.Create` 现在通过 `store.CreateScanAggregate` 在**单个事务**里写 target set + scan + stages；中途失败不再留下不完整记录。
-- **✅ 已修复（W1-B）**：`ScheduleService.Fire` 由 `scan_schedule_active` 部分唯一索引保证"每个调度同时只有一个非终态扫描"；并发触发会返回 `model.ErrScheduleAlreadyRunning`，不再各建一个。
-- **✅ 已修复（W1-C）**：`ScreenshotService.path`、`NewEmitFactory` 已改为传调用方 ctx；`IntelMonitorService` 的通知 goroutine 改用 `context.WithoutCancel`。`AuditService.write` 的分离写入是**有意为之**（nolint 标注）。
-- **✅ 已修复（W3/W4）**：本包已按域拆分为 `contract` / `platform` / `rules` / `project` / `intel` / `scan` / `orchestration` / `notify` 子包，根包只保留 `Services` 聚合与 `New` 装配。
-- **✅ 已修复（W5）**：`internal/storage/mem` 手工内存替身已删除，测试改用 `internal/storage/storagetest`（真实 PostgreSQL）。这一变更暴露并修复了 graph/exec 测试从未创建被引用 project/scan 行的问题。
 - `New` 不构造 `System`、`Fingerprints`、`Screenshots`、`Notifications`，它们由 `cmd/xlens` 补齐；任何嵌入方必须自行赋值，否则对应接口不可用。
 - `kind=monitor` 的触发语义与 `cron` 相同（`nextFor` 只特判 `once`），差异计算完全在读取时由 `MonitorService` 完成。
 - `IntelService.HighValueTargets` 对最多 1000 个 webapp 逐个调用 `TargetCard`（N+1 查询）；`TargetCard` 的子查询错误被吞掉，可能返回不完整卡片。
