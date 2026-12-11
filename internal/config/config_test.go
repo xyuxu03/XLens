@@ -76,6 +76,56 @@ engine:
 	require.Error(t, err)
 }
 
+func TestDatabaseConnectionStringStructured(t *testing.T) {
+	p := writeTemp(t, `
+database:
+  host: "127.0.0.1"
+  port: 5433
+  user: "xlens"
+  password: "p@ss:word"
+  dbname: "xlens"
+  sslmode: "require"
+`)
+	c, err := Load(p)
+	require.NoError(t, err)
+	require.True(t, c.Database.Configured())
+	require.Equal(t,
+		"postgres://xlens:p%40ss%3Aword@127.0.0.1:5433/xlens?sslmode=require",
+		c.Database.ConnectionString())
+}
+
+func TestDatabaseConnectionStringDefaults(t *testing.T) {
+	p := writeTemp(t, `
+database:
+  user: "xlens"
+  dbname: "xlens"
+`)
+	c, err := Load(p)
+	require.NoError(t, err)
+	require.Equal(t,
+		"postgres://xlens@127.0.0.1:5432/xlens?sslmode=disable",
+		c.Database.ConnectionString())
+}
+
+func TestDatabaseConnectionStringRawWins(t *testing.T) {
+	p := writeTemp(t, `
+database:
+  dsn: "postgres://u:p@db:5432/app?sslmode=disable"
+  host: "127.0.0.1"
+  user: "ignored"
+`)
+	c, err := Load(p)
+	require.NoError(t, err)
+	require.Equal(t, "postgres://u:p@db:5432/app?sslmode=disable", c.Database.ConnectionString())
+}
+
+func TestDatabaseConnectionStringUnconfigured(t *testing.T) {
+	c, err := Load("")
+	require.NoError(t, err)
+	require.False(t, c.Database.Configured())
+	require.Empty(t, c.Database.ConnectionString())
+}
+
 func TestWriteDefaultConcurrentCreationKeepsOneFile(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config", "config.yaml")
 	const attempts = 8

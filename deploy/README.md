@@ -60,7 +60,7 @@ xlens-vX.Y.Z-linux-amd64/
 tar xzf xlens-vX.Y.Z-linux-amd64.tar.gz
 cd xlens-vX.Y.Z-linux-amd64
 cp data/config.example.yaml config.yaml
-# 修改 config.yaml 的 database.dsn
+# 修改 config.yaml 的 database.host/port/user/password/dbname
 ./xlens
 ```
 
@@ -73,7 +73,7 @@ cp data/config.example.yaml config.yaml
 └── data/        # 规则 + logs/ + cache/ + 运行期 auth-secret/lock
 ```
 
-`config.yaml` 中的 `database.dsn` 是唯一来源；XLens 不读取环境变量。
+`config.yaml` 中的 `database.*` 是唯一来源（连接串由 `host/port/user/password/dbname` 自动生成，也可直接写 `dsn`）；XLens 不读取环境变量。
 `data/nuclei/` 直接递归加载完整模板，不需要启动时复制。
 
 启动顺序：
@@ -181,8 +181,8 @@ pg_dump --format=custom --no-owner --no-privileges \
 
 ## 故障处理
 
-- **`database.dsn is required`**：在 `config.yaml` 中设置 `database.dsn`；
-  XLens 不接受 SQLite 文件路径。
+- **`database is not configured`**：在 `config.yaml` 中填写
+  `database.host/port/user/password/dbname`（或 `database.dsn`）；XLens 不接受 SQLite 文件路径。
 - **`load worker settings:` 启动失败**：`settings` 表中的 `engine.workers`
   损坏或越界；修复/删除该行后重启（不会静默回退默认值）。
 - **连接失败 / 只读副本**：检查 DSN、防火墙、`pg_is_in_recovery()`；

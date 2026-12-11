@@ -29,13 +29,20 @@ log:
   format: "json"   # json | text
 
 # 数据库：PostgreSQL 是唯一生产存储引擎（单进程 + 单实例 PG）。
-# DSN 只从本文件读取；不要提交真实密码，生产环境请限制文件权限为 0600。
-# 本地开发示例：postgres://xlens:xlens@127.0.0.1:5432/xlens?sslmode=disable
+# 直接填 host/port/user/password/dbname，连接串（DSN）会自动生成；
+# 密码只写在本文件，生产环境请限制文件权限为 0600。
 # database:
-#   dsn: "postgres://xlens:xlens@127.0.0.1:5432/xlens?sslmode=disable"
+#   host: "127.0.0.1"
+#   port: 5432
+#   user: "xlens"
+#   password: "replace-me"
+#   dbname: "xlens"
+#   sslmode: "disable"      # 远程/TLS 用 require 或 verify-full
 #   max_open_conns: 16
 #   max_idle_conns: 8
 #   conn_max_lifetime: 30m
+#   # 高级用法：也可直接给完整连接串（优先于上面的结构化字段）
+#   # dsn: "postgres://xlens:replace-me@127.0.0.1:5432/xlens?sslmode=disable"
 
 # 出站代理与流量捕获已改为平台配置（无 yaml）：代理池在「设置 → 代理」
 # 页面增删并设平台默认；项目在 egress_policy.proxy_id 选择代理

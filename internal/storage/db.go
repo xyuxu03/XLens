@@ -76,7 +76,7 @@ func ConnectWithOptions(ctx context.Context, dsn string, opts ConnectOptions) (*
 func validatePostgresDSN(dsn string) error {
 	trimmed := strings.TrimSpace(dsn)
 	if trimmed == "" {
-		return fmt.Errorf("database DSN is empty; set database.dsn in config.yaml to a PostgreSQL connection string")
+		return fmt.Errorf("database is not configured; set database.host/user/password/dbname (or database.dsn) in config.yaml")
 	}
 	if strings.HasPrefix(trimmed, "postgres://") || strings.HasPrefix(trimmed, "postgresql://") {
 		return nil

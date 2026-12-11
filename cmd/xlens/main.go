@@ -245,10 +245,12 @@ func fileExists(path string) bool {
 }
 
 func requireDSN(c *config.Config) (string, error) {
-	// PostgreSQL is the only storage engine XLens supports.
-	dsn := strings.TrimSpace(c.Database.DSN)
-	if dsn == "" {
-		return "", fmt.Errorf("database.dsn is required; set it in config.yaml (PostgreSQL is the only storage engine)")
+	// PostgreSQL is the only storage engine XLens supports. The DSN is
+	// generated from database.host/port/user/password/dbname unless a raw
+	// database.dsn is provided.
+	dsn := c.Database.ConnectionString()
+	if strings.TrimSpace(dsn) == "" {
+		return "", fmt.Errorf("database is not configured; set database.host/user/password/dbname (or a raw database.dsn) in config.yaml")
 	}
 	return dsn, nil
 }

@@ -30,7 +30,7 @@
 | `WriteDefault(path string) (token string, err error)` | 生成新 token 并以 `O_CREATE|O_EXCL` 原子创建首次运行 YAML（目录 0750、文件 0600，写后 fsync）。目标已存在时返回 OS 错误，不覆盖；写失败清理不完整文件 |
 
 关键默认值（`defaults()`）：`listen=127.0.0.1:8080`、`log.level=info`、`log.format=text`、
-`database.dsn=""`（运行模式必须显式设置）、`database.max_open_conns=16`、`database.max_idle_conns=8`、`database.conn_max_lifetime=30m`、`events.retention_days=30`、`engine.default_concurrency=8`、`engine.default_timeout=15m`、
+`database.host=""`、`database.port=5432`、`database.sslmode=disable`（结构化字段在 `Configured()` 为真时自动生成 DSN；也可直接给 `database.dsn`）、`database.max_open_conns=16`、`database.max_idle_conns=8`、`database.conn_max_lifetime=30m`、`events.retention_days=30`、`engine.default_concurrency=8`、`engine.default_timeout=15m`、
 `engine.default_max_attempts=3`、`policy.default_preset=normal`、`adapters.nuclei.restrict_local_network=true`、
 `adapters.katana.known_files=all`、`adapters.katana.max_pages/max_results=2000`、
 `adapters.katana.max_body_bytes=8 MiB`、`auth.access_ttl=2h`、`auth.refresh_ttl=168h`、
@@ -75,7 +75,7 @@ map，避免调用方改动污染后续加载。`WriteDefault` 是唯一写文�
 ## 已知限制与技术债
 
 - `defaults()` 与 `defaultTemplate` 靠人工同步，没有生成或比对测试。
-- SQLite 已移除；`database.dsn` 必须是 PostgreSQL 连接串。
+- SQLite 已移除；`database.dsn`（或自动生成的 DSN）必须是 PostgreSQL 连接串。
 
 ## 延伸阅读
 

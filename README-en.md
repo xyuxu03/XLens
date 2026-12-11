@@ -67,7 +67,12 @@ cp data/config.example.yaml config.yaml
 ```yaml
 listen: "127.0.0.1:8080"
 database:
-  dsn: "postgres://xlens:secret@127.0.0.1:5432/xlens?sslmode=disable"
+  host: "127.0.0.1"
+  port: 5432
+  user: "xlens"
+  password: "secret"
+  dbname: "xlens"
+  sslmode: "disable"
 ```
 
 ### 4. Start
@@ -215,7 +220,7 @@ Stages run in persisted ordinal order and in parallel within a stage; certificat
 | Setting | Purpose |
 |---|---|
 | `listen` | Shared listener for REST / SSE / MCP |
-| `database.dsn` | PostgreSQL DSN (read only from `config.yaml`) |
+| `database.host` / `port` / `user` / `password` / `dbname` | PostgreSQL connection details (DSN auto-generated; or set `database.dsn` directly) |
 | `adapters.nuclei.template_dirs` | Custom template directories; empty uses `data/nuclei/` |
 | `adapters.dnsx.resolvers` | Custom DNS resolvers |
 | `adapters.subfinder.sources` | Passive subdomain sources; disabled by default |

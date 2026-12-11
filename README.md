@@ -67,7 +67,12 @@ cp data/config.example.yaml config.yaml
 ```yaml
 listen: "127.0.0.1:8080"
 database:
-  dsn: "postgres://xlens:secret@127.0.0.1:5432/xlens?sslmode=disable"
+  host: "127.0.0.1"
+  port: 5432
+  user: "xlens"
+  password: "secret"
+  dbname: "xlens"
+  sslmode: "disable"
 ```
 
 ### 4. 启动
@@ -215,7 +220,7 @@ flowchart LR
 | 配置 | 用途 |
 |---|---|
 | `listen` | REST / SSE / MCP 共用监听地址 |
-| `database.dsn` | PostgreSQL DSN（只从 `config.yaml` 读取） |
+| `database.host` / `port` / `user` / `password` / `dbname` | PostgreSQL 连接信息（自动生成 DSN；也可用 `database.dsn` 直接给连接串） |
 | `adapters.nuclei.template_dirs` | 自定义模板目录；留空使用 `data/nuclei/` |
 | `adapters.dnsx.resolvers` | 自定义 DNS resolver |
 | `adapters.subfinder.sources` | 被动子域源，默认关闭；显式配置后启用 |

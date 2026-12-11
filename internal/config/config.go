@@ -2,6 +2,10 @@ package config
 
 import (
 	"fmt"
+	"net"
+	"net/url"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/knadh/koanf/parsers/yaml"
@@ -187,11 +191,28 @@ type LogConfig struct {
 	Format string `koanf:"format"`
 }
 
+// DatabaseConfig configures the single production PostgreSQL database. Either
+// set the structured host/port/user/password/dbname fields (recommended, the
+// DSN is generated) or provide a raw DSN. When DSN is non-empty it wins.
 type DatabaseConfig struct {
-	// DSN is the PostgreSQL connection string. XLens has exactly one
-	// production database; SQLite file paths are no longer accepted here.
+	// DSN is an optional raw PostgreSQL connection string. Prefer the
+	// structured fields below; this escape hatch is for advanced setups.
 	// Example: postgres://xlens:secret@127.0.0.1:5432/xlens?sslmode=disable
 	DSN string `koanf:"dsn"`
+	// Host is the PostgreSQL server host (default 127.0.0.1).
+	Host string `koanf:"host"`
+	// Port is the PostgreSQL server port (default 5432).
+	Port int `koanf:"port"`
+	// User is the login role.
+	User string `koanf:"user"`
+	// Password is the login password; special characters are URL-escaped
+	// automatically when the DSN is generated.
+	Password string `koanf:"password"`
+	// DBName is the database name.
+	DBName string `koanf:"dbname"`
+	// SSLMode is the libpq sslmode (default "disable"; use "require" or
+	// "verify-full" for remote/TLS connections).
+	SSLMode string `koanf:"sslmode"`
 	// MaxOpenConns bounds the shared database/sql pool (default 16).
 	MaxOpenConns int `koanf:"max_open_conns"`
 	// MaxIdleConns keeps warm connections for the workers/scheduler (default 8).
@@ -199,6 +220,54 @@ type DatabaseConfig struct {
 	// ConnMaxLifetime recycles connections so server-side failover is honored
 	// (default 30m).
 	ConnMaxLifetime time.Duration `koanf:"conn_max_lifetime"`
+}
+
+// Configured reports whether the operator has supplied any database
+// connection detail (raw DSN or structured endpoint).
+func (d DatabaseConfig) Configured() bool {
+	return strings.TrimSpace(d.DSN) != "" ||
+		strings.TrimSpace(d.Host) != "" ||
+		strings.TrimSpace(d.User) != "" ||
+		strings.TrimSpace(d.DBName) != "" ||
+		d.Password != ""
+}
+
+// ConnectionString returns the raw DSN when set, otherwise builds a
+// postgres:// URL from the structured fields. It returns "" when no connection
+// detail is configured (e.g. `version`/`usage`).
+func (d DatabaseConfig) ConnectionString() string {
+	if raw := strings.TrimSpace(d.DSN); raw != "" {
+		return raw
+	}
+	if !d.Configured() {
+		return ""
+	}
+	host := strings.TrimSpace(d.Host)
+	if host == "" {
+		host = "127.0.0.1"
+	}
+	port := d.Port
+	if port == 0 {
+		port = 5432
+	}
+	sslmode := strings.TrimSpace(d.SSLMode)
+	if sslmode == "" {
+		sslmode = "disable"
+	}
+	u := url.URL{
+		Scheme: "postgres",
+		Host:   net.JoinHostPort(host, strconv.Itoa(port)),
+		Path:   "/" + strings.TrimPrefix(d.DBName, "/"),
+	}
+	if d.Password != "" {
+		u.User = url.UserPassword(d.User, d.Password)
+	} else if d.User != "" {
+		u.User = url.User(d.User)
+	}
+	q := u.Query()
+	q.Set("sslmode", sslmode)
+	u.RawQuery = q.Encode()
+	return u.String()
 }
 
 type EngineConfig struct {
@@ -238,6 +307,12 @@ func defaults() map[string]any {
 		"log.level":                           "info",
 		"log.format":                          "text",
 		"database.dsn":                        "",
+		"database.host":                       "",
+		"database.port":                       5432,
+		"database.user":                       "",
+		"database.password":                   "",
+		"database.dbname":                     "",
+		"database.sslmode":                    "disable",
 		"database.max_open_conns":             16,
 		"database.max_idle_conns":             8,
 		"database.conn_max_lifetime":          30 * time.Minute,
@@ -313,8 +388,8 @@ func (c *Config) validate() error {
 	if c.Listen == "" {
 		return fmt.Errorf("listen is empty")
 	}
-	// database.dsn may be empty for `version`/`usage`; operational modes
-	// reject it with a clear message before connecting.
+	// The database may be unconfigured for `version`/`usage`; operational
+	// modes reject it with a clear message before connecting.
 	if c.Database.MaxOpenConns < 0 {
 		return fmt.Errorf("database.max_open_conns must be >= 0")
 	}
