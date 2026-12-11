@@ -13,10 +13,10 @@ func TestExplicitRootLayout(t *testing.T) {
 	l, err := Resolve(t.TempDir())
 	require.NoError(t, err)
 	require.False(t, l.Portable)
-	require.Equal(t, filepath.Join(l.Root, "config"), l.Config)
+	require.Equal(t, l.Root, l.Config)
 	require.Equal(t, filepath.Join(l.Root, "data"), l.Data)
-	require.Equal(t, filepath.Join(l.Root, "logs"), l.Logs)
-	require.Equal(t, filepath.Join(l.Root, "cache"), l.Cache)
+	require.Equal(t, filepath.Join(l.Root, "data", "logs"), l.Logs)
+	require.Equal(t, filepath.Join(l.Root, "data", "cache"), l.Cache)
 	require.NoError(t, l.Ensure())
 	_, err = os.Stat(l.Data)
 	require.NoError(t, err)
@@ -86,8 +86,9 @@ func TestResolveDefaultsToExecutableDir(t *testing.T) {
 	if l.Root != "" {
 		require.Equal(t, exeDir, l.Root)
 		require.Equal(t, filepath.Join(exeDir, "data"), l.Data)
-		require.Equal(t, filepath.Join(exeDir, "config"), l.Config)
-		require.Equal(t, filepath.Join(exeDir, "logs"), l.Logs)
+		require.Equal(t, exeDir, l.Config)
+		require.Equal(t, filepath.Join(exeDir, "data", "logs"), l.Logs)
+		require.Equal(t, filepath.Join(exeDir, "data", "cache"), l.Cache)
 	}
 }
 
@@ -100,7 +101,7 @@ func TestDirWritable(t *testing.T) {
 func TestConfigPath(t *testing.T) {
 	l, err := Resolve("/srv/xlens")
 	require.NoError(t, err)
-	require.Equal(t, "/srv/xlens/config/config.yaml", l.ConfigPath())
+	require.Equal(t, "/srv/xlens/config.yaml", l.ConfigPath())
 }
 
 func TestInstanceLockIsExclusiveAndReleased(t *testing.T) {

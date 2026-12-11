@@ -3,8 +3,9 @@ listen: "127.0.0.1:8080"
 # 首次部署：打开 Web 控制台注册第一个管理员账号（system_admin 存在后
 # 注册接口自动关闭）。Agent 访问请在控制台「设置 → MCP」签发 MCP token。
 
-# 运行目录：留空 = 可执行文件所在目录下的 config/data/logs/cache（自包含、
-# 可整体搬迁；仅当该目录不可写时回退到平台标准位置）。
+# 运行目录：留空 = 可执行文件所在目录（config.yaml 与二进制同级，运行状态
+# 收在 data/logs、data/cache 下；自包含、可整体搬迁；仅当该目录不可写时
+# 回退到平台标准位置）。
 # 填写则收拢到该路径，例如 "./data" 或 "/var/lib/xlens"。
 # data_dir: "./data"
 

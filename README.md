@@ -91,7 +91,7 @@ xlens-1.0.1-linux-amd64/
     └── nuclei/
 ```
 
-`config.yaml`、`logs/`、`cache/` 在首次启动时创建，不需要 `/opt`、`/var/lib` 或 systemd 安装。
+`config.yaml`（与二进制同级）、`data/logs/`、`data/cache/` 在首次启动时创建，不需要 `/opt`、`/var/lib` 或 systemd 安装。
 
 ### 从源码构建
 

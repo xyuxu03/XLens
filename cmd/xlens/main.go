@@ -129,7 +129,7 @@ func usage() {
 	fmt.Fprintln(os.Stderr, "  restore  offline pg_restore: --input FILE (server must be stopped)")
 	fmt.Fprintln(os.Stderr, "  version  print the version")
 	fmt.Fprintln(os.Stderr, "web flags: --port N (listen port)  --host H (bind host, e.g. 0.0.0.0)")
-	fmt.Fprintln(os.Stderr, "           --data-dir DIR (writable data root; config at DIR/config/config.yaml)")
+	fmt.Fprintln(os.Stderr, "           --data-dir DIR (writable data root; config at DIR/config.yaml)")
 	fmt.Fprintln(os.Stderr, "           --config FILE (explicit config file)")
 }
 
@@ -139,7 +139,7 @@ func usage() {
 // rotating file) logging. args is the flag slice of the running mode (may be
 // nil for the bare web run).
 func registerBootFlags(fs *flag.FlagSet) (configPath, dataDir *string) {
-	configPath = fs.String("config", "", "config file (default: <config dir>/config.yaml, then ./config.yaml)")
+	configPath = fs.String("config", "", "config file (default: <root>/config.yaml beside the binary, then ./config.yaml)")
 	dataDir = fs.String("data-dir", "", "root for config/data/logs/cache (overrides portable/platform layout)")
 	return configPath, dataDir
 }
@@ -157,7 +157,8 @@ func boot(fs *flag.FlagSet, args []string) (*config.Config, *dirs.Layout, *slog.
 		os.Exit(1)
 	}
 
-	// Locate the config: --config > layout config dir > ./config.yaml (cwd).
+	// Locate the config: --config > <root>/config.yaml beside the binary >
+	// ./config.yaml (cwd).
 	cfgPath := ""
 	switch {
 	case *cfgFlag != "":
@@ -177,11 +178,10 @@ func boot(fs *flag.FlagSet, args []string) (*config.Config, *dirs.Layout, *slog.
 		}
 		c = loaded
 	} else {
-		// First run with no config anywhere: release the yaml into the
-		// resolved layout's config dir (the executable-side self-contained
-		// ./config by default) when that directory is writable. Otherwise
-		// fall back to the resolved layout, whose failure carries the
-		// writable-root hint.
+		// First run with no config anywhere: write config.yaml directly
+		// beside the binary (the resolved root) when that directory is
+		// writable. Otherwise fall back to the resolved layout, whose
+		// failure carries the writable-root hint.
 		target := layout.ConfigPath()
 		cfgPath = target
 		if err := config.WriteDefault(target); err == nil {

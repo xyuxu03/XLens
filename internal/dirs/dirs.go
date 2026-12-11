@@ -1,21 +1,23 @@
 // Package dirs resolves the XLens runtime directories (config / data / logs /
-// cache). XLens is a single-binary, self-contained tool: by default all four
-// directories live UNDER THE EXECUTABLE'S OWN DIRECTORY, so dropping the
-// binary anywhere yields a self-contained <dir>/{config,data,logs,cache} —
-// never scattered into the user's home (~/.config, ~/.local/share) or system
-// paths (/var/lib). This matches the sibling Xshell product's project-dir
-// style and keeps the tool portable / snapshottable as one tree.
+// cache). XLens is a single-binary, self-contained tool: by default the
+// config file sits directly beside the executable and all mutable runtime
+// state lives under <root>/data:
+//
+//	<root>/config.yaml
+//	<root>/data/{fingerprints,cdn,dicts,nuclei}
+//	<root>/data/logs/xlens.log
+//	<root>/data/cache/nuclei/
+//
+// Dropping the binary anywhere therefore yields a self-contained tree — never
+// scattered into the user's home (~/.config, ~/.local/share) or system paths
+// (/var/lib). This matches the sibling Xshell product's project-dir style and
+// keeps the tool portable / snapshottable as one tree.
 //
 // Resolution order for the root:
 //  1. explicit root: --data-dir flag > data_dir in config
-//  2. portable marker beside the executable (config/ or config.yaml /
-//     xlens.yaml) — kept for backward compatibility, identical result to
-//     the default below
+//  2. portable marker beside the executable (config.yaml / legacy xlens.yaml,
+//     or a legacy config/ directory) — identical result to the default below
 //  3. executable directory (the default)
-//
-// With an explicit/portable/default root, all four directories live under it:
-//
-//	<root>/config  <root>/data  <root>/logs  <root>/cache
 //
 // The platform-standard layout (XDG / %AppData% / ~/Library) is only used as
 // a last-resort fallback when the executable directory is not writable.
@@ -32,7 +34,9 @@ import (
 type Layout struct {
 	// Root is the explicit/portable/default root ("" for the platform-standard
 	// fallback, where each directory lives in its own platform location).
-	Root     string
+	Root string
+	// Config is the directory that holds config.yaml. For the portable layout
+	// it is the root itself (config.yaml sits next to the binary).
 	Config   string
 	Data     string
 	Logs     string
@@ -70,16 +74,17 @@ func Resolve(explicitRoot string) (*Layout, error) {
 // layoutUnder builds the explicit/portable layout under root.
 func layoutUnder(root string, portable bool) *Layout { return LayoutUnder(root, portable) }
 
-// LayoutUnder builds a portable layout under root: config/, data/, logs/,
-// cache/ all live directly beneath it (the Spring-Boot-style project
-// directory used by --data-dir and the first-boot binary-side bootstrap).
+// LayoutUnder builds a portable layout under root: config.yaml sits directly
+// beside the binary and all mutable state lives under data/ (rules, logs,
+// cache). This keeps the top level to exactly two entries: the binary and
+// data/.
 func LayoutUnder(root string, portable bool) *Layout {
 	return &Layout{
 		Root:     root,
-		Config:   filepath.Join(root, "config"),
+		Config:   root,
 		Data:     filepath.Join(root, "data"),
-		Logs:     filepath.Join(root, "logs"),
-		Cache:    filepath.Join(root, "cache"),
+		Logs:     filepath.Join(root, "data", "logs"),
+		Cache:    filepath.Join(root, "data", "cache"),
 		Portable: portable,
 	}
 }

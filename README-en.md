@@ -91,7 +91,7 @@ xlens-1.0.1-linux-amd64/
     └── nuclei/
 ```
 
-`config.yaml`, `logs/`, and `cache/` are created on first start; no `/opt`, `/var/lib`, or systemd install is required.
+`config.yaml` (beside the binary), `data/logs/`, and `data/cache/` are created on first start; no `/opt`, `/var/lib`, or systemd install is required.
 
 ### Build from source
 

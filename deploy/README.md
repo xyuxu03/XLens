@@ -13,9 +13,9 @@
 - PostgreSQL 14+（推荐 16/18），已创建独立数据库与账号。
 - 宿主机或可连通的 PostgreSQL 客户端工具 `pg_dump` / `pg_restore`
   （仅备份/恢复命令需要；运行服务本身不调用它们）。
-- 一个可写的便携根目录（二进制所在目录），用于 `config/`、`data/`、`logs/`、
-  `cache/`、`auth-secret`、备份和实例锁。数据库并发由 PostgreSQL 负责；本地文件
-  并发仍由 `data/.xlens.lock` 的 flock 保护。
+- 一个可写的便携根目录（二进制所在目录），用于 `config.yaml`、`data/`
+  （规则、`data/logs/`、`data/cache/`、`auth-secret`、备份和实例锁）。
+  数据库并发由 PostgreSQL 负责；本地文件并发仍由 `data/.xlens.lock` 的 flock 保护。
 - 可选：Chrome/Chromium（页面截图）；Nuclei 模板与规则数据（缺失时启动告警、相应能力降级）。
 
 最小初始化示例（在 PostgreSQL 主机执行）：
@@ -69,17 +69,15 @@ cp data/config.example.yaml config.yaml
 ```text
 <root>/
 ├── xlens
-├── config.yaml
-├── data/        # rules + 运行期 auth-secret/lock
-├── logs/
-└── cache/
+├── config.yaml  # 与二进制同级
+└── data/        # 规则 + logs/ + cache/ + 运行期 auth-secret/lock
 ```
 
 `config.yaml` 中的 `database.dsn` 是唯一来源；XLens 不读取环境变量。
 `data/nuclei/` 直接递归加载完整模板，不需要启动时复制。
 
 启动顺序：
-1. 读取 `<data>/config/config.yaml`；
+1. 读取 `<root>/config.yaml`（二进制同目录）；
 2. 获取 `<data>/.xlens.lock`（防止同一数据目录启动两个进程）；
 3. 连接 PostgreSQL（拒绝只读副本），执行 goose 迁移（`migrations_pg`）；
 4. 从 `<data>/` 加载规则并灌入数据库；
@@ -189,7 +187,7 @@ pg_dump --format=custom --no-owner --no-privileges \
   损坏或越界；修复/删除该行后重启（不会静默回退默认值）。
 - **连接失败 / 只读副本**：检查 DSN、防火墙、`pg_is_in_recovery()`；
   只读副本会被拒绝启动。
-- **迁移失败**：查看 `logs/xlens.log`，确认数据库账号有 DDL 权限；
+- **迁移失败**：查看 `data/logs/xlens.log`，确认数据库账号有 DDL 权限；
   修复后重试，已成功的 goose 版本不会重复执行。
 - **备份失败**：确认 `pg_dump` 在 PATH 中、DSN 可连、目标目录可写；
   失败不会留下半份备份，也不会覆盖已有文件。
