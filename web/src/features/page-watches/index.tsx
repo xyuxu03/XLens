@@ -49,20 +49,21 @@ export function PageWatchesPage({ projectId }: PageWatchesPageProps) {
     value: project.id,
   }))
 
-  const [selectedProjectId, setSelectedProjectId] = useState(
-    projectId ?? projectOptions[0]?.value ?? ''
-  )
+  // 项目列表是异步加载的，挂载时 projectOptions 一定为空；因此不能用它
+  // 初始化 state（否则空 project_id 会立刻发请求并显示 422 加载失败）。
+  // 这里以“显式选择 → URL 锚点 → 列表首项”推导有效项目，列表到达后
+  // 自动落到首项；未选中/没有项目时 usePageWatches 保持 disabled。
+  const [selectedProjectId, setSelectedProjectId] = useState(projectId ?? '')
+  const effectiveProjectId =
+    selectedProjectId || projectId || projectOptions[0]?.value || ''
   const [page, setPage] = useState(0)
   const pageSize = 20
 
-  const watchesParams: Api.PageWatch.WatchListParams = useMemo(
-    () => ({
-      project_id: selectedProjectId,
-      limit: pageSize,
-      offset: page * pageSize,
-    }),
-    [selectedProjectId, page]
-  )
+  const watchesParams: Api.PageWatch.WatchListParams = {
+    project_id: effectiveProjectId,
+    limit: pageSize,
+    offset: page * pageSize,
+  }
   const watchesQuery = usePageWatches(watchesParams)
   const pageData = Array.isArray(watchesQuery.data)
     ? { items: watchesQuery.data, total: watchesQuery.data.length }
@@ -131,7 +132,7 @@ export function PageWatchesPage({ projectId }: PageWatchesPageProps) {
 
   const chips: FilterChip[] = []
   const activeProject = projectOptions.find(
-    (option) => option.value === selectedProjectId
+    (option) => option.value === effectiveProjectId
   )
   if (activeProject) {
     chips.push({
@@ -140,6 +141,14 @@ export function PageWatchesPage({ projectId }: PageWatchesPageProps) {
       onRemove: () => undefined,
     })
   }
+
+  const emptyMessage = projectsQuery.isLoading
+    ? '正在加载项目…'
+    : projectsQuery.isSuccess && projectOptions.length === 0
+      ? '暂无项目：请先创建项目后查看页面监控'
+      : effectiveProjectId
+        ? '当前项目暂无监控目标'
+        : '请选择项目后查看监控'
 
   return (
     <Main className='flex flex-1 flex-col gap-4 sm:gap-6'>
@@ -165,9 +174,7 @@ export function PageWatchesPage({ projectId }: PageWatchesPageProps) {
         isFetching={watchesQuery.isFetching}
         error={watchesQuery.error}
         onRetry={() => void watchesQuery.refetch()}
-        emptyMessage={
-          selectedProjectId ? '当前项目暂无监控目标' : '请选择项目后查看监控'
-        }
+        emptyMessage={emptyMessage}
         onRowClick={(watch) => setDetailWatch(watch)}
         filtersSlot={
           <FilterBar filters={[]}>
@@ -175,7 +182,7 @@ export function PageWatchesPage({ projectId }: PageWatchesPageProps) {
               <div className='flex items-center gap-2'>
                 <Label htmlFor='watch-project'>项目</Label>
                 <Select
-                  value={selectedProjectId}
+                  value={effectiveProjectId}
                   onValueChange={(value) => {
                     setSelectedProjectId(value)
                     setPage(0)
@@ -200,13 +207,13 @@ export function PageWatchesPage({ projectId }: PageWatchesPageProps) {
           <>
             <AssetsExportButton
               params={{
-                project_id: selectedProjectId || undefined,
+                project_id: effectiveProjectId || undefined,
                 type: ['url', 'webapp'],
               }}
               basename={`page-watches-${activeProject?.label ?? 'assets'}`}
               disabled={pageData.total === 0}
             />
-            {canWrite && selectedProjectId ? (
+            {canWrite && effectiveProjectId ? (
               <Button
                 type='button'
                 size='sm'
@@ -224,7 +231,7 @@ export function PageWatchesPage({ projectId }: PageWatchesPageProps) {
         detailSlot={
           <WatchDetailSheet
             watches={detailWatch}
-            projectId={detailWatch?.project_id ?? selectedProjectId}
+            projectId={detailWatch?.project_id ?? effectiveProjectId}
             canViewBody={canViewBody}
             onOpenChange={(open) => {
               if (!open) setDetailWatch(null)
@@ -241,7 +248,7 @@ export function PageWatchesPage({ projectId }: PageWatchesPageProps) {
           if (!open) setEditingWatch(null)
         }}
         watch={editingWatch}
-        projectId={selectedProjectId}
+        projectId={effectiveProjectId}
         onSubmit={(payload) => void submitWatch(payload)}
         saving={mutations.create.isPending || mutations.update.isPending}
       />

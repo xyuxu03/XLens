@@ -14,12 +14,13 @@ import {
 import { toast } from 'sonner'
 import { getErrorMessage } from '@/lib/handle-server-error'
 
-/** watch 列表（服务端分页包络） */
+/** watch 列表（服务端分页包络）。空 project_id 后端会 422，前端不发起。 */
 export function usePageWatches(params: Api.PageWatch.WatchListParams) {
   return useQuery({
     queryKey: queryKeys.pageWatches.list(params),
     queryFn: () => fetchListPageWatches({ ...params, with_total: true }),
     placeholderData: (previous) => previous,
+    enabled: Boolean(params.project_id?.trim()),
   })
 }
 
@@ -35,7 +36,7 @@ export function useWatchObservations(
         project_id: projectId ?? '',
         limit: 50,
       }),
-    enabled: Boolean(watchId),
+    enabled: Boolean(watchId && projectId?.trim()),
   })
 }
 
@@ -116,7 +117,7 @@ export function useWatchLatestBody(
       projectId ?? '',
     ],
     queryFn: () => fetchWatchLatestContent(watchId!, projectId ?? ''),
-    enabled: (enabled ?? true) && Boolean(watchId),
+    enabled: (enabled ?? true) && Boolean(watchId && projectId?.trim()),
   })
 }
 
@@ -140,7 +141,10 @@ export function useObservationBody(
         observationId ?? 0,
         projectId ?? ''
       ),
-    enabled: (enabled ?? true) && Boolean(watchId) && observationId !== null,
+    enabled:
+      (enabled ?? true) &&
+      Boolean(watchId && projectId?.trim()) &&
+      observationId !== null,
   })
 }
 
@@ -166,6 +170,6 @@ export function useWatchDiff(
         ...(from !== null && from !== undefined ? { from } : {}),
         ...(to !== null && to !== undefined ? { to } : {}),
       }),
-    enabled: (enabled ?? true) && Boolean(watchId),
+    enabled: (enabled ?? true) && Boolean(watchId && projectId?.trim()),
   })
 }

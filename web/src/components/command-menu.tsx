@@ -51,7 +51,9 @@ export function CommandMenu() {
                         key={`${navItem.url}-${i}`}
                         value={navItem.title}
                         onSelect={() => {
-                          runCommand(() => navigate({ to: navItem.url }))
+                          runCommand(() =>
+                            navigate({ to: navItem.url, viewTransition: true })
+                          )
                         }}
                       >
                         <div className='flex size-4 items-center justify-center'>
@@ -66,7 +68,9 @@ export function CommandMenu() {
                       key={`${navItem.title}-${subItem.url}-${i}`}
                       value={`${navItem.title}-${subItem.title}`}
                       onSelect={() => {
-                        runCommand(() => navigate({ to: subItem.url }))
+                        runCommand(() =>
+                          navigate({ to: subItem.url, viewTransition: true })
+                        )
                       }}
                     >
                       <div className='flex size-4 items-center justify-center'>

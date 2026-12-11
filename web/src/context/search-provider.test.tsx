@@ -135,7 +135,12 @@ describe('SearchProvider and CommandMenu', () => {
 
     await userEvent.click(screen.getByText('扫描任务'))
 
-    expect(mocks.navigate).toHaveBeenCalledWith({ to: '/scans' })
+    // The command menu jumps between pages, so its navigate calls carry
+    // viewTransition for the shell's position-stable commit crossfade.
+    expect(mocks.navigate).toHaveBeenCalledWith({
+      to: '/scans',
+      viewTransition: true,
+    })
     await expect
       .element(screen.getByPlaceholder(COMMAND_MENU_PLACEHOLDER))
       .not.toBeInTheDocument()
@@ -150,7 +155,10 @@ describe('SearchProvider and CommandMenu', () => {
 
     await userEvent.click(getByRole('option', { name: '系统设置' }))
 
-    expect(mocks.navigate).toHaveBeenCalledWith({ to: '/settings' })
+    expect(mocks.navigate).toHaveBeenCalledWith({
+      to: '/settings',
+      viewTransition: true,
+    })
     await expect
       .element(getByPlaceholder(COMMAND_MENU_PLACEHOLDER))
       .not.toBeInTheDocument()

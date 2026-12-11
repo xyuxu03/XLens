@@ -90,3 +90,42 @@
     height: 0;
   }
 }
+
+/* View Transitions: a position-stable crossfade for SPA route changes. The
+   shell's nav links (sidebar / command menu) navigate with `viewTransition`,
+   so the browser snapshots the outgoing page and keeps it painted until the
+   new route has committed — no unmount flash or mid-commit reflow. */
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation-duration: 200ms;
+  animation-timing-function: ease;
+}
+::view-transition-old(root) {
+  animation-name: vt-fade-out;
+}
+::view-transition-new(root) {
+  animation-name: vt-fade-in;
+}
+@keyframes vt-fade-out {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
+}
+@keyframes vt-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  ::view-transition-old(root),
+  ::view-transition-new(root) {
+    animation: none;
+  }
+}
