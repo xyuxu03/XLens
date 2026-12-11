@@ -22,7 +22,7 @@ func TestListCapabilitiesConcurrentVulnRefresh(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	svc := testServices(storagetest.Open(t))
-	svc.VulnTemplateDirs = []string{"rules/nuclei"}
+	svc.VulnTemplateDirs = []string{"nuclei"}
 
 	server := NewServerWithPolicy(svc, "test", nil)
 	clientTransport, serverTransport := sdkmcp.NewInMemoryTransports()
@@ -42,7 +42,7 @@ func TestListCapabilitiesConcurrentVulnRefresh(t *testing.T) {
 		defer close(refreshDone)
 		for i := 0; i < 50; i++ {
 			svc.SetVulnConfigured(i%2 == 0)
-			svc.EnsureVulnTemplateDir("rules/nuclei")
+			svc.EnsureVulnTemplateDir("nuclei")
 			svc.EnsureVulnTemplateDir("custom-rules")
 		}
 	}()
@@ -68,5 +68,5 @@ func TestListCapabilitiesConcurrentVulnRefresh(t *testing.T) {
 
 	// Duplicate-root guard: the refreshed runtime lists each dir once.
 	_, dirs := svc.VulnRuntime()
-	require.Equal(t, []string{"rules/nuclei", "custom-rules"}, dirs)
+	require.Equal(t, []string{"nuclei", "custom-rules"}, dirs)
 }

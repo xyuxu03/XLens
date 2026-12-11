@@ -9,7 +9,7 @@ import (
 
 // wordlist.txt is the directory/content fuzzing wordlist (~1.3k entries,
 // sourced from ARL's file_top_2000 dictionary). It is loaded from
-// <data>/rules/dicts/fuzz-paths.txt at runtime; it is no longer embedded.
+// <data>/dicts/fuzz-paths.txt at runtime; it is no longer embedded.
 // It is the ADAPTER fallback only: the platform "web-dir" dictionary rides
 // the query (FuzzQuery.Words) and wins whenever it is non-empty.
 

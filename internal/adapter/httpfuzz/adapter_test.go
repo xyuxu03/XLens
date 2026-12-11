@@ -75,10 +75,10 @@ func TestFuzzQueryWordsFallbackToDefaultWordlist(t *testing.T) {
 	// Install a rule-data loader pointing at the repo's fuzz-paths.txt so
 	// the runtime rule-loading path works in tests.
 	dataDir := t.TempDir()
-	require.NoError(t, os.MkdirAll(filepath.Join(dataDir, "rules", "dicts"), 0o755))
+	require.NoError(t, os.MkdirAll(filepath.Join(dataDir, "dicts"), 0o755))
 	wl, err := os.ReadFile("../../rules-data/dicts/fuzz-paths.txt")
 	require.NoError(t, err)
-	require.NoError(t, os.WriteFile(filepath.Join(dataDir, "rules", "dicts", "fuzz-paths.txt"), wl, 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(dataDir, "dicts", "fuzz-paths.txt"), wl, 0o644))
 	SetRuleLoader(rulesdata.New(dataDir, nil))
 
 	// An empty query wordlist falls back to the embedded seed dictionary;

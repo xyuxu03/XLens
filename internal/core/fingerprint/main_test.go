@@ -19,7 +19,7 @@ func TestMain(m *testing.M) {
 	}
 	defer os.RemoveAll(dataDir)
 
-	rulesDir := filepath.Join(dataDir, "rules")
+	rulesDir := dataDir
 	if err := os.MkdirAll(rulesDir, 0o755); err != nil {
 		panic(err)
 	}

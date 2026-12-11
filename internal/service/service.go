@@ -102,7 +102,7 @@ type Services struct {
 	// go through VulnRuntime and mutations through EnsureVulnTemplateDir.
 	VulnTemplateDirs []string
 	// VulnTemplateRoot is the default on-disk template root
-	// (<data>/rules/nuclei). The upload endpoint extracts into it and
+	// (<data>/nuclei). The upload endpoint extracts into it and
 	// refreshes VulnTemplateDirs/VulnConfigured in place (no restart
 	// required). It is written once at startup and never mutated, so
 	// unsynchronized reads are safe.

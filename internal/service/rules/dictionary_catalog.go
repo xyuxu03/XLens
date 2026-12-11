@@ -34,7 +34,7 @@ type DictionaryDef struct {
 	// Kind is the stored entry kind for wordlists ("entry"); empty for the
 	// credential family (which stores username/password rows).
 	Kind string `json:"kind"`
-	// Seed paths are rules-data assets under <data>/rules/, read via the
+	// Seed paths are rules-data assets under <data>/, read via the
 	// rulesdata loader at boot (Seed) and on explicit Reset.
 	EntrySeeds    []string `json:"-"`
 	UsernameSeeds []string `json:"-"`

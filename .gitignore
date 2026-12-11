@@ -6,13 +6,15 @@ dist/
 *.test
 *.out
 coverage/
+node_modules/
 /.env
 config.yaml
 xlens.yaml
 tmp/
 
 # only the top-level runtime data directory is ignored — rule assets now ship
-# as loose files under data/rules/ (loaded at boot, not go:embed'd)
+# as loose files under data/ (fingerprints/, cdn/, dicts/, nuclei/; loaded at
+# boot, not go:embed'd)
 /data/
 
 # nuclei writes per-run template/reporting config into a local data tree

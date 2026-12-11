@@ -548,12 +548,12 @@ func buildRuntime(ctx context.Context, c *config.Config, layout *dirs.Layout, lo
 	}
 	svc.VulnConfigured = vulnConfigured
 	svc.VulnTemplateDirs = vulnTemplateDirs
-	svc.VulnTemplateRoot = filepath.Join(layout.Data, "rules", "nuclei")
+	svc.VulnTemplateRoot = filepath.Join(layout.Data, "nuclei")
 	svc.System = platform.NewSystemService(db, "postgres", layout.Data, version.Version).WithVulnConfigured(vulnConfigured)
 	svc.Fingerprints = rules.NewFingerprintService(store)
 	reduce.SetTechnologyMatcher(svc.Fingerprints.Match)
 	// Prime fresh deployments with Nuclei templates and fingerprints; custom
-	// namespaces are preserved. Rule data is loaded from <data>/rules/
+	// namespaces are preserved. Rule data is loaded from <data>/
 	// (shipped in the portable release data bundle). Dictionary seeds are
 	// replayed into PostgreSQL right after (DictionaryService.Seed).
 	ruleLoader := rulesdata.New(layout.Data, log)
@@ -1093,7 +1093,7 @@ func buildExecutors(c *config.Config, layout *dirs.Layout, outputs exec.OutputSt
 		HostThreads:          c.Adapters.Nuclei.HostThreads,
 		Timeout:              c.Adapters.Nuclei.Timeout,
 		RestrictLocalNetwork: c.Adapters.Nuclei.RestrictLocalNetwork,
-		DefaultTemplateRoot:  filepath.Join(layout.Data, "rules", "nuclei"),
+		DefaultTemplateRoot:  filepath.Join(layout.Data, "nuclei"),
 	}, log)
 	closers = append(closers, vulnAd.Close)
 	// Brute force is pure-Go word×root dictionary expansion (CGO_ENABLED=0,
@@ -1229,7 +1229,7 @@ func execCaps(execs map[string]model.Executor) map[string]struct{} {
 // templates are actually available.
 //
 // Single config knob: adapters.nuclei.template_dirs. Empty = the default
-// convention path <data>/rules/nuclei/ (the unified template-library root;
+// convention path <data>/nuclei/ (the unified template-library root;
 // the release places full upstream and curated templates directly there).
 // nuclei loads recursively, so http/ dns/ dast/ ... subdirs work as-is.
 // If the resolved directories hold no
@@ -1245,7 +1245,7 @@ func resolveNucleiTemplateDirs(c *config.Config, layout *dirs.Layout, log *slog.
 		}
 		// Resolve symlinks to an absolute real path: nuclei's template
 		// loader doesn't follow symlink directories, and a common install
-		// symlinks data/rules/nuclei to a checkout elsewhere. Without
+		// symlinks data/nuclei to a checkout elsewhere. Without
 		// this the engine loads 0 templates from a valid-looking dir.
 		if real, err := filepath.EvalSymlinks(d); err == nil {
 			d = real
@@ -1259,10 +1259,10 @@ func resolveNucleiTemplateDirs(c *config.Config, layout *dirs.Layout, log *slog.
 		dirs = append(dirs, d)
 	}
 
-	// Explicit config wins; otherwise fall back to <data>/rules/nuclei.
+	// Explicit config wins; otherwise fall back to <data>/nuclei.
 	configured := c.Adapters.Nuclei.TemplateDirs
 	if len(configured) == 0 {
-		configured = []string{filepath.Join(layout.Data, "rules", "nuclei")}
+		configured = []string{filepath.Join(layout.Data, "nuclei")}
 	}
 	for _, d := range configured {
 		if hasYAMLFiles(d) {
@@ -1272,7 +1272,7 @@ func resolveNucleiTemplateDirs(c *config.Config, layout *dirs.Layout, log *slog.
 
 	if len(dirs) == 0 {
 		log.Error("nuclei has NO templates — vuln_scan is disabled",
-			"hint", "drop a nuclei-templates release into "+filepath.Join(layout.Data, "rules", "nuclei")+
+			"hint", "drop a nuclei-templates release into "+filepath.Join(layout.Data, "nuclei")+
 				" (nuclei loads subdirs recursively), or set adapters.nuclei.template_dirs to a checkout path")
 		return nil, false
 	}
@@ -1288,7 +1288,7 @@ func hasYAMLFiles(dir string) bool {
 	if err != nil || !info.IsDir() {
 		return false
 	}
-	// Resolve symlinks: a common install is to symlink data/rules/nuclei
+	// Resolve symlinks: a common install is to symlink data/nuclei
 	// to a checkout elsewhere. filepath.WalkDir does NOT follow symlink
 	// directories (Go stdlib behavior), so the walk would see the symlink
 	// as a single entry and miss the .yaml files inside. EvalSymlinks

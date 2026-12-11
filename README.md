@@ -85,7 +85,10 @@ xlens-1.0.1-linux-amd64/
 ├── xlens
 └── data/
     ├── config.example.yaml
-    └── rules/
+    ├── fingerprints/
+    ├── cdn/
+    ├── dicts/
+    └── nuclei/
 ```
 
 `config.yaml`、`logs/`、`cache/` 在首次启动时创建，不需要 `/opt`、`/var/lib` 或 systemd 安装。
@@ -150,12 +153,12 @@ cd web && pnpm dev    # 前端 :5173
 
 | 路径 | 内容 |
 |---|---|
-| `data/rules/nuclei/` | **14,910** 个 YAML；社区 14,633、自收集 277；含 **251** 个 DAST 模板 |
-| `data/rules/fingerprints/` | `webapp.json` 8,769 条 + 43 条精选指纹 |
-| `data/rules/dicts/` | 子域爆破 19,706 条、Web 目录 1,345 条、弱口令用户名 58 个 / 密码 291 个 |
-| `data/rules/cdn/` | 20 条 CDN 后缀规则 |
+| `data/nuclei/` | **14,910** 个 YAML；社区 14,633、自收集 277；含 **251** 个 DAST 模板 |
+| `data/fingerprints/` | `webapp.json` 8,769 条 + 43 条精选指纹 |
+| `data/dicts/` | 子域爆破 19,706 条、Web 目录 1,345 条、弱口令用户名 58 个 / 密码 291 个 |
+| `data/cdn/` | 20 条 CDN 后缀规则 |
 
-模板库会递归加载 `http/`、`dns/`、`dast/`、`workflows/` 等子目录。控制台「规则库 → 模板同步」可以在线更新官方模板，也可以直接替换 `data/rules/nuclei/`。
+模板库会递归加载 `http/`、`dns/`、`dast/`、`workflows/` 等子目录。控制台「规则库 → 模板同步」可以在线更新官方模板，也可以直接替换 `data/nuclei/`。
 
 ## MCP
 
@@ -213,7 +216,7 @@ flowchart LR
 |---|---|
 | `listen` | REST / SSE / MCP 共用监听地址 |
 | `database.dsn` | PostgreSQL DSN（只从 `config.yaml` 读取） |
-| `adapters.nuclei.template_dirs` | 自定义模板目录；留空使用 `data/rules/nuclei/` |
+| `adapters.nuclei.template_dirs` | 自定义模板目录；留空使用 `data/nuclei/` |
 | `adapters.dnsx.resolvers` | 自定义 DNS resolver |
 | `adapters.subfinder.sources` | 被动子域源，默认关闭；显式配置后启用 |
 | `adapters.runtime_crawl.chrome_path` | 本地 Chrome/Chromium 路径；留空自动探测 |

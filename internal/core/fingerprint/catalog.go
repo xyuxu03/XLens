@@ -3,7 +3,7 @@
 // builtin.go/fscan.go; this file only flattens the corpus for the read-only
 // "fingerprint library" view in the console.
 //
-// The corpus is loaded from <data>/rules/fingerprints/webapp.json at runtime
+// The corpus is loaded from <data>/fingerprints/webapp.json at runtime
 // via the rule-data loader; Catalog returns an empty slice when the data
 // bundle is not installed.
 package fingerprint

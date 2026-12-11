@@ -25,7 +25,7 @@
 | `discovery` / `recon` | 发现编排与固定 Recipe 定义 |
 | `enrich` | 资产富化：ICP 备案、GitHub 代码泄露、NVD CVE |
 | `notify` | 通知渠道（WPS 群机器人 webhook 等） |
-| `rules-data` / `rulesdata` | 指纹语料、字典、Nuclei 种子模板（交付包外置于 `<data>/rules/`） |
+| `rules-data` / `rulesdata` | 指纹语料、字典、Nuclei 种子模板（交付包外置于 `<data>/`） |
 | `storage` | PostgreSQL 存储实现、备份/恢复、worker 计划持久化 |
 | `webui` | 内嵌控制台静态资源 |
 

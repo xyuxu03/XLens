@@ -17,7 +17,7 @@ import (
 )
 
 // seedAssets loads bundled rule-data assets (dictionaries, Nuclei seed
-// templates, fingerprint/CDN JSON) from <data>/rules/ instead of embedding
+// templates, fingerprint/CDN JSON) from <data>/ instead of embedding
 // them in the binary. A fresh binary without the rule bundle boots with
 // empty data sets (logged once) rather than crashing.
 var seedAssets *rulesdata.Loader
@@ -28,7 +28,7 @@ var seedAssets *rulesdata.Loader
 func UseSeedAssets(loader *rulesdata.Loader) { seedAssets = loader }
 
 // SeedBuiltinRuleAssets loads bundled rule data on every boot. Nuclei templates
-// already live directly in <data>/rules/nuclei alongside the binary's data
+// already live directly in <data>/nuclei alongside the binary's data
 // bundle, so there is no secondary template namespace or boot-time copy.
 // Dictionary seeding is owned by DictionaryService.Seed.
 func SeedBuiltinRuleAssets(ctx context.Context, loader *rulesdata.Loader, templateRoot string, cdns *CDNService, fps *FingerprintService) (map[string]int, error) {

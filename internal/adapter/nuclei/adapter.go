@@ -208,7 +208,7 @@ func (a *Adapter) Scan(ctx context.Context, q capability.VulnScanQuery, emit fun
 		}
 	}
 	if len(dirs) == 0 {
-		return fmt.Errorf("no nuclei templates configured (adapters.nuclei.template_dirs, or drop them into <data>/rules/nuclei/)")
+		return fmt.Errorf("no nuclei templates configured (adapters.nuclei.template_dirs, or drop them into <data>/nuclei/)")
 	}
 	severities := q.Severities
 	if len(severities) == 0 && a.cfg.Severities != "" {

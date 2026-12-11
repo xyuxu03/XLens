@@ -27,7 +27,7 @@ func newDictionaryRouter(t *testing.T) *Router {
 	// assets so Seed finds the seeds exactly like a release deployment would
 	// (the rules package's TestMain does not run inside this test binary).
 	dataDir := t.TempDir()
-	dst := filepath.Join(dataDir, "rules")
+	dst := dataDir
 	require.NoError(t, os.MkdirAll(dst, 0o755))
 	copyRulesData(t, filepath.Join("..", "rules-data"), dst)
 	rules.UseSeedAssets(rulesdata.New(dataDir, nil))

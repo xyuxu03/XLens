@@ -12,7 +12,7 @@
 | 文件 | 职责一句 |
 |---|---|
 | adapter.go | `New`/`Configured`/`Fuzz`/`fuzzRoot`/`baseline`/`probe`、代理与 TLS 客户端构建 |
-| wordlist.go | 内置种子词表（运行时从 `<data>/rules/dicts/fuzz-paths.txt` 读取）与 `DefaultWordlist`/`parseWordlist`（查询空词表时的兜底） |
+| wordlist.go | 内置种子词表（运行时从 `<data>/dicts/fuzz-paths.txt` 读取）与 `DefaultWordlist`/`parseWordlist`（查询空词表时的兜底） |
 | adapter_test.go | 命中路径、跳过 baseline/通配、默认词表回退 |
 
 ## 对外契约（Use this package）

@@ -1,6 +1,6 @@
 // Package fingerprint built-in rules ported from ARL-Next's webapp.json.
 //
-// The unified corpus is loaded from <data>/rules/fingerprints/webapp.json at
+// The unified corpus is loaded from <data>/fingerprints/webapp.json at
 // runtime (installed by the release rule bundle); it is no longer embedded in
 // the binary. A missing file degrades to an empty built-in matcher.
 package fingerprint

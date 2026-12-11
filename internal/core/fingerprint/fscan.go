@@ -1,7 +1,7 @@
 // fscan dataset: normalized web fingerprints ported from fscan's
 // web_fingerprint_v4.json (itself a merge of community nuclei-style rules).
 //
-// The corpus is loaded from <data>/rules/fingerprints/webapp.json at runtime
+// The corpus is loaded from <data>/fingerprints/webapp.json at runtime
 // (the unified ARL+fscan file); it is no longer embedded in the binary. A
 // missing file degrades to an empty matcher.
 //

@@ -741,7 +741,7 @@ func (r *Router) resetDictionary(c *gin.Context) {
 }
 
 // ---------------------------------------------------------------------------
-// 模板上传管理：官方 release zip / 单个 YAML → <data>/rules/nuclei。
+// 模板上传管理：官方 release zip / 单个 YAML → <data>/nuclei。
 // ---------------------------------------------------------------------------
 
 func (r *Router) uploadNucleiTemplates(c *gin.Context) {

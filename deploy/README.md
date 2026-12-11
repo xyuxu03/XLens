@@ -42,11 +42,10 @@ xlens-vX.Y.Z-linux-amd64/
 ├── xlens                    # 唯一二进制（内嵌 Vue 控制台 + PostgreSQL 迁移）
 └── data/
     ├── config.example.yaml  # 配置示例（复制/改名后修改监听地址、DSN 等）
-    └── rules/               # 规则资产四分类：
-        ├── fingerprints/    #   指纹语料（webapp.json、fingerprints.json）
-        ├── cdn/             #   CDN 供应商后缀规则（cdn.json）
-        ├── dicts/           #   字典（brute-words、fuzz-paths、dictionaries/）
-        └── nuclei/          #   完整上游 nuclei-templates + 精选模板（含 dast/）
+    ├── fingerprints/        # 指纹语料（webapp.json、fingerprints.json）
+    ├── cdn/                 # CDN 供应商后缀规则（cdn.json）
+    ├── dicts/               # 字典（brute-words、fuzz-paths、dictionaries/）
+    └── nuclei/              # 完整上游 nuclei-templates + 精选模板（含 dast/）
 ```
 
 不提供 `/opt`、`/var/lib` 或 systemd 安装。解压后复制
@@ -77,14 +76,14 @@ cp data/config.example.yaml config.yaml
 ```
 
 `config.yaml` 中的 `database.dsn` 是唯一来源；XLens 不读取环境变量。
-`data/rules/nuclei/` 直接递归加载完整模板，不需要启动时复制。
+`data/nuclei/` 直接递归加载完整模板，不需要启动时复制。
 
 启动顺序：
 1. 读取 `<data>/config/config.yaml`；
 2. 获取 `<data>/.xlens.lock`（防止同一数据目录启动两个进程）；
 3. 连接 PostgreSQL（拒绝只读副本），执行 goose 迁移（`migrations_pg`）；
-4. 从 `<data>/rules/` 加载规则并灌入数据库；
-5. 直接递归加载 `<data>/rules/nuclei/` 中的完整上游模板与精选模板，不再复制到
+4. 从 `<data>/` 加载规则并灌入数据库；
+5. 直接递归加载 `<data>/nuclei/` 中的完整上游模板与精选模板，不再复制到
    独立的种子目录（运行期还会生成引擎缓存 `data/cache/nuclei/`）；
 6. 启动 Web 控制台 / 后台任务。
 
@@ -160,7 +159,7 @@ pg_dump --format=custom --no-owner --no-privileges \
 升级：
 1. `./xlens backup --output data/backups/...`（在线，先留好回滚点）；
 2. 停止 xlens 进程；
-3. 替换二进制与 `data/rules/`，保留 `config.yaml`；
+3. 替换二进制与 `data/` 下的规则目录，保留 `config.yaml`；
 4. `./xlens migrate --data-dir .`；
 5. `./xlens`；
 6. 检查 `/health` 与 `/health/ready`。
@@ -168,7 +167,7 @@ pg_dump --format=custom --no-owner --no-privileges \
 回滚：
 1. 停止 xlens 进程；
 2. 用 `./xlens restore --input <升级前备份>` 恢复数据库（会再生成一份 pre-restore 备份）；
-3. 换回旧二进制与旧 `data/rules/`；
+3. 换回旧二进制与旧规则目录；
 4. `./xlens` 并检查健康接口。
 
 数据库迁移是向后兼容的增量 schema；若迁移失败，服务不会在“半连接”
@@ -178,7 +177,7 @@ pg_dump --format=custom --no-owner --no-privileges \
 
 - 便携目录建议只给运行账号可写：`chmod 0750 <root>`。
 - `config.yaml` 与 `data/auth-secret`：`0600`（含 DSN/账号 secret）。
-- `data/rules/`：目录 `0755`、文件 `0644`（规则不是 secret）。
+- `data/fingerprints/`、`data/cdn/`、`data/dicts/`、`data/nuclei/`：目录 `0755`、文件 `0644`（规则不是 secret）。
 - `data/backups/*.dump`、`data/.xlens.lock`：`0600`。
 - 既有敏感文件权限过宽时启动只告警，不会自动 chmod；请手工收紧。
 

@@ -63,7 +63,7 @@ var toolCatalog = []ToolDescriptor{
 	{Name: "intel_monitor_results", Description: "Get one monitor's deduplicated findings and run history.", ReadOnly: true, DefaultEnabled: true},
 
 	{Name: "list_strategies", Description: "List the discovery strategies (subdomain|web|network|full|tls|vuln) with stage chains and default budgets — the input vocabulary for discover_assets.", ReadOnly: true, DefaultEnabled: true},
-	{Name: "list_capabilities", Description: "Platform readiness flags + capability registry. Check vuln_configured (false = nuclei has no templates — set adapters.nuclei.template_dirs or drop them into <data>/rules/nuclei/, else vuln strategy yields nothing) BEFORE running discovery; report missing prerequisites to the operator instead of burning a scan.", ReadOnly: true, DefaultEnabled: true},
+	{Name: "list_capabilities", Description: "Platform readiness flags + capability registry. Check vuln_configured (false = nuclei has no templates — set adapters.nuclei.template_dirs or drop them into <data>/nuclei/, else vuln strategy yields nothing) BEFORE running discovery; report missing prerequisites to the operator instead of burning a scan.", ReadOnly: true, DefaultEnabled: true},
 	{Name: "list_pipelines", Description: "List the built-in pipeline templates (with their stages) usable by create_scan. Custom pipelines were removed: scans run built-in templates or fixed discovery recipes only.", ReadOnly: true, DefaultEnabled: true},
 	{Name: "list_proxies", Description: "List the outbound-proxy pool (console-managed) with the platform default, for use as egress_policy.proxy_id in create_project: '' = platform default, 'direct' = direct egress, or a proxy id from this list.", ReadOnly: true, DefaultEnabled: true},
 }

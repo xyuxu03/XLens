@@ -2,10 +2,10 @@
 // Nuclei seed templates, CDN rules) from the runtime data directory instead
 // of embedding them in the binary.
 //
-// The data layout under <data>/rules/ mirrors the release package and uses
-// four asset categories:
+// The data layout under <data>/ mirrors the release package and uses four
+// asset categories directly under the data directory:
 //
-//	<data>/rules/
+//	<data>/
 //	  fingerprints/          # fingerprint corpora
 //	    webapp.json          #   unified fingerprint corpus (ARL+fscan merged)
 //	    fingerprints.json    #   hand-picked fingerprint seeds
@@ -37,12 +37,13 @@ type Loader struct {
 	log  *slog.Logger
 }
 
-// New returns a loader rooted at <dataDir>/rules.
+// New returns a loader rooted at the data directory itself; the four asset
+// categories (fingerprints/, cdn/, nuclei/, dicts/) live directly under it.
 func New(dataDir string, log *slog.Logger) *Loader {
 	if log == nil {
 		log = slog.Default()
 	}
-	return &Loader{root: filepath.Join(dataDir, "rules"), log: log}
+	return &Loader{root: dataDir, log: log}
 }
 
 // Root returns the rules root directory.

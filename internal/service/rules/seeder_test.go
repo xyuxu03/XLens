@@ -18,11 +18,11 @@ import (
 // them exactly as the release package would lay them out.
 const seedSourceDir = "seeds"
 
-// seedTestLoader copies the repository's seed assets into a temporary
-// <dataDir>/seeds/ directory and returns a seeds.Loader rooted there.
+// seedTestLoader copies the repository's seed assets directly under a
+// temporary <dataDir>/ and returns a rulesdata.Loader rooted there.
 func seedTestLoader(t *testing.T, dataDir string) *rulesdata.Loader {
 	t.Helper()
-	dst := filepath.Join(dataDir, "rules")
+	dst := dataDir
 	require.NoError(t, os.MkdirAll(dst, 0o755))
 	// The rule-data assets live under internal/rules-data/ in the repo.
 	// Copy the entire tree into the temporary rules directory.
@@ -99,7 +99,7 @@ func (m *memFingerprintStore) BulkCreateFingerprintRules(_ context.Context, rule
 
 func TestSeedBuiltinRuleAssets(t *testing.T) {
 	dataDir := t.TempDir()
-	templateRoot := filepath.Join(dataDir, "rules", "nuclei")
+	templateRoot := filepath.Join(dataDir, "nuclei")
 	fpStore := &memFingerprintStore{}
 	fps := NewFingerprintService(fpStore)
 	ctx := context.Background()
@@ -152,7 +152,7 @@ func TestSeedSyncsOnPopulatedStores(t *testing.T) {
 	UseSeedAssets(loader)
 
 	// The retired namespace is removed, while custom/ user content is kept.
-	templateRoot := filepath.Join(dataDir, "rules", "nuclei")
+	templateRoot := filepath.Join(dataDir, "nuclei")
 	require.NoError(t, os.MkdirAll(filepath.Join(templateRoot, "custom"), 0o755))
 	own := []byte("id: mine\ninfo:\n  name: mine\n  author: t\n  severity: low\nhttp: []\n")
 	ownPath := filepath.Join(templateRoot, "custom", "mine.yaml")

@@ -127,7 +127,7 @@
 
 ## 状态与生命周期
 
-本包大多数服务无自有状态，状态集中在底层 store。真实运行期状态包括：`FingerprintService` 与 `CDNService` 的 RWMutex 保护的内存规则快照（构造时加载，CRUD 后重载）；`NotificationService.Run(ctx)` 的 15 秒 ticker 与持久化事件游标（由 `cmd/xlens` 以 goroutine 启动，ctx 取消退出）；调度 runner 本身在 `cmd/xlens`（30 秒 tick，启动时补跑过期任务）；`ScreenshotService` 的容量 2 信号量。文件类状态：`<data>/screenshots/<project>/<sha256(assetID)>.png`、`<data>/rules/nuclei` 与同级 `nuclei-disabled`/`nuclei-dry-runs`、`<data>/dictionaries`、`<data>/backups`、`<data>/restore-staging`。本包不拥有数据库连接或 goroutine 的关闭权，均随进程 ctx 退出。
+本包大多数服务无自有状态，状态集中在底层 store。真实运行期状态包括：`FingerprintService` 与 `CDNService` 的 RWMutex 保护的内存规则快照（构造时加载，CRUD 后重载）；`NotificationService.Run(ctx)` 的 15 秒 ticker 与持久化事件游标（由 `cmd/xlens` 以 goroutine 启动，ctx 取消退出）；调度 runner 本身在 `cmd/xlens`（30 秒 tick，启动时补跑过期任务）；`ScreenshotService` 的容量 2 信号量。文件类状态：`<data>/screenshots/<project>/<sha256(assetID)>.png`、`<data>/nuclei` 与同级 `nuclei-disabled`/`nuclei-dry-runs`、`<data>/dictionaries`、`<data>/backups`、`<data>/restore-staging`。本包不拥有数据库连接或 goroutine 的关闭权，均随进程 ctx 退出。
 
 ## 不变量
 

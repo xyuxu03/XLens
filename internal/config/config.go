@@ -109,7 +109,7 @@ type NucleiConfig struct {
 	// TemplateDirs are the nuclei template directories (each loaded
 	// recursively, so a full nuclei-templates checkout with http/ dns/ dast/
 	// ... subdirs works as-is). Empty = the default convention path
-	// <data>/rules/nuclei/ (the release places the complete upstream catalog
+	// <data>/nuclei/ (the release places the complete upstream catalog
 	// and curated templates directly there). If the resolved
 	// directories hold no templates, vuln_scan is disabled
 	// (vuln_configured=false) instead of silently returning zero findings.

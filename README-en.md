@@ -85,7 +85,10 @@ xlens-1.0.1-linux-amd64/
 ├── xlens
 └── data/
     ├── config.example.yaml
-    └── rules/
+    ├── fingerprints/
+    ├── cdn/
+    ├── dicts/
+    └── nuclei/
 ```
 
 `config.yaml`, `logs/`, and `cache/` are created on first start; no `/opt`, `/var/lib`, or systemd install is required.
@@ -150,12 +153,12 @@ The release package ships the full upstream template set and curated templates; 
 
 | Path | Contents |
 |---|---|
-| `data/rules/nuclei/` | **14,910** YAML templates; 14,633 community and 277 curated; **251** DAST templates |
-| `data/rules/fingerprints/` | `webapp.json` with 8,769 entries + 43 curated fingerprints |
-| `data/rules/dicts/` | 19,706 subdomain brute-force entries, 1,345 web directories, 58 usernames / 291 passwords for weak-password checks |
-| `data/rules/cdn/` | 20 CDN suffix rules |
+| `data/nuclei/` | **14,910** YAML templates; 14,633 community and 277 curated; **251** DAST templates |
+| `data/fingerprints/` | `webapp.json` with 8,769 entries + 43 curated fingerprints |
+| `data/dicts/` | 19,706 subdomain brute-force entries, 1,345 web directories, 58 usernames / 291 passwords for weak-password checks |
+| `data/cdn/` | 20 CDN suffix rules |
 
-The template library loads `http/`, `dns/`, `dast/`, and `workflows/` recursively. Use **Rules → Template Sync** in the console for online updates, or replace `data/rules/nuclei/` directly.
+The template library loads `http/`, `dns/`, `dast/`, and `workflows/` recursively. Use **Rules → Template Sync** in the console for online updates, or replace `data/nuclei/` directly.
 
 ## MCP
 
@@ -213,7 +216,7 @@ Stages run in persisted ordinal order and in parallel within a stage; certificat
 |---|---|
 | `listen` | Shared listener for REST / SSE / MCP |
 | `database.dsn` | PostgreSQL DSN (read only from `config.yaml`) |
-| `adapters.nuclei.template_dirs` | Custom template directories; empty uses `data/rules/nuclei/` |
+| `adapters.nuclei.template_dirs` | Custom template directories; empty uses `data/nuclei/` |
 | `adapters.dnsx.resolvers` | Custom DNS resolvers |
 | `adapters.subfinder.sources` | Passive subdomain sources; disabled by default |
 | `adapters.runtime_crawl.chrome_path` | Local Chrome/Chromium path; auto-detected when empty |

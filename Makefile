@@ -11,7 +11,7 @@ LDFLAGS := -s -w -buildid= -X github.com/xyuxu/xlens/internal/version.Version=$(
 GO_RELEASE_FLAGS := -trimpath -buildvcs=false
 
 # nuclei templates are NOT embedded: set adapters.nuclei.template_dirs in
-# config.yaml, or drop a nuclei-templates release into <data>/rules/nuclei/.
+# config.yaml, or drop a nuclei-templates release into <data>/nuclei/.
 
 export PATH := $(HOME)/tools/go/bin:$(HOME)/go/bin:$(PATH)
 
@@ -33,7 +33,7 @@ build:
 	CGO_ENABLED=0 $(GO) build $(GO_RELEASE_FLAGS) -ldflags="$(LDFLAGS)" -o $(BIN) ./cmd/xlens
 
 ## release: the real single binary — web console embedded, pure-Go static build
-## (nuclei templates are external: <data>/rules/nuclei or template_dirs).
+## (nuclei templates are external: <data>/nuclei or template_dirs).
 release: release-web
 	CGO_ENABLED=0 $(GO) build $(GO_RELEASE_FLAGS) -ldflags="$(LDFLAGS)" -o $(BIN) ./cmd/xlens
 	@ls -l $(BIN) | awk '{printf "%s  %.0f MB\n", $$9, $$5/1024/1024}'
@@ -44,20 +44,20 @@ release-web:
 	cp -r web/dist internal/webui/dist
 	@printf 'not-built\n' > internal/webui/dist/.placeholder
 
-## stage-rules: collect rule data into <staging>/rules/ using the runtime
+## stage-rules: collect rule data directly under <staging>/ using the runtime
 ## four-category layout (fingerprints/, cdn/, dicts/, nuclei/). Full upstream
 ## nuclei-templates and our curated templates live directly in nuclei/ and are
-## loaded recursively from <data>/rules/nuclei at boot; nothing is embedded.
+## loaded recursively from <data>/nuclei at boot; nothing is embedded.
 stage-rules:
-	@mkdir -p $(STAGING)/rules/fingerprints $(STAGING)/rules/cdn \
-		$(STAGING)/rules/dicts/dictionaries $(STAGING)/rules/nuclei
-	cp internal/rules-data/fingerprints/webapp.json $(STAGING)/rules/fingerprints/
-	cp internal/rules-data/fingerprints/fingerprints.json $(STAGING)/rules/fingerprints/
-	cp internal/rules-data/cdn/cdn.json $(STAGING)/rules/cdn/
-	cp -r internal/rules-data/nuclei/. $(STAGING)/rules/nuclei/
-	cp -r internal/rules-data/dicts/dictionaries/. $(STAGING)/rules/dicts/dictionaries/
-	cp internal/rules-data/dicts/brute-words.txt $(STAGING)/rules/dicts/
-	cp internal/rules-data/dicts/fuzz-paths.txt $(STAGING)/rules/dicts/
+	@mkdir -p $(STAGING)/fingerprints $(STAGING)/cdn \
+		$(STAGING)/dicts/dictionaries $(STAGING)/nuclei
+	cp internal/rules-data/fingerprints/webapp.json $(STAGING)/fingerprints/
+	cp internal/rules-data/fingerprints/fingerprints.json $(STAGING)/fingerprints/
+	cp internal/rules-data/cdn/cdn.json $(STAGING)/cdn/
+	cp -r internal/rules-data/nuclei/. $(STAGING)/nuclei/
+	cp -r internal/rules-data/dicts/dictionaries/. $(STAGING)/dicts/dictionaries/
+	cp internal/rules-data/dicts/brute-words.txt $(STAGING)/dicts/
+	cp internal/rules-data/dicts/fuzz-paths.txt $(STAGING)/dicts/
 
 ## release-pkg: portable production deliverable with exactly two top-level
 ## entries: the single static binary and data/ (rules + config example).
