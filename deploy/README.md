@@ -13,8 +13,8 @@
 - PostgreSQL 14+（推荐 16/18），已创建独立数据库与账号。
 - 宿主机或可连通的 PostgreSQL 客户端工具 `pg_dump` / `pg_restore`
   （仅备份/恢复命令需要；运行服务本身不调用它们）。
-- 一个可写的便携根目录（二进制所在目录），用于 `config.yaml`、`data/`
-  （规则、`data/logs/`、`data/cache/`、`auth-secret`、备份和实例锁）。
+- 一个可写的便携根目录（二进制所在目录），用于 `data/`
+  （`data/config.yaml`、规则、`data/logs/`、`data/cache/`、`auth-secret`、备份和实例锁）。
   数据库并发由 PostgreSQL 负责；本地文件并发仍由 `data/.xlens.lock` 的 flock 保护。
 - 可选：Chrome/Chromium（页面截图）；Nuclei 模板与规则数据（缺失时启动告警、相应能力降级）。
 
@@ -59,8 +59,8 @@ xlens-vX.Y.Z-linux-amd64/
 ```bash
 tar xzf xlens-vX.Y.Z-linux-amd64.tar.gz
 cd xlens-vX.Y.Z-linux-amd64
-cp data/config.example.yaml config.yaml
-# 修改 config.yaml 的 database.host/port/user/password/dbname
+cp data/config.example.yaml data/config.yaml
+# 修改 data/config.yaml 的 database.host/port/user/password/dbname
 ./xlens
 ```
 
@@ -69,15 +69,18 @@ cp data/config.example.yaml config.yaml
 ```text
 <root>/
 ├── xlens
-├── config.yaml  # 与二进制同级
-└── data/        # 规则 + logs/ + cache/ + 运行期 auth-secret/lock
+└── data/
+    ├── config.yaml  # 固定读取这里，不读其他位置
+    ├── logs/        # 运行日志
+    ├── cache/       # nuclei 引擎缓存
+    └── ...          # 规则、运行期 auth-secret/lock
 ```
 
-`config.yaml` 中的 `database.*` 是唯一来源（连接串由 `host/port/user/password/dbname` 自动生成，也可直接写 `dsn`）；XLens 不读取环境变量。
+`data/config.yaml` 中的 `database.*` 是唯一来源（连接串由 `host/port/user/password/dbname` 自动生成，也可直接写 `dsn`）；XLens 不读取环境变量。
 `data/nuclei/` 直接递归加载完整模板，不需要启动时复制。
 
 启动顺序：
-1. 读取 `<root>/config.yaml`（二进制同目录）；
+1. 读取 `<data>/config.yaml`（固定位置，不读其他路径）；
 2. 获取 `<data>/.xlens.lock`（防止同一数据目录启动两个进程）；
 3. 连接 PostgreSQL（拒绝只读副本），执行 goose 迁移（`migrations_pg`）；
 4. 从 `<data>/` 加载规则并灌入数据库；
@@ -174,7 +177,7 @@ pg_dump --format=custom --no-owner --no-privileges \
 ## 文件权限
 
 - 便携目录建议只给运行账号可写：`chmod 0750 <root>`。
-- `config.yaml` 与 `data/auth-secret`：`0600`（含 DSN/账号 secret）。
+- `data/config.yaml` 与 `data/auth-secret`：`0600`（含 DSN/账号 secret）。
 - `data/fingerprints/`、`data/cdn/`、`data/dicts/`、`data/nuclei/`：目录 `0755`、文件 `0644`（规则不是 secret）。
 - `data/backups/*.dump`、`data/.xlens.lock`：`0600`。
 - 既有敏感文件权限过宽时启动只告警，不会自动 chmod；请手工收紧。
@@ -192,7 +195,7 @@ pg_dump --format=custom --no-owner --no-privileges \
 - **备份失败**：确认 `pg_dump` 在 PATH 中、DSN 可连、目标目录可写；
   失败不会留下半份备份，也不会覆盖已有文件。
 - **恢复失败**：保留 `xlens-pre-restore-*.dump`，必要时再次 `restore`。
-- **权限错误**：确认 `config.yaml` 与 `data/auth-secret` 为 `0600`，且运行账号可写根目录。
+- **权限错误**：确认 `data/config.yaml` 与 `data/auth-secret` 为 `0600`，且运行账号可写根目录。
 - **规则/模板缺失**：程序照常启动但日志告警，相应能力降级。
 - **截图失败**：安装 Chrome/Chromium 后重试；未安装不影响扫描。
 - **端口占用**：启动非零退出，查看日志。

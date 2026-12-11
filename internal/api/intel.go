@@ -31,7 +31,7 @@ func (r *Router) githubSearch(c *gin.Context) {
 	if errors.Is(err, github.ErrNotConfigured) {
 		c.JSON(http.StatusServiceUnavailable, gin.H{
 			"error": "GitHub Token 未配置",
-			"hint":  "在 config.yaml 设置 enrich.github.token",
+			"hint":  "在 data/config.yaml 设置 enrich.github.token",
 		})
 		return
 	}

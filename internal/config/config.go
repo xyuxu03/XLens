@@ -16,7 +16,6 @@ import (
 
 type Config struct {
 	Listen   string         `koanf:"listen"`
-	DataDir  string         `koanf:"data_dir"`
 	Log      LogConfig      `koanf:"log"`
 	Database DatabaseConfig `koanf:"database"`
 	Events   EventsConfig   `koanf:"events"`
@@ -303,7 +302,6 @@ type CapabilityConfig struct {
 func defaults() map[string]any {
 	return map[string]any{
 		"listen":                              "127.0.0.1:8080",
-		"data_dir":                            "", // empty = executable-side ./{config,data,logs,cache}
 		"log.level":                           "info",
 		"log.format":                          "text",
 		"database.dsn":                        "",

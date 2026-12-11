@@ -54,7 +54,7 @@ func TestBootFlagsShareDataDirectory(t *testing.T) {
 	fs.String("u", "", "username")
 	fs.String("p", "", "password")
 	fs.String("r", "", "role")
-	_, dataDir := registerBootFlags(fs)
+	dataDir := registerBootFlags(fs)
 	require.NoError(t, fs.Parse([]string{"--data-dir", "/tmp/xlens-user-test", "web"}))
 	require.Equal(t, "/tmp/xlens-user-test", *dataDir)
 }

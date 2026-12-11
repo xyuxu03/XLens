@@ -56,10 +56,10 @@ CREATE DATABASE xlens OWNER xlens;
 ### 2. Download and extract
 
 ```bash
-curl -LO https://github.com/xyuxu03/XLens/releases/download/v1.0.1/xlens-1.0.1-linux-amd64.tar.gz
-tar xzf xlens-1.0.1-linux-amd64.tar.gz
-cd xlens-1.0.1-linux-amd64
-cp data/config.example.yaml config.yaml
+curl -LO https://github.com/xyuxu03/XLens/releases/download/v1.0.4/xlens-1.0.4-linux-amd64.tar.gz
+tar xzf xlens-1.0.4-linux-amd64.tar.gz
+cd xlens-1.0.4-linux-amd64
+cp data/config.example.yaml data/config.yaml
 ```
 
 ### 3. Edit the config
@@ -96,7 +96,7 @@ xlens-1.0.1-linux-amd64/
     └── nuclei/
 ```
 
-`config.yaml` (beside the binary), `data/logs/`, and `data/cache/` are created on first start; no `/opt`, `/var/lib`, or systemd install is required.
+`data/config.yaml`, `data/logs/`, and `data/cache/` are created on first start; no `/opt`, `/var/lib`, or systemd install is required. The config is always read from `data/config.yaml`; no other location is used.
 
 ### Build from source
 
@@ -231,7 +231,7 @@ Stages run in persisted ordinal order and in parallel within a stage; certificat
 | Settings → Runtime and security | Speed profiles, scan exclusions, HTTP auth gate, viewer redaction |
 | Settings → MCP Center | MCP tokens, tool allowlists, global/per-tool switches |
 
-All configuration lives in `config.yaml`. The CLI keeps only four startup overrides — `--config`, `--data-dir`, `--host`, and `--port` — with precedence `--host/--port > config.yaml > built-in defaults`.
+All configuration lives in `<data>/config.yaml`. The CLI keeps only three startup overrides — `--data-dir`, `--host`, and `--port` — with precedence `--host/--port > config.yaml > built-in defaults`.
 
 ## Development
 

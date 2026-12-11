@@ -129,27 +129,27 @@ func usage() {
 	fmt.Fprintln(os.Stderr, "  restore  offline pg_restore: --input FILE (server must be stopped)")
 	fmt.Fprintln(os.Stderr, "  version  print the version")
 	fmt.Fprintln(os.Stderr, "web flags: --port N (listen port)  --host H (bind host, e.g. 0.0.0.0)")
-	fmt.Fprintln(os.Stderr, "           --data-dir DIR (writable data root; config at DIR/config.yaml)")
-	fmt.Fprintln(os.Stderr, "           --config FILE (explicit config file)")
+	fmt.Fprintln(os.Stderr, "           --data-dir DIR (root containing data/; config at DIR/data/config.yaml)")
 }
 
 // boot assembles the runtime environment: resolve the directory layout
 // (explicit root > portable marker > executable-side default > platform
-// fallback), locate or generate the config, and start dual-writer (stderr +
-// rotating file) logging. args is the flag slice of the running mode (may be
-// nil for the bare web run).
-func registerBootFlags(fs *flag.FlagSet) (configPath, dataDir *string) {
-	configPath = fs.String("config", "", "config file (default: <root>/config.yaml beside the binary, then ./config.yaml)")
-	dataDir = fs.String("data-dir", "", "root for config/data/logs/cache (overrides portable/platform layout)")
-	return configPath, dataDir
+// fallback), load or generate <data>/config.yaml, and start dual-writer
+// (stderr + rotating file) logging. args is the flag slice of the running
+// mode (may be nil for the bare web run).
+//
+// The config file location is fixed at <data>/config.yaml; there is no
+// alternate path.
+func registerBootFlags(fs *flag.FlagSet) (dataDir *string) {
+	dataDir = fs.String("data-dir", "", "root containing data/ (config at DIR/data/config.yaml; default: executable directory)")
+	return dataDir
 }
 
 func boot(fs *flag.FlagSet, args []string) (*config.Config, *dirs.Layout, *slog.Logger, func()) {
-	cfgFlag, dataDirFlag := registerBootFlags(fs)
+	dataDirFlag := registerBootFlags(fs)
 	_ = fs.Parse(args)
 
-	explicit := *dataDirFlag
-	layout, err := dirs.Resolve(explicit)
+	layout, err := dirs.Resolve(*dataDirFlag)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "dirs error:", err)
 		fmt.Fprintln(os.Stderr, "hint: no root needed — point the data root at a writable directory,")
@@ -157,20 +157,11 @@ func boot(fs *flag.FlagSet, args []string) (*config.Config, *dirs.Layout, *slog.
 		os.Exit(1)
 	}
 
-	// Locate the config: --config > <root>/config.yaml beside the binary >
-	// ./config.yaml (cwd).
-	cfgPath := ""
-	switch {
-	case *cfgFlag != "":
-		cfgPath = *cfgFlag
-	case fileExists(layout.ConfigPath()):
-		cfgPath = layout.ConfigPath()
-	case fileExists("config.yaml"):
-		cfgPath = "config.yaml"
-	}
+	// Config location is fixed: <data>/config.yaml.
+	cfgPath := layout.ConfigPath()
 
 	var c *config.Config
-	if cfgPath != "" {
+	if fileExists(cfgPath) {
 		loaded, err := config.Load(cfgPath)
 		if err != nil {
 			fmt.Fprintln(os.Stderr, "config error:", err)
@@ -178,24 +169,20 @@ func boot(fs *flag.FlagSet, args []string) (*config.Config, *dirs.Layout, *slog.
 		}
 		c = loaded
 	} else {
-		// First run with no config anywhere: write config.yaml directly
-		// beside the binary (the resolved root) when that directory is
-		// writable. Otherwise fall back to the resolved layout, whose
-		// failure carries the writable-root hint.
-		target := layout.ConfigPath()
-		cfgPath = target
-		if err := config.WriteDefault(target); err == nil {
-			fmt.Printf("xlens: 首次启动，已生成配置 %s\n", target)
-			loaded, lerr := config.Load(target)
+		// First run: write the commented template into <data>/config.yaml.
+		// The operator then edits that file in place.
+		if err := config.WriteDefault(cfgPath); err == nil {
+			fmt.Printf("xlens: 首次启动，已生成配置 %s\n", cfgPath)
+			loaded, lerr := config.Load(cfgPath)
 			if lerr != nil {
 				fmt.Fprintln(os.Stderr, "config error:", lerr)
 				os.Exit(1)
 			}
 			c = loaded
-		} else if fileExists(target) {
+		} else if fileExists(cfgPath) {
 			// Another first boot won the O_EXCL creation race. Always load the
 			// winning file.
-			loaded, lerr := config.Load(target)
+			loaded, lerr := config.Load(cfgPath)
 			if lerr != nil {
 				fmt.Fprintln(os.Stderr, "config error:", lerr)
 				os.Exit(1)
@@ -203,7 +190,7 @@ func boot(fs *flag.FlagSet, args []string) (*config.Config, *dirs.Layout, *slog.
 			c = loaded
 		} else {
 			fmt.Fprintf(os.Stderr, "xlens: 配置生成失败（%v），使用内置默认值（本次运行无 yaml 文件）\n", err)
-			fmt.Fprintf(os.Stderr, "hint: 数据根目录不可写 —— 用可写目录重跑： xlens --data-dir /www/xlens/data\n")
+			fmt.Fprintf(os.Stderr, "hint: 数据目录不可写 —— 用可写目录重跑： xlens --data-dir /www/xlens\n")
 			loaded, lerr := config.Load("")
 			if lerr != nil {
 				fmt.Fprintln(os.Stderr, "config error:", lerr)
@@ -213,14 +200,6 @@ func boot(fs *flag.FlagSet, args []string) (*config.Config, *dirs.Layout, *slog.
 		}
 	}
 
-	// config data_dir acts as an explicit root when no flag override was
-	// given (the executable-side default is a fallback, not a user choice, so
-	// an explicit data_dir in the yaml still wins over it).
-	if explicit == "" && c.DataDir != "" {
-		if re, err := dirs.Resolve(c.DataDir); err == nil {
-			layout = re
-		}
-	}
 	if err := layout.Ensure(); err != nil {
 		fmt.Fprintln(os.Stderr, "dirs error:", err)
 		fmt.Fprintln(os.Stderr, "hint: no root needed — point the data root at a writable directory,")
@@ -752,8 +731,8 @@ func (rt *runtime) close(log *slog.Logger) error {
 // on one port with one Bearer token (M4 + M5).
 func runServe(args []string) (retErr error) {
 	fs := flag.NewFlagSet("web", flag.ExitOnError)
-	// Spring-Boot-style boot overrides, parsed together with --config /
-	// --data-dir (registered before boot parses the shared slice).
+	// Spring-Boot-style boot overrides, parsed together with --data-dir
+	// (registered before boot parses the shared slice).
 	portFlag := fs.Int("port", 0, "listen port override (bind host stays from the listen config)")
 	hostFlag := fs.String("host", "", "listen host override (e.g. 0.0.0.0 for direct access)")
 	c, layout, log, closeLog := boot(fs, args)

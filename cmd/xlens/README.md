@@ -42,13 +42,12 @@
 | `xlens version` | 打印 `xlens <version.Version>` |
 | 未知子命令 | 打印 `usage()` 到 stderr，退出码 2 |
 
-Web 模式 flag：`--config FILE`、`--data-dir DIR`、`--port N`（1–65535，越界退出码 2）、
+Web 模式 flag：`--data-dir DIR`、`--port N`（1–65535，越界退出码 2）、
 `--host H`。`--port/--host` 会改写 `config.Listen`，拆分失败时回退 `127.0.0.1:8080`。
 
-`boot` 的确定性顺序：`dirs.Resolve(explicit)` → 定位配置（`--config` > `<config>/config.yaml` >
-`./config.yaml`）→ 无配置则 `config.WriteDefault`（失败则 `config.Load("")` 用内置默认值）→
-若用户未显式指定根目录且 YAML 有 `data_dir`，再 `dirs.Resolve` → `layout.Ensure` →
-`setupLog`。配置/目录错误打印到 stderr 并以退出码 1 结束。
+`boot` 的确定性顺序：`dirs.Resolve(explicit)` → 固定配置路径 `<data>/config.yaml`（不读取其他
+位置）→ 不存在则 `config.WriteDefault`（失败则 `config.Load("")` 用内置默认值）→
+`layout.Ensure` → `setupLog`。配置/目录错误打印到 stderr 并以退出码 1 结束。
 
 `buildRuntime` 的装配顺序：数据目录 flock → `requireDSN` → `storage.ConnectWithOptions`（含
 `pg_is_in_recovery` 只读副本拒绝）→ `storage.Migrate`（`migrations_pg`）→ `storage.NewStore` →

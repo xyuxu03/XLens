@@ -6,23 +6,18 @@ import (
 	"path/filepath"
 )
 
-// defaultTemplate is the commented first-run config written to the config
-// directory when no config file exists. Keep keys in sync with defaults().
+// defaultTemplate is the commented first-run config written to
+// <data>/config.yaml when no config file exists. Keep keys in sync with
+// defaults().
 const defaultTemplate = `# XLens 配置（首次启动自动生成）
-# 位置优先级：--config > <config 目录>/config.yaml > 运行目录 config.yaml
-# 运行目录（config/data/logs/cache）默认就在可执行文件所在目录下，
-# 自包含、可整体搬迁。仅当该目录不可写时才回退到平台标准位置；
-# 也可用 --data-dir / 下方 data_dir 显式指定。
+# 本文件位置固定为 <data>/config.yaml（默认 <可执行文件目录>/data/config.yaml）。
+# 运行根目录可用 --data-dir 指定；规则、日志、缓存都在 data/ 下，自包含、可整体搬迁。
 
 # HTTP 监听地址（REST + SSE + MCP 同端口）
 listen: "127.0.0.1:8080"
 
 # 首次部署：打开 Web 控制台注册第一个管理员账号（system_admin 存在后
 # 注册接口自动关闭）。Agent 访问请在控制台「设置 → MCP」签发 MCP token。
-
-# 运行根目录：留空 = 可执行文件所在目录（config/data/logs/cache 全在其下）；
-# 填写则收拢到该路径，例如 data_dir: "./data" 或 "/opt/xlens"
-# data_dir: "./data"
 
 log:
   level: "info"

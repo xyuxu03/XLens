@@ -56,10 +56,10 @@ CREATE DATABASE xlens OWNER xlens;
 ### 2. 下载并解压
 
 ```bash
-curl -LO https://github.com/xyuxu03/XLens/releases/download/v1.0.1/xlens-1.0.1-linux-amd64.tar.gz
-tar xzf xlens-1.0.1-linux-amd64.tar.gz
-cd xlens-1.0.1-linux-amd64
-cp data/config.example.yaml config.yaml
+curl -LO https://github.com/xyuxu03/XLens/releases/download/v1.0.4/xlens-1.0.4-linux-amd64.tar.gz
+tar xzf xlens-1.0.4-linux-amd64.tar.gz
+cd xlens-1.0.4-linux-amd64
+cp data/config.example.yaml data/config.yaml
 ```
 
 ### 3. 修改配置
@@ -96,7 +96,7 @@ xlens-1.0.1-linux-amd64/
     └── nuclei/
 ```
 
-`config.yaml`（与二进制同级）、`data/logs/`、`data/cache/` 在首次启动时创建，不需要 `/opt`、`/var/lib` 或 systemd 安装。
+`data/config.yaml`、`data/logs/`、`data/cache/` 在首次启动时创建，不需要 `/opt`、`/var/lib` 或 systemd 安装。程序固定读取 `data/config.yaml`，不读取其他位置。
 
 ### 从源码构建
 
@@ -231,7 +231,7 @@ flowchart LR
 | 设置 → 运行与安全 | 速度档位、禁扫范围、HTTP 认证门禁、viewer 脱敏 |
 | 设置 → MCP 中心 | MCP Token、工具白名单、全局/逐工具开关 |
 
-所有配置都写在 `config.yaml`。命令行只保留 `--config`、`--data-dir`、`--host`、`--port` 四个启动覆盖项；优先级为 `--host/--port > config.yaml > 内置默认值`。
+所有配置都写在 `<data>/config.yaml`。命令行只保留 `--data-dir`、`--host`、`--port` 三个启动覆盖项；优先级为 `--host/--port > config.yaml > 内置默认值`。
 
 ## 开发与验证
 

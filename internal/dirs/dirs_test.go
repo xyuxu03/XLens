@@ -13,7 +13,7 @@ func TestExplicitRootLayout(t *testing.T) {
 	l, err := Resolve(t.TempDir())
 	require.NoError(t, err)
 	require.False(t, l.Portable)
-	require.Equal(t, l.Root, l.Config)
+	require.Equal(t, filepath.Join(l.Root, "data"), l.Config)
 	require.Equal(t, filepath.Join(l.Root, "data"), l.Data)
 	require.Equal(t, filepath.Join(l.Root, "data", "logs"), l.Logs)
 	require.Equal(t, filepath.Join(l.Root, "data", "cache"), l.Cache)
@@ -30,9 +30,14 @@ func TestIsPortableRoot(t *testing.T) {
 	require.NoError(t, os.MkdirAll(filepath.Join(withConf, "config"), 0o755))
 	require.True(t, IsPortableRoot(withConf))
 
+	withDataYaml := t.TempDir()
+	require.NoError(t, os.MkdirAll(filepath.Join(withDataYaml, "data"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(withDataYaml, "data", "config.yaml"), []byte("listen: :9\n"), 0o644))
+	require.True(t, IsPortableRoot(withDataYaml))
+
 	withYaml := t.TempDir()
 	require.NoError(t, os.WriteFile(filepath.Join(withYaml, "config.yaml"), []byte("listen: :9\n"), 0o644))
-	require.True(t, IsPortableRoot(withYaml))
+	require.True(t, IsPortableRoot(withYaml), "legacy marker still recognized")
 }
 
 func TestPortableLayoutUnderMarker(t *testing.T) {
@@ -86,7 +91,7 @@ func TestResolveDefaultsToExecutableDir(t *testing.T) {
 	if l.Root != "" {
 		require.Equal(t, exeDir, l.Root)
 		require.Equal(t, filepath.Join(exeDir, "data"), l.Data)
-		require.Equal(t, exeDir, l.Config)
+		require.Equal(t, filepath.Join(exeDir, "data"), l.Config)
 		require.Equal(t, filepath.Join(exeDir, "data", "logs"), l.Logs)
 		require.Equal(t, filepath.Join(exeDir, "data", "cache"), l.Cache)
 	}
@@ -101,7 +106,7 @@ func TestDirWritable(t *testing.T) {
 func TestConfigPath(t *testing.T) {
 	l, err := Resolve("/srv/xlens")
 	require.NoError(t, err)
-	require.Equal(t, "/srv/xlens/config.yaml", l.ConfigPath())
+	require.Equal(t, "/srv/xlens/data/config.yaml", l.ConfigPath())
 }
 
 func TestInstanceLockIsExclusiveAndReleased(t *testing.T) {

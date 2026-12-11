@@ -1,9 +1,8 @@
 // Package dirs resolves the XLens runtime directories (config / data / logs /
-// cache). XLens is a single-binary, self-contained tool: by default the
-// config file sits directly beside the executable and all mutable runtime
-// state lives under <root>/data:
+// cache). XLens is a single-binary, self-contained tool: by default everything
+// lives under <root>/data, including the config file:
 //
-//	<root>/config.yaml
+//	<root>/data/config.yaml
 //	<root>/data/{fingerprints,cdn,dicts,nuclei}
 //	<root>/data/logs/xlens.log
 //	<root>/data/cache/nuclei/
@@ -14,13 +13,15 @@
 // keeps the tool portable / snapshottable as one tree.
 //
 // Resolution order for the root:
-//  1. explicit root: --data-dir flag > data_dir in config
-//  2. portable marker beside the executable (config.yaml / legacy xlens.yaml,
-//     or a legacy config/ directory) — identical result to the default below
+//  1. explicit root: --data-dir flag
+//  2. portable marker beside the executable (data/config.yaml, or legacy
+//     config.yaml / xlens.yaml / config/ directory)
 //  3. executable directory (the default)
 //
-// The platform-standard layout (XDG / %AppData% / ~/Library) is only used as
-// a last-resort fallback when the executable directory is not writable.
+// The config file location is fixed at <root>/data/config.yaml; there is no
+// alternate config path. The platform-standard layout (XDG / %AppData% /
+// ~/Library) is only used as a last-resort fallback when the executable
+// directory is not writable.
 package dirs
 
 import (
@@ -36,7 +37,7 @@ type Layout struct {
 	// fallback, where each directory lives in its own platform location).
 	Root string
 	// Config is the directory that holds config.yaml. For the portable layout
-	// it is the root itself (config.yaml sits next to the binary).
+	// it is <root>/data, i.e. the config file lives inside the data directory.
 	Config   string
 	Data     string
 	Logs     string
@@ -74,17 +75,17 @@ func Resolve(explicitRoot string) (*Layout, error) {
 // layoutUnder builds the explicit/portable layout under root.
 func layoutUnder(root string, portable bool) *Layout { return LayoutUnder(root, portable) }
 
-// LayoutUnder builds a portable layout under root: config.yaml sits directly
-// beside the binary and all mutable state lives under data/ (rules, logs,
-// cache). This keeps the top level to exactly two entries: the binary and
-// data/.
+// LayoutUnder builds a portable layout under root: everything mutable lives
+// under data/ (config.yaml, rules, logs, cache). This keeps the top level to
+// exactly two entries: the binary and data/.
 func LayoutUnder(root string, portable bool) *Layout {
+	data := filepath.Join(root, "data")
 	return &Layout{
 		Root:     root,
-		Config:   root,
-		Data:     filepath.Join(root, "data"),
-		Logs:     filepath.Join(root, "data", "logs"),
-		Cache:    filepath.Join(root, "data", "cache"),
+		Config:   data,
+		Data:     data,
+		Logs:     filepath.Join(data, "logs"),
+		Cache:    filepath.Join(data, "cache"),
 		Portable: portable,
 	}
 }
@@ -116,17 +117,21 @@ func dirWritable(dir string) bool {
 	return true
 }
 
-// IsPortableRoot reports whether dir carries a portable-distribution marker
-// (a config/ directory or a config.yaml / legacy xlens.yaml beside the
-// binary).
+// IsPortableRoot reports whether dir carries a portable-distribution marker.
+// The current layout uses data/config.yaml; legacy layouts (config.yaml /
+// xlens.yaml beside the binary, or a config/ directory) are still recognized
+// so an upgraded deployment resolves to the same executable-side root.
 func IsPortableRoot(dir string) bool {
 	if dir == "" {
 		return false
 	}
-	if _, err := os.Stat(filepath.Join(dir, "config")); err == nil {
-		return true
-	}
-	for _, marker := range []string{"config.yaml", "xlens.yaml"} {
+	for _, marker := range []string{
+		filepath.Join("data", "config.yaml"),
+		filepath.Join("config", "config.yaml"),
+		"config",
+		"config.yaml",
+		"xlens.yaml",
+	} {
 		if _, err := os.Stat(filepath.Join(dir, marker)); err == nil {
 			return true
 		}

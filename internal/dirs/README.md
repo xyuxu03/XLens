@@ -5,7 +5,7 @@
 
 ## Summary
 
-本包把 `config / data / logs / cache` 解析成 `Layout`。XLens 是单二进制、可整体搬迁的工具：默认四个目录都在可执行文件所在目录下，形成 `<root>/{config,data,logs,cache}`；只有可执行目录不可写时才回退到平台标准位置（XDG / `%AppData%` / `~/Library`）。它不解析 YAML、不处理命令行 flag；`cmd/xlens` 的 `boot` 汇总 flag、环境变量与配置里的 `data_dir` 后传入 `explicitRoot`。本包不在扫描主链路上。
+本包把 `config / data / logs / cache` 解析成 `Layout`。XLens 是单二进制、可整体搬迁的工具：默认所有可变状态都在可执行文件所在目录的 `data/` 下，形成 `<root>/data/{config.yaml,fingerprints,cdn,dicts,nuclei,logs,cache}`；只有可执行目录不可写时才回退到平台标准位置（XDG / `%AppData%` / `~/Library`）。它不解析 YAML、不处理命令行 flag；`cmd/xlens` 的 `boot` 把 `--data-dir` 根目录传入 `explicitRoot`。本包不在扫描主链路上。
 
 ## 文件清单
 
@@ -21,10 +21,10 @@
 | 入口 | 行为与语义 |
 |---|---|
 | `Resolve(explicitRoot string) (*Layout, error)` | 根为空：取可执行目录，`IsPortableRoot` 或可写则用它；否则 `platformLayout`。根非空：`filepath.Abs` 后 `LayoutUnder(abs, false)` |
-| `LayoutUnder(root string, portable bool) *Layout` | 构造 `<root>/{config,data,logs,cache}`，不触碰文件系统 |
+| `LayoutUnder(root string, portable bool) *Layout` | 构造 `<root>/data/{config.yaml,logs,cache}`，不触碰文件系统 |
 | `(*Layout).Ensure() error` | 对非空目录 `MkdirAll(..., 0o750)`，首个失败即返回 |
 | `(*Layout).ConfigPath() string` | `filepath.Join(Config, "config.yaml")` |
-| `ExecDir()` / `IsPortableRoot(dir)` | 可执行文件所在目录；目录下有 `config/` 或 `config.yaml`（旧 `xlens.yaml` 兼容）即为便携根 |
+| `ExecDir()` / `IsPortableRoot(dir)` | 可执行文件所在目录；目录下有 `data/config.yaml`（旧 `config/config.yaml`、`config.yaml`、`xlens.yaml` 兼容）即为便携根 |
 | `AcquireInstanceLock(dir)` | 创建并以 OS flock/LockFileEx 非阻塞独占数据目录；冲突返回 `ErrInstanceLocked`，进程崩溃也不会留下 stale PID 锁 |
 | `CheckPrivatePermissions(paths...)` | 返回宽于 0600 的既有普通文件；忽略缺失文件且不修改权限 |
 | `ErrNoHome` | 导出的哨兵错误（见“已知限制”） |
@@ -39,7 +39,7 @@
 
 1. 默认布局必须“跟着二进制走”：可执行目录可写时 `Resolve("")` 返回 `Portable=true` 且 `Root == exeDir`，改成用户主目录会破坏单文件可搬迁承诺。
 2. `AppName="xlens"` 用于 Linux/XDG 平台目录，`AppNameMac="XLens"` 用于 Windows/macOS 平台目录，修改会让老安装找不到配置。
-3. 四个子目录必须直接位于同一 `Root` 下（`LayoutUnder`），`Ensure` 依赖这一点整体创建；`IsPortableRoot` 的标记是 `config/` 或 `config.yaml`（兼容旧 `xlens.yaml`），删除任一判断会改变老部署解析结果。
+3. 所有子目录必须位于同一 `Root` 的 `data/` 下（`LayoutUnder`），`Ensure` 依赖这一点整体创建；`IsPortableRoot` 的标记是 `data/config.yaml`（兼容旧 `config/config.yaml`、`config.yaml`、`xlens.yaml`），删除任一判断会改变老部署解析结果。
 
 ## 依赖
 
@@ -60,5 +60,5 @@
 
 ## 延伸阅读
 
-- [cmd/xlens/README.md](../../cmd/xlens/README.md)：`boot` 的目录与配置定位顺序；[internal/config/README.md](../config/README.md)：`data_dir` 配置键与默认值。
+- [cmd/xlens/README.md](../../cmd/xlens/README.md)：`boot` 的目录与配置定位顺序；[internal/config/README.md](../config/README.md)：数据库等配置键与默认值。
 - [docs/module-map.md](../../docs/module-map.md)：基础设施分层。

@@ -7,7 +7,7 @@
 
 本包定义进程配置的完整结构（`Config` 及其子结构），按“内置默认值 → YAML 文件”的顺序
 合并，做启动期校验，并提供占用默认值的兜底逻辑与首次运行配置生成。它不负责
-命令行 flag（`cmd/xlens` 处理 `--config` / `--data-dir`），也不负责把配置翻译成适配器参数
+命令行 flag（`cmd/xlens` 处理 `--data-dir`），也不负责把配置翻译成适配器参数
 （`cmd/xlens` 的 `buildExecutors`）。最重要的入口是 `Load`、`EngineConfig.For` 和
 `WriteDefault`；本包不在扫描主链路上。
 
@@ -80,5 +80,5 @@ map，避免调用方改动污染后续加载。`WriteDefault` 是唯一写文�
 ## 延伸阅读
 
 - [cmd/xlens/README.md](../../cmd/xlens/README.md)：配置定位、首次生成与消费方式。
-- [internal/dirs/README.md](../dirs/README.md)：`data_dir` 如何变成实际目录。
+- [internal/dirs/README.md](../dirs/README.md)：`--data-dir` 根目录如何变成 `data/` 下的实际目录。
 - [docs/module-map.md](../../docs/module-map.md)：基础设施分层。
