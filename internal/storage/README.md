@@ -1,7 +1,7 @@
 # internal/storage — PostgreSQL 持久化实现与仓储组合
 
 > 分层与依赖红线见 [docs/module-map.md](../../docs/module-map.md)；仓库总览见 [README.md](../../README.md)。
-> 本包只负责 PostgreSQL 读写、迁移与仓储组合；不得 import `internal/service`、`internal/api`、`internal/mcp` 或 `internal/adapter`。
+> 本包只负责 PostgreSQL 读写、schema 初始化与仓储组合；不得 import `internal/service`、`internal/api`、`internal/mcp` 或 `internal/adapter`。
 
 ## Summary
 
@@ -11,7 +11,7 @@
 
 关键入口：
 - `Connect` / `ConnectWithOptions` 打开有界连接池，校验可写（拒绝只读副本）；
-- `Migrate` 用 goose 执行内嵌在 `migrations_pg/` 的 PostgreSQL schema；
+- `InitSchema` 用内嵌的 `schema.sql` 幂等初始化 PostgreSQL schema；
 - `Backup` / `RestoreOffline` 通过参数数组调用 `pg_dump` / `pg_restore`，
   带超时与明确错误；DSN 密码通过 `PGPASSWORD` 传递（不进入 argv、不写
   临时密码文件），stderr 在返回前脱敏原始/URL 编码密码；
@@ -61,15 +61,8 @@ stage 输出与游标、用户、MCP token、策略、调度、通知、审计�
 | 文件 | 职责一句 |
 |---|---|
 | db.go | `Connect`/`ConnectWithOptions`、健康检查、`pg_dump`/`pg_restore` 备份恢复、SQLSTATE 映射。 |
-| migrate.go | goose PostgreSQL 迁移、时间/JSON 辅助、`withTx`。 |
-| migrations_pg/0001_init.sql | 当前完整 PostgreSQL schema（JSONB/TIMESTAMPTZ/BOOLEAN）。 |
-| migrations_pg/0002_pagewatch.sql | page_watch/page_observation/content_blob/finding_triage。 |
-| migrations_pg/0003_sensitive_rules.sql | sensitive_rule/sensitive_rule_override + finding_triage asset FK。 |
-| migrations_pg/0004_page_watch_automation.sql | page_watch 自动化列（next_run_at/active_scan_id/last_error/last_attempt_at/consecutive_failures）+ due/active 索引。 |
-| migrations_pg/0005_drop_legacy_ai.sql | 删除历史 AI 表；历史数据不恢复。 |
-| migrations_pg/0006_ai_workflows.sql | 新增 `ai_workflow_run/action/insight`（保留为迁移历史；已被 0008 撤销）。 |
-| migrations_pg/0007_dictionaries.sql | 固定三类字典的词条表 `dictionary_entry`（UNIQUE(name,kind,value)）与种子状态 `dictionary_state`。 |
-| migrations_pg/0008_drop_ai_workflows.sql | 按 FK 安全顺序删除 `ai_workflow_insight/action/run` 三表，并删除 `settings` 中的 `ai.runtime` 行；数据不恢复。 |
+| schema.go | PostgreSQL schema 幂等初始化（`InitSchema`）、时间/JSON 辅助、`withTx`。 |
+| schema.sql | 完整 PostgreSQL schema（JSONB/TIMESTAMPTZ/BOOLEAN），所有语句可重复执行。 |
 | dictionary_repo.go | 字典词条：去重追加（事务内分块 `ON CONFLICT DO NOTHING`）、分页/搜索、按 id/全量删除、种子状态读写。 |
 | store.go | `Store` 组合全部仓储；编译期接口断言。 |
 | helpers.go | JSON/属性/字符串切片与通用 `collect` 解码辅助。 |
@@ -106,16 +99,17 @@ stage 输出与游标、用户、MCP token、策略、调度、通知、审计�
 
 ## 对外契约（Use this package）
 
-### 打开与迁移
+### 打开与初始化
 
 - `Connect(ctx, dsn string) (*sql.DB, error)` / `ConnectWithOptions`：DSN 必须是
   PostgreSQL 连接串；空值或非 PostgreSQL 形式（含历史 SQLite 文件路径）直接报错。
   默认池 16/8，
   `ConnMaxLifetime=30m`，`Ping` 5 秒超时；启动时执行
   `SELECT 1` 与 `pg_is_in_recovery()`，只读副本拒绝启动。
-- `Migrate(ctx, dsn string) error`：用原始 `pgx` 驱动执行
-  `migrations_pg/` 的 goose `Up`；迁移文件同样使用原生 `$n` 占位符。
-- 生产启动顺序：`ConnectWithOptions` → `Migrate`；两者失败都直接退出，
+- `InitSchema(ctx, dsn string) error`：在单个事务与 advisory lock 下执行
+  `schema.sql` 的幂等 `CREATE ... IF NOT EXISTS` / 默认行 `ON CONFLICT DO NOTHING`；
+  无版本化迁移文件。
+- 生产启动顺序：`ConnectWithOptions` → `InitSchema`；两者失败都直接退出，
   不会以“半连接”状态提供服务。
 
 ### 组合门面
@@ -178,7 +172,7 @@ stage 输出与游标、用户、MCP token、策略、调度、通知、审计�
 ## 状态与生命周期
 
 运行期状态只有调用方持有的 `*sql.DB` 连接池与 `Store` 内的仓储指针；本包
-不启动 goroutine、不持有定时器。迁移以只读 `embed.FS` 存在于二进制中。
+不启动 goroutine、不持有定时器。初始化 schema 以只读 `embed` 字符串存在于二进制中。
 本地文件的备份/恢复由 `cmd/xlens` 调用本包的 `pg_dump`/`pg_restore`
 包装完成；数据库连接由 `cmd/xlens` 关闭。
 
@@ -191,7 +185,7 @@ stage 输出与游标、用户、MCP token、策略、调度、通知、审计�
    解析为 JSONB，读取时仍解码为 `[]byte`/`json.RawMessage`。
 3. 需要“读—合并—写”的路径必须在 `withTx` 内完成；并发正确性由行锁/
    唯一索引/序列保证，而不是单写者假设。
-4. `migrations_pg/` 只追加新文件；已发布迁移不得改写。
+4. `schema.sql` 必须保持幂等；修改 schema 时直接维护完整初始化定义。
 5. 外键级联删除依赖 PostgreSQL FK，不允许关闭约束。
 6. 连接池上限、`ConnMaxLifetime` 由 `database.*` 配置控制；不要无限放大。
 
@@ -199,27 +193,27 @@ stage 输出与游标、用户、MCP token、策略、调度、通知、审计�
 
 - 出：`internal/core/asset`、`internal/core/audit`、`internal/core/cdn`、
   `internal/core/fingerprint`、`internal/core/user`、`internal/scanner/model`。
-- 入：`cmd/xlens` 负责 `ConnectWithOptions`/`Migrate`/`NewStore`；
+- 入：`cmd/xlens` 负责 `ConnectWithOptions`/`InitSchema`/`NewStore`；
   `internal/service` 通过接口消费；`internal/auth` 的测试使用本包。
 - 驱动：`github.com/jackc/pgx/v5/stdlib`（纯 Go，无 cgo）。
 
 ## 失败模式与日志
 
 本包不写日志。典型失败：DSN 为空/非 PostgreSQL、连接失败、只读副本、
-迁移失败（goose 错误链向上返回）、唯一/外键冲突、租约失效、
+schema 初始化失败、唯一/外键冲突、租约失效、
 `pg_dump`/`pg_restore` 超时或非零退出。外部命令错误包含截断后的 stderr，
 不包含 DSN。
 
 ## 测试
 
-- 集成：`integration_test.go`、`*_repo_test.go`、`migration_integrity_test.go`、
+- 集成：`integration_test.go`、`*_repo_test.go`、`schema_init_test.go`、
   `runtime_integrity_test.go`，每个测试通过 `storagetest` 创建独立 schema。
 - 需要仓库根 `.xlens-test-dsn`（`make test-pg TEST_DSN=...` 写入）；缺失时显式 `t.Skip`，不会伪造通过。
 - 备份测试额外要求 `pg_dump`/`pg_restore` 在 PATH 中，否则跳过。
 
 ## 已知限制与技术债
 
-- `migrations_pg/` 在当前发布前直接维护为原生类型；发布后只追加新文件。
+- schema 只有初始化定义，没有增量迁移；旧版本库的结构升级不在自动迁移范围内。
 - 事件/审计清理依赖上层 janitor（`PruneEvents`/`PruneAudit`），本包不自动调度。
 - PostgreSQL `TIMESTAMPTZ` 精度为微秒；调用方若要求纳秒级精确回比，需先截断。
 

@@ -29,7 +29,7 @@ func newDictionaryRouter(t *testing.T) *Router {
 	dataDir := t.TempDir()
 	dst := dataDir
 	require.NoError(t, os.MkdirAll(dst, 0o755))
-	copyRulesData(t, filepath.Join("..", "rules-data"), dst)
+	copyRulesData(t, filepath.Join("..", "..", "resources", "rules"), dst)
 	rules.UseSeedAssets(rulesdata.New(dataDir, nil))
 
 	store := storagetest.Open(t)
@@ -43,7 +43,7 @@ func newDictionaryRouter(t *testing.T) *Router {
 func copyRulesData(t *testing.T, src, dst string) {
 	t.Helper()
 	entries, err := os.ReadDir(src)
-	require.NoError(t, err, "rules-data source dir missing")
+	require.NoError(t, err, "rules source dir missing")
 	for _, e := range entries {
 		s := filepath.Join(src, e.Name())
 		d := filepath.Join(dst, e.Name())

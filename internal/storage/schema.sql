@@ -1,28 +1,25 @@
--- +goose Up
--- XLens schema — PostgreSQL is the single production storage engine.
+-- XLens PostgreSQL schema — single idempotent initialization.
+--
+-- PostgreSQL is the single production storage engine. The application runs
+-- this file on every boot; every statement is safe to re-run on an existing
+-- database (CREATE ... IF NOT EXISTS / ON CONFLICT DO NOTHING). There are no
+-- versioned migration files.
 --
 -- Type policy (native PostgreSQL types, no TEXT compatibility columns):
---   * JSON documents / string arrays: JSONB. The Go repositories read and
---     write opaque JSON bytes; pgx sends strings in text format and parses
---     them as JSONB, so no wrapper or cast helpers are needed.
---   * timestamps: TIMESTAMPTZ (absolute instants). Queries compare instants,
---     never locale-dependent text, and scans round-trip through time.Time.
---   * booleans: BOOLEAN. The Go repositories bind real bool values.
+--   * JSON documents / string arrays: JSONB.
+--   * timestamps: TIMESTAMPTZ (absolute instants).
+--   * booleans: BOOLEAN.
 --   * counters: BIGINT; event/output ids: BIGSERIAL.
---
--- Attribute access uses JSONB operators (->>, jsonb_array_elements_text) and
--- substring matching uses strpos(); the historical SQLite-style compatibility
--- functions are gone.
 
-CREATE SEQUENCE project_seq_num;
-CREATE SEQUENCE scan_seq_num;
-CREATE SEQUENCE scan_schedule_seq_num;
-CREATE SEQUENCE notification_channel_seq_num;
-CREATE SEQUENCE scan_batch_seq_num;
-CREATE SEQUENCE icp_task_seq_num;
-CREATE SEQUENCE intel_monitor_seq_num;
+CREATE SEQUENCE IF NOT EXISTS project_seq_num;
+CREATE SEQUENCE IF NOT EXISTS scan_seq_num;
+CREATE SEQUENCE IF NOT EXISTS scan_schedule_seq_num;
+CREATE SEQUENCE IF NOT EXISTS notification_channel_seq_num;
+CREATE SEQUENCE IF NOT EXISTS scan_batch_seq_num;
+CREATE SEQUENCE IF NOT EXISTS icp_task_seq_num;
+CREATE SEQUENCE IF NOT EXISTS intel_monitor_seq_num;
 
-CREATE TABLE project (
+CREATE TABLE IF NOT EXISTS project (
     id TEXT PRIMARY KEY,
     name TEXT NOT NULL UNIQUE,
     scope_domains JSONB NOT NULL DEFAULT '[]'::jsonb,
@@ -32,12 +29,12 @@ CREATE TABLE project (
     created_at TIMESTAMPTZ NOT NULL,
     seq BIGINT NOT NULL UNIQUE
 );
-CREATE UNIQUE INDEX project_seq ON project(seq);
+CREATE UNIQUE INDEX IF NOT EXISTS project_seq ON project(seq);
 
 -- ---------------------------------------------------------------------------
 -- Assets / edges
 -- ---------------------------------------------------------------------------
-CREATE TABLE asset (
+CREATE TABLE IF NOT EXISTS asset (
     id TEXT PRIMARY KEY,
     project_id TEXT NOT NULL REFERENCES project(id) ON DELETE CASCADE,
     type TEXT NOT NULL,
@@ -49,11 +46,11 @@ CREATE TABLE asset (
     first_seen TIMESTAMPTZ NOT NULL,
     last_seen TIMESTAMPTZ NOT NULL
 );
-CREATE UNIQUE INDEX asset_unique ON asset(project_id, type, value);
-CREATE INDEX asset_project_type ON asset(project_id, type);
-CREATE INDEX asset_source_scan ON asset(source_scan_id) WHERE source_scan_id <> '';
+CREATE UNIQUE INDEX IF NOT EXISTS asset_unique ON asset(project_id, type, value);
+CREATE INDEX IF NOT EXISTS asset_project_type ON asset(project_id, type);
+CREATE INDEX IF NOT EXISTS asset_source_scan ON asset(source_scan_id) WHERE source_scan_id <> '';
 
-CREATE TABLE edge (
+CREATE TABLE IF NOT EXISTS edge (
     id TEXT PRIMARY KEY,
     project_id TEXT NOT NULL REFERENCES project(id) ON DELETE CASCADE,
     src_id TEXT NOT NULL,
@@ -63,10 +60,10 @@ CREATE TABLE edge (
     first_seen TIMESTAMPTZ NOT NULL,
     last_seen TIMESTAMPTZ NOT NULL
 );
-CREATE INDEX edge_src ON edge(src_id);
-CREATE INDEX edge_dst ON edge(dst_id);
+CREATE INDEX IF NOT EXISTS edge_src ON edge(src_id);
+CREATE INDEX IF NOT EXISTS edge_dst ON edge(dst_id);
 
-CREATE TABLE endpoint (
+CREATE TABLE IF NOT EXISTS endpoint (
     id TEXT PRIMARY KEY,
     project_id TEXT NOT NULL REFERENCES project(id) ON DELETE CASCADE,
     method TEXT NOT NULL,
@@ -81,14 +78,14 @@ CREATE TABLE endpoint (
     first_seen TIMESTAMPTZ NOT NULL,
     last_seen TIMESTAMPTZ NOT NULL
 );
-CREATE UNIQUE INDEX endpoint_unique ON endpoint(project_id, method, url);
-CREATE INDEX endpoint_project ON endpoint(project_id, url);
-CREATE INDEX endpoint_auth ON endpoint(project_id, auth_required);
+CREATE UNIQUE INDEX IF NOT EXISTS endpoint_unique ON endpoint(project_id, method, url);
+CREATE INDEX IF NOT EXISTS endpoint_project ON endpoint(project_id, url);
+CREATE INDEX IF NOT EXISTS endpoint_auth ON endpoint(project_id, auth_required);
 
 -- ---------------------------------------------------------------------------
 -- Targets
 -- ---------------------------------------------------------------------------
-CREATE TABLE target_set (
+CREATE TABLE IF NOT EXISTS target_set (
     id TEXT PRIMARY KEY,
     project_id TEXT NOT NULL REFERENCES project(id) ON DELETE CASCADE,
     name TEXT NOT NULL,
@@ -97,9 +94,9 @@ CREATE TABLE target_set (
     by_type JSONB NOT NULL DEFAULT '{}'::jsonb,
     created_at TIMESTAMPTZ NOT NULL
 );
-CREATE INDEX target_set_project ON target_set(project_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS target_set_project ON target_set(project_id, created_at DESC);
 
-CREATE TABLE target (
+CREATE TABLE IF NOT EXISTS target (
     id TEXT PRIMARY KEY,
     target_set_id TEXT NOT NULL REFERENCES target_set(id) ON DELETE CASCADE,
     seq BIGINT NOT NULL,
@@ -108,12 +105,12 @@ CREATE TABLE target (
     state TEXT NOT NULL DEFAULT 'pending',
     expanded_from TEXT NOT NULL DEFAULT ''
 );
-CREATE INDEX target_set_seq ON target(target_set_id, seq);
+CREATE INDEX IF NOT EXISTS target_set_seq ON target(target_set_id, seq);
 
 -- ---------------------------------------------------------------------------
 -- Scans
 -- ---------------------------------------------------------------------------
-CREATE TABLE scan_policy (
+CREATE TABLE IF NOT EXISTS scan_policy (
     id TEXT PRIMARY KEY,
     project_id TEXT NOT NULL REFERENCES project(id) ON DELETE CASCADE,
     name TEXT NOT NULL,
@@ -123,7 +120,7 @@ CREATE TABLE scan_policy (
     UNIQUE (project_id, name)
 );
 
-CREATE TABLE scan (
+CREATE TABLE IF NOT EXISTS scan (
     id TEXT PRIMARY KEY,
     seq BIGINT NOT NULL UNIQUE,
     project_id TEXT NOT NULL REFERENCES project(id) ON DELETE CASCADE,
@@ -142,17 +139,17 @@ CREATE TABLE scan (
     started_at TIMESTAMPTZ,
     finished_at TIMESTAMPTZ
 );
-CREATE UNIQUE INDEX scan_seq ON scan(seq);
-CREATE INDEX scan_project ON scan(project_id, created_at DESC);
-CREATE INDEX scan_status_active ON scan(status) WHERE status IN ('pending', 'running', 'pausing', 'cancelling');
-CREATE INDEX scan_batch_id ON scan(batch_id);
-CREATE INDEX scan_schedule_id ON scan(schedule_id);
-CREATE UNIQUE INDEX scan_schedule_active
+CREATE UNIQUE INDEX IF NOT EXISTS scan_seq ON scan(seq);
+CREATE INDEX IF NOT EXISTS scan_project ON scan(project_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS scan_status_active ON scan(status) WHERE status IN ('pending', 'running', 'pausing', 'cancelling');
+CREATE INDEX IF NOT EXISTS scan_batch_id ON scan(batch_id);
+CREATE INDEX IF NOT EXISTS scan_schedule_id ON scan(schedule_id);
+CREATE UNIQUE INDEX IF NOT EXISTS scan_schedule_active
     ON scan(schedule_id)
     WHERE schedule_id <> ''
       AND status IN ('pending', 'running', 'pausing', 'paused', 'cancelling');
 
-CREATE TABLE scan_stage (
+CREATE TABLE IF NOT EXISTS scan_stage (
     id TEXT PRIMARY KEY,
     scan_id TEXT NOT NULL REFERENCES scan(id) ON DELETE CASCADE,
     name TEXT NOT NULL,
@@ -175,12 +172,12 @@ CREATE TABLE scan_stage (
     finished_at TIMESTAMPTZ,
     UNIQUE (scan_id, name)
 );
-CREATE INDEX scan_stage_scan ON scan_stage(scan_id);
-CREATE INDEX scan_stage_recipe_order ON scan_stage(scan_id, ordinal);
+CREATE INDEX IF NOT EXISTS scan_stage_scan ON scan_stage(scan_id);
+CREATE INDEX IF NOT EXISTS scan_stage_recipe_order ON scan_stage(scan_id, ordinal);
 
 -- Durable job queue. Leasing uses SELECT ... FOR UPDATE SKIP LOCKED; expired
 -- leases are requeued by RequeueExpired.
-CREATE TABLE job (
+CREATE TABLE IF NOT EXISTS job (
     id TEXT PRIMARY KEY,
     scan_id TEXT NOT NULL REFERENCES scan(id) ON DELETE CASCADE,
     stage_id TEXT NOT NULL REFERENCES scan_stage(id) ON DELETE CASCADE,
@@ -201,16 +198,16 @@ CREATE TABLE job (
     started_at TIMESTAMPTZ,
     finished_at TIMESTAMPTZ
 );
-CREATE UNIQUE INDEX job_dedup ON job(stage_id, dedup_key);
-CREATE INDEX job_queue ON job(capability, created_at) WHERE status = 'queued';
-CREATE INDEX job_lease ON job(lease_expires_at) WHERE status IN ('leased', 'running');
-CREATE INDEX job_stage ON job(stage_id);
-CREATE INDEX job_scan ON job(scan_id);
+CREATE UNIQUE INDEX IF NOT EXISTS job_dedup ON job(stage_id, dedup_key);
+CREATE INDEX IF NOT EXISTS job_queue ON job(capability, created_at) WHERE status = 'queued';
+CREATE INDEX IF NOT EXISTS job_lease ON job(lease_expires_at) WHERE status IN ('leased', 'running');
+CREATE INDEX IF NOT EXISTS job_stage ON job(stage_id);
+CREATE INDEX IF NOT EXISTS job_scan ON job(scan_id);
 
 -- ---------------------------------------------------------------------------
 -- Observations / events
 -- ---------------------------------------------------------------------------
-CREATE TABLE observation (
+CREATE TABLE IF NOT EXISTS observation (
     id TEXT PRIMARY KEY,
     scan_id TEXT NOT NULL REFERENCES scan(id) ON DELETE CASCADE,
     stage_id TEXT NOT NULL,
@@ -221,27 +218,27 @@ CREATE TABLE observation (
     attrs JSONB NOT NULL DEFAULT '{}'::jsonb,
     observed_at TIMESTAMPTZ NOT NULL
 );
-CREATE UNIQUE INDEX observation_dedup
+CREATE UNIQUE INDEX IF NOT EXISTS observation_dedup
     ON observation(scan_id, stage_id, subject_type, subject_value, state);
-CREATE INDEX observation_subject ON observation(subject_type, subject_value, observed_at DESC);
-CREATE INDEX observation_scan ON observation(scan_id, observed_at);
-CREATE INDEX observation_scan_subject
+CREATE INDEX IF NOT EXISTS observation_subject ON observation(subject_type, subject_value, observed_at DESC);
+CREATE INDEX IF NOT EXISTS observation_scan ON observation(scan_id, observed_at);
+CREATE INDEX IF NOT EXISTS observation_scan_subject
     ON observation(scan_id, subject_type, subject_value);
 
-CREATE TABLE scan_event (
+CREATE TABLE IF NOT EXISTS scan_event (
     seq BIGSERIAL PRIMARY KEY,
     scan_id TEXT NOT NULL REFERENCES scan(id) ON DELETE CASCADE,
     type TEXT NOT NULL,
     payload JSONB NOT NULL DEFAULT '{}'::jsonb,
     created_at TIMESTAMPTZ NOT NULL
 );
-CREATE INDEX scan_event_scan ON scan_event(scan_id, seq);
-CREATE INDEX scan_event_created ON scan_event(created_at);
+CREATE INDEX IF NOT EXISTS scan_event_scan ON scan_event(scan_id, seq);
+CREATE INDEX IF NOT EXISTS scan_event_created ON scan_event(created_at);
 
 -- ---------------------------------------------------------------------------
 -- Stage outputs / cursors
 -- ---------------------------------------------------------------------------
-CREATE TABLE stage_output (
+CREATE TABLE IF NOT EXISTS stage_output (
     seq BIGSERIAL PRIMARY KEY,
     stage_id TEXT NOT NULL REFERENCES scan_stage(id) ON DELETE CASCADE,
     scan_id TEXT NOT NULL REFERENCES scan(id) ON DELETE CASCADE,
@@ -251,13 +248,13 @@ CREATE TABLE stage_output (
     record JSONB NOT NULL,
     created_at TIMESTAMPTZ NOT NULL
 );
-CREATE INDEX stage_output_stage ON stage_output(stage_id, seq);
-CREATE INDEX stage_output_scan ON stage_output(scan_id, seq);
-CREATE UNIQUE INDEX stage_output_producer
+CREATE INDEX IF NOT EXISTS stage_output_stage ON stage_output(stage_id, seq);
+CREATE INDEX IF NOT EXISTS stage_output_scan ON stage_output(scan_id, seq);
+CREATE UNIQUE INDEX IF NOT EXISTS stage_output_producer
     ON stage_output(job_id, producer_seq)
     WHERE job_id <> '';
 
-CREATE TABLE stage_cursor (
+CREATE TABLE IF NOT EXISTS stage_cursor (
     stage_id TEXT NOT NULL REFERENCES scan_stage(id) ON DELETE CASCADE,
     source TEXT NOT NULL,
     last_seq BIGINT NOT NULL DEFAULT 0,
@@ -267,7 +264,7 @@ CREATE TABLE stage_cursor (
 -- ---------------------------------------------------------------------------
 -- Accounts
 -- ---------------------------------------------------------------------------
-CREATE TABLE xlens_user (
+CREATE TABLE IF NOT EXISTS xlens_user (
     id TEXT PRIMARY KEY,
     username TEXT NOT NULL UNIQUE,
     password_hash TEXT NOT NULL,
@@ -277,9 +274,9 @@ CREATE TABLE xlens_user (
     created_at TIMESTAMPTZ NOT NULL,
     last_login_at TIMESTAMPTZ
 );
-CREATE INDEX xlens_user_name ON xlens_user(username);
+CREATE INDEX IF NOT EXISTS xlens_user_name ON xlens_user(username);
 
-CREATE TABLE xlens_mcp_token (
+CREATE TABLE IF NOT EXISTS xlens_mcp_token (
     id TEXT PRIMARY KEY,
     name TEXT NOT NULL,
     token_hash TEXT NOT NULL UNIQUE,
@@ -289,12 +286,12 @@ CREATE TABLE xlens_mcp_token (
     created_at TIMESTAMPTZ NOT NULL,
     last_used_at TIMESTAMPTZ
 );
-CREATE INDEX xlens_mcp_token_hash ON xlens_mcp_token(token_hash);
+CREATE INDEX IF NOT EXISTS xlens_mcp_token_hash ON xlens_mcp_token(token_hash);
 
 -- ---------------------------------------------------------------------------
 -- Schedules / notifications / audit
 -- ---------------------------------------------------------------------------
-CREATE TABLE scan_schedule (
+CREATE TABLE IF NOT EXISTS scan_schedule (
     id TEXT PRIMARY KEY,
     seq BIGINT NOT NULL UNIQUE,
     name TEXT NOT NULL,
@@ -316,11 +313,11 @@ CREATE TABLE scan_schedule (
     run_count INTEGER NOT NULL DEFAULT 0,
     last_error TEXT NOT NULL DEFAULT ''
 );
-CREATE INDEX scan_schedule_project ON scan_schedule(project_id);
-CREATE INDEX scan_schedule_due ON scan_schedule(enabled, next_run_at);
-CREATE INDEX scan_schedule_kind ON scan_schedule(kind, enabled);
+CREATE INDEX IF NOT EXISTS scan_schedule_project ON scan_schedule(project_id);
+CREATE INDEX IF NOT EXISTS scan_schedule_due ON scan_schedule(enabled, next_run_at);
+CREATE INDEX IF NOT EXISTS scan_schedule_kind ON scan_schedule(kind, enabled);
 
-CREATE TABLE notification_channel (
+CREATE TABLE IF NOT EXISTS notification_channel (
     id TEXT PRIMARY KEY,
     seq BIGINT NOT NULL UNIQUE,
     name TEXT NOT NULL,
@@ -332,13 +329,14 @@ CREATE TABLE notification_channel (
     created_at TIMESTAMPTZ NOT NULL,
     updated_at TIMESTAMPTZ NOT NULL
 );
-CREATE TABLE notification_state (
+CREATE TABLE IF NOT EXISTS notification_state (
     id TEXT PRIMARY KEY,
     last_event_seq BIGINT NOT NULL DEFAULT 0
 );
-INSERT INTO notification_state (id, last_event_seq) VALUES ('notify', 0);
+INSERT INTO notification_state (id, last_event_seq) VALUES ('notify', 0)
+ON CONFLICT (id) DO NOTHING;
 
-CREATE TABLE xlens_audit_log (
+CREATE TABLE IF NOT EXISTS xlens_audit_log (
     id TEXT PRIMARY KEY,
     created_at TIMESTAMPTZ NOT NULL,
     actor TEXT NOT NULL,
@@ -349,17 +347,17 @@ CREATE TABLE xlens_audit_log (
     detail TEXT NOT NULL DEFAULT '',
     ip TEXT NOT NULL DEFAULT ''
 );
-CREATE INDEX xlens_audit_created ON xlens_audit_log(created_at);
-CREATE INDEX xlens_audit_action ON xlens_audit_log(action);
-CREATE INDEX xlens_audit_actor ON xlens_audit_log(actor);
+CREATE INDEX IF NOT EXISTS xlens_audit_created ON xlens_audit_log(created_at);
+CREATE INDEX IF NOT EXISTS xlens_audit_action ON xlens_audit_log(action);
+CREATE INDEX IF NOT EXISTS xlens_audit_actor ON xlens_audit_log(actor);
 
-CREATE TABLE settings (
+CREATE TABLE IF NOT EXISTS settings (
     key TEXT PRIMARY KEY,
     value TEXT NOT NULL DEFAULT '',
     updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
-CREATE TABLE proxy (
+CREATE TABLE IF NOT EXISTS proxy (
     id TEXT PRIMARY KEY,
     name TEXT NOT NULL UNIQUE,
     url TEXT NOT NULL,
@@ -373,7 +371,7 @@ CREATE TABLE proxy (
 -- ---------------------------------------------------------------------------
 -- Rule libraries / suppression
 -- ---------------------------------------------------------------------------
-CREATE TABLE fingerprint_rule (
+CREATE TABLE IF NOT EXISTS fingerprint_rule (
     id TEXT PRIMARY KEY,
     name TEXT NOT NULL,
     field TEXT NOT NULL DEFAULT 'body',
@@ -382,9 +380,9 @@ CREATE TABLE fingerprint_rule (
     created_at TIMESTAMPTZ NOT NULL,
     updated_at TIMESTAMPTZ NOT NULL
 );
-CREATE INDEX fingerprint_rule_name ON fingerprint_rule(name);
+CREATE INDEX IF NOT EXISTS fingerprint_rule_name ON fingerprint_rule(name);
 
-CREATE TABLE cdn_rule (
+CREATE TABLE IF NOT EXISTS cdn_rule (
     id TEXT PRIMARY KEY,
     provider TEXT NOT NULL,
     cidrs JSONB NOT NULL DEFAULT '[]'::jsonb,
@@ -393,10 +391,10 @@ CREATE TABLE cdn_rule (
     created_at TIMESTAMPTZ NOT NULL,
     updated_at TIMESTAMPTZ NOT NULL
 );
-CREATE INDEX cdn_rule_provider ON cdn_rule(provider);
-CREATE INDEX cdn_rule_enabled ON cdn_rule(enabled);
+CREATE INDEX IF NOT EXISTS cdn_rule_provider ON cdn_rule(provider);
+CREATE INDEX IF NOT EXISTS cdn_rule_enabled ON cdn_rule(enabled);
 
-CREATE TABLE finding_suppression (
+CREATE TABLE IF NOT EXISTS finding_suppression (
     id TEXT PRIMARY KEY,
     project_id TEXT NOT NULL DEFAULT '',
     template_id TEXT NOT NULL,
@@ -408,13 +406,13 @@ CREATE TABLE finding_suppression (
     created_at TIMESTAMPTZ NOT NULL,
     updated_at TIMESTAMPTZ NOT NULL
 );
-CREATE INDEX finding_suppression_match
+CREATE INDEX IF NOT EXISTS finding_suppression_match
     ON finding_suppression(enabled, project_id, template_id);
 
 -- ---------------------------------------------------------------------------
 -- Batches / changes
 -- ---------------------------------------------------------------------------
-CREATE TABLE scan_batch (
+CREATE TABLE IF NOT EXISTS scan_batch (
     id TEXT PRIMARY KEY,
     seq BIGINT NOT NULL,
     project_id TEXT NOT NULL REFERENCES project(id) ON DELETE CASCADE,
@@ -428,9 +426,9 @@ CREATE TABLE scan_batch (
     created_at TIMESTAMPTZ NOT NULL,
     finished_at TIMESTAMPTZ
 );
-CREATE INDEX scan_batch_project_seq ON scan_batch(project_id, seq);
+CREATE INDEX IF NOT EXISTS scan_batch_project_seq ON scan_batch(project_id, seq);
 
-CREATE TABLE asset_change (
+CREATE TABLE IF NOT EXISTS asset_change (
     id TEXT PRIMARY KEY,
     project_id TEXT NOT NULL,
     schedule_id TEXT NOT NULL,
@@ -442,13 +440,13 @@ CREATE TABLE asset_change (
     created_at TIMESTAMPTZ NOT NULL,
     UNIQUE (schedule_id, scan_id, asset_type, asset_key, change_type)
 );
-CREATE INDEX asset_change_schedule ON asset_change(schedule_id, created_at);
-CREATE INDEX asset_change_scan ON asset_change(scan_id);
+CREATE INDEX IF NOT EXISTS asset_change_schedule ON asset_change(schedule_id, created_at);
+CREATE INDEX IF NOT EXISTS asset_change_scan ON asset_change(scan_id);
 
 -- ---------------------------------------------------------------------------
 -- ICP / intel / notification delivery
 -- ---------------------------------------------------------------------------
-CREATE TABLE icp_task (
+CREATE TABLE IF NOT EXISTS icp_task (
     id TEXT PRIMARY KEY,
     seq BIGINT NOT NULL,
     project_id TEXT NOT NULL DEFAULT '',
@@ -466,10 +464,10 @@ CREATE TABLE icp_task (
     started_at TIMESTAMPTZ,
     finished_at TIMESTAMPTZ
 );
-CREATE INDEX icp_task_seq ON icp_task(seq);
-CREATE INDEX icp_task_status ON icp_task(status);
+CREATE INDEX IF NOT EXISTS icp_task_seq ON icp_task(seq);
+CREATE INDEX IF NOT EXISTS icp_task_status ON icp_task(status);
 
-CREATE TABLE intel_monitor (
+CREATE TABLE IF NOT EXISTS intel_monitor (
     id TEXT PRIMARY KEY,
     seq BIGINT NOT NULL,
     name TEXT NOT NULL,
@@ -484,10 +482,10 @@ CREATE TABLE intel_monitor (
     created_at TIMESTAMPTZ NOT NULL,
     updated_at TIMESTAMPTZ NOT NULL
 );
-CREATE INDEX intel_monitor_seq ON intel_monitor(seq);
-CREATE INDEX intel_monitor_next ON intel_monitor(enabled, next_run_at);
+CREATE INDEX IF NOT EXISTS intel_monitor_seq ON intel_monitor(seq);
+CREATE INDEX IF NOT EXISTS intel_monitor_next ON intel_monitor(enabled, next_run_at);
 
-CREATE TABLE intel_result (
+CREATE TABLE IF NOT EXISTS intel_result (
     id TEXT PRIMARY KEY,
     monitor_id TEXT NOT NULL REFERENCES intel_monitor(id) ON DELETE CASCADE,
     kind TEXT NOT NULL,
@@ -500,9 +498,9 @@ CREATE TABLE intel_result (
     last_seen TIMESTAMPTZ NOT NULL,
     UNIQUE (monitor_id, fingerprint)
 );
-CREATE INDEX intel_result_monitor ON intel_result(monitor_id, last_seen);
+CREATE INDEX IF NOT EXISTS intel_result_monitor ON intel_result(monitor_id, last_seen);
 
-CREATE TABLE intel_run (
+CREATE TABLE IF NOT EXISTS intel_run (
     id TEXT PRIMARY KEY,
     monitor_id TEXT NOT NULL REFERENCES intel_monitor(id) ON DELETE CASCADE,
     status TEXT NOT NULL,
@@ -512,54 +510,142 @@ CREATE TABLE intel_run (
     started_at TIMESTAMPTZ NOT NULL,
     finished_at TIMESTAMPTZ
 );
-CREATE INDEX intel_run_monitor ON intel_run(monitor_id, started_at);
+CREATE INDEX IF NOT EXISTS intel_run_monitor ON intel_run(monitor_id, started_at);
 
-CREATE TABLE notification_delivery (
+CREATE TABLE IF NOT EXISTS notification_delivery (
     event_seq BIGINT NOT NULL,
     channel_id TEXT NOT NULL REFERENCES notification_channel(id) ON DELETE CASCADE,
     event_type TEXT NOT NULL,
     delivered_at TIMESTAMPTZ NOT NULL,
     PRIMARY KEY (event_seq, channel_id, event_type)
 );
-CREATE INDEX notification_delivery_channel ON notification_delivery(channel_id, event_seq);
+CREATE INDEX IF NOT EXISTS notification_delivery_channel ON notification_delivery(channel_id, event_seq);
 
--- +goose Down
-DROP TABLE IF EXISTS notification_delivery;
-DROP TABLE IF EXISTS intel_run;
-DROP TABLE IF EXISTS intel_result;
-DROP TABLE IF EXISTS intel_monitor;
-DROP TABLE IF EXISTS icp_task;
-DROP TABLE IF EXISTS asset_change;
-DROP TABLE IF EXISTS scan_batch;
-DROP TABLE IF EXISTS finding_suppression;
-DROP TABLE IF EXISTS cdn_rule;
-DROP TABLE IF EXISTS fingerprint_rule;
-DROP TABLE IF EXISTS proxy;
-DROP TABLE IF EXISTS settings;
-DROP TABLE IF EXISTS xlens_audit_log;
-DROP TABLE IF EXISTS notification_state;
-DROP TABLE IF EXISTS notification_channel;
-DROP TABLE IF EXISTS scan_schedule;
-DROP TABLE IF EXISTS xlens_mcp_token;
-DROP TABLE IF EXISTS xlens_user;
-DROP TABLE IF EXISTS stage_cursor;
-DROP TABLE IF EXISTS stage_output;
-DROP TABLE IF EXISTS scan_event;
-DROP TABLE IF EXISTS observation;
-DROP TABLE IF EXISTS job;
-DROP TABLE IF EXISTS scan_stage;
-DROP TABLE IF EXISTS scan;
-DROP TABLE IF EXISTS scan_policy;
-DROP TABLE IF EXISTS target;
-DROP TABLE IF EXISTS target_set;
-DROP TABLE IF EXISTS endpoint;
-DROP TABLE IF EXISTS edge;
-DROP TABLE IF EXISTS asset;
-DROP TABLE IF EXISTS project;
-DROP SEQUENCE IF EXISTS intel_monitor_seq_num;
-DROP SEQUENCE IF EXISTS icp_task_seq_num;
-DROP SEQUENCE IF EXISTS scan_batch_seq_num;
-DROP SEQUENCE IF EXISTS notification_channel_seq_num;
-DROP SEQUENCE IF EXISTS scan_schedule_seq_num;
-DROP SEQUENCE IF EXISTS scan_seq_num;
-DROP SEQUENCE IF EXISTS project_seq_num;
+-- ---------------------------------------------------------------------------
+-- Page watch / shared content addressing / generic finding triage
+-- ---------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS page_watch (
+    id TEXT PRIMARY KEY,
+    project_id TEXT NOT NULL REFERENCES project(id) ON DELETE CASCADE,
+    url TEXT NOT NULL,
+    kind TEXT NOT NULL DEFAULT 'page',
+    enabled BOOLEAN NOT NULL DEFAULT TRUE,
+    interval_seconds BIGINT NOT NULL DEFAULT 0,
+    cron TEXT NOT NULL DEFAULT '',
+    last_status INTEGER NOT NULL DEFAULT 0,
+    last_hash TEXT NOT NULL DEFAULT '',
+    last_fetched_at TIMESTAMPTZ,
+    last_changed_at TIMESTAMPTZ,
+    created_at TIMESTAMPTZ NOT NULL,
+    updated_at TIMESTAMPTZ NOT NULL,
+    next_run_at TIMESTAMPTZ,
+    active_scan_id TEXT NOT NULL DEFAULT '',
+    last_error TEXT NOT NULL DEFAULT '',
+    last_attempt_at TIMESTAMPTZ,
+    consecutive_failures INTEGER NOT NULL DEFAULT 0,
+    UNIQUE (project_id, url)
+);
+CREATE INDEX IF NOT EXISTS page_watch_project_updated ON page_watch(project_id, updated_at DESC, id);
+CREATE INDEX IF NOT EXISTS page_watch_last_hash ON page_watch(last_hash) WHERE last_hash <> '';
+CREATE INDEX IF NOT EXISTS page_watch_due
+    ON page_watch(next_run_at, id)
+    WHERE enabled AND active_scan_id = '' AND next_run_at IS NOT NULL;
+CREATE INDEX IF NOT EXISTS page_watch_active ON page_watch(active_scan_id)
+    WHERE active_scan_id <> '';
+
+-- Raw evidence bytes (page bodies, PDFs, any binary the sensitive scan
+-- accepts) stored once by hash as BYTEA.
+CREATE TABLE IF NOT EXISTS content_blob (
+    hash TEXT PRIMARY KEY,
+    content BYTEA NOT NULL,
+    content_type TEXT NOT NULL DEFAULT '',
+    size BIGINT NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS page_observation (
+    id BIGSERIAL PRIMARY KEY,
+    watch_id TEXT NOT NULL REFERENCES page_watch(id) ON DELETE CASCADE,
+    scan_id TEXT REFERENCES scan(id) ON DELETE SET NULL,
+    status_code INTEGER NOT NULL DEFAULT 0,
+    body_hash TEXT NOT NULL,
+    length BIGINT NOT NULL DEFAULT 0,
+    similarity DOUBLE PRECISION NOT NULL DEFAULT 0,
+    change_kind TEXT NOT NULL DEFAULT 'unchanged',
+    fetched_at TIMESTAMPTZ NOT NULL
+);
+CREATE INDEX IF NOT EXISTS page_observation_watch_fetched
+    ON page_observation(watch_id, fetched_at DESC, id DESC);
+CREATE INDEX IF NOT EXISTS page_observation_body_hash ON page_observation(body_hash);
+CREATE INDEX IF NOT EXISTS page_observation_scan
+    ON page_observation(scan_id) WHERE scan_id IS NOT NULL;
+
+-- Generic manual triage shared by secrets, vulnerabilities and takeover
+-- findings. A rescan only ensures the row exists; it never overwrites the
+-- human status/note.
+CREATE TABLE IF NOT EXISTS finding_triage (
+    project_id TEXT NOT NULL REFERENCES project(id) ON DELETE CASCADE,
+    asset_id TEXT NOT NULL REFERENCES asset(id) ON DELETE CASCADE,
+    status TEXT NOT NULL DEFAULT 'new',
+    note TEXT NOT NULL DEFAULT '',
+    updated_by TEXT NOT NULL DEFAULT '',
+    created_at TIMESTAMPTZ NOT NULL,
+    updated_at TIMESTAMPTZ NOT NULL,
+    PRIMARY KEY (project_id, asset_id)
+);
+CREATE INDEX IF NOT EXISTS finding_triage_project_status
+    ON finding_triage(project_id, status, updated_at DESC);
+CREATE INDEX IF NOT EXISTS finding_triage_asset ON finding_triage(asset_id);
+
+-- ---------------------------------------------------------------------------
+-- User-managed sensitive rules
+-- ---------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS sensitive_rule (
+    id TEXT PRIMARY KEY,
+    project_id TEXT REFERENCES project(id) ON DELETE CASCADE,
+    name TEXT NOT NULL,
+    pattern TEXT NOT NULL,
+    keywords JSONB NOT NULL DEFAULT '[]'::jsonb,
+    severity TEXT NOT NULL DEFAULT 'medium',
+    value_group INTEGER NOT NULL DEFAULT 0,
+    enabled BOOLEAN NOT NULL DEFAULT TRUE,
+    description TEXT NOT NULL DEFAULT '',
+    created_at TIMESTAMPTZ NOT NULL,
+    updated_at TIMESTAMPTZ NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS sensitive_rule_global_name
+    ON sensitive_rule(name) WHERE project_id IS NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS sensitive_rule_project_name
+    ON sensitive_rule(project_id, name) WHERE project_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS sensitive_rule_project_updated
+    ON sensitive_rule(project_id, updated_at DESC, id);
+
+-- Project-scoped enable/disable overrides for builtin and global custom rules.
+CREATE TABLE IF NOT EXISTS sensitive_rule_override (
+    project_id TEXT NOT NULL REFERENCES project(id) ON DELETE CASCADE,
+    rule_id TEXT NOT NULL,
+    enabled BOOLEAN NOT NULL DEFAULT FALSE,
+    created_at TIMESTAMPTZ NOT NULL,
+    updated_at TIMESTAMPTZ NOT NULL,
+    PRIMARY KEY (project_id, rule_id)
+);
+CREATE INDEX IF NOT EXISTS sensitive_rule_override_rule ON sensitive_rule_override(rule_id);
+
+-- ---------------------------------------------------------------------------
+-- Fixed dictionary store
+-- ---------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS dictionary_entry (
+    id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    name TEXT NOT NULL,
+    kind TEXT NOT NULL DEFAULT 'entry',      -- entry | username | password
+    value TEXT NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    UNIQUE (name, kind, value)
+);
+CREATE INDEX IF NOT EXISTS dictionary_entry_name ON dictionary_entry(name);
+
+CREATE TABLE IF NOT EXISTS dictionary_state (
+    name TEXT PRIMARY KEY,
+    modified BOOLEAN NOT NULL DEFAULT FALSE,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);

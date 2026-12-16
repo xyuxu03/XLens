@@ -76,7 +76,7 @@ func TestFuzzQueryWordsFallbackToDefaultWordlist(t *testing.T) {
 	// the runtime rule-loading path works in tests.
 	dataDir := t.TempDir()
 	require.NoError(t, os.MkdirAll(filepath.Join(dataDir, "dicts"), 0o755))
-	wl, err := os.ReadFile("../../rules-data/dicts/fuzz-paths.txt")
+	wl, err := os.ReadFile("../../../resources/rules/dicts/fuzz-paths.txt")
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(filepath.Join(dataDir, "dicts", "fuzz-paths.txt"), wl, 0o644))
 	SetRuleLoader(rulesdata.New(dataDir, nil))

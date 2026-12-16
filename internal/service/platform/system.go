@@ -144,15 +144,14 @@ type SystemVersion struct {
 	SchemaVersion int64  `json:"schema_version"`
 }
 
-// Version returns build metadata from runtime/debug and the live goose schema
-// version.
+// schemaVersion is the schema contract version reported by the system API;
+// the database is initialized once from schema.sql rather than migrated.
+const schemaVersion int64 = 1
+
+// Version returns build metadata from runtime/debug and the schema version.
 func (s *SystemService) Version(ctx context.Context) (*SystemVersion, error) {
 	if s.db == nil {
 		return nil, fmt.Errorf("database is not configured")
-	}
-	schemaVersion, err := systemGooseSchemaVersion(ctx, s.db)
-	if err != nil {
-		return nil, fmt.Errorf("read goose schema version: %w", err)
 	}
 	revision, buildTime, dirty := systemBuildInfo()
 	return &SystemVersion{
@@ -183,13 +182,4 @@ func systemBuildInfo() (revision, buildTime string, dirty bool) {
 		}
 	}
 	return revision, buildTime, dirty
-}
-
-func systemGooseSchemaVersion(ctx context.Context, db *sql.DB) (int64, error) {
-	var version int64
-	if err := db.QueryRowContext(ctx, `
-SELECT COALESCE(MAX(version_id), 0) FROM goose_db_version WHERE is_applied = TRUE`).Scan(&version); err != nil {
-		return 0, err
-	}
-	return version, nil
 }

@@ -11,8 +11,7 @@ import (
 // TestMain installs a rule-data loader pointing at the repository's bundled
 // rule assets so tests that read rules directly (cdn_seed_test.go,
 // seeder_test.go) find data without relying on a full data directory. The
-// rule files live under internal/rules-data/ relative to the package
-// directory.
+// rule files live under resources/rules/ relative to the repository root.
 func TestMain(m *testing.M) {
 	dataDir, err := os.MkdirTemp("", "xlens-rules-data-")
 	if err != nil {
@@ -24,9 +23,9 @@ func TestMain(m *testing.M) {
 	if err := os.MkdirAll(rulesDir, 0o755); err != nil {
 		panic(err)
 	}
-	// Copy the entire rules-data tree from the repository into the
-	// temporary rules directory the loader expects.
-	copyTree("../../rules-data", rulesDir)
+	// Copy the entire source rules tree from the repository into the
+	// temporary data directory the loader expects.
+	copyTree("../../../resources/rules", rulesDir)
 
 	loader := rulesdata.New(dataDir, nil)
 	UseSeedAssets(loader)

@@ -17,7 +17,7 @@ func TestConnectRejectsSQLitePath(t *testing.T) {
 	_, err := storage.Connect(context.Background(), filepath.Join(t.TempDir(), "xlens.db"))
 	require.ErrorContains(t, err, "PostgreSQL")
 	_, err = storage.Connect(context.Background(), "")
-	require.ErrorContains(t, err, "database DSN is empty")
+	require.ErrorContains(t, err, "database is not configured")
 }
 
 func TestBackupCreatesVerifiedPrivateArchive(t *testing.T) {

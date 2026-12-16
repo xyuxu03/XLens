@@ -10,14 +10,14 @@
 `cmd/xlens` 负责解析子命令与启动 flag、解析运行目录、加载或首次生成配置、初始化日志与 PostgreSQL、
 把 ProjectDiscovery 适配器包装成执行器、装配 planner/scheduler/queue/worker/service，然后：
 默认启动 Web 控制台（REST + SSE + streamable-HTTP MCP 同端口），或按子命令进入 MCP stdio、
-数据库迁移、在线备份、停机恢复、版本输出。它不实现扫描策略、不直接处理 HTTP 业务、不持有 PD 类型跨层。
+数据库 schema 初始化、在线备份、停机恢复、版本输出。它不实现扫描策略、不直接处理 HTTP 业务、不持有 PD 类型跨层。
 最重要的函数是 `boot`（环境引导）、`buildRuntime`（依赖装配）与 `runServe`（服务与优雅退出）。
 
 ## 文件清单
 
 | 文件 | 职责一句 |
 |---|---|
-| main.go | 子命令分发、`boot`、`setupLog`、迁移/备份/恢复/账号/Web/MCP、runtime 装配、HTTP 限制与健康/停机 |
+| main.go | 子命令分发、`boot`、`setupLog`、schema 初始化/备份/恢复/账号/Web/MCP、runtime 装配、HTTP 限制与健康/停机 |
 | runtime_security_test.go | 请求体 413（含 chunked）与 loopback 判定测试 |
 | e2e_pg_test.go | 用内存假执行器在隔离 PostgreSQL schema 上跑通 REST→调度→队列→worker→merger→资产全链路 |
 | mcp_e2e_test.go | 进程内 MCP 客户端验证 `/mcp`、`/mcp/core` 六工具面、能力调用与鉴权 |
@@ -36,7 +36,7 @@
 |---|---|
 | `xlens` / `xlens web` / `xlens --port N` | 启动 Web 模式：REST + SSE + MCP + 内嵌控制台，同一监听地址 |
 | `xlens mcp` | 以 MCP stdio 提供同一平台；按架构约定 stdio 不做鉴权 |
-| `xlens migrate` | 应用 PostgreSQL goose 迁移后退出（失败 `log.Error` + 退出码 1） |
+| `xlens init` | 幂等初始化 PostgreSQL schema 后退出（失败 `log.Error` + 退出码 1） |
 | `xlens backup --output FILE` | 服务可在线运行；`pg_dump` custom 格式 + `pg_restore --list` 校验 |
 | `xlens restore --input FILE` | 要求控制面停止，持有数据目录锁，先做 pre-restore 备份再 `pg_restore` |
 | `xlens version` | 打印 `xlens <version.Version>` |
@@ -50,7 +50,7 @@ Web 模式 flag：`--data-dir DIR`、`--port N`（1–65535，越界退出码 2�
 `layout.Ensure` → `setupLog`。配置/目录错误打印到 stderr 并以退出码 1 结束。
 
 `buildRuntime` 的装配顺序：数据目录 flock → `requireDSN` → `storage.ConnectWithOptions`（含
-`pg_is_in_recovery` 只读副本拒绝）→ `storage.Migrate`（`migrations_pg`）→ `storage.NewStore` →
+`pg_is_in_recovery` 只读副本拒绝）→ `storage.InitSchema`（`schema.sql`）→ `storage.NewStore` →
 `rate.New` + 统一后台 sweep/prune → `queue.New(lease=60s, maxAttempts)` →
 `scheduler.New(...).WithCancels/WithFindings` → `asn.New` → sensitive 规则服务 / pagewatch 服务 →
 `buildExecutors` → `scheduler.WithCapabilities` → `service.NewEmitFactory` → JWT 账号系统（失败降级，静态 token 仍有效）
@@ -101,7 +101,7 @@ MCP token 服务与策略 → 启动 scheduler、reaper、worker pool。任一�
 
 - 目录不可写 → `dirs error:` + `--data-dir` 提示，退出码 1。
 - 配置 YAML/校验失败 → `config error:`，退出码 1；首次启动生成失败则降级为内置默认值并提示。
-- 数据库连接/迁移失败、只读副本 → `startup` 错误日志，退出码 1。
+- 数据库连接/初始化失败、只读副本 → `startup` 错误日志，退出码 1。
 - worker 槽位持久计划损坏 → `load worker settings:` 错误，退出码 1（不静默回退）。
 - emit 最终 flush 失败 → 作业按失败重试（`emit flush: ...`），绝不 Complete 未落库的结果；任一批内写失败（含事件）整批回滚。
 - nuclei 无模板 → `log.Error("nuclei has NO templates — vuln_scan is disabled")`，能力置为未配置。
@@ -123,7 +123,6 @@ MCP 客户端全循环、`/mcp/core` 恰好六个工具、能力调用、MCP HTT
 
 ## 已知限制与技术债
 
-- `runMigrate` 只使用 `context.Background()`，不响应 SIGINT。
 - 调度器/worker panic 被 recover 后进程继续运行，可能留下不完整状态，只记录堆栈。
 - 内嵌控制台在非 `make release` 构建中是占位页（`webui.Placeholder()`），启动日志会提示。
 

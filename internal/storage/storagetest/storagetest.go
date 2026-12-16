@@ -2,8 +2,8 @@
 //
 // PostgreSQL integration tests are opt-in: create a .xlens-test-dsn file at
 // the repository root (or run `make test-pg TEST_DSN=...`). Every Open call
-// creates a private schema, runs the real goose migrations there, and drops it
-// on cleanup. Without the file the tests skip explicitly (they never silently
+// creates a private schema, initializes the real PostgreSQL schema there, and
+// drops it on cleanup. Without the file the tests skip explicitly (they never silently
 // pass).
 package storagetest
 
@@ -70,7 +70,7 @@ func repoRoot(t testing.TB) string {
 	}
 }
 
-// Open returns a migrated, isolated PostgreSQL store.
+// Open returns an initialized, isolated PostgreSQL store.
 func Open(t testing.TB) *storage.Store {
 	t.Helper()
 	store, _ := OpenWithDB(t)
@@ -108,8 +108,8 @@ func OpenWithDSN(t testing.TB) (*storage.Store, *sql.DB, string) {
 	if err != nil {
 		t.Fatalf("build test DSN: %v", err)
 	}
-	if err := storage.Migrate(ctx, dsn); err != nil {
-		t.Fatalf("migrate test schema: %v", err)
+	if err := storage.InitSchema(ctx, dsn); err != nil {
+		t.Fatalf("initialize test schema: %v", err)
 	}
 	db, err := storage.Connect(ctx, dsn)
 	if err != nil {

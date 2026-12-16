@@ -11,7 +11,7 @@ import (
 // shipped under rules/nuclei must carry the metadata required by the index.
 // The bundle is data, not embedded source, but its validity is still tested.
 func TestBundledNucleiTemplatesParse(t *testing.T) {
-	root := filepath.Join("..", "..", "rules-data", "nuclei")
+	root := filepath.Join("..", "..", "..", "resources", "rules", "nuclei")
 	var invalid []string
 	err := filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
 		if err != nil {

@@ -22,7 +22,7 @@ import (
 )
 
 // TestBackupRestoreRoundTrip is the real recovery acceptance test: create two
-// disposable databases, migrate and seed the source, pg_dump it, pg_restore it
+// disposable databases, initialize and seed the source, pg_dump it, pg_restore it
 // into the target, then verify representative rows and that Migrate/Connect
 // still work on the recovered database.
 func TestBackupRestoreRoundTrip(t *testing.T) {
@@ -50,7 +50,7 @@ func TestBackupRestoreRoundTrip(t *testing.T) {
 	srcDSN := dsnWithDatabase(t, base, srcName)
 	dstDSN := dsnWithDatabase(t, base, dstName)
 
-	require.NoError(t, storage.Migrate(ctx, srcDSN))
+	require.NoError(t, storage.InitSchema(ctx, srcDSN))
 	src, err := storage.Connect(ctx, srcDSN)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = src.Close() })
@@ -83,9 +83,10 @@ func TestBackupRestoreRoundTrip(t *testing.T) {
 	_, err = storage.RestoreOffline(ctx, dstDSN, dumpPath)
 	require.NoError(t, err)
 
-	// Recovery must remain a normal XLens database: goose is idempotent and
-	// the connection self-check (read-write capability) still succeeds.
-	require.NoError(t, storage.Migrate(ctx, dstDSN))
+	// Recovery must remain a normal XLens database: schema initialization is
+	// idempotent and the connection self-check (read-write capability) still
+	// succeeds.
+	require.NoError(t, storage.InitSchema(ctx, dstDSN))
 	dst, err := storage.Connect(ctx, dstDSN)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = dst.Close() })

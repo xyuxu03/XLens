@@ -23,7 +23,7 @@ const (
 )
 
 // DictionaryDef describes one fixed dictionary: its identity (name/title,
-// shown in the console), its family/kind and the rules-data seed files that
+// shown in the console), its family/kind and the rule-data seed files that
 // prime a fresh deployment.
 type DictionaryDef struct {
 	Name        string `json:"name"`
@@ -34,7 +34,7 @@ type DictionaryDef struct {
 	// Kind is the stored entry kind for wordlists ("entry"); empty for the
 	// credential family (which stores username/password rows).
 	Kind string `json:"kind"`
-	// Seed paths are rules-data assets under <data>/, read via the
+	// Seed paths are rule-data assets under <data>/, read via the
 	// rulesdata loader at boot (Seed) and on explicit Reset.
 	EntrySeeds    []string `json:"-"`
 	UsernameSeeds []string `json:"-"`

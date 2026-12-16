@@ -3,44 +3,52 @@ package storage
 import (
 	"context"
 	"database/sql"
-	"embed"
+	_ "embed"
 	"errors"
 	"fmt"
-	"io/fs"
 	"time"
-
-	"github.com/pressly/goose/v3"
 )
 
-// PostgreSQL schema. This is the single production schema: the historical
-// SQLite migration set and its one-shot importer were removed.
-//
-//go:embed migrations_pg/*.sql
-var migrationsFS embed.FS
+// SchemaVersion is the version reported by the system API for the current
+// initialized schema. The schema is initialized, not migrated; this constant
+// changes only when the initial schema contract changes.
+const SchemaVersion int64 = 1
 
-// Migrate applies the embedded PostgreSQL schema. dsn is a PostgreSQL
-// connection string; an SQLite file path is rejected by Connect.
-func Migrate(ctx context.Context, dsn string) error {
+// PostgreSQL schema — single idempotent initialization SQL. The schema has no
+// versioned migration set: every boot runs the same CREATE ... IF NOT EXISTS
+// definition on an already-initialized database.
+//
+//go:embed schema.sql
+var schemaSQL string
+
+// InitSchema ensures the embedded PostgreSQL schema exists. dsn is a
+// PostgreSQL connection string; an SQLite file path is rejected by Connect.
+// The whole initialization runs in one transaction under an advisory lock, so
+// concurrent boots are safe and a partial failure leaves no schema behind.
+func InitSchema(ctx context.Context, dsn string) error {
 	if err := validatePostgresDSN(dsn); err != nil {
 		return err
 	}
-	// Migrations run on the plain pgx database/sql driver. The embedded schema
-	// is native PostgreSQL: "$n" placeholders, JSONB, TIMESTAMPTZ and BOOLEAN.
+	// Initialization runs on the plain pgx database/sql driver. The embedded
+	// schema is native PostgreSQL: JSONB, TIMESTAMPTZ and BOOLEAN.
 	db, err := sql.Open("pgx", dsn)
 	if err != nil {
 		return fmt.Errorf("open postgres: %w", err)
 	}
 	defer func() { _ = db.Close() }()
-	sub, err := fs.Sub(migrationsFS, "migrations_pg")
+	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
-		return fmt.Errorf("migrations fs: %w", err)
+		return fmt.Errorf("begin schema init: %w", err)
 	}
-	provider, err := goose.NewProvider(goose.DialectPostgres, db, sub)
-	if err != nil {
-		return fmt.Errorf("goose provider: %w", err)
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(742000001)`); err != nil {
+		return fmt.Errorf("lock schema init: %w", err)
 	}
-	if _, err := provider.Up(ctx); err != nil {
-		return fmt.Errorf("migrate up: %w", err)
+	if _, err := tx.ExecContext(ctx, schemaSQL); err != nil {
+		return fmt.Errorf("init schema: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit schema init: %w", err)
 	}
 	return nil
 }

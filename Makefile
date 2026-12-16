@@ -3,6 +3,8 @@ BIN := xlens
 PKG := ./...
 PNPM := corepack pnpm
 PKG_NAME := $(BIN)-$(VERSION)-linux-amd64
+RULES_DIR := resources/rules
+CONFIG_EXAMPLE := resources/config.example.yaml
 
 # Version baked into internal/version.Version: git tag when available, else
 # the short SHA. The plain `go build` default stays "dev" (no git context).
@@ -15,7 +17,7 @@ GO_RELEASE_FLAGS := -trimpath -buildvcs=false
 
 export PATH := $(HOME)/tools/go/bin:$(HOME)/go/bin:$(PATH)
 
-.PHONY: all build release release-web release-pkg stage-rules lint vet test test-pg run clean tidy ci bench fingerprints migrate
+.PHONY: all build release release-web release-pkg stage-rules lint vet test test-pg run clean tidy ci bench fingerprints init
 
 all: lint test build
 
@@ -44,20 +46,21 @@ release-web:
 	cp -r web/dist internal/webui/dist
 	@printf 'not-built\n' > internal/webui/dist/.placeholder
 
-## stage-rules: collect rule data directly under <staging>/ using the runtime
-## four-category layout (fingerprints/, cdn/, dicts/, nuclei/). Full upstream
-## nuclei-templates and our curated templates live directly in nuclei/ and are
-## loaded recursively from <data>/nuclei at boot; nothing is embedded.
+## stage-rules: collect source rule assets from resources/rules into
+## <staging>/ using the runtime four-category layout (fingerprints/, cdn/,
+## dicts/, nuclei/). Full upstream nuclei-templates and our curated templates
+## live directly in nuclei/ and are loaded recursively from <data>/nuclei at
+## boot; nothing is embedded.
 stage-rules:
 	@mkdir -p $(STAGING)/fingerprints $(STAGING)/cdn \
 		$(STAGING)/dicts/dictionaries $(STAGING)/nuclei
-	cp internal/rules-data/fingerprints/webapp.json $(STAGING)/fingerprints/
-	cp internal/rules-data/fingerprints/fingerprints.json $(STAGING)/fingerprints/
-	cp internal/rules-data/cdn/cdn.json $(STAGING)/cdn/
-	cp -r internal/rules-data/nuclei/. $(STAGING)/nuclei/
-	cp -r internal/rules-data/dicts/dictionaries/. $(STAGING)/dicts/dictionaries/
-	cp internal/rules-data/dicts/brute-words.txt $(STAGING)/dicts/
-	cp internal/rules-data/dicts/fuzz-paths.txt $(STAGING)/dicts/
+	cp $(RULES_DIR)/fingerprints/webapp.json $(STAGING)/fingerprints/
+	cp $(RULES_DIR)/fingerprints/fingerprints.json $(STAGING)/fingerprints/
+	cp $(RULES_DIR)/cdn/cdn.json $(STAGING)/cdn/
+	cp -r $(RULES_DIR)/nuclei/. $(STAGING)/nuclei/
+	cp -r $(RULES_DIR)/dicts/dictionaries/. $(STAGING)/dicts/dictionaries/
+	cp $(RULES_DIR)/dicts/brute-words.txt $(STAGING)/dicts/
+	cp $(RULES_DIR)/dicts/fuzz-paths.txt $(STAGING)/dicts/
 
 ## release-pkg: portable production deliverable with exactly two top-level
 ## entries: the single static binary and data/ (rules + config example).
@@ -67,7 +70,7 @@ release-pkg: release
 	@mkdir -p dist/$(PKG_NAME)/data
 	$(MAKE) STAGING=dist/$(PKG_NAME)/data stage-rules
 	@cp $(BIN) dist/$(PKG_NAME)/
-	@cp config.example.yaml dist/$(PKG_NAME)/data/config.example.yaml
+	@cp $(CONFIG_EXAMPLE) dist/$(PKG_NAME)/data/config.example.yaml
 	@cd dist && tar czf $(PKG_NAME).tar.gz $(PKG_NAME)
 	@ls -lh dist/$(PKG_NAME).tar.gz | awk '{printf "%s  %s\n", $$5, $$9}'
 
@@ -111,12 +114,12 @@ ARL_SOURCE ?= ../参考项目/扫描器/ARL-Next-main/backend/app/dicts/webapp.j
 fingerprints:
 	$(GO) run ./cmd/xlens-mergefp \
 		-arl "$(ARL_SOURCE)" \
-		-fscan internal/rules-data/fingerprints/webapp.json \
-		-out internal/rules-data/fingerprints/webapp.json
-	@echo "unified fingerprint corpus written to internal/rules-data/fingerprints/webapp.json"
+		-fscan $(RULES_DIR)/fingerprints/webapp.json \
+		-out $(RULES_DIR)/fingerprints/webapp.json
+	@echo "unified fingerprint corpus written to $(RULES_DIR)/fingerprints/webapp.json"
 
-migrate:
-	$(GO) run ./cmd/xlens migrate
+init:
+	$(GO) run ./cmd/xlens init
 
 tidy:
 	$(GO) mod tidy

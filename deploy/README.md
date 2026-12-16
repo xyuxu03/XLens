@@ -39,7 +39,7 @@ postgres://xlens:replace-me@127.0.0.1:5432/xlens?sslmode=disable
 
 ```text
 xlens-vX.Y.Z-linux-amd64/
-├── xlens                    # 唯一二进制（内嵌 Vue 控制台 + PostgreSQL 迁移）
+├── xlens                    # 唯一二进制（内嵌 Vue 控制台 + PostgreSQL 初始化 schema）
 └── data/
     ├── config.example.yaml  # 配置示例（复制/改名后修改监听地址、DSN 等）
     ├── fingerprints/        # 指纹语料（webapp.json、fingerprints.json）
@@ -51,7 +51,7 @@ xlens-vX.Y.Z-linux-amd64/
 不提供 `/opt`、`/var/lib` 或 systemd 安装。解压后复制
 `data/config.example.yaml` 为配置文件，修改 DSN 后直接运行 `./xlens` 即可。
 
-**二进制内嵌**：Vue 控制台、PostgreSQL goose 迁移 SQL。
+**二进制内嵌**：Vue 控制台、PostgreSQL 初始化 schema SQL。
 **外置数据**：规则/模板在 `data/`；数据库在 PostgreSQL。
 
 ## 便携启动
@@ -82,7 +82,7 @@ cp data/config.example.yaml data/config.yaml
 启动顺序：
 1. 读取 `<data>/config.yaml`（固定位置，不读其他路径）；
 2. 获取 `<data>/.xlens.lock`（防止同一数据目录启动两个进程）；
-3. 连接 PostgreSQL（拒绝只读副本），执行 goose 迁移（`migrations_pg`）；
+3. 连接 PostgreSQL（拒绝只读副本），幂等初始化 PostgreSQL schema（`schema.sql`）；
 4. 从 `<data>/` 加载规则并灌入数据库；
 5. 直接递归加载 `<data>/nuclei/` 中的完整上游模板与精选模板，不再复制到
    独立的种子目录（运行期还会生成引擎缓存 `data/cache/nuclei/`）；
@@ -105,12 +105,12 @@ curl -fsS http://127.0.0.1:8080/api/v1/health   # 与 /health/ready 相同
 查询真实数据库并检查调度器是否在运行。非 loopback 监听且账号系统不可用时，
 服务会拒绝启动而不是进入半可用状态。
 
-## 数据库迁移
+## 数据库初始化
 
-正常升级只需启动新二进制，迁移自动执行；也可单独执行：
+数据库只做幂等初始化，不做版本化迁移。正常启动会自动确保 schema 存在；也可单独执行：
 
 ```bash
-./xlens migrate --data-dir .
+./xlens init --data-dir .
 ```
 
 ## 在线备份
@@ -161,7 +161,7 @@ pg_dump --format=custom --no-owner --no-privileges \
 1. `./xlens backup --output data/backups/...`（在线，先留好回滚点）；
 2. 停止 xlens 进程；
 3. 替换二进制与 `data/` 下的规则目录，保留 `config.yaml`；
-4. `./xlens migrate --data-dir .`；
+4. `./xlens init --data-dir .`（可省略，启动时会自动初始化）；
 5. `./xlens`；
 6. 检查 `/health` 与 `/health/ready`。
 
@@ -171,8 +171,8 @@ pg_dump --format=custom --no-owner --no-privileges \
 3. 换回旧二进制与旧规则目录；
 4. `./xlens` 并检查健康接口。
 
-数据库迁移是向后兼容的增量 schema；若迁移失败，服务不会在“半连接”
-状态启动（连接/迁移错误直接退出）。
+数据库 schema 通过幂等初始化语句维护；若初始化失败，服务不会在“半连接”
+状态启动（连接/初始化错误直接退出）。
 
 ## 文件权限
 
@@ -190,8 +190,8 @@ pg_dump --format=custom --no-owner --no-privileges \
   损坏或越界；修复/删除该行后重启（不会静默回退默认值）。
 - **连接失败 / 只读副本**：检查 DSN、防火墙、`pg_is_in_recovery()`；
   只读副本会被拒绝启动。
-- **迁移失败**：查看 `data/logs/xlens.log`，确认数据库账号有 DDL 权限；
-  修复后重试，已成功的 goose 版本不会重复执行。
+- **初始化失败**：查看 `data/logs/xlens.log`，确认数据库账号有 DDL 权限；
+  修复后重试，已有表和数据不会被覆盖。
 - **备份失败**：确认 `pg_dump` 在 PATH 中、DSN 可连、目标目录可写；
   失败不会留下半份备份，也不会覆盖已有文件。
 - **恢复失败**：保留 `xlens-pre-restore-*.dump`，必要时再次 `restore`。

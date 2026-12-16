@@ -24,9 +24,9 @@ func seedTestLoader(t *testing.T, dataDir string) *rulesdata.Loader {
 	t.Helper()
 	dst := dataDir
 	require.NoError(t, os.MkdirAll(dst, 0o755))
-	// The rule-data assets live under internal/rules-data/ in the repo.
-	// Copy the entire tree into the temporary rules directory.
-	copySeedTree(t, "../../rules-data", dst)
+	// The rule assets live under resources/rules/ in the repository.
+	// Copy the entire tree into the temporary data directory.
+	copySeedTree(t, "../../../resources/rules", dst)
 	return rulesdata.New(dataDir, nil)
 }
 

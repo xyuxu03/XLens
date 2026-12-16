@@ -71,15 +71,11 @@ func TestSystemHealthAndVersion(t *testing.T) {
 		require.Positive(t, health.Disk.AvailableBytes)
 	}
 
-	// The schema version must mirror the live goose migration state.
-	var liveVersion int64
-	require.NoError(t, db.QueryRowContext(ctx, `
-SELECT COALESCE(MAX(version_id), 0) FROM goose_db_version WHERE is_applied = TRUE`).Scan(&liveVersion))
 	version, err := svc.Version(ctx)
 	require.NoError(t, err)
 	require.Equal(t, "1.2.3", version.Version)
 	require.Equal(t, runtime.Version(), version.GoVersion)
 	require.Equal(t, runtime.GOOS, version.GOOS)
 	require.Equal(t, runtime.GOARCH, version.GOARCH)
-	require.Equal(t, liveVersion, version.SchemaVersion)
+	require.Equal(t, int64(1), version.SchemaVersion)
 }

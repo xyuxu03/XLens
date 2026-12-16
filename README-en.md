@@ -81,7 +81,7 @@ database:
 ./xlens
 ```
 
-Open <http://127.0.0.1:8080>. `./xlens` is equivalent to `./xlens web`; `web` is the default subcommand. Migrations run on first start, and the first registered account becomes `system_admin`.
+Open <http://127.0.0.1:8080>. `./xlens` is equivalent to `./xlens web`; `web` is the default subcommand. The database schema is initialized on first start, and the first registered account becomes `system_admin`.
 
 The release package contains only the binary and `data/`:
 
@@ -269,9 +269,9 @@ CGO_ENABLED=0 go build -trimpath -buildvcs=false \
 | [MCP](internal/mcp/README.md) | Tool catalog, tokens, policy, audit |
 | [Scan execution](internal/scanner/exec/README.md) | Executor, emitter, batching, rate limits |
 | [Scheduling](internal/scanner/scheduler/README.md) | Recipes, materialization, leases, terminal states |
-| [Storage](internal/storage/README.md) | PostgreSQL schema, transactions, migrations |
+| [Storage](internal/storage/README.md) | PostgreSQL schema, transactions, initialization |
 | [Deployment](deploy/README.md) | Portable startup, backup, restore, upgrade |
-| [Rule data](internal/rules-data/) | Templates, fingerprints, dictionaries, CDN data |
+| [Resources](resources/README.md) | Shipped config example, templates, fingerprints, dictionaries, CDN source assets |
 
 ## Security
 

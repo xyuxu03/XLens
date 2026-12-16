@@ -84,7 +84,7 @@ import (
 func main() {
 	// Web-only product (P4): a bare invocation serves the web console —
 	// no subcommand dance. Explicit subcommands stay for the auxiliary
-	// modes (mcp stdio, user management, migration).
+	// modes (mcp stdio, user management, schema initialization).
 	switch {
 	case len(os.Args) < 2:
 		if err := runServe(nil); err != nil {
@@ -99,8 +99,8 @@ func main() {
 		}
 	case os.Args[1] == "mcp":
 		runMCP(os.Args[2:])
-	case os.Args[1] == "migrate":
-		runMigrate(os.Args[2:])
+	case os.Args[1] == "init":
+		runInit(os.Args[2:])
 	case os.Args[1] == "backup":
 		runBackup(os.Args[2:])
 	case os.Args[1] == "restore":
@@ -124,7 +124,7 @@ func usage() {
 	fmt.Fprintln(os.Stderr, "       xlens <sub> [flags]      # subcommand modes")
 	fmt.Fprintln(os.Stderr, "  web      browser mode: REST + SSE + MCP + embedded console (the default)")
 	fmt.Fprintln(os.Stderr, "  mcp      serve MCP over stdio (local agent usage)")
-	fmt.Fprintln(os.Stderr, "  migrate  apply PostgreSQL database migrations and exit")
+	fmt.Fprintln(os.Stderr, "  init     initialize the PostgreSQL schema and exit")
 	fmt.Fprintln(os.Stderr, "  backup   online pg_dump backup: --output FILE")
 	fmt.Fprintln(os.Stderr, "  restore  offline pg_restore: --input FILE (server must be stopped)")
 	fmt.Fprintln(os.Stderr, "  version  print the version")
@@ -270,8 +270,8 @@ func setupLog(c *config.Config, layout *dirs.Layout) (*slog.Logger, func()) {
 	return logger, closeFn
 }
 
-func runMigrate(args []string) {
-	fs := flag.NewFlagSet("migrate", flag.ExitOnError)
+func runInit(args []string) {
+	fs := flag.NewFlagSet("init", flag.ExitOnError)
 	c, _, log, closeLog := boot(fs, args)
 	defer closeLog()
 	dsn, err := requireDSN(c)
@@ -281,11 +281,11 @@ func runMigrate(args []string) {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
-	if err := storage.Migrate(ctx, dsn); err != nil {
-		log.Error("migration failed", "err", err)
+	if err := storage.InitSchema(ctx, dsn); err != nil {
+		log.Error("schema initialization failed", "err", err)
 		os.Exit(1)
 	}
-	log.Info("migrations applied")
+	log.Info("schema initialized")
 }
 
 func runBackup(args []string) {
@@ -397,10 +397,10 @@ func buildRuntime(ctx context.Context, c *config.Config, layout *dirs.Layout, lo
 		_ = instanceLock.Close()
 		return nil, fmt.Errorf("connect database: %w", err)
 	}
-	if err := storage.Migrate(ctx, dsn); err != nil {
+	if err := storage.InitSchema(ctx, dsn); err != nil {
 		_ = db.Close()
 		_ = instanceLock.Close()
-		return nil, fmt.Errorf("migrate: %w", err)
+		return nil, fmt.Errorf("initialize schema: %w", err)
 	}
 	store := storage.NewStore(db)
 	background := orchestration.NewBackground(ctx, log)

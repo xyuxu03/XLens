@@ -81,7 +81,7 @@ database:
 ./xlens
 ```
 
-打开 <http://127.0.0.1:8080>。`./xlens` 与 `./xlens web` 等价，`web` 是默认子命令。首次启动会自动执行数据库迁移，第一个注册的账号即 `system_admin`。
+打开 <http://127.0.0.1:8080>。`./xlens` 与 `./xlens web` 等价，`web` 是默认子命令。首次启动会自动初始化数据库 schema，第一个注册的账号即 `system_admin`。
 
 发布包解压后只有二进制和 `data/`：
 
@@ -269,9 +269,9 @@ CGO_ENABLED=0 go build -trimpath -buildvcs=false \
 | [MCP](internal/mcp/README.md) | 工具目录、Token、策略与审计 |
 | [扫描执行](internal/scanner/exec/README.md) | Executor、Emitter、批处理与限速 |
 | [调度](internal/scanner/scheduler/README.md) | Recipe、物化、租约与终态 |
-| [存储](internal/storage/README.md) | PostgreSQL schema、事务与迁移 |
+| [存储](internal/storage/README.md) | PostgreSQL schema、事务与初始化 |
 | [部署](deploy/README.md) | 便携启动、备份、恢复与升级 |
-| [规则数据](internal/rules-data/) | 模板、指纹、字典与 CDN 数据 |
+| [资源目录](resources/README.md) | 随包配置示例、模板、指纹、字典与 CDN 源资源 |
 
 ## 安全与授权
 
