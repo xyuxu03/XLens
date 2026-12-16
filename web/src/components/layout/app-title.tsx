@@ -15,7 +15,7 @@ export function AppTitle() {
       <SidebarMenuItem>
         <SidebarMenuButton
           size='lg'
-          className='gap-0 py-0 hover:bg-transparent active:bg-transparent'
+          className='gap-2 py-0 hover:bg-transparent active:bg-transparent'
           asChild
         >
           <Link
@@ -23,10 +23,8 @@ export function AppTitle() {
             onClick={() => setOpenMobile(false)}
             className='flex flex-1 items-center gap-2 text-start text-sm leading-tight'
           >
-            <Logo aria-hidden='true' className='size-6 shrink-0' />
-            <span className='truncate text-base font-bold tracking-tight'>
-              XLens
-            </span>
+            <Logo aria-hidden='true' className='size-8 shrink-0' />
+            <span className='truncate font-semibold tracking-tight'>XLens</span>
           </Link>
         </SidebarMenuButton>
       </SidebarMenuItem>

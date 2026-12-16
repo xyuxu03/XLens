@@ -16,13 +16,13 @@ const severityStyles = cva('', {
   variants: {
     severity: {
       critical:
-        'border-severity-critical/25 bg-severity-critical/10 text-severity-critical',
-      high: 'border-severity-high/25 bg-severity-high/10 text-severity-high',
+        'border-severity-critical-border/40 bg-severity-critical-soft text-severity-critical',
+      high: 'border-severity-high-border/40 bg-severity-high-soft text-severity-high',
       medium:
-        'border-severity-medium/25 bg-severity-medium/10 text-severity-medium',
-      low: 'border-severity-low/25 bg-severity-low/10 text-severity-low',
-      info: 'border-severity-info/25 bg-severity-info/10 text-severity-info',
-      neutral: 'bg-muted text-muted-foreground',
+        'border-severity-medium-border/40 bg-severity-medium-soft text-severity-medium',
+      low: 'border-severity-low-border/40 bg-severity-low-soft text-severity-low',
+      info: 'border-severity-info-border/40 bg-severity-info-soft text-severity-info',
+      neutral: 'border-border bg-muted/50 text-muted-foreground',
     },
   },
   defaultVariants: { severity: 'neutral' },

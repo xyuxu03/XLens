@@ -57,7 +57,7 @@ map，避免调用方改动污染后续加载。`WriteDefault` 是唯一写文�
 ## 依赖
 
 - 出：无 internal 依赖；使用 `github.com/knadh/koanf`（v2 + confmap/file provider + yaml parser）。
-- 入：`cmd/xlens`（`boot` 加载/生成配置）、`internal/api`（`HTTPAuthGate` 从设置表读取运行期开关）。
+- 入：`cmd/xlens`（`boot` 加载/生成配置）、`internal/api`（`HTTPAuthGate` 启动/首次请求时从设置表读取运行期开关并缓存）。
 - 红线：不应 import `internal/storage`、`internal/dirs` 或任何 adapter，保持纯配置层。
 
 ## 失败模式与日志

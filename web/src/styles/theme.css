@@ -1,5 +1,14 @@
 :root {
-  color-scheme: light;
+  color-scheme: light dark;
+
+  &:has(> head > meta[name='color-scheme'][content='dark']) {
+    color-scheme: dark;
+  }
+
+  &:has(> head > meta[name='color-scheme'][content='light']) {
+    color-scheme: light;
+  }
+
   --radius: 0.625rem;
   --background: oklch(1 0 0);
   --foreground: oklch(0.129 0.042 264.695);
@@ -7,7 +16,7 @@
   --card-foreground: oklch(0.129 0.042 264.695);
   --popover: oklch(1 0 0);
   --popover-foreground: oklch(0.129 0.042 264.695);
-  --primary: oklch(0.48 0.15 264);
+  --primary: oklch(0.208 0.042 265.755);
   --primary-foreground: oklch(0.984 0.003 247.858);
   --secondary: oklch(0.968 0.007 247.896);
   --secondary-foreground: oklch(0.208 0.042 265.755);
@@ -16,32 +25,27 @@
   --accent: oklch(0.968 0.007 247.896);
   --accent-foreground: oklch(0.208 0.042 265.755);
   --destructive: oklch(0.577 0.245 27.325);
-  --success: oklch(0.527 0.154 150.069);
-  --success-foreground: oklch(0.982 0.018 155.826);
-  --warning: oklch(0.555 0.163 48.998);
-  --warning-foreground: oklch(0.987 0.022 95.277);
-  --info: oklch(0.488 0.19 264.376);
-  --info-foreground: oklch(0.97 0.014 254.604);
   --border: oklch(0.929 0.013 255.508);
   --input: oklch(0.929 0.013 255.508);
   --ring: oklch(0.704 0.04 256.788);
-  --chart-1: oklch(0.646 0.222 41.116);
-  --chart-2: oklch(0.6 0.118 184.704);
-  --chart-3: oklch(0.398 0.07 227.392);
+  --chart-1: oklch(0.75 0.11 245);
+  --chart-2: oklch(0.67 0.035 250);
+  --chart-3: oklch(0.76 0.12 155);
   --chart-4: oklch(0.828 0.189 84.429);
   --chart-5: oklch(0.769 0.188 70.08);
 
-  /* Finding severity (vulnerability ratings), paired background/foreground */
-  --severity-critical: oklch(0.444 0.177 26.899);
-  --severity-critical-foreground: oklch(0.971 0.013 17.38);
-  --severity-high: oklch(0.553 0.195 38.402);
-  --severity-high-foreground: oklch(0.98 0.016 73.084);
-  --severity-medium: oklch(0.555 0.163 48.998);
-  --severity-medium-foreground: oklch(0.987 0.022 95.277);
-  --severity-low: oklch(0.5 0.134 225.587);
-  --severity-low-foreground: oklch(0.977 0.013 236.62);
+  /* XLens kept success/warning/info class names; bind them to the shared
+     status ramp so sibling services read from one semantic palette. */
+  --success: var(--status-success);
+  --success-foreground: oklch(0.982 0.018 155.826);
+  --warning: var(--status-waiting);
+  --warning-foreground: oklch(0.987 0.022 95.277);
+  --info: var(--status-running);
+  --info-foreground: oklch(0.984 0.014 180.72);
   --severity-info: oklch(0.372 0.044 257.287);
   --severity-info-foreground: oklch(0.968 0.007 247.896);
+  --severity-info-soft: oklch(0.968 0.007 247.896);
+  --severity-info-border: oklch(0.554 0.046 257.417);
 
   --sidebar: var(--background);
   --sidebar-foreground: var(--foreground);
@@ -51,18 +55,96 @@
   --sidebar-accent-foreground: var(--accent-foreground);
   --sidebar-border: var(--border);
   --sidebar-ring: var(--ring);
+
+  /*
+   * Semantic surface aliases. These intentionally reuse the shadcn variables
+   * instead of redefining them, so every existing component keeps its current
+   * colour contract while new UI can speak in canvas/surface terms.
+   */
+  --canvas: oklch(0.985 0.002 247.839);
+  --canvas-foreground: var(--foreground);
+  --surface: var(--card);
+  --surface-foreground: var(--card-foreground);
+  --surface-muted: var(--muted);
+  --surface-border: var(--border);
+
+  /*
+   * Signal: a cool teal accent, independent from shadcn's primary so brand
+   * emphasis never has to fight the neutral button colour.
+   * Text contrast: 5.39:1 on canvas; border contrast: 3.66:1.
+   */
+  --signal: oklch(0.511 0.096 186.391);
+  --signal-foreground: oklch(0.985 0.002 247.839);
+  --signal-soft: oklch(0.984 0.014 180.72);
+  --signal-border: oklch(0.6 0.118 184.704);
+
+  /*
+   * Severity ramp. Text tokens stay at or above 4.5:1 on the light canvas;
+   * border tokens stay at or above 3:1 for visible control boundaries.
+   */
+  --severity-critical: oklch(0.505 0.213 27.518);
+  --severity-critical-soft: oklch(0.971 0.013 17.38);
+  --severity-critical-border: oklch(0.637 0.237 25.331);
+  --severity-high: oklch(0.553 0.195 38.402);
+  --severity-high-soft: oklch(0.98 0.016 73.684);
+  --severity-high-border: oklch(0.646 0.222 41.116);
+  --severity-medium: oklch(0.555 0.163 48.998);
+  --severity-medium-soft: oklch(0.987 0.022 95.277);
+  --severity-medium-border: oklch(0.666 0.179 58.318);
+  --severity-low: oklch(0.446 0.043 257.281);
+  --severity-low-soft: oklch(0.968 0.007 247.896);
+  --severity-low-border: oklch(0.554 0.046 257.417);
+
+  /*
+   * Status tones: running/waiting/success/danger/neutral. Text tokens are
+   * readable on both surfaces; the -soft/-border pair is used by badges.
+   */
+  --status-running: oklch(0.511 0.096 186.391);
+  --status-running-soft: oklch(0.984 0.014 180.72);
+  --status-running-border: oklch(0.6 0.118 184.704);
+  --status-waiting: oklch(0.555 0.163 48.998);
+  --status-waiting-soft: oklch(0.987 0.022 95.277);
+  --status-waiting-border: oklch(0.666 0.179 58.318);
+  --status-success: oklch(0.508 0.118 165.612);
+  --status-success-soft: oklch(0.979 0.021 166.113);
+  --status-success-border: oklch(0.596 0.145 163.225);
+  --status-danger: oklch(0.514 0.222 16.935);
+  --status-danger-soft: oklch(0.969 0.015 12.422);
+  --status-danger-border: oklch(0.645 0.246 16.439);
+  --status-neutral: oklch(0.446 0.043 257.281);
+  --status-neutral-soft: oklch(0.968 0.007 247.896);
+  --status-neutral-border: oklch(0.554 0.046 257.417);
+
+  /*
+   * Categorical graph tones. Used by exploration/coverage canvases and the
+   * broadcast list; light/dark values switch with the theme so components
+   * never hard-code palette classes or hex minimap colours.
+   */
+  --graph-neutral: oklch(0.5 0.03 256);
+  --graph-task: oklch(0.55 0.2 259);
+  --graph-goal: oklch(0.54 0.22 293);
+  --graph-intent: oklch(0.52 0.12 215);
+  --graph-fact: oklch(0.52 0.15 163);
+  --graph-finding: oklch(0.55 0.22 25);
+  --graph-asset: oklch(0.54 0.14 237);
+  --graph-breakthrough: oklch(0.54 0.23 303);
+  --graph-hint: oklch(0.55 0.15 65);
+  --graph-domain: oklch(0.5 0.2 277);
+  --graph-ip: oklch(0.52 0.11 215);
+  --graph-service: oklch(0.55 0.15 65);
+  --graph-app: oklch(0.54 0.23 322);
+  --graph-endpoint: oklch(0.55 0.21 16);
 }
 
 .dark {
-  color-scheme: dark;
   --background: oklch(0.129 0.042 264.695);
   --foreground: oklch(0.984 0.003 247.858);
   --card: oklch(0.14 0.04 259.21);
   --card-foreground: oklch(0.984 0.003 247.858);
   --popover: oklch(0.208 0.042 265.755);
   --popover-foreground: oklch(0.984 0.003 247.858);
-  --primary: oklch(0.707 0.13 254.624);
-  --primary-foreground: oklch(0.129 0.042 264.695);
+  --primary: oklch(0.929 0.013 255.508);
+  --primary-foreground: oklch(0.208 0.042 265.755);
   --secondary: oklch(0.279 0.041 260.031);
   --secondary-foreground: oklch(0.984 0.003 247.858);
   --muted: oklch(0.279 0.041 260.031);
@@ -70,37 +152,110 @@
   --accent: oklch(0.279 0.041 260.031);
   --accent-foreground: oklch(0.984 0.003 247.858);
   --destructive: oklch(0.704 0.191 22.216);
-  --success: oklch(0.792 0.209 151.711);
-  --success-foreground: oklch(0.266 0.065 152.934);
-  --warning: oklch(0.828 0.189 84.429);
-  --warning-foreground: oklch(0.279 0.077 45.635);
-  --info: oklch(0.707 0.165 254.624);
-  --info-foreground: oklch(0.282 0.091 259.517);
   --border: oklch(1 0 0 / 10%);
   --input: oklch(1 0 0 / 15%);
   --ring: oklch(0.551 0.027 264.364);
-  --chart-1: oklch(0.488 0.243 264.376);
-  --chart-2: oklch(0.696 0.17 162.48);
-  --chart-3: oklch(0.769 0.188 70.08);
+  --chart-1: oklch(0.68 0.11 245);
+  --chart-2: oklch(0.58 0.03 250);
+  --chart-3: oklch(0.72 0.12 155);
   --chart-4: oklch(0.627 0.265 303.9);
   --chart-5: oklch(0.645 0.246 16.439);
 
-  --severity-critical: oklch(0.704 0.191 22.216);
-  --severity-critical-foreground: oklch(0.258 0.092 26.042);
-  --severity-high: oklch(0.75 0.183 55.934);
-  --severity-high-foreground: oklch(0.266 0.079 36.259);
-  --severity-medium: oklch(0.828 0.189 84.429);
-  --severity-medium-foreground: oklch(0.279 0.077 45.635);
-  --severity-low: oklch(0.746 0.16 232.661);
-  --severity-low-foreground: oklch(0.279 0.046 256.848);
+  /* Semantic surfaces: keep the same cool neutral, one step darker canvas. */
+  --canvas: oklch(0.129 0.042 264.695);
+  --canvas-foreground: var(--foreground);
+
+  /*
+   * Signal and status/severity ramps for dark surfaces. The 400/500 text
+   * shades clear 4.5:1 on the dark canvas; 500/600 borders clear 3:1.
+   */
+  --signal: oklch(0.777 0.152 181.912);
+  --signal-foreground: oklch(0.129 0.042 264.695);
+  --signal-soft: oklch(0.277 0.046 192.524 / 0.4);
+  --signal-border: oklch(0.6 0.118 184.704);
+
+  --severity-critical: oklch(0.637 0.237 25.331);
+  --severity-critical-soft: oklch(0.258 0.092 26.042 / 0.4);
+  --severity-critical-border: oklch(0.577 0.245 27.325);
+  --severity-high: oklch(0.705 0.213 47.604);
+  --severity-high-soft: oklch(0.266 0.079 36.259 / 0.4);
+  --severity-high-border: oklch(0.646 0.222 41.116);
+  --severity-medium: oklch(0.769 0.188 70.08);
+  --severity-medium-soft: oklch(0.279 0.077 45.635 / 0.4);
+  --severity-medium-border: oklch(0.666 0.179 58.318);
+  --severity-low: oklch(0.704 0.04 256.788);
+  --severity-low-soft: oklch(0.279 0.041 260.031 / 0.4);
+  --severity-low-border: oklch(0.554 0.046 257.417);
+
+  --status-running: oklch(0.777 0.152 181.912);
+  --status-running-soft: oklch(0.277 0.046 192.524 / 0.4);
+  --status-running-border: oklch(0.6 0.118 184.704);
+  --status-waiting: oklch(0.769 0.188 70.08);
+  --status-waiting-soft: oklch(0.279 0.077 45.635 / 0.4);
+  --status-waiting-border: oklch(0.666 0.179 58.318);
+  --status-success: oklch(0.765 0.177 163.223);
+  --status-success-soft: oklch(0.262 0.051 172.552 / 0.4);
+  --status-success-border: oklch(0.596 0.145 163.225);
+  --status-danger: oklch(0.645 0.246 16.439);
+  --status-danger-soft: oklch(0.271 0.105 12.094 / 0.4);
+  --status-danger-border: oklch(0.586 0.253 17.585);
+  --status-neutral: oklch(0.704 0.04 256.788);
+  --status-neutral-soft: oklch(0.279 0.041 260.031 / 0.4);
+  --status-neutral-border: oklch(0.554 0.046 257.417);
+
+  --success: var(--status-success);
+  --success-foreground: oklch(0.266 0.065 152.934);
+  --warning: var(--status-waiting);
+  --warning-foreground: oklch(0.279 0.077 45.635);
+  --info: var(--status-running);
+  --info-foreground: oklch(0.277 0.046 192.524);
   --severity-info: oklch(0.869 0.022 252.894);
   --severity-info-foreground: oklch(0.208 0.042 265.755);
+  --severity-info-soft: oklch(0.279 0.041 260.031 / 0.4);
+  --severity-info-border: oklch(0.554 0.046 257.417);
+
+  --graph-neutral: oklch(0.72 0.03 256);
+  --graph-task: oklch(0.72 0.15 259);
+  --graph-goal: oklch(0.72 0.17 293);
+  --graph-intent: oklch(0.78 0.12 215);
+  --graph-fact: oklch(0.76 0.15 163);
+  --graph-finding: oklch(0.7 0.18 25);
+  --graph-asset: oklch(0.77 0.13 237);
+  --graph-breakthrough: oklch(0.72 0.19 303);
+  --graph-hint: oklch(0.8 0.14 70);
+  --graph-domain: oklch(0.7 0.16 277);
+  --graph-ip: oklch(0.76 0.11 215);
+  --graph-service: oklch(0.8 0.14 70);
+  --graph-app: oklch(0.75 0.19 322);
+  --graph-endpoint: oklch(0.72 0.18 16);
 }
 
 @theme inline {
-  /* Sonner 等 portal 组件读取 --font-sans；缺失时会回落到无中文字形的衬线字体 */
-  --font-sans: 'Inter', 'Noto Sans SC Variable', system-ui, sans-serif;
-  --font-inter: 'Inter', 'Noto Sans SC Variable', system-ui, sans-serif;
+  /*
+   * Default stacks include CJK fallbacks so mixed Chinese/English UI never
+   * falls back to a browser default face. The font-* classes below are what
+   * the user font preference (FontProvider) toggles on <html>.
+   */
+  --font-sans:
+    'Inter', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei',
+    'Noto Sans CJK SC', 'Noto Sans SC', system-ui, -apple-system,
+    BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  --font-inter:
+    'Inter', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei',
+    'Noto Sans CJK SC', 'Noto Sans SC', system-ui, -apple-system,
+    BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  --font-manrope:
+    'Manrope', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei',
+    'Noto Sans CJK SC', 'Noto Sans SC', system-ui, -apple-system,
+    BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  --font-system:
+    system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC',
+    'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Noto Sans SC',
+    sans-serif;
+  /* Monospace uses the platform stack; no extra web font dependency. */
+  --font-mono:
+    ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, 'Liberation Mono',
+    'Courier New', monospace;
 
   --radius-sm: calc(var(--radius) - 4px);
   --radius-md: calc(var(--radius) - 2px);
@@ -121,22 +276,6 @@
   --color-accent: var(--accent);
   --color-accent-foreground: var(--accent-foreground);
   --color-destructive: var(--destructive);
-  --color-success: var(--success);
-  --color-success-foreground: var(--success-foreground);
-  --color-warning: var(--warning);
-  --color-warning-foreground: var(--warning-foreground);
-  --color-info: var(--info);
-  --color-info-foreground: var(--info-foreground);
-  --color-severity-critical: var(--severity-critical);
-  --color-severity-critical-foreground: var(--severity-critical-foreground);
-  --color-severity-high: var(--severity-high);
-  --color-severity-high-foreground: var(--severity-high-foreground);
-  --color-severity-medium: var(--severity-medium);
-  --color-severity-medium-foreground: var(--severity-medium-foreground);
-  --color-severity-low: var(--severity-low);
-  --color-severity-low-foreground: var(--severity-low-foreground);
-  --color-severity-info: var(--severity-info);
-  --color-severity-info-foreground: var(--severity-info-foreground);
   --color-border: var(--border);
   --color-input: var(--input);
   --color-ring: var(--ring);
@@ -153,4 +292,89 @@
   --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
   --color-sidebar-border: var(--sidebar-border);
   --color-sidebar-ring: var(--sidebar-ring);
+
+  /* Semantic surface + signal */
+  --color-canvas: var(--canvas);
+  --color-canvas-foreground: var(--canvas-foreground);
+  --color-surface: var(--surface);
+  --color-surface-foreground: var(--surface-foreground);
+  --color-surface-muted: var(--surface-muted);
+  --color-surface-border: var(--surface-border);
+  --color-signal: var(--signal);
+  --color-signal-foreground: var(--signal-foreground);
+  --color-signal-soft: var(--signal-soft);
+  --color-signal-border: var(--signal-border);
+
+  /* Severity tokens */
+  --color-severity-critical: var(--severity-critical);
+  --color-severity-critical-soft: var(--severity-critical-soft);
+  --color-severity-critical-border: var(--severity-critical-border);
+  --color-severity-high: var(--severity-high);
+  --color-severity-high-soft: var(--severity-high-soft);
+  --color-severity-high-border: var(--severity-high-border);
+  --color-severity-medium: var(--severity-medium);
+  --color-severity-medium-soft: var(--severity-medium-soft);
+  --color-severity-medium-border: var(--severity-medium-border);
+  --color-severity-low: var(--severity-low);
+  --color-severity-low-soft: var(--severity-low-soft);
+  --color-severity-low-border: var(--severity-low-border);
+
+  /* Status tone tokens */
+  --color-status-running: var(--status-running);
+  --color-status-running-soft: var(--status-running-soft);
+  --color-status-running-border: var(--status-running-border);
+  --color-status-waiting: var(--status-waiting);
+  --color-status-waiting-soft: var(--status-waiting-soft);
+  --color-status-waiting-border: var(--status-waiting-border);
+  --color-status-success: var(--status-success);
+  --color-status-success-soft: var(--status-success-soft);
+  --color-status-success-border: var(--status-success-border);
+  --color-status-danger: var(--status-danger);
+  --color-status-danger-soft: var(--status-danger-soft);
+  --color-status-danger-border: var(--status-danger-border);
+  --color-status-neutral: var(--status-neutral);
+  --color-status-neutral-soft: var(--status-neutral-soft);
+  --color-status-neutral-border: var(--status-neutral-border);
+
+  /* Graph categorical tones */
+  --color-graph-neutral: var(--graph-neutral);
+  --color-graph-task: var(--graph-task);
+  --color-graph-goal: var(--graph-goal);
+  --color-graph-intent: var(--graph-intent);
+  --color-graph-fact: var(--graph-fact);
+  --color-graph-finding: var(--graph-finding);
+  --color-graph-asset: var(--graph-asset);
+  --color-graph-breakthrough: var(--graph-breakthrough);
+  --color-graph-hint: var(--graph-hint);
+  --color-graph-domain: var(--graph-domain);
+  --color-graph-ip: var(--graph-ip);
+  --color-graph-service: var(--graph-service);
+  --color-graph-app: var(--graph-app);
+  --color-graph-endpoint: var(--graph-endpoint);
+  --color-success: var(--success);
+  --color-success-foreground: var(--success-foreground);
+  --color-warning: var(--warning);
+  --color-warning-foreground: var(--warning-foreground);
+  --color-info: var(--info);
+  --color-info-foreground: var(--info-foreground);
+  --color-severity-info: var(--severity-info);
+  --color-severity-info-foreground: var(--severity-info-foreground);
+  --color-severity-info-soft: var(--severity-info-soft);
+  --color-severity-info-border: var(--severity-info-border);
+  --color-severity-critical-foreground: var(
+    --severity-critical-foreground,
+    var(--severity-critical)
+  );
+  --color-severity-high-foreground: var(
+    --severity-high-foreground,
+    var(--severity-high)
+  );
+  --color-severity-medium-foreground: var(
+    --severity-medium-foreground,
+    var(--severity-medium)
+  );
+  --color-severity-low-foreground: var(
+    --severity-low-foreground,
+    var(--severity-low)
+  );
 }

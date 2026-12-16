@@ -7,6 +7,7 @@ import {
   createRouter,
   useNavigate,
 } from '@tanstack/react-router'
+import '@/styles/index.css'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { render } from 'vitest-browser-react'
 import { userEvent } from 'vitest/browser'
@@ -48,7 +49,14 @@ vi.mock('@/components/ui/sidebar', () => ({
   }: {
     children: ReactNode
     className?: string
-  }) => <div className={className}>{children}</div>,
+  }) => (
+    <div
+      className={className}
+      style={{ height: '100vh', display: 'flex', flexDirection: 'column' }}
+    >
+      {children}
+    </div>
+  ),
 }))
 
 let pageAMounts = 0
@@ -147,6 +155,12 @@ function contentNode() {
   return node!
 }
 
+function scrollNode() {
+  const node = document.querySelector<HTMLElement>('[data-slot="app-scroll"]')
+  expect(node).not.toBeNull()
+  return node!
+}
+
 async function nextFrame() {
   await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()))
 }
@@ -155,11 +169,11 @@ describe('AuthenticatedLayout navigation stability', () => {
   beforeEach(() => {
     pageAMounts = 0
     pageBMounts = 0
-    window.scrollTo(0, 0)
   })
 
   afterEach(() => {
-    window.scrollTo(0, 0)
+    const node = document.querySelector<HTMLElement>('[data-slot="app-scroll"]')
+    if (node) node.scrollTop = 0
   })
 
   it('keeps the content node mounted, static, and scrolls to top on pathname navigation', async () => {
@@ -170,8 +184,9 @@ describe('AuthenticatedLayout navigation stability', () => {
     expect(getComputedStyle(main).animationName).toBe('none')
     expect(getComputedStyle(main).opacity).toBe('1')
 
-    window.scrollTo(0, 600)
-    expect(window.scrollY).toBe(600)
+    const scroll = scrollNode()
+    scroll.scrollTop = 600
+    expect(scroll.scrollTop).toBe(600)
 
     await userEvent.click(screen.getByText('Page B'))
     await expect.element(screen.getByText('Page B')).toBeInTheDocument()
@@ -184,15 +199,16 @@ describe('AuthenticatedLayout navigation stability', () => {
     expect(pageBMounts).toBe(1)
 
     await nextFrame()
-    expect(window.scrollY).toBe(0)
+    expect(scroll.scrollTop).toBe(0)
   })
 
   it('does not remount or scroll the outgoing page while the next route is pending', async () => {
     const { router } = await setupRouter()
     const main = contentNode()
+    const scroll = scrollNode()
 
-    window.scrollTo(0, 600)
-    expect(window.scrollY).toBe(600)
+    scroll.scrollTop = 600
+    expect(scroll.scrollTop).toBe(600)
 
     const navigation = router.navigate({ to: '/scans' })
     await new Promise((resolve) => setTimeout(resolve, 30))
@@ -201,29 +217,30 @@ describe('AuthenticatedLayout navigation stability', () => {
     expect(router.state.status).toBe('pending')
     expect(router.state.location.pathname).toBe('/scans')
     expect(contentNode()).toBe(main)
-    expect(window.scrollY).toBe(600)
+    expect(scroll.scrollTop).toBe(600)
     expect(document.body.textContent).toContain('Page A')
 
     await navigation
     await nextFrame()
 
     expect(contentNode()).toBe(main)
-    expect(window.scrollY).toBe(0)
+    expect(scroll.scrollTop).toBe(0)
     expect(document.body.textContent).toContain('Page Slow')
   })
 
   it('keeps the node and scroll position for query-only updates', async () => {
     const { router } = await setupRouter('/dashboard?days=7')
     const main = contentNode()
+    const scroll = scrollNode()
 
-    window.scrollTo(0, 500)
-    expect(window.scrollY).toBe(500)
+    scroll.scrollTop = 500
+    expect(scroll.scrollTop).toBe(500)
 
     await router.navigate({ to: '/dashboard', search: { days: 30 } })
 
     expect(router.state.location.search).toEqual({ days: 30 })
     expect(contentNode()).toBe(main)
-    expect(window.scrollY).toBe(500)
+    expect(scroll.scrollTop).toBe(500)
     expect(pageAMounts).toBe(1)
   })
 })

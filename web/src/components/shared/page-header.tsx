@@ -31,7 +31,7 @@ export function PageHeader({
   return (
     <header className={cn('flex flex-col gap-4', className)} {...props}>
       <div className='flex flex-wrap items-end justify-between gap-3'>
-        <div className='min-w-0 space-y-1.5'>
+        <div className='min-w-0 space-y-1'>
           {breadcrumbs && breadcrumbs.length > 0 && (
             <nav aria-label='Breadcrumb'>
               <ol className='flex flex-wrap items-center gap-1.5 text-sm text-muted-foreground'>
@@ -72,15 +72,17 @@ export function PageHeader({
               </ol>
             </nav>
           )}
-          <h1 className='text-2xl leading-none font-semibold tracking-tight'>
-            {title}
-          </h1>
+          <h1 className='text-3xl font-bold tracking-tight'>{title}</h1>
           {description != null && (
-            <p className='text-sm text-muted-foreground'>{description}</p>
+            <p className='max-w-3xl text-sm text-muted-foreground'>
+              {description}
+            </p>
           )}
         </div>
         {actions && (
-          <div className='flex flex-wrap items-center gap-2'>{actions}</div>
+          <div className='flex shrink-0 flex-wrap items-center gap-2'>
+            {actions}
+          </div>
         )}
       </div>
       {children && <div>{children}</div>}

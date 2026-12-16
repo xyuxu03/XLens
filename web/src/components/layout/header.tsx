@@ -9,40 +9,52 @@ type HeaderProps = React.HTMLAttributes<HTMLElement> & {
 }
 
 export function Header({ className, fixed, children, ...props }: HeaderProps) {
-  const [offset, setOffset] = useState(0)
+  const [scrolled, setScrolled] = useState(false)
 
   useEffect(() => {
+    if (!fixed) return
+    let frame = 0
     const onScroll = () => {
-      setOffset(document.body.scrollTop || document.documentElement.scrollTop)
+      if (frame) return
+      frame = requestAnimationFrame(() => {
+        frame = 0
+        const offset =
+          document.body.scrollTop || document.documentElement.scrollTop
+        const next = offset > 10
+        setScrolled((previous) => (previous === next ? previous : next))
+      })
     }
-
-    // Add scroll listener to the body
+    onScroll()
     document.addEventListener('scroll', onScroll, { passive: true })
-
-    // Clean up the event listener on unmount
-    return () => document.removeEventListener('scroll', onScroll)
-  }, [])
+    return () => {
+      document.removeEventListener('scroll', onScroll)
+      if (frame) cancelAnimationFrame(frame)
+    }
+  }, [fixed])
 
   return (
     <header
       className={cn(
-        'z-50 h-16',
+        'z-50 h-14',
         fixed && 'header-fixed peer/header sticky top-0 w-[inherit]',
-        offset > 10 && fixed ? 'shadow' : 'shadow-none',
+        fixed && scrolled ? 'shadow' : 'shadow-none',
         className
       )}
       {...props}
     >
       <div
         className={cn(
-          'relative flex h-full items-center gap-3 p-4 sm:gap-4',
-          offset > 10 &&
-            fixed &&
+          'relative flex h-full items-center gap-2 p-2 sm:gap-3 sm:px-3',
+          fixed &&
+            scrolled &&
             'after:absolute after:inset-0 after:-z-10 after:bg-background/20 after:backdrop-blur-lg'
         )}
       >
-        <SidebarTrigger variant='outline' className='max-md:scale-125' />
-        <Separator orientation='vertical' className='h-6' />
+        <SidebarTrigger
+          variant='outline'
+          className='max-md:scale-125 md:hidden'
+        />
+        <Separator orientation='vertical' className='h-6 md:hidden' />
         {children}
       </div>
     </header>

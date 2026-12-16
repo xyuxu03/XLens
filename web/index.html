@@ -9,6 +9,30 @@
     <link rel="icon" href="/favicon.ico" />
     <link rel="icon" type="image/png" href="/images/xlens-icon.png" />
     <title>XLens · 攻击面资产管理平台</title>
+    <script>
+      ;(function () {
+        try {
+          var cookie = document.cookie.split('; ').find(function (item) {
+            return item.startsWith('vite-ui-theme=')
+          })
+          var theme = cookie
+            ? decodeURIComponent(cookie.split('=')[1])
+            : 'system'
+          if (!['light', 'dark', 'system'].includes(theme)) theme = 'system'
+          var dark =
+            theme === 'dark' ||
+            (theme === 'system' &&
+              matchMedia('(prefers-color-scheme: dark)').matches)
+          document.documentElement.classList.toggle('dark', dark)
+          document.documentElement.style.colorScheme = dark ? 'dark' : 'light'
+          document.querySelector("meta[name='color-scheme']").content =
+            theme === 'system' ? 'light dark' : theme
+          document.querySelector("meta[name='theme-color']").content = dark
+            ? '#020817'
+            : '#fff'
+        } catch (_) {}
+      })()
+    </script>
   </head>
   <body>
     <div id="root"></div>

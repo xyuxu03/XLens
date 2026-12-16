@@ -11,10 +11,11 @@ export function Main({ fixed, className, fluid, ...props }: MainProps) {
     <div
       data-layout={fixed ? 'fixed' : 'auto'}
       className={cn(
-        'px-4 py-6',
+        'min-w-0 px-4 py-6',
+        'flex min-h-0 flex-1 flex-col',
 
-        // If layout is fixed, make the main container flex and grow
-        fixed && 'flex grow flex-col overflow-hidden',
+        // If layout is fixed, make the main container own its internal panes
+        fixed && 'overflow-hidden',
 
         // If layout is not fluid, set the max-width
         !fluid &&

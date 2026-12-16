@@ -18,7 +18,7 @@ viewer 只读约束、登录限流、以及按角色脱敏。本包**不负责**
 | 文件 | 职责一句 |
 |---|---|
 | router.go | `Router` 定义、`Mount` 全部路由装配、`auth`/`requireSystemAdmin` 中间件、审计归因、通用 `bind`/`response`/`mapError`/查询参数辅助、项目/扫描/资产/端点/画像/用户/MCP 管理 handler |
-| basic_auth.go | 运行期可开关的 HTTP Basic 前置门（浏览器控制台），账号来自控制台用户表；对 `Bearer` API/MCP 请求放行 |
+| basic_auth.go | 运行期可开关的 HTTP Basic 前置门（浏览器控制台），账号来自控制台用户表；对 `Bearer` API/MCP 请求放行；开关与成功凭据短时缓存，避免逐请求查库/Argon2 |
 | ratelimit.go | `LoginRateLimit`：开放 auth 端点的失败计数与锁定 |
 | security.go | `SecurityHeaders`：CSP、`X-Frame-Options`、`nosniff` 等基线响应头 |
 | dashboard.go | 仪表盘总览与全局事件流；viewer 下对事件 secret 值脱敏 |
@@ -135,7 +135,7 @@ viewer 只读约束、登录限流、以及按角色脱敏。本包**不负责**
 
 ## 测试
 
-- `basic_auth_test.go`：覆盖 Basic Auth 关闭、挑战、正确/错误凭据、Bearer API 与 MCP 流放行、配置不完整。
+- `basic_auth_test.go`：覆盖 Basic Auth 关闭、挑战、正确/错误凭据、Bearer API 与 MCP 流放行、设置/凭据缓存与配置不完整。
 - `ratelimit_test.go`：覆盖失败计数锁定与中间件行为。
 - `rules_manage_test.go`：模板源码不截断、空运行时热刷新、DryRun 生成扫描、字典自定义覆盖。
 - `rules_upload_test.go`：Zip 解压、Zip Slip/符号链接拒绝、必须含 YAML。

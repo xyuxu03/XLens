@@ -9,11 +9,14 @@ import { cva, type VariantProps } from 'class-variance-authority'
 export const badgeToneStyles = cva('', {
   variants: {
     tone: {
-      success: 'border-success/25 bg-success/10 text-success',
-      info: 'border-info/25 bg-info/10 text-info',
-      warning: 'border-warning/25 bg-warning/10 text-warning',
-      destructive: 'border-destructive/25 bg-destructive/10 text-destructive',
-      neutral: 'bg-muted text-muted-foreground',
+      success:
+        'border-status-success-border/40 bg-status-success-soft text-status-success',
+      info: 'border-status-running-border/40 bg-status-running-soft text-status-running',
+      warning:
+        'border-status-waiting-border/40 bg-status-waiting-soft text-status-waiting',
+      destructive:
+        'border-status-danger-border/40 bg-status-danger-soft text-status-danger',
+      neutral: 'border-border bg-status-neutral-soft text-status-neutral',
     },
   },
   defaultVariants: { tone: 'neutral' },

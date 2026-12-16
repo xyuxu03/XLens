@@ -38,7 +38,7 @@ import {
 export function NavGroup({ title, items }: NavGroupProps) {
   const { state, isMobile } = useSidebar()
   const user = useAuthUserView()
-  const href = useLocation({ select: (location) => location.href })
+  const href = useLocation({ select: (location) => location.pathname })
   const visibleItems = filterNavItemsByRole(items, user?.role)
 
   if (!visibleItems.length) return null

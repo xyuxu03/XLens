@@ -1,4 +1,4 @@
-import { useMemo } from 'react'
+import { useMemo, useState } from 'react'
 import { getRouteApi } from '@tanstack/react-router'
 import {
   DatabaseIcon,
@@ -56,6 +56,15 @@ export function Dashboard() {
   const healthQuery = useSystemHealth()
   const projectsQuery = useDashboardProjects()
   const strategiesQuery = useStrategies()
+  const [isRefreshing, setIsRefreshing] = useState(false)
+  const refreshAll = async () => {
+    setIsRefreshing(true)
+    try {
+      await Promise.allSettled([overviewQuery.refetch(), healthQuery.refetch()])
+    } finally {
+      setIsRefreshing(false)
+    }
+  }
 
   const overview = overviewQuery.data
   const projects = useMemo(() => projectsQuery.data ?? [], [projectsQuery.data])
@@ -201,14 +210,13 @@ export function Dashboard() {
               type='button'
               variant='ghost'
               size='sm'
-              onClick={() => {
-                void overviewQuery.refetch()
-                void healthQuery.refetch()
-              }}
-              disabled={overviewQuery.isFetching}
+              onClick={() => void refreshAll()}
+              disabled={isRefreshing}
+              aria-busy={isRefreshing}
+              className='min-w-24'
             >
               <RotateCwIcon
-                className={overviewQuery.isFetching ? 'animate-spin' : ''}
+                className={isRefreshing ? 'motion-safe:animate-spin' : ''}
               />
               刷新
             </Button>
