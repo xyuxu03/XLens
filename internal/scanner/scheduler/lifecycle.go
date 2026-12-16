@@ -53,6 +53,9 @@ func (s *Scheduler) Resume(ctx context.Context, scanID string) error {
 		return fmt.Errorf("%w: scan %s changed before resume", model.ErrInvalidState, scanID)
 	}
 	_ = s.event(ctx, scanID, EvScanResumed, nil)
+	// Jobs queued before the pause become leasable again now that the scan is
+	// running; wake idle workers without waiting for the fallback refresh.
+	s.q.WakeAll()
 	return s.evaluateScan(ctx, scanID)
 }
 
@@ -140,5 +143,6 @@ func (s *Scheduler) Retry(ctx context.Context, scanID string) error {
 		return fmt.Errorf("%w: scan %s changed before retry", model.ErrInvalidState, scanID)
 	}
 	_ = s.event(ctx, scanID, EvScanResumed, map[string]any{"reason": "retry", "requeued": n})
+	s.q.WakeAll()
 	return s.evaluateScan(ctx, scanID)
 }

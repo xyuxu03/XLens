@@ -97,6 +97,16 @@ type JobQueue interface {
 	Fail(ctx context.Context, jobID, owner, leaseToken, errMsg string, retry bool) error
 }
 
+// WorkSignals is the optional wait/notify surface of a queue. *queue.Queue
+// implements it: idle workers block on Watch instead of polling Lease, and a
+// single fallback poller refreshes queued capabilities. Kept optional so fake
+// queues in tests keep using the backoff timer.
+type WorkSignals interface {
+	Watch(capability string) (<-chan struct{}, func())
+	Wake(capability string)
+	QueuedCapabilities(ctx context.Context) ([]string, error)
+}
+
 // Slot-count limits and lifecycle errors for ResizeSlots.
 const MaxSlotsPerCapability = 1024
 
@@ -109,16 +119,28 @@ var (
 
 // Config configures a Pool.
 type Config struct {
-	Owner          string
-	Slots          map[string]int // capability -> concurrent workers (default 1)
-	PollInterval   time.Duration
-	LeaseTTL       time.Duration
-	HeartbeatEvery time.Duration
+	Owner           string
+	Slots           map[string]int // capability -> concurrent workers (default 1)
+	PollInterval    time.Duration  // initial idle backoff when no job is available
+	MaxPollInterval time.Duration  // idle backoff ceiling
+	// FallbackPollInterval is the single shared refresh cadence used when the
+	// queue supports WorkSignals (covers transitions made outside the queue).
+	FallbackPollInterval time.Duration
+	LeaseTTL             time.Duration
+	HeartbeatEvery       time.Duration
 }
+
+// Default idle/fallback intervals.
+const (
+	DefaultPollInterval         = 200 * time.Millisecond
+	DefaultMaxPollInterval      = 1 * time.Second
+	DefaultFallbackPollInterval = 5 * time.Second
+)
 
 // Pool is the worker plane (MVP runs in-process).
 type Pool struct {
 	q       JobQueue
+	signals WorkSignals
 	execs   map[string]model.Executor
 	emit    EmitFactory
 	cfg     Config
@@ -150,7 +172,19 @@ func New(q JobQueue, execs map[string]model.Executor, emit EmitFactory, cfg Conf
 		cfg.Owner = "worker"
 	}
 	if cfg.PollInterval <= 0 {
-		cfg.PollInterval = 500 * time.Millisecond
+		cfg.PollInterval = DefaultPollInterval
+	}
+	if cfg.MaxPollInterval <= 0 {
+		cfg.MaxPollInterval = cfg.PollInterval * 5
+		if cfg.MaxPollInterval > DefaultMaxPollInterval {
+			cfg.MaxPollInterval = DefaultMaxPollInterval
+		}
+	}
+	if cfg.MaxPollInterval < cfg.PollInterval {
+		cfg.MaxPollInterval = cfg.PollInterval
+	}
+	if cfg.FallbackPollInterval <= 0 {
+		cfg.FallbackPollInterval = DefaultFallbackPollInterval
 	}
 	if cfg.HeartbeatEvery <= 0 {
 		cfg.HeartbeatEvery = cfg.LeaseTTL / 3
@@ -159,6 +193,9 @@ func New(q JobQueue, execs map[string]model.Executor, emit EmitFactory, cfg Conf
 		}
 	}
 	p := &Pool{q: q, execs: execs, emit: emit, cfg: cfg, log: log, pending: map[string]int{}}
+	if signals, ok := q.(WorkSignals); ok {
+		p.signals = signals
+	}
 	p.cond = sync.NewCond(&p.mu)
 	return p
 }
@@ -210,6 +247,16 @@ func (p *Pool) Run(ctx context.Context) error {
 	p.pending = nil
 	p.mu.Unlock()
 
+	pollerDone := make(chan struct{})
+	if p.signals != nil {
+		go func() {
+			defer close(pollerDone)
+			p.pollFallback(ctx)
+		}()
+	} else {
+		close(pollerDone)
+	}
+
 	<-ctx.Done()
 
 	p.mu.Lock()
@@ -229,6 +276,7 @@ func (p *Pool) Run(ctx context.Context) error {
 	}
 	p.finished = true
 	p.mu.Unlock()
+	<-pollerDone
 	return nil
 }
 
@@ -310,30 +358,110 @@ func (p *Pool) Capabilities() []string {
 
 func (p *Pool) loop(ctx context.Context, capName string, stop <-chan struct{}) {
 	defer p.workerDone()
+	var backoff idleBackoff
 	for {
 		if stopped(ctx, stop) {
 			return
 		}
+		// Register for wakeups BEFORE leasing: a job enqueued between an
+		// empty Lease and the wait must not be missed.
+		var watch <-chan struct{}
+		var unwatch func()
+		if p.signals != nil {
+			watch, unwatch = p.signals.Watch(capName)
+		}
 		job, err := p.q.Lease(ctx, capName, p.cfg.Owner)
 		if err != nil {
 			if errors.Is(err, model.ErrNotFound) {
-				if !sleepOrStop(ctx, stop, p.cfg.PollInterval) {
+				if watch != nil {
+					if !waitWake(ctx, stop, watch) {
+						unwatch()
+						return
+					}
+					unwatch()
+					continue
+				}
+				if !sleepOrStop(ctx, stop, p.nextIdleDelay(&backoff)) {
 					return
 				}
 				continue
+			}
+			if unwatch != nil {
+				unwatch()
 			}
 			if ctx.Err() != nil || stopped(ctx, stop) {
 				return
 			}
 			p.log.Warn("lease failed", "capability", capName, "err", err)
-			if !sleepOrStop(ctx, stop, p.cfg.PollInterval) {
+			if !sleepOrStop(ctx, stop, p.nextIdleDelay(&backoff)) {
 				return
 			}
 			continue
 		}
+		if unwatch != nil {
+			unwatch()
+		}
+		backoff.reset()
 		// A stop request while a job is being leased must not abandon it:
 		// run the current job, then the next loop observes stop.
 		p.runJob(ctx, capName, job)
+	}
+}
+
+// pollFallback periodically refreshes queued capabilities with ONE query for
+// the whole pool. Idle workers block on Watch, so this is the only idle DB
+// traffic; it covers transitions made outside the queue (e.g. scan resume or
+// another process) without each worker slot polling on its own.
+func (p *Pool) pollFallback(ctx context.Context) {
+	t := time.NewTicker(p.cfg.FallbackPollInterval)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			caps, err := p.signals.QueuedCapabilities(ctx)
+			if err != nil {
+				if ctx.Err() == nil {
+					p.log.Warn("queue capability refresh failed", "err", err)
+				}
+				continue
+			}
+			for _, capName := range caps {
+				p.signals.Wake(capName)
+			}
+		}
+	}
+}
+
+type idleBackoff struct {
+	cur time.Duration
+}
+
+func (b *idleBackoff) reset() { b.cur = 0 }
+
+// nextIdleDelay advances the exponential backoff (base PollInterval, ceiling
+// MaxPollInterval) used when the queue has no WorkSignals support.
+func (p *Pool) nextIdleDelay(b *idleBackoff) time.Duration {
+	if b.cur < p.cfg.PollInterval {
+		b.cur = p.cfg.PollInterval
+	} else {
+		b.cur *= 2
+		if b.cur > p.cfg.MaxPollInterval {
+			b.cur = p.cfg.MaxPollInterval
+		}
+	}
+	return b.cur
+}
+
+func waitWake(ctx context.Context, stop <-chan struct{}, watch <-chan struct{}) bool {
+	select {
+	case <-ctx.Done():
+		return false
+	case <-stop:
+		return false
+	case <-watch:
+		return true
 	}
 }
 

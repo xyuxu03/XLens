@@ -9,7 +9,7 @@ worker 把每类能力的执行器变成可并发的 worker 循环：从 `queue.
 
 单个作业的完整生命周期：
 
-1. `loop` 调 `q.Lease(capability, owner)`；`model.ErrNotFound` 表示队列空，按 `PollInterval` 等待，其他错误记日志后同样退避。
+1. `loop` 先注册 `WorkSignals.Watch(capability)`，再调 `q.Lease(capability, owner)`；`model.ErrNotFound` 表示队列空，支持 `WorkSignals` 时阻塞在 watch 通道上（`Queue.Enqueue`/`Wake` 直接唤醒，不再按槽位轮询 `Lease`）；不支持时按 `PollInterval`→`MaxPollInterval` 指数退避。其他错误记日志后同样退避。整个 Pool 只保留一个 `FallbackPollInterval`（默认 5s）的兜底刷新协程，覆盖队列外部的状态变化。
 2. `runJob` 先 `q.MarkRunning`。失败说明租约已被回收/接管，当前 worker 直接放弃，不写终态。
 3. 以 `WithEmitFlushRegistration(ctx, &emitter)` 调用 `EmitFactory(job)` 构造 emit；失败以 `retry=false` 失败作业（配置错误重试无意义）。带缓冲的 emit 工厂（`service.NewEmitFactory`）在工厂 ctx 上注册 flusher；不注册的老式工厂照旧逐条落库。
 4. 用 `exec.JobTimeout(job)` 创建带截止时间的 `jobCtx`，登记到共享 `cancel.Registry`，启动心跳。
@@ -31,7 +31,9 @@ worker 把每类能力的执行器变成可并发的 worker 循环：从 `queue.
 |---|---|---|
 | `Owner` | 租约持有者标识，写入 `Job.LeaseOwner` | `"worker"` |
 | `Slots` | 能力名 → 初始并发 worker 数 | 缺省按 1；显式 0 合法（可运行时再增长） |
-| `PollInterval` | 队列空或租约错误后的退避 | 500ms |
+| `PollInterval` | 队列空/租约错误后的初始退避（无 `WorkSignals` 时的兜底轮询） | 200ms |
+| `MaxPollInterval` | 无 `WorkSignals` 时指数退避上限 | `PollInterval*5`，最高 1s |
+| `FallbackPollInterval` | 支持 `WorkSignals` 时整个 Pool 共享的兜底刷新周期 | 5s |
 | `LeaseTTL` | 仅用于推导心跳间隔 | 0（由 queue 的 TTL 决定真实租约） |
 | `HeartbeatEvery` | 续租周期 | `LeaseTTL/3`，仍为 0 时 10s |
 
@@ -39,7 +41,7 @@ worker 把每类能力的执行器变成可并发的 worker 循环：从 `queue.
 
 ## 对外契约（Use this package）
 
-- `New(q JobQueue, execs map[string]model.Executor, emit EmitFactory, cfg Config, log *slog.Logger) *Pool`：`cfg.Owner` 为空时取 `"worker"`；`PollInterval<=0` 取 500ms；`HeartbeatEvery<=0` 时取 `cfg.LeaseTTL/3`，仍为 0 则取 10s。`execs` 的键是能力名；缺省能力启动 1 个 worker，显式 `Slots[capability]==0` 表示初始空闲。
+- `New(q JobQueue, execs map[string]model.Executor, emit EmitFactory, cfg Config, log *slog.Logger) *Pool`：`cfg.Owner` 为空时取 `"worker"`；`PollInterval<=0` 取 200ms，`MaxPollInterval<=0` 取 `PollInterval*5`（封顶 1s），`FallbackPollInterval<=0` 取 5s；`HeartbeatEvery<=0` 时取 `cfg.LeaseTTL/3`，仍为 0 则取 10s。若 `q` 实现 `WorkSignals`（`*queue.Queue` 是），`Run` 额外启动一个共享的兜底刷新协程。`execs` 的键是能力名；缺省能力启动 1 个 worker，显式 `Slots[capability]==0` 表示初始空闲。
 - `(*Pool).Run(ctx) error`：阻塞直到 ctx 结束且所有 worker 退出；同一 Pool 重复 Run 返回 `ErrPoolRunning`/`ErrPoolStopped`。ctx 取消后关闭所有 stop 通道，worker 在下次 `Lease` 前或 `sleepOrStop` 中退出；在途作业依赖 `jobCtx` 取消，不等待额外宽限期。
 - `(*Pool).ResizeSlots(capability string, n int) error`：线程安全热调槽位；`n` 范围 0..`MaxSlotsPerCapability`，未知能力返回 `ErrUnknownCapability`。增长立即启动新 worker；收缩关闭多余 worker 的 stop 通道，但**不取消在途 job**，worker 在 `runJob` 返回后才退出。
 - `(*Pool).TargetSlots(capability string) (int, error)`：读取当前目标槽位（运行前读取 pending/配置值）。
@@ -49,7 +51,7 @@ worker 把每类能力的执行器变成可并发的 worker 循环：从 `queue.
 
 ## 状态与生命周期
 
-`Pool` 持有 queue、执行器 map、emit 工厂、`Config`、logger、`cancels`，以及动态槽位状态（`sync.Mutex` + `sync.Cond` + 每 worker stop channel）。`Run` 为每个能力槽位启动 goroutine；每个作业在 `runJob` 内创建 `jobCtx`（`exec.JobTimeout(job)` 大于 0 时用 `WithTimeout`，否则 `WithCancel`）、启动心跳 goroutine（ticker），并在返回时停止心跳、注销取消项、取消上下文。因此运行期 goroutine 数量约为所有能力 `Slots` 之和，加上每个在途作业一个心跳 goroutine。心跳每 `HeartbeatEvery` 调 `queue.Heartbeat`；心跳 goroutine 在作业上下文结束或停止信号到来时退出。持久状态全部落在 `model.JobStore`，本包无自有存储。
+`Pool` 持有 queue、执行器 map、emit 工厂、`Config`、logger、`cancels`、可选的 `WorkSignals`，以及动态槽位状态（`sync.Mutex` + `sync.Cond` + 每 worker stop channel）。`Run` 为每个能力槽位启动 goroutine，并在有 `WorkSignals` 时启动一个共享兜底刷新协程；空闲槽位在 `Watch` 通道上阻塞，不产生数据库查询。每个作业在 `runJob` 内创建 `jobCtx`（`exec.JobTimeout(job)` 大于 0 时用 `WithTimeout`，否则 `WithCancel`）、启动心跳 goroutine（ticker），并在返回时停止心跳、注销取消项、取消上下文。因此运行期 goroutine 数量约为所有能力 `Slots` 之和，加上每个在途作业一个心跳 goroutine。心跳每 `HeartbeatEvery` 调 `queue.Heartbeat`；心跳 goroutine 在作业上下文结束或停止信号到来时退出。持久状态全部落在 `model.JobStore`，本包无自有存储。
 
 暂停/取消如何到达 worker：
 
@@ -77,7 +79,7 @@ worker 把每类能力的执行器变成可并发的 worker 循环：从 `queue.
 
 - 无执行器：`Fail(..., "no executor for capability", false)`，作业直接失败不重试（通常是装配错误）。
 - 租约丢失：`MarkRunning` 返回错误时记 `slog.Warn("mark running skipped (lease lost)")` 并放弃该作业；心跳失败记 `lease lost during execution`；完成时 `ErrLeaseLost` 记 `lease lost before complete`。均不覆盖其他 worker 的写入。
-- 空队列以 `model.ErrNotFound` 表示，worker 按 `PollInterval` 睡眠后继续，不记日志；其他租约错误记 `slog.Warn("lease failed", "capability", ...)`。
+- 空队列以 `model.ErrNotFound` 表示：有 `WorkSignals` 时阻塞等待唤醒（单个 Pool 每 `FallbackPollInterval` 只做一次 `QueuedCapabilities` 刷新），无 `WorkSignals` 时按 `PollInterval`→`MaxPollInterval` 指数退避；均不记日志。其他租约错误记 `slog.Warn("lease failed", "capability", ...)`。
 - `Run` 不返回业务错误；worker 池 goroutine panic 由 `cmd/xlens` 的外层 recover 兜底记录。
 - 排查“作业永远 running”：先看心跳日志是否出现 `lease lost during execution`，再看 `exec.JobTimeout(job)` 是否给出了合理上界；若心跳 goroutine 因租约丢失提前退出但执行器未取消，作业会一直占用该槽位直到自身超时（见已知限制）。
 - 排查“阶段一直不结算”：检查作业是否全部进入终态；worker 不负责阶段结算，`queued` 残留通常意味着对应扫描不在 `pending`/`running` 状态，租约查询不会取出它们。
@@ -88,12 +90,14 @@ worker 把每类能力的执行器变成可并发的 worker 循环：从 `queue.
 
 - `worker_test.go`：正常执行并完成、失败重试、执行器 panic 被恢复。使用内存 store 与假执行器，不依赖真实网络或外部二进制。
 - `resize_test.go`：fake queue/executor 覆盖增长、收缩等待在途 job、0 槽、重复/并发 Resize、ctx 取消、非法能力/槽位数。
-- 缺失：暂停/取消中断与 `pause_graceful` 重排没有本包级直测，主要靠 `scheduler` 端到端测试间接覆盖；建议补“心跳租约丢失时作业上下文应被取消”的用例（见已知限制）。
+- `worker_idle_test.go`：真实 queue/store 下验证 8 个空闲槽位不会持续轮询 `Lease`、入队立即唤醒，以及无 `WorkSignals` 时指数退避与共享兜底刷新。
+- 缺失：暂停/取消中断与 `pause_graceful` 重排没有本包级直测，主要靠 `scheduler` 端到端测试间接覆盖；心跳租约丢失已有 `lease_integrity_test.go` 覆盖。
 - 建议再补：`emit` 工厂报错时作业必须 `retry=false`、`MarkRunning` 失败时不得写终态。`ResizeSlots` 的负值/未知能力分支已有 fake 测试。
 
 ## 已知限制与技术债
 
 - `Config.LeaseTTL` 在本包内只用于推导默认心跳间隔，真正的租约 TTL 由 `queue.New` 的 `WithLeaseTTL` 决定；两处配置需保持一致。
+- `WorkSignals` 的唤醒是进程内的（`queue.Queue` 内部 hub）；跨进程直接写库产生的排队作业由单个共享兜底刷新在 `FallbackPollInterval` 内发现，不依赖每个槽位轮询。
 - 没有优雅停机：ctx 取消会取消在途作业上下文；作业依赖 `retry=true` 失败路径重排，或租约到期后的 reaper。
 - 心跳使用作业上下文作为请求上下文；作业上下文因超时先结束后，心跳不会再去续租，租约也会在 TTL 后自然过期，由 reaper 重排。
 - `Capabilities()` 每次调用都重新遍历 map，且返回顺序不稳定；需要稳定顺序的调用方应自行排序。

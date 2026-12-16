@@ -5,13 +5,13 @@
 
 ## Summary
 
-queue 是 worker 与 scheduler 共同使用的作业队列门面。它在 `model.JobStore` 之上补齐作业构造、确定性去重键、租约默认值与过期租约回收循环。入队时把记录做规范化 JSON 编码（map 键有序、记录排序），以 `sha256(stage_id + NUL + canonical(records))` 生成 `DedupKey`，由存储层保证 `(stage_id, dedup_key)` 幂等。租约本身由 Store 的 `LeaseJob` 原子完成，本包只传递 TTL 与 owner。它明确不执行作业、不做资产入库、不做重试策略决策（只透传 `retry` 标志）。
+queue 是 worker 与 scheduler 共同使用的作业队列门面。它在 `model.JobStore` 之上补齐作业构造、确定性去重键、租约默认值、过期租约回收循环与进程内空闲 worker 唤醒。入队时把记录做规范化 JSON 编码（map 键有序、记录排序），以 `sha256(stage_id + NUL + canonical(records))` 生成 `DedupKey`，由存储层保证 `(stage_id, dedup_key)` 幂等。租约本身由 Store 的 `LeaseJob` 原子完成，本包只传递 TTL 与 owner。它明确不执行作业、不做资产入库、不做重试策略决策（只透传 `retry` 标志）。
 
 ## 文件清单
 
 | 文件 | 职责一句 |
 |---|---|
-| queue.go | `Store` 接口、默认常量、`Queue`/`Option`/`New`、`JobSpec`、`Enqueue`/`Lease`/`MarkRunning`/`Heartbeat`/`Complete`/`Fail`/`Reap`/`CancelScan`/`QueuedCapabilities`/`RunReaper`，以及 `canonicalize`/`dedupKey` |
+| queue.go | `Store` 接口、默认常量、`Queue`/`Option`/`New`、`JobSpec`、`Enqueue`/`Lease`/`MarkRunning`/`Heartbeat`/`Complete`/`Fail`/`Reap`/`CancelScan`/`QueuedCapabilities`/`Watch`/`Wake`/`WakeN`/`WakeAll`/`RunReaper`，以及 `canonicalize`/`dedupKey` |
 | ids.go | `newUUID`（`github.com/google/uuid`），可通过 `WithIDs` 替换 |
 
 ## 对外契约（Use this package）
@@ -21,10 +21,11 @@ queue 是 worker 与 scheduler 共同使用的作业队列门面。它在 `model
 - `(*Queue).Lease(ctx, capability, owner) (*model.Job, error)`：透传 `LeaseJob`；无可用作业时返回 `model.ErrNotFound`。`MarkRunning`/`Heartbeat`/`Complete`/`Fail` 都要求 `owner` 匹配，租约过期或被接管时返回 `model.ErrLeaseLost`；`Fail(..., retry=true)` 在剩余尝试次数内重排，否则终态失败。
 - `(*Queue).Reap(ctx) (int, error)` 与 `(*Queue).RunReaper(ctx, interval, log)`：前者回收一次过期租约；后者按间隔（`<=0` 取 `DefaultReapInterval=20s`）循环，ctx 结束即返回。回收失败在 ctx 未取消时记 `slog.Warn("reaper requeue expired failed")`，有回收时记 `slog.Info("reaper requeued expired jobs", "count", n)`。
 - `(*Queue).CancelScan(ctx, scanID) (int, error)`：取消该扫描全部非终态作业；`QueuedCapabilities` 列出有排队作业的能力。
+- `(*Queue).Watch(capability) (<-chan struct{}, func())`：登记空闲 worker 并返回缓冲为 1 的唤醒通道；取消函数必须调用。`Wake` 唤醒该能力的一个 waiter（空能力名 = 每个能力一个），`WakeN` 最多唤醒 n 个，`WakeAll` 广播全部 waiter（仅用于 resume/retry 这类显式转换）。`Enqueue`/`EnqueueBatch`/`Fail`/`Reap` 在可能产生可租约作业时自动唤醒；唤醒只是提示，worker 仍必须 `Lease` 并处理 `ErrNotFound`。
 
 ## 状态与生命周期
 
-`Queue` 只持有 store、TTL、默认尝试次数、时钟与 ID 生成器，自身无 goroutine、无定时器（`RunReaper` 由调用方启动）。持久状态完全在 `model.JobStore`：作业、租约、去重键、尝试次数。进程退出时没有需要关闭的资源。
+`Queue` 持有 store、TTL、默认尝试次数、时钟、ID 生成器，以及受互斥锁保护的进程内 waiter 表（无持久状态）。自身无 goroutine、无定时器（`RunReaper` 由调用方启动）。持久状态完全在 `model.JobStore`：作业、租约、去重键、尝试次数。`Watch` 返回的通道与取消函数一一对应，取消后移除 waiter；进程退出时没有需要关闭的资源。
 
 ## 不变量
 
@@ -32,6 +33,7 @@ queue 是 worker 与 scheduler 共同使用的作业队列门面。它在 `model
 2. 规范化在入队前完成；`Inputs` 保存的是排序后的 JSON 数组，后续执行器按该顺序解码。
 3. 租约语义属于 Store：本包不得自行实现内存队列或本地锁，否则多实例/重启语义会分叉。
 4. `reaper` 只回收过期租约，不猜测 worker 存活；使用 `context.Background()` 之外的外部取消应通过 ctx 停止循环。
+5. 唤醒是提示而非租约：不得因为收到唤醒就跳过 `Lease` 或假设一定存在任务；单个任务最多唤醒一个 waiter 对应槽位，避免大量并发槽位惊群空转。
 
 ## 依赖
 
@@ -48,6 +50,7 @@ queue 是 worker 与 scheduler 共同使用的作业队列门面。它在 `model
 ## 测试
 
 - `queue_test.go`：幂等且与记录顺序无关、参数校验、租约/心跳/完成、失败重试到终态、过期租约回收。使用内存 store，不依赖网络。
+- `watch_test.go`：按能力隔离的 `Watch`/`Wake`/`WakeN` 有界唤醒与取消后不再接收唤醒。
 
 ## 已知限制与技术债
 

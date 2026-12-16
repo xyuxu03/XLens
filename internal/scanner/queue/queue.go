@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"log/slog"
 	"sort"
+	"sync"
 	"time"
 
 	"github.com/xyuxu/xlens/internal/scanner/model"
@@ -45,6 +46,13 @@ type Queue struct {
 	capMaxAttempts map[string]int
 	now            func() time.Time
 	newID          func() string
+
+	wakeMu  sync.Mutex
+	waiters map[string]map[*wakeWaiter]struct{}
+}
+
+type wakeWaiter struct {
+	ch chan struct{}
 }
 
 // Option customizes a Queue.
@@ -109,7 +117,11 @@ func (q *Queue) Enqueue(ctx context.Context, spec JobSpec) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	return q.store.EnqueueJob(ctx, job)
+	created, err := q.store.EnqueueJob(ctx, job)
+	if err == nil && created {
+		q.Wake(spec.Capability)
+	}
+	return created, err
 }
 
 // EnqueueBatch builds one job per spec (identical canonicalization, dedup and
@@ -121,14 +133,26 @@ func (q *Queue) EnqueueBatch(ctx context.Context, specs []JobSpec) (int, error) 
 		return 0, nil
 	}
 	jobs := make([]*model.Job, 0, len(specs))
+	perCap := make(map[string]int, len(specs))
 	for _, spec := range specs {
 		job, err := q.buildJob(spec)
 		if err != nil {
 			return 0, err
 		}
 		jobs = append(jobs, job)
+		perCap[spec.Capability]++
 	}
-	return q.store.EnqueueJobs(ctx, jobs)
+	created, err := q.store.EnqueueJobs(ctx, jobs)
+	if err != nil || created == 0 {
+		return created, err
+	}
+	for capability, count := range perCap {
+		if count > created {
+			count = created
+		}
+		q.WakeN(capability, count)
+	}
+	return created, nil
 }
 
 // buildJob validates a spec and materializes the durable job row.
@@ -194,12 +218,42 @@ func (q *Queue) Complete(ctx context.Context, jobID, owner, leaseToken string) e
 
 // Fail marks a job failed, requeueing when retry is true and attempts remain.
 func (q *Queue) Fail(ctx context.Context, jobID, owner, leaseToken, errMsg string, retry bool) error {
-	return q.store.FailJob(ctx, jobID, owner, leaseToken, errMsg, retry)
+	if err := q.store.FailJob(ctx, jobID, owner, leaseToken, errMsg, retry); err != nil {
+		return err
+	}
+	// A failed attempt may have been requeued. Wake one idle worker for that
+	// job's capability when the store can tell us; otherwise wake one waiter
+	// per capability (stored queues are cheap, logging a missed wake is not).
+	type jobGetter interface {
+		GetJob(context.Context, string) (*model.Job, error)
+	}
+	if getter, ok := q.store.(jobGetter); ok {
+		if job, err := getter.GetJob(ctx, jobID); err == nil {
+			if job.Status == model.JobQueued {
+				q.Wake(job.Capability)
+			}
+			return nil
+		}
+	}
+	q.Wake("")
+	return nil
 }
 
 // Reap reclaims expired leases once.
 func (q *Queue) Reap(ctx context.Context) (int, error) {
-	return q.store.RequeueExpired(ctx)
+	n, err := q.store.RequeueExpired(ctx)
+	if err == nil && n > 0 {
+		// Expired leases were requeued: wake enough idle workers per queued
+		// capability to drain them without a polling storm.
+		if caps, cerr := q.store.ListQueuedCapabilities(ctx); cerr == nil {
+			for _, capability := range caps {
+				q.WakeN(capability, n)
+			}
+		} else {
+			q.Wake("")
+		}
+	}
+	return n, err
 }
 
 // CancelScan cancels all non-terminal jobs of a scan.
@@ -210,6 +264,108 @@ func (q *Queue) CancelScan(ctx context.Context, scanID string) (int, error) {
 // QueuedCapabilities lists capabilities with queued work.
 func (q *Queue) QueuedCapabilities(ctx context.Context) ([]string, error) {
 	return q.store.ListQueuedCapabilities(ctx)
+}
+
+// Watch registers an idle worker for capability and returns a buffered channel
+// signaled when work may be available. The channel is only a hint: callers
+// still Lease and handle ErrNotFound. Always call the returned cancel function
+// when the watch ends (worker exit, slot shrink, or after leasing a job).
+func (q *Queue) Watch(capability string) (<-chan struct{}, func()) {
+	w := &wakeWaiter{ch: make(chan struct{}, 1)}
+	q.wakeMu.Lock()
+	if q.waiters == nil {
+		q.waiters = make(map[string]map[*wakeWaiter]struct{})
+	}
+	set := q.waiters[capability]
+	if set == nil {
+		set = make(map[*wakeWaiter]struct{})
+		q.waiters[capability] = set
+	}
+	set[w] = struct{}{}
+	q.wakeMu.Unlock()
+	var once sync.Once
+	cancel := func() {
+		once.Do(func() {
+			q.wakeMu.Lock()
+			if set := q.waiters[capability]; set != nil {
+				delete(set, w)
+				if len(set) == 0 {
+					delete(q.waiters, capability)
+				}
+			}
+			q.wakeMu.Unlock()
+		})
+	}
+	return w.ch, cancel
+}
+
+// Wake signals one idle waiter for capability. An empty capability wakes one
+// waiter per capability (used when the requeued capability is unknown); it
+// never broadcasts to every slot, so a single job cannot cause a thundering
+// herd across hundreds of workers. When no waiter is registered the signal is
+// dropped: workers always attempt Lease before waiting again, so a worker that
+// finishes a job picks up queued work without a stored token.
+func (q *Queue) Wake(capability string) {
+	if capability != "" {
+		q.wakeMu.Lock()
+		q.wakeLocked(capability, 1)
+		q.wakeMu.Unlock()
+		return
+	}
+	q.wakeMu.Lock()
+	caps := make([]string, 0, len(q.waiters))
+	for capName := range q.waiters {
+		caps = append(caps, capName)
+	}
+	for _, capName := range caps {
+		q.wakeLocked(capName, 1)
+	}
+	q.wakeMu.Unlock()
+}
+
+// WakeN signals up to n idle waiters for capability (used for batch enqueue and
+// reaper recovery so a batch does not serialize behind one worker).
+func (q *Queue) WakeN(capability string, n int) {
+	if capability == "" || n <= 0 {
+		return
+	}
+	q.wakeMu.Lock()
+	q.wakeLocked(capability, n)
+	q.wakeMu.Unlock()
+}
+
+// WakeAll signals every registered idle waiter. Reserved for rare explicit
+// transitions (resume/retry) where all queued work becomes leasable again.
+func (q *Queue) WakeAll() {
+	q.wakeMu.Lock()
+	for _, set := range q.waiters {
+		for w := range set {
+			select {
+			case w.ch <- struct{}{}:
+			default:
+			}
+		}
+	}
+	q.wakeMu.Unlock()
+}
+
+func (q *Queue) wakeLocked(capability string, n int) {
+	set := q.waiters[capability]
+	if len(set) == 0 {
+		return
+	}
+	woken := 0
+	for w := range set {
+		if woken >= n {
+			break
+		}
+		select {
+		case w.ch <- struct{}{}:
+			woken++
+		default:
+			// Already has an unconsumed wake; try the next waiter instead.
+		}
+	}
 }
 
 // RunReaper reaps expired leases every interval until ctx is done.
