@@ -14,6 +14,7 @@
   <img src="https://img.shields.io/badge/Vue-3-42B883?style=flat-square&logo=vuedotjs&logoColor=white" alt="Vue">
   <img src="https://img.shields.io/badge/MCP-ready-8B5CF6?style=flat-square" alt="MCP">
   <img src="https://img.shields.io/badge/platform-linux%2Famd64-2EA44F?style=flat-square" alt="Platform">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0-blue?style=flat-square" alt="AGPL-3.0"></a>
 </p>
 
 [简体中文](README.md) ｜ [English](README-en.md)
@@ -22,9 +23,9 @@
   <img src=".github/assets/screens/overview.png" alt="XLens console overview" width="100%">
 </p>
 
-Which IP addresses does a domain point to? Where did an API endpoint first show up? When was it last seen?
+XLens wraps [ProjectDiscovery](https://github.com/projectdiscovery) tools in a web console for managing internet-facing assets. It uses subfinder, dnsx, naabu, httpx, tlsx, katana, and nuclei.
 
-XLens stores domains, IP addresses, ports, sites, and API endpoints in PostgreSQL, along with the relationships between them. Each record includes its source, collection time, and observed status. The web console and MCP clients read the same data.
+The console stores domains, IP addresses, ports, sites, and API endpoints in PostgreSQL, along with the relationships between them. Each record includes its source, collection time, and observed status. The web console and MCP clients read the same data.
 
 Each [scan strategy](#scan-strategies) has a fixed sequence of steps. Results can change as sites and network conditions change.
 
@@ -251,18 +252,7 @@ CGO_ENABLED=0 go build -trimpath -buildvcs=false \
   -o xlens ./cmd/xlens
 ```
 
-## Documentation
-
-| Document | Contents |
-|---|---|
-| [Module map](docs/module-map.md) | Package boundaries, dependency direction, runtime index |
-| [API](internal/api/README.md) | REST routes, auth, response contracts |
-| [MCP](internal/mcp/README.md) | Tool catalog, tokens, policy, audit |
-| [Scan execution](internal/scanner/exec/README.md) | Executor, emitter, batching, rate limits |
-| [Scheduling](internal/scanner/scheduler/README.md) | Recipes, materialization, leases, terminal states |
-| [Storage](internal/storage/README.md) | PostgreSQL schema, transactions, initialization |
-| [Deployment](deploy/README.md) | Portable startup, backup, restore, upgrade |
-| [Resources](resources/README.md) | Shipped config example, templates, fingerprints, dictionaries, CDN source assets |
+See [Deployment and backups](deploy/README.md) and [Bundled resources](resources/README.md) for maintenance notes (in Chinese).
 
 ## Security
 
@@ -274,6 +264,8 @@ CGO_ENABLED=0 go build -trimpath -buildvcs=false \
 - For public deployments, put XLens behind an HTTPS reverse proxy, enable the HTTP auth gate, and issue MCP tokens with least privilege.
 - Confirm the authorized scope before scanning; exclusion lists are engineering safeguards, not authorization.
 
-## Credits
+The [Go module file](go.mod) lists the versions of each upstream library. See [rule sources](resources/rules/README.md) for the bundled datasets.
 
-XLens builds on open-source tools from [ProjectDiscovery](https://github.com/projectdiscovery), including subfinder, dnsx, naabu, httpx, tlsx, katana, and nuclei. The console is built with Vue 3 and Vite, and data is stored in PostgreSQL.
+## License
+
+XLens is licensed under the [GNU Affero General Public License v3.0](LICENSE) (`AGPL-3.0-only`). Third-party components retain their own licenses. The maintainers do not provide commercial support.

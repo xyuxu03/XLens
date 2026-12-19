@@ -8,7 +8,7 @@
 // links, frontend routes and forms, and performs a strictly bounded set of
 // safe menu/tab interactions.
 //
-// Non-goals of the first version (documented in README.md): form submission
+// Non-goals of the first version: form submission
 // (q.AutomaticFormFill is never honored), MITM/stealth techniques, response
 // body capture, cookie/localStorage reads, AI-driven policy, authentication
 // mocking, recording/replay, and persistent WebSocket sessions.
@@ -189,7 +189,7 @@ type crawlStats struct {
 
 // Crawl navigates the root URL in a real browser, observes runtime requests
 // and rendered DOM, and emits bounded, deduplicated capability.CrawlResult
-// records. See README.md for the full contract; invariants enforced here:
+// records. Invariants enforced here:
 //
 //   - three scope layers: queue enqueue, CDP Fetch gate, pre-emit recheck;
 //   - no response bodies, cookies, Authorization headers or localStorage are

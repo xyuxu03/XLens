@@ -1,5 +1,4 @@
-// Package arch_test enforces the dependency direction documented in
-// docs/module-map.md. depguard (golangci-lint) enforces the same rules during
+// Package arch_test checks package dependencies. The same rules also run during
 // lint; this test is the dependency-free backstop that also runs under
 // `go test`, so a violation fails even when the linter is not installed.
 //

@@ -14,6 +14,7 @@
   <img src="https://img.shields.io/badge/Vue-3-42B883?style=flat-square&logo=vuedotjs&logoColor=white" alt="Vue">
   <img src="https://img.shields.io/badge/MCP-ready-8B5CF6?style=flat-square" alt="MCP">
   <img src="https://img.shields.io/badge/platform-linux%2Famd64-2EA44F?style=flat-square" alt="Platform">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0-blue?style=flat-square" alt="AGPL-3.0"></a>
 </p>
 
 [简体中文](README.md) ｜ [English](README-en.md)
@@ -22,7 +23,7 @@
   <img src=".github/assets/screens/overview.png" alt="XLens 控制台总览" width="100%">
 </p>
 
-一个域名现在指向哪些 IP？某个 API 是在哪个页面发现的？最近一次记录是什么时候？
+XLens 封装了 [ProjectDiscovery](https://github.com/projectdiscovery) 的 subfinder、dnsx、naabu、httpx、tlsx、katana 和 nuclei，提供一个管理公网资产的 Web 控制台。
 
 XLens 把域名、IP、端口、网站和 API 之间的关系记在 PostgreSQL 里。点开一条资产记录，就能查到它的来源、采集时间和当时的状态。控制台和 MCP 读的是同一份数据。
 
@@ -251,18 +252,7 @@ CGO_ENABLED=0 go build -trimpath -buildvcs=false \
   -o xlens ./cmd/xlens
 ```
 
-## 文档
-
-| 文档 | 内容 |
-|---|---|
-| [模块地图](docs/module-map.md) | 包边界、依赖方向与运行时索引 |
-| [API](internal/api/README.md) | REST 路由、鉴权与响应契约 |
-| [MCP](internal/mcp/README.md) | 工具目录、Token、策略与审计 |
-| [扫描执行](internal/scanner/exec/README.md) | Executor、Emitter、批处理与限速 |
-| [调度](internal/scanner/scheduler/README.md) | 扫描策略、任务分配和状态变化 |
-| [存储](internal/storage/README.md) | PostgreSQL schema、事务与初始化 |
-| [部署](deploy/README.md) | 便携启动、备份、恢复与升级 |
-| [资源目录](resources/README.md) | 随包配置示例、模板、指纹、字典与 CDN 源资源 |
+备份、恢复和升级见[部署说明](deploy/README.md)。随包规则和配置文件见[资源目录](resources/README.md)。
 
 ## 安全与授权
 
@@ -274,6 +264,8 @@ CGO_ENABLED=0 go build -trimpath -buildvcs=false \
 - 公网部署请置于 HTTPS 反向代理后，启用 HTTP 认证门禁，并按最小权限签发 MCP Token。
 - 扫描前必须确认目标授权范围；禁扫域名与 CIDR 只是工程保护，不替代授权。
 
-## 致谢
+各组件使用的版本见 [go.mod](go.mod)。模板、指纹和字典的来源见[规则目录](resources/rules/README.md)。
 
-XLens 的采集能力建立在 [ProjectDiscovery](https://github.com/projectdiscovery) 开源工具之上，包括 subfinder、dnsx、naabu、httpx、tlsx、katana 和 nuclei。
+## 许可证
+
+XLens 采用 [GNU Affero General Public License v3.0](LICENSE)（`AGPL-3.0-only`）。第三方组件保留各自的许可。项目维护者不提供商业支持。
