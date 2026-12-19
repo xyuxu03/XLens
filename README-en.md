@@ -265,7 +265,3 @@ See [Deployment and backups](deploy/README.md) and [Bundled resources](resources
 - Confirm the authorized scope before scanning; exclusion lists are engineering safeguards, not authorization.
 
 The [Go module file](go.mod) lists the versions of each upstream library. See [rule sources](resources/rules/README.md) for the bundled datasets.
-
-## License
-
-XLens is licensed under the [GNU Affero General Public License v3.0](LICENSE) (`AGPL-3.0-only`). Third-party components retain their own licenses. The maintainers do not provide commercial support.

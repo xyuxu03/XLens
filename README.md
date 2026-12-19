@@ -265,7 +265,3 @@ CGO_ENABLED=0 go build -trimpath -buildvcs=false \
 - 扫描前必须确认目标授权范围；禁扫域名与 CIDR 只是工程保护，不替代授权。
 
 各组件使用的版本见 [go.mod](go.mod)。模板、指纹和字典的来源见[规则目录](resources/rules/README.md)。
-
-## 许可证
-
-XLens 采用 [GNU Affero General Public License v3.0](LICENSE)（`AGPL-3.0-only`）。第三方组件保留各自的许可。项目维护者不提供商业支持。
