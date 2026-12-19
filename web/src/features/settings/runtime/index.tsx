@@ -45,23 +45,11 @@ const WORKER_PROFILE_ORDER: WorkerProfileId[] = [
 
 const WORKER_PROFILE_META: Record<
   WorkerProfileId,
-  { title: string; icon: LucideIcon; fallbackDescription: string }
+  { title: string; icon: LucideIcon }
 > = {
-  light: {
-    title: '轻量',
-    icon: CpuIcon,
-    fallbackDescription: '解析 64 / HTTP 32，降低内存与并发占用。',
-  },
-  standard: {
-    title: '标准',
-    icon: GaugeIcon,
-    fallbackDescription: '解析 128 / HTTP 64，适合日常扫描。',
-  },
-  performance: {
-    title: '高性能',
-    icon: ZapIcon,
-    fallbackDescription: '解析 256 / HTTP 128，更高扫描并发。',
-  },
+  light: { title: '轻量', icon: CpuIcon },
+  standard: { title: '标准', icon: GaugeIcon },
+  performance: { title: '高性能', icon: ZapIcon },
 }
 
 type FormState = {
@@ -241,7 +229,7 @@ export function SettingsRuntime() {
   return (
     <SettingsSection
       title='运行与安全'
-      description='扫描速度档位与禁扫范围仅影响之后新建的扫描任务；运行资源档位立即生效并自动保存。'
+      description='扫描速度、运行资源与禁扫范围'
       actions={
         <>
           {dirty ? (
@@ -372,17 +360,9 @@ export function SettingsRuntime() {
             className='flex flex-col gap-3'
           >
             <div className='flex flex-wrap items-start justify-between gap-2'>
-              <div className='space-y-1'>
-                <h3
-                  id='worker-profile-heading'
-                  className='text-sm font-semibold'
-                >
-                  运行资源档位
-                </h3>
-                <p className='text-xs text-muted-foreground'>
-                  控制本机后台并发执行槽位，点击后立即生效并自动保存。
-                </p>
-              </div>
+              <h3 id='worker-profile-heading' className='text-sm font-semibold'>
+                运行资源档位
+              </h3>
               {workersQuery.data ? (
                 <Badge
                   variant={
@@ -403,10 +383,7 @@ export function SettingsRuntime() {
 
             {workersQuery.isError ? (
               <p className='text-xs text-destructive'>
-                {getErrorMessage(
-                  workersQuery.error,
-                  '资源档位暂时不可用（请确认后端支持 /settings/workers）'
-                )}
+                {getErrorMessage(workersQuery.error, '资源档位暂不可用')}
               </p>
             ) : workersQuery.isLoading ? (
               <p className='text-xs text-muted-foreground'>正在读取资源档位…</p>
@@ -467,9 +444,6 @@ export function SettingsRuntime() {
                             />
                           ) : null}
                         </span>
-                        <span className='mt-1.5 block text-xs leading-relaxed text-muted-foreground'>
-                          {profile?.description ?? meta.fallbackDescription}
-                        </span>
                         <span className='mt-3 grid gap-1 border-t pt-2 text-xs text-muted-foreground'>
                           <span className='flex items-center justify-between gap-2'>
                             <span>域名解析</span>
@@ -494,11 +468,6 @@ export function SettingsRuntime() {
                     )
                   })}
                 </div>
-                {workersQuery.data?.profile === 'custom' ? (
-                  <p className='text-xs text-muted-foreground'>
-                    当前为自定义配置；点击上方任一档位会立即切换并保存。
-                  </p>
-                ) : null}
               </>
             )}
           </section>

@@ -260,11 +260,9 @@ export function ScanOverviewTab({
         <Card>
           <CardHeader>
             <CardTitle>资产类型分布</CardTitle>
-            <CardDescription>
-              {summaryAvailable
-                ? '仅展示本次扫描真实产出的类型'
-                : '资产类型统计暂不可用'}
-            </CardDescription>
+            {!summaryAvailable ? (
+              <CardDescription>资产类型统计暂不可用</CardDescription>
+            ) : null}
           </CardHeader>
           <CardContent>
             {!summaryAvailable ? (

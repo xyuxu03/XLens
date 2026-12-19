@@ -100,7 +100,7 @@ describe('ScanDiffTab', () => {
     expect(allButton.element().textContent).toContain('50')
     expect(webappButton.element().textContent).toContain('45')
 
-    const note = getByText(/仅展示第 1–1 条 \/ 共 50 条/)
+    const note = getByText(/第 1–1 条 \/ 共 50 条/)
     await expect.element(note).toBeInTheDocument()
 
     await userEvent.click(webappButton)

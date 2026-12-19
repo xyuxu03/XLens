@@ -22,13 +22,13 @@ type ScanDiffTabProps = {
 }
 
 const EMPTY_DESCRIPTION: Record<string, string> = {
-  pending: '任务尚未开始执行，新增资产会在扫描过程中陆续出现。',
-  running: '扫描正在执行，发现新增资产后会实时出现在这里。',
-  pausing: '暂停请求已受理，新增资产会随任务进度更新。',
-  paused: '任务已暂停，恢复后新增资产会继续出现在这里。',
-  cancelling: '终止请求已受理，请等待任务结束。',
-  failed: '任务执行失败，没有产出可对比的新增资产。',
-  cancelled: '任务已取消，未完成资产对比。',
+  pending: '任务尚未开始',
+  running: '扫描执行中，暂无新增资产',
+  pausing: '暂停请求已受理',
+  paused: '任务已暂停',
+  cancelling: '终止请求已受理',
+  failed: '任务执行失败',
+  cancelled: '任务已取消',
 }
 
 /** 新增资产：本次扫描相比历史任务首次发现的资产（服务端分页） */
@@ -231,9 +231,8 @@ export function ScanDiffTab({ scanId, status, active }: ScanDiffTabProps) {
 
         {hasTruncationNote && diff ? (
           <p className='text-xs text-muted-foreground' role='note'>
-            仅展示第 {startIndex}–{endIndex} 条 / 共{' '}
-            {currentTotal.toLocaleString('zh-CN')}{' '}
-            条；分类计数为全部结果的聚合值， 其余明细请翻页查看。
+            第 {startIndex}–{endIndex} 条 / 共{' '}
+            {currentTotal.toLocaleString('zh-CN')} 条
           </p>
         ) : null}
 
@@ -254,10 +253,7 @@ export function ScanDiffTab({ scanId, status, active }: ScanDiffTabProps) {
           isFetching={diffQuery.isFetching}
           error={diffQuery.error instanceof Error ? diffQuery.error : null}
           onRetry={() => void diffQuery.refetch()}
-          emptyMessage={
-            EMPTY_DESCRIPTION[status] ??
-            '本次扫描相比历史任务没有发现新增资产。'
-          }
+          emptyMessage={EMPTY_DESCRIPTION[status] ?? '暂无新增资产'}
           getRowId={(row) => row.id}
         />
       </CardContent>

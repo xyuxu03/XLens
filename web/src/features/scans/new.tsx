@@ -763,9 +763,7 @@ export function ScanCreate() {
           <Card>
             <CardHeader>
               <CardTitle>执行方式</CardTitle>
-              <CardDescription>
-                多目标默认拆分为独立任务：单个目标失败或停止不会影响其他目标。
-              </CardDescription>
+              <CardDescription>多目标会拆分为独立任务。</CardDescription>
             </CardHeader>
             <CardContent className='flex flex-col gap-3'>
               <FormField
@@ -1046,7 +1044,7 @@ export function ScanCreate() {
             if (!open) blocker.reset?.()
           }}
           title='放弃未保存的扫描任务？'
-          desc='表单中的项目、目标和策略配置尚未提交；离开后这些内容不会保存，敏感目标也不会写入本地草稿。'
+          desc='未提交的表单内容不会保存。'
           confirmText='放弃并离开'
           destructive
           handleConfirm={() => {
