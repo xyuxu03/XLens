@@ -1,12 +1,9 @@
 import { useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import {
-  fetchUpdateProjectGroup,
-  fetchUpdateProjectScope,
-  queryKeys,
-} from '@/api'
+import { fetchUpdateProjectGroup, fetchUpdateProjectScope } from '@/api'
 import { toast } from 'sonner'
 import { getErrorMessage } from '@/lib/handle-server-error'
+import { invalidateAfterProjectMutation } from '@/lib/query/query-invalidation'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -56,7 +53,7 @@ export function ProjectsScopeDialog({
       return scopeResult.value
     },
     onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: queryKeys.projects.all })
+      await invalidateAfterProjectMutation(queryClient)
       toast.success('范围约束与集团已更新')
       onOpenChange(false)
     },

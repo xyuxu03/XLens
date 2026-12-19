@@ -50,6 +50,10 @@ vi.mock('@/hooks/use-capabilities', () => ({
   useAuthUserView: () => null,
 }))
 
+vi.mock('@/hooks/use-prefetch-on-hover', () => ({
+  usePrefetchOnHover: () => ({}),
+}))
+
 // Render the collapsible group permanently open so the sub-link renderer is
 // exercised without depending on Radix open/close state.
 vi.mock('@/components/ui/collapsible', () => ({

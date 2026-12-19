@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useMemo, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { getRouteApi } from '@tanstack/react-router'
 import {
@@ -12,7 +12,6 @@ import { toast } from 'sonner'
 import { getErrorMessage } from '@/lib/handle-server-error'
 import { useCapabilities } from '@/hooks/use-capabilities'
 import { Button } from '@/components/ui/button'
-import { Input } from '@/components/ui/input'
 import {
   Select,
   SelectContent,
@@ -22,6 +21,7 @@ import {
 } from '@/components/ui/select'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { ConfirmDialog } from '@/components/confirm-dialog'
+import { DebouncedSearchInput } from '@/components/data-table/debounced-search-input'
 import { ServerDataTable } from '@/components/data-table/server-data-table'
 import { Main } from '@/components/layout/main'
 import { PageHeader } from '@/components/shared'
@@ -96,20 +96,7 @@ export function Schedules() {
     })
   }
 
-  const [searchText, setSearchText] = useState(q)
-  const [prevQ, setPrevQ] = useState(q)
-  if (q !== prevQ) {
-    setPrevQ(q)
-    setSearchText(q)
-  }
-
-  useEffect(() => {
-    if (searchText === q) return
-    const timer = setTimeout(() => setSearch({ q: searchText, page: 1 }), 350)
-    return () => clearTimeout(timer)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [searchText, q])
-
+  // 300ms 防抖提交；Enter 立即提交、清空立即生效、IME 组合期间不搜索
   const [rowSelection, setRowSelection] = useState<Record<string, boolean>>({})
   const [formOpen, setFormOpen] = useState(false)
   const [editing, setEditing] = useState<Api.Schedule.Schedule | null>(null)
@@ -153,8 +140,9 @@ export function Schedules() {
     [filtered, rowSelection]
   )
 
-  const resetFilters = () =>
+  const resetFilters = () => {
     setSearch({ project_id: '', q: '', kind: '', status: '', page: 1 })
+  }
 
   async function toggle(schedule: Api.Schedule.Schedule, enabled: boolean) {
     setToggleBusyId(schedule.id)
@@ -308,11 +296,11 @@ export function Schedules() {
             </SelectContent>
           </Select>
 
-          <Input
-            value={searchText}
-            onChange={(event) => setSearchText(event.target.value)}
+          <DebouncedSearchInput
+            value={q}
+            onChange={(value) => setSearch({ q: value, page: 1 })}
             placeholder='搜索任务名 / 策略 / 目标'
-            aria-label='搜索计划任务'
+            ariaLabel='搜索计划任务'
             className='h-9 w-full max-w-72'
           />
 

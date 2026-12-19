@@ -19,12 +19,29 @@ import {
   CardTitle,
 } from '@/components/ui/card'
 import { CopyableText } from '@/components/shared'
-import { shortScanId, targetSummary } from '../../utils'
+import {
+  isKnownScanStatus,
+  scanStatusMeta,
+  scanTargetPreview,
+  shortScanId,
+  targetPreviewSummary,
+} from '../../utils'
 
 type ScanOverviewTabProps = {
-  scan: Api.Scan.ScanDetail
+  scan:
+    | Api.Scan.ScanDetail
+    | (Api.Scan.ScanSummaryHeader & {
+        stages?: Api.Scan.Stage[]
+        target_count?: number
+        target_preview?: string[]
+        targets?: string[]
+      })
   summary?: Api.Scan.ScanSummary
+  /** set when the summary request failed; suppresses fake zeros */
+  summaryError?: unknown
   targets?: Api.Scan.TargetSetView
+  /** optional authoritative target total supplied by the caller */
+  targetsTotal?: number
   projectName: string
   /** human title of the scan's fixed discovery recipe (strategy) */
   strategyTitle?: string
@@ -32,13 +49,16 @@ type ScanOverviewTabProps = {
 
 type Metric = {
   label: string
-  value: number
+  value: number | null
   icon: LucideIcon
   className: string
 }
 
-function buildMetrics(counts: Record<string, number>): Metric[] {
-  const total = Object.values(counts).reduce((sum, value) => sum + value, 0)
+function buildMetrics(counts?: Record<string, number>): Metric[] {
+  const n = (key: string) => (counts ? (counts[key] ?? 0) : null)
+  const total = counts
+    ? Object.values(counts).reduce((sum, value) => sum + value, 0)
+    : null
   return [
     {
       label: '总资产',
@@ -48,68 +68,120 @@ function buildMetrics(counts: Record<string, number>): Metric[] {
     },
     {
       label: '站点',
-      value: counts.webapp ?? 0,
+      value: n('webapp'),
       icon: GlobeIcon,
       className: 'text-primary',
     },
     {
       label: '子域名',
-      value: (counts.subdomain ?? 0) + (counts.domain ?? 0),
+      value: counts === undefined ? null : n('subdomain')! + n('domain')!,
       icon: GitForkIcon,
       className: 'text-primary',
     },
     {
       label: 'IP',
-      value: counts.ip ?? 0,
+      value: n('ip'),
       icon: NetworkIcon,
       className: 'text-info',
     },
     {
       label: '端口',
-      value: counts.port ?? 0,
+      value: n('port'),
       icon: CableIcon,
       className: 'text-success',
     },
     {
       label: '服务',
-      value: counts.service ?? 0,
+      value: n('service'),
       icon: ServerIcon,
       className: 'text-success',
     },
     {
       label: 'URL / 端点',
-      value: (counts.url ?? 0) + (counts.endpoint ?? 0),
+      value: counts === undefined ? null : n('url')! + n('endpoint')!,
       icon: Link2Icon,
       className: 'text-warning',
     },
     {
       label: '漏洞',
-      value: counts.vulnerability ?? 0,
+      value: n('vulnerability'),
       icon: ShieldAlertIcon,
       className: 'text-destructive',
     },
   ]
 }
 
+const PROGRESS_FIELDS: Array<{
+  key: keyof Api.Scan.ScanProgress
+  label: string
+}> = [
+  { key: 'done', label: '已完成' },
+  { key: 'failed', label: '失败' },
+  { key: 'cancelled', label: '已取消' },
+  { key: 'running', label: '进行中' },
+  { key: 'leased', label: '租约中' },
+  { key: 'queued', label: '待处理' },
+]
+
 /** 概览：执行进度 + 真实产出指标 + 资产类型分布 + 任务/执行详情 */
 export function ScanOverviewTab({
   scan,
   summary,
+  summaryError,
   targets,
+  targetsTotal,
   projectName,
   strategyTitle,
 }: ScanOverviewTabProps) {
-  const assetCounts = summary?.asset_counts ?? {}
+  const summaryAvailable = Boolean(summary) && !summaryError
+  const assetCounts = summaryAvailable ? summary?.asset_counts : undefined
   const metrics = buildMetrics(assetCounts)
-  const totalAssets = metrics[0]?.value ?? 0
-  const percent = progressPercent(
-    scan.progress?.done ?? 0,
-    scan.progress?.total_jobs ?? 0
-  )
-  const targetValues = (targets?.targets ?? []).map((item) => item.value)
-  const typeEntries = Object.entries(assetCounts).filter(
+  const totalAssets = metrics[0]?.value ?? null
+  const typeEntries = Object.entries(assetCounts ?? {}).filter(
     ([, count]) => count > 0
   )
+  const meta = scanStatusMeta(scan.status)
+  const progress = scan.progress
+  const totalJobs = progress?.total_jobs ?? 0
+  const doneJobs = progress?.done ?? 0
+  const activeTransition =
+    isKnownScanStatus(scan.status) && meta.active && scan.status !== 'paused'
+  // A live task with no persisted total yet is still being counted; do not
+  // present it as a confident 0.
+  const totalKnown = totalJobs > 0 || !activeTransition
+  const percent = totalKnown ? progressPercent(doneJobs, totalJobs) : 0
+
+  const loadedTargetsRaw =
+    targets?.loaded ?? targets?.targets?.length ?? targets?.next_seq ?? 0
+  const authoritativeTotal =
+    targetsTotal ??
+    (typeof targets?.target_set?.count === 'number'
+      ? targets.target_set.count
+      : undefined) ??
+    (typeof scan.target_count === 'number' ? scan.target_count : undefined) ??
+    (typeof targets?.total === 'number' ? targets.total : undefined)
+  const loadedTargets =
+    authoritativeTotal !== undefined &&
+    authoritativeTotal >= 0 &&
+    loadedTargetsRaw > authoritativeTotal
+      ? authoritativeTotal
+      : loadedTargetsRaw
+  const targetCountLabel =
+    authoritativeTotal !== undefined
+      ? loadedTargets > 0 && loadedTargets < authoritativeTotal
+        ? `共 ${formatCount(authoritativeTotal)} 个，已加载 ${formatCount(loadedTargets)} 个`
+        : `共 ${formatCount(authoritativeTotal)} 个`
+      : loadedTargets > 0
+        ? `已加载 ${formatCount(loadedTargets)} 个`
+        : '—'
+  const preview = scan.target_preview?.length
+    ? scan.target_preview
+    : scanTargetPreview(scan, 3)
+  const targetValues =
+    preview.length > 0
+      ? preview.slice(0, 3)
+      : (targets?.targets ?? []).slice(0, 3).map((item) => item.value)
+  const previewText = targetPreviewSummary(targetValues, authoritativeTotal, 3)
 
   return (
     <div className='grid gap-4 lg:grid-cols-3'>
@@ -118,20 +190,22 @@ export function ScanOverviewTab({
           <CardHeader>
             <CardTitle>任务进度</CardTitle>
             <CardDescription>
-              作业执行进度与本次扫描产出，共 {formatCount(totalAssets)} 个资产
+              {summaryAvailable && totalAssets !== null
+                ? `作业执行进度与本次扫描产出，共 ${formatCount(totalAssets)} 个资产`
+                : '作业执行进度；资产统计暂不可用'}
             </CardDescription>
           </CardHeader>
           <CardContent className='flex flex-col gap-5'>
             <div>
               <div className='mb-2 flex items-center justify-between text-sm text-muted-foreground'>
-                <span>{percent}%</span>
+                <span>{totalKnown ? `${percent}%` : '统计中'}</span>
                 <span className='font-mono tabular-nums'>
-                  {scan.progress?.done ?? 0}/{scan.progress?.total_jobs ?? 0}
+                  {totalKnown ? `${doneJobs}/${totalJobs}` : '统计中'}
                 </span>
               </div>
               <div
                 role='progressbar'
-                aria-valuenow={percent}
+                aria-valuenow={totalKnown ? percent : undefined}
                 aria-valuemin={0}
                 aria-valuemax={100}
                 aria-label='扫描进度'
@@ -144,7 +218,22 @@ export function ScanOverviewTab({
               </div>
             </div>
 
-            <div className='grid grid-cols-2 gap-4 sm:grid-cols-4'>
+            <div className='grid grid-cols-3 gap-3 border-t pt-4 sm:grid-cols-6'>
+              {PROGRESS_FIELDS.map((field) => (
+                <div key={field.key} className='min-w-0'>
+                  <div className='font-mono text-sm leading-tight font-semibold tabular-nums'>
+                    {progress && typeof progress[field.key] === 'number'
+                      ? formatCount(progress[field.key])
+                      : '—'}
+                  </div>
+                  <div className='truncate text-xs text-muted-foreground'>
+                    {field.label}
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            <div className='grid grid-cols-2 gap-4 border-t pt-4 sm:grid-cols-4'>
               {metrics.map((metric) => {
                 const Icon = metric.icon
                 return (
@@ -171,10 +260,18 @@ export function ScanOverviewTab({
         <Card>
           <CardHeader>
             <CardTitle>资产类型分布</CardTitle>
-            <CardDescription>仅展示本次扫描真实产出的类型</CardDescription>
+            <CardDescription>
+              {summaryAvailable
+                ? '仅展示本次扫描真实产出的类型'
+                : '资产类型统计暂不可用'}
+            </CardDescription>
           </CardHeader>
           <CardContent>
-            {typeEntries.length ? (
+            {!summaryAvailable ? (
+              <p className='text-sm text-muted-foreground'>
+                资产类型统计暂不可用
+              </p>
+            ) : typeEntries.length ? (
               <div className='flex flex-wrap gap-2'>
                 {typeEntries.map(([type, count]) => (
                   <Badge key={type} variant='secondary' className='gap-1.5'>
@@ -206,12 +303,15 @@ export function ScanOverviewTab({
                 {strategyTitle || scan.pipeline || '—'}
               </DetailRow>
               <DetailRow label='目标范围'>
-                <span className='font-mono text-xs break-all'>
-                  {targetSummary(targetValues, 3)}
+                <span
+                  className='font-mono text-xs break-all'
+                  title={targetValues.join('\n')}
+                >
+                  {previewText}
                 </span>
               </DetailRow>
               <DetailRow label='输入目标'>
-                {targets?.targets?.length ?? 0} 个
+                <span className='tabular-nums'>{targetCountLabel}</span>
               </DetailRow>
               <DetailRow label='创建时间'>
                 {formatDateTime(scan.created_at)}
@@ -229,14 +329,19 @@ export function ScanOverviewTab({
           </CardHeader>
           <CardContent>
             <dl className='flex flex-col gap-3 text-sm'>
+              <DetailRow label='当前状态'>
+                <span>{meta.label}</span>
+              </DetailRow>
               <DetailRow label='完成进度'>
                 <span className='tabular-nums'>
-                  {scan.progress?.done ?? 0} / {scan.progress?.total_jobs ?? 0}
+                  {totalKnown ? `${doneJobs} / ${totalJobs}` : '统计中'}
                 </span>
               </DetailRow>
               <DetailRow label='发现数量'>
                 <span className='tabular-nums'>
-                  {formatCount(scan.progress?.findings ?? 0)}
+                  {progress && typeof progress.findings === 'number'
+                    ? formatCount(progress.findings)
+                    : '—'}
                 </span>
               </DetailRow>
               <DetailRow label='原始 ID'>
@@ -254,6 +359,9 @@ export function ScanOverviewTab({
                 </DetailRow>
               ) : null}
             </dl>
+            <p className='mt-3 border-t pt-3 text-xs text-muted-foreground'>
+              {meta.hint}
+            </p>
           </CardContent>
         </Card>
       </div>

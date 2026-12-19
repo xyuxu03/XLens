@@ -65,7 +65,15 @@ func (r *Router) listScans(c *gin.Context) {
 	if s := strings.TrimSpace(c.Query("search")); s != "" {
 		q.Search = s
 	}
-	if c.Query("with_total") == "1" {
+	withTotal := c.Query("with_total") == "1"
+	// view=compact is the lightweight list projection (target_count + a
+	// three-value preview, no policy snapshot). The default keeps the legacy
+	// structure unchanged.
+	if c.Query("view") == "compact" {
+		r.listScansCompact(c, q, withTotal)
+		return
+	}
+	if withTotal {
 		total, err := r.svc.Scans.Count(c.Request.Context(), q)
 		if err != nil {
 			response(c, nil, err, http.StatusOK)
@@ -93,7 +101,71 @@ func (r *Router) listScans(c *gin.Context) {
 	response(c, scans, err, http.StatusOK)
 }
 
+// listScansCompact serves GET /scans?view=compact. The response is an object
+// (items/offset/limit, plus total when with_total=1) because the compact view
+// is new; callers opt into it explicitly. allowed_actions is derived from the
+// caller's role and the current status (a UI hint; the write path re-checks).
+func (r *Router) listScansCompact(c *gin.Context, q model.ScanQuery, withTotal bool) {
+	ctx := c.Request.Context()
+	var total int
+	if withTotal {
+		n, err := r.svc.Scans.Count(ctx, q)
+		if err != nil {
+			response(c, nil, err, http.StatusOK)
+			return
+		}
+		total = n
+	}
+	items, err := r.svc.Scans.ListCompact(ctx, q)
+	if err != nil {
+		response(c, nil, err, http.StatusOK)
+		return
+	}
+	if items == nil {
+		items = []*scan.ScanCompactItem{}
+	}
+	viewer := secretHidden(c)
+	for _, item := range items {
+		item.AllowedActions = scan.AllowedScanActions(item.Status, viewer)
+	}
+	body := gin.H{"items": items, "offset": q.Offset, "limit": q.Limit}
+	if withTotal {
+		body["total"] = total
+	}
+	c.JSON(http.StatusOK, body)
+}
+
+// scanStatusCounts returns one grouped status tally for the scan list,
+// replacing the five per-status `limit=1&with_total=1` list requests.
+func (r *Router) scanStatusCounts(c *gin.Context) {
+	if r.svc.Scans == nil {
+		c.JSON(http.StatusNotImplemented, gin.H{"error": "scan store not configured"})
+		return
+	}
+	counts, err := r.svc.Scans.StatusCounts(c.Request.Context(), r.resolvePID(c))
+	response(c, counts, err, http.StatusOK)
+}
+
 func (r *Router) getScan(c *gin.Context) {
+	// view=summary is the lightweight detail header + stage summary + target
+	// total/preview (no full target list, no policy snapshot). The default
+	// keeps the legacy detail contract unchanged.
+	if c.Query("view") == "summary" {
+		sum, err := r.svc.Scans.GetSummary(c.Request.Context(), c.Param("id"))
+		if err != nil {
+			response(c, nil, err, http.StatusOK)
+			return
+		}
+		viewer := secretHidden(c)
+		if viewer {
+			sum = viewerScanDetailSummary(sum)
+		}
+		if sum != nil && sum.Scan != nil {
+			sum.AllowedActions = scan.AllowedScanActions(sum.Scan.Status, viewer)
+		}
+		response(c, sum, nil, http.StatusOK)
+		return
+	}
 	sc, err := r.svc.Scans.Get(c.Request.Context(), c.Param("id"))
 	if err == nil && secretHidden(c) {
 		response(c, viewerScanDetail(sc), nil, http.StatusOK)
@@ -103,6 +175,26 @@ func (r *Router) getScan(c *gin.Context) {
 }
 
 func (r *Router) scanDiff(c *gin.Context) {
+	// view=paged splits aggregate counts (by_type, total) from the paged
+	// detail rows. The default keeps the legacy diff fields untouched.
+	if c.Query("view") == "paged" {
+		limit, ok := boundedIntQuery(c, "limit", 100, 1, 1000)
+		if !ok {
+			return
+		}
+		offset, ok := boundedIntQuery(c, "offset", 0, 0, 1000000000)
+		if !ok {
+			return
+		}
+		page, err := r.svc.Scans.DiffPage(c.Request.Context(), c.Param("id"), c.Query("type"), limit, offset)
+		if err == nil && page != nil && secretHidden(c) {
+			np := *page
+			np.Assets = asset.MaskedAssets(np.Assets)
+			page = &np
+		}
+		response(c, page, err, http.StatusOK)
+		return
+	}
 	diff, err := r.svc.Scans.Diff(c.Request.Context(), c.Param("id"))
 	if err == nil && diff != nil && secretHidden(c) {
 		nd := *diff
@@ -208,8 +300,14 @@ func (r *Router) scanResults(c *gin.Context) {
 	if !ok {
 		return
 	}
+	// include_observations defaults to true (legacy behaviour); the asset tab
+	// passes 0 so it does not fetch the independent observation timeline.
+	includeObservations := true
+	if parsed, valid := parseBoolQuery(c.Query("include_observations")); valid {
+		includeObservations = parsed
+	}
 	res, err := r.svc.Scans.Results(c.Request.Context(), c.Param("id"),
-		c.Query("type"), limit, offset, c.Query("with_total") == "1")
+		c.Query("type"), limit, offset, c.Query("with_total") == "1", includeObservations)
 	if err == nil && res != nil && secretHidden(c) {
 		nr := *res
 		nr.Assets = asset.MaskedAssets(nr.Assets)

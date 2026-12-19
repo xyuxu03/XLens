@@ -97,6 +97,7 @@ describe('UserAuthForm', () => {
       expect(navigateMock).toHaveBeenCalledWith({
         to: '/dashboard',
         replace: true,
+        viewTransition: true,
       })
     )
   })
@@ -116,6 +117,7 @@ describe('UserAuthForm', () => {
       expect(navigateMock).toHaveBeenCalledWith({
         to: '/settings',
         replace: true,
+        viewTransition: true,
       })
     )
   })

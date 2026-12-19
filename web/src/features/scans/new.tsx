@@ -1,9 +1,9 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { z } from 'zod'
-import { useForm, useWatch } from 'react-hook-form'
+import { useForm, useWatch, type FieldErrors } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { useQuery } from '@tanstack/react-query'
-import { getRouteApi } from '@tanstack/react-router'
+import { getRouteApi, useBlocker } from '@tanstack/react-router'
 import {
   fetchCreateBatch,
   fetchCreateDiscovery,
@@ -198,35 +198,51 @@ export function ScanCreate() {
     const current = form.getValues('targetsText')
     if (current.trim() === '' || current === autoTargetsRef.current) {
       autoTargetsRef.current = scopeText
-      form.setValue('targetsText', scopeText, { shouldValidate: false })
+      form.setValue('targetsText', scopeText, {
+        shouldValidate: false,
+        shouldDirty: false,
+      })
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [projectId, scopeText])
 
-  // 项目/策略/预设默认值：数据到达后补一次
+  // 项目/策略/预设默认值：数据到达后补一次（不标记为用户脏输入）
   useEffect(() => {
     if (!form.getValues('projectId') && projects.length)
-      form.setValue('projectId', projects[0]!.id)
+      form.setValue('projectId', projects[0]!.id, {
+        shouldDirty: false,
+        shouldValidate: false,
+      })
   }, [projects, form])
 
   useEffect(() => {
     if (form.getValues('strategy')) return
     if (!strategies.length) return
     const preferred = strategies.find((item) => item.name === 'web')
-    form.setValue('strategy', preferred?.name ?? strategies[0]!.name)
+    form.setValue('strategy', preferred?.name ?? strategies[0]!.name, {
+      shouldDirty: false,
+      shouldValidate: false,
+    })
   }, [strategies, form])
 
   useEffect(() => {
     if (form.getValues('preset')) return
     if (!presets.length) return
     const preferred = presets.includes('normal') ? 'normal' : presets[0]!
-    form.setValue('preset', preferred)
+    form.setValue('preset', preferred, {
+      shouldDirty: false,
+      shouldValidate: false,
+    })
   }, [presets, form])
 
   // 深链 preset 参数
   useEffect(() => {
     const preset = search.preset
-    if (preset && presets.includes(preset)) form.setValue('preset', preset)
+    if (preset && presets.includes(preset))
+      form.setValue('preset', preset, {
+        shouldDirty: false,
+        shouldValidate: false,
+      })
   }, [search.preset, presets, form])
 
   const targets = useMemo(() => parseTargets(targetsText), [targetsText])
@@ -244,6 +260,37 @@ export function ScanCreate() {
   const [estimating, setEstimating] = useState(false)
   const [estimatePreview, setEstimatePreview] =
     useState<Api.Policy.ExpansionEstimate | null>(null)
+  const submittingRef = useRef(false)
+  const estimatingRef = useRef(false)
+  const allowLeaveRef = useRef(false)
+  const dirtyRef = useRef(false)
+  const isDirty = form.formState.isDirty
+
+  useEffect(() => {
+    dirtyRef.current = isDirty && !submitting
+  }, [isDirty, submitting])
+
+  // 离开浏览器/刷新时提醒未保存（草稿不写入本地存储，避免敏感目标残留）
+  useEffect(() => {
+    const onBeforeUnload = (event: BeforeUnloadEvent) => {
+      if (!dirtyRef.current || allowLeaveRef.current) return
+      event.preventDefault()
+      event.returnValue = ''
+    }
+    window.addEventListener('beforeunload', onBeforeUnload)
+    return () => window.removeEventListener('beforeunload', onBeforeUnload)
+  }, [])
+
+  const shouldBlockFn = useCallback(() => {
+    if (allowLeaveRef.current || submittingRef.current) return false
+    return dirtyRef.current
+  }, [])
+
+  const blocker = useBlocker({
+    shouldBlockFn,
+    enableBeforeUnload: false,
+    withResolver: true,
+  })
 
   function buildParams(): Api.Meta.DiscoveryParams {
     const values = form.getValues()
@@ -262,10 +309,12 @@ export function ScanCreate() {
   }
 
   async function previewEstimate() {
+    if (estimatingRef.current) return
     if (!targets.length) {
       setSubmitError('请先输入至少一个扫描目标')
       return
     }
+    estimatingRef.current = true
     setEstimating(true)
     setSubmitError(null)
     try {
@@ -281,17 +330,20 @@ export function ScanCreate() {
     } catch (error) {
       setSubmitError(getErrorMessage(error, '范围预估失败'))
     } finally {
+      estimatingRef.current = false
       setEstimating(false)
     }
   }
 
   async function submit(confirm: boolean) {
+    if (submittingRef.current) return
     const values = form.getValues()
     const parsed = parseTargets(values.targetsText)
     if (!parsed.length) {
       setSubmitError('请输入至少一个扫描目标')
       return
     }
+    submittingRef.current = true
     setSubmitting(true)
     setSubmitError(null)
     const payload = {
@@ -324,9 +376,11 @@ export function ScanCreate() {
           return
         }
         toast.success(`已拆分为 ${started} 个任务`)
+        allowLeaveRef.current = true
         await navigate({
           to: '/scans',
           search: view.batch?.id ? { batch_id: view.batch.id } : {},
+          viewTransition: true,
         })
         return
       }
@@ -343,18 +397,44 @@ export function ScanCreate() {
         return
       }
       toast.success('扫描任务已启动')
+      allowLeaveRef.current = true
       await navigate({
         to: '/scans/$scanId',
         params: { scanId: String(result.scan.seq) },
+        viewTransition: true,
       })
     } catch (error) {
       setSubmitError(getErrorMessage(error, '创建扫描任务失败'))
     } finally {
+      submittingRef.current = false
       setSubmitting(false)
     }
   }
 
-  const onSubmit = form.handleSubmit(() => void submit(false))
+  const FIELD_ORDER = [
+    'projectId',
+    'targetsText',
+    'strategy',
+    'preset',
+    'name',
+  ] as const
+
+  const onInvalid = (errors: FieldErrors<CreateScanForm>) => {
+    const first = FIELD_ORDER.find((field) => errors[field])
+    if (first) {
+      requestAnimationFrame(() => {
+        const element =
+          document.getElementById(first) ??
+          document.querySelector<HTMLElement>(`[name="${first}"]`)
+        element?.scrollIntoView({ block: 'center', behavior: 'smooth' })
+        form.setFocus(first)
+      })
+    }
+    setSubmitError('请检查表单中标红的必填项后再提交')
+  }
+
+  // eslint-disable-next-line react-hooks/refs
+  const onSubmit = form.handleSubmit(() => void submit(false), onInvalid)
 
   const confirmCount =
     confirmState?.kind === 'batch'
@@ -377,7 +457,10 @@ export function ScanCreate() {
             type='button'
             variant='outline'
             size='sm'
-            onClick={() => void navigate({ to: '/scans' })}
+            disabled={submitting}
+            onClick={() =>
+              void navigate({ to: '/scans', viewTransition: true })
+            }
           >
             <ArrowLeftIcon />
             返回列表
@@ -855,7 +938,9 @@ export function ScanCreate() {
             <Button
               type='button'
               variant='outline'
-              onClick={() => void navigate({ to: '/scans' })}
+              onClick={() =>
+                void navigate({ to: '/scans', viewTransition: true })
+              }
               disabled={submitting}
             >
               取消
@@ -953,6 +1038,23 @@ export function ScanCreate() {
           void submit(true)
         }}
       />
+
+      {blocker.status === 'blocked' ? (
+        <ConfirmDialog
+          open
+          onOpenChange={(open) => {
+            if (!open) blocker.reset?.()
+          }}
+          title='放弃未保存的扫描任务？'
+          desc='表单中的项目、目标和策略配置尚未提交；离开后这些内容不会保存，敏感目标也不会写入本地草稿。'
+          confirmText='放弃并离开'
+          destructive
+          handleConfirm={() => {
+            allowLeaveRef.current = true
+            blocker.proceed?.()
+          }}
+        />
+      ) : null}
 
       <span className='sr-only' aria-live='polite'>
         {targets.length ? `已输入 ${targets.length} 个目标` : ''}

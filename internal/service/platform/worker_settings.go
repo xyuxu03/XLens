@@ -42,6 +42,128 @@ type WorkerSettings struct {
 	Capabilities map[string]int `json:"capabilities"`
 }
 
+// WorkerProfile is one of the built-in, beginner-friendly resource tiers.
+// Capabilities carries the complete plan for every capability the live pool
+// serves so applying a profile does not depend on the caller knowing the
+// capability list.
+type WorkerProfile struct {
+	ID           string         `json:"id"`
+	Title        string         `json:"title"`
+	Description  string         `json:"description"`
+	Capabilities map[string]int `json:"capabilities"`
+}
+
+// WorkerSettingsView is the GET/PUT response: the current effective plan,
+// the matched built-in profile (or "custom"), and the available tiers.
+type WorkerSettingsView struct {
+	Capabilities map[string]int  `json:"capabilities"`
+	Profile      string          `json:"profile"`
+	Profiles     []WorkerProfile `json:"profiles"`
+}
+
+type workerProfileDef struct {
+	id          string
+	title       string
+	description string
+	base        int
+	overrides   map[string]int
+}
+
+var workerProfileDefs = []workerProfileDef{
+	{
+		id:          "light",
+		title:       "轻量",
+		description: "解析 64 / HTTP 32，降低内存与并发占用。",
+		base:        1,
+		overrides: map[string]int{
+			"resolve": 64, "http_probe": 32, "tls_inspect": 32,
+			"service_fingerprint": 32, "port_scan": 8, "crawl": 4,
+			"vuln_scan": 4, "subdomain": 2, "brute": 2, "generate": 2,
+			"api_extract": 2, "fuzz": 2, "sensitive_scan": 2,
+			"takeover": 2, "url_history": 2, "asn_resolve": 2,
+			"runtime_crawl": 1, "page_fetch": 1,
+		},
+	},
+	{
+		id:          "standard",
+		title:       "标准",
+		description: "解析 128 / HTTP 64，适合日常扫描。",
+		base:        2,
+		overrides: map[string]int{
+			"resolve": 128, "http_probe": 64, "tls_inspect": 64,
+			"service_fingerprint": 64, "port_scan": 16, "crawl": 8,
+			"vuln_scan": 8, "subdomain": 4, "brute": 4, "generate": 4,
+			"api_extract": 4, "fuzz": 4, "sensitive_scan": 4,
+			"takeover": 4, "url_history": 4, "asn_resolve": 4,
+			"runtime_crawl": 2, "page_fetch": 2,
+		},
+	},
+	{
+		id:          "performance",
+		title:       "高性能",
+		description: "解析 256 / HTTP 128，更高扫描并发。",
+		base:        4,
+		overrides: map[string]int{
+			"resolve": 256, "http_probe": 128, "tls_inspect": 128,
+			"service_fingerprint": 128, "port_scan": 32, "crawl": 16,
+			"vuln_scan": 16, "subdomain": 8, "brute": 8, "generate": 8,
+			"api_extract": 8, "fuzz": 8, "sensitive_scan": 8,
+			"takeover": 8, "url_history": 8, "asn_resolve": 8,
+			"runtime_crawl": 4, "page_fetch": 4,
+		},
+	},
+}
+
+func workerProfilesFor(names []string) []WorkerProfile {
+	out := make([]WorkerProfile, 0, len(workerProfileDefs))
+	for _, def := range workerProfileDefs {
+		caps := make(map[string]int, len(names))
+		for _, name := range names {
+			if n, ok := def.overrides[name]; ok {
+				caps[name] = n
+			} else {
+				caps[name] = def.base
+			}
+		}
+		out = append(out, WorkerProfile{
+			ID:           def.id,
+			Title:        def.title,
+			Description:  def.description,
+			Capabilities: caps,
+		})
+	}
+	return out
+}
+
+func sameCapabilities(a, b map[string]int) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for name, want := range a {
+		if got, ok := b[name]; !ok || got != want {
+			return false
+		}
+	}
+	return true
+}
+
+func (s *WorkerSettingsService) viewFor(plan map[string]int) WorkerSettingsView {
+	names := s.resizer.Capabilities()
+	profiles := workerProfilesFor(names)
+	matched := "custom"
+	for _, profile := range profiles {
+		if sameCapabilities(plan, profile.Capabilities) {
+			matched = profile.ID
+			break
+		}
+	}
+	return WorkerSettingsView{
+		Capabilities: plan,
+		Profile:      matched,
+		Profiles:     profiles,
+	}
+}
+
 // WorkerSettingsService hot-resizes the worker pool's per-capability slot
 // counts from the console. Semantics:
 //
@@ -82,6 +204,36 @@ func (s *WorkerSettingsService) Current(ctx context.Context) (WorkerSettings, er
 		out.Capabilities[name] = n
 	}
 	return out, nil
+}
+
+// View returns the current plan together with the matched built-in profile
+// and all available profiles for the console selector.
+func (s *WorkerSettingsService) View(ctx context.Context) (WorkerSettingsView, error) {
+	current, err := s.Current(ctx)
+	if err != nil {
+		return WorkerSettingsView{}, err
+	}
+	return s.viewFor(current.Capabilities), nil
+}
+
+// ApplyProfile hot-applies one built-in resource tier and persists it.
+func (s *WorkerSettingsService) ApplyProfile(ctx context.Context, profileID string) (WorkerSettingsView, error) {
+	var selected *WorkerProfile
+	for _, profile := range workerProfilesFor(s.resizer.Capabilities()) {
+		if profile.ID == profileID {
+			copied := profile
+			selected = &copied
+			break
+		}
+	}
+	if selected == nil {
+		return WorkerSettingsView{}, contract.Invalid(fmt.Sprintf("unknown worker profile %q", profileID))
+	}
+	updated, err := s.Update(ctx, WorkerSettings{Capabilities: selected.Capabilities})
+	if err != nil {
+		return WorkerSettingsView{}, err
+	}
+	return s.viewFor(updated.Capabilities), nil
 }
 
 // Update replaces the worker-slot plan. The whole request is validated before

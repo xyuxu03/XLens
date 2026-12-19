@@ -62,3 +62,14 @@ export function subscribeSession(listener: SessionListener): () => void {
   listeners.add(listener)
   return () => listeners.delete(listener)
 }
+
+// Cross-tab logout/login: storage events fire in every OTHER tab when one tab
+// clears or refreshes the tokens. Notify the same listeners so each tab aborts
+// its requests/streams and drops account-scoped query caches.
+if (typeof window !== 'undefined') {
+  window.addEventListener('storage', (event) => {
+    if (event.key === ACCESS_TOKEN_KEY || event.key === REFRESH_TOKEN_KEY) {
+      notify(getStoredSession())
+    }
+  })
+}

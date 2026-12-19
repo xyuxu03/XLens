@@ -13,7 +13,11 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
-import { type ScanLifecycleAction } from '../../utils'
+import {
+  actionsForScan,
+  scanStatusMeta,
+  type ScanLifecycleAction,
+} from '../../utils'
 
 type ScanActionsProps = {
   status: string
@@ -23,10 +27,9 @@ type ScanActionsProps = {
   onRestart: () => void
   onExport: (format: 'md' | 'html' | 'json') => void
   onBack: () => void
+  /** optional backend hint overriding the local status matrix */
+  allowedActions?: string[]
 }
-
-const ACTIVE = ['running', 'pending', 'pausing', 'cancelling']
-const TERMINAL = ['completed', 'failed', 'cancelled']
 
 /** 详情页头操作：生命周期按钮 + 报告下载 + 返回列表 */
 export function ScanActions({
@@ -37,10 +40,26 @@ export function ScanActions({
   onRestart,
   onExport,
   onBack,
+  allowedActions,
 }: ScanActionsProps) {
+  const actions = actionsForScan(
+    { status: status as Api.Scan.ScanStatus, allowed_actions: allowedActions },
+    canWrite
+  )
+  const can = (action: (typeof actions)[number]) =>
+    canWrite && actions.includes(action)
+  const meta = scanStatusMeta(status)
+  const showStatusHint =
+    !meta.known || status === 'pausing' || status === 'cancelling'
+
   return (
     <div className='flex flex-wrap items-center gap-2'>
-      {canWrite && status === 'running' ? (
+      {showStatusHint ? (
+        <span className='max-w-56 text-xs text-muted-foreground'>
+          {meta.hint}
+        </span>
+      ) : null}
+      {can('pause') ? (
         <Button
           type='button'
           variant='outline'
@@ -52,7 +71,7 @@ export function ScanActions({
           暂停
         </Button>
       ) : null}
-      {canWrite && status === 'paused' ? (
+      {can('resume') ? (
         <Button
           type='button'
           variant='outline'
@@ -64,7 +83,7 @@ export function ScanActions({
           恢复
         </Button>
       ) : null}
-      {canWrite && status === 'failed' ? (
+      {can('retry') ? (
         <Button
           type='button'
           variant='outline'
@@ -76,7 +95,7 @@ export function ScanActions({
           重试
         </Button>
       ) : null}
-      {canWrite && TERMINAL.includes(status) ? (
+      {can('restart') ? (
         <Button
           type='button'
           variant='outline'
@@ -88,7 +107,7 @@ export function ScanActions({
           重新扫描
         </Button>
       ) : null}
-      {canWrite && (ACTIVE.includes(status) || status === 'paused') ? (
+      {can('cancel') ? (
         <Button
           type='button'
           variant='destructive'

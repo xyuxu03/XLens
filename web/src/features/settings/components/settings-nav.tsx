@@ -86,6 +86,7 @@ export function SettingsNav({ canManageSystem }: SettingsNavProps) {
           <Link
             key={item.to}
             to={item.to}
+            viewTransition
             className={cn(
               'flex h-9 shrink-0 items-center gap-2 rounded-md px-3 text-sm transition-colors',
               active

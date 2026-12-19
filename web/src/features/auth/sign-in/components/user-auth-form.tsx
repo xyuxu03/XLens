@@ -54,6 +54,7 @@ export function UserAuthForm({
       await navigate({
         to: safeInternalRedirect(redirectTo),
         replace: true,
+        viewTransition: true,
       })
       form.reset()
       return user

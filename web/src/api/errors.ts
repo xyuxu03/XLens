@@ -1,4 +1,4 @@
-import type { AxiosError } from 'axios'
+import axios, { type AxiosError } from 'axios'
 
 /** Error raised by the native-fetch paths (SSE, blobs, multipart uploads). */
 export class ApiError extends Error {
@@ -39,6 +39,23 @@ export async function apiErrorFromResponse(
     response.status,
     readMessage(body) || `请求失败：HTTP ${response.status}`,
     body
+  )
+}
+
+/**
+ * True when an error was produced by an aborted request (React Query
+ * cancellation, route change, unmount). These are expected and must never
+ * surface as a toast.
+ */
+export function isRequestCanceled(error: unknown): boolean {
+  if (axios.isCancel(error)) return true
+  if (!error || typeof error !== 'object') return false
+
+  const candidate = error as { code?: unknown; name?: unknown }
+  return (
+    candidate.code === 'ERR_CANCELED' ||
+    candidate.name === 'CanceledError' ||
+    candidate.name === 'AbortError'
   )
 }
 

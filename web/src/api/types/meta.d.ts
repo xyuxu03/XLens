@@ -60,6 +60,8 @@ declare namespace Api {
       vuln_configured?: boolean
       /** resolved nuclei template directories (empty = where to drop a release) */
       vuln_template_dirs?: string[]
+      /** console feature detection (absent on older servers -> compatibility mode) */
+      console?: Stream.ConsoleCapabilities
     }
 
     /** service.Profile: subject + assets grouped by type (all five profile queries share this shape) */

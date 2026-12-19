@@ -30,6 +30,7 @@ func (s *Scheduler) Pause(ctx context.Context, scanID, mode string) error {
 	if !updated {
 		return fmt.Errorf("%w: scan %s changed before pause", model.ErrInvalidState, scanID)
 	}
+	s.notifyScanChange(scanID)
 	if mode == PauseGraceful {
 		s.cancelReg.CancelScan(scanID)
 	}
@@ -53,6 +54,7 @@ func (s *Scheduler) Resume(ctx context.Context, scanID string) error {
 		return fmt.Errorf("%w: scan %s changed before resume", model.ErrInvalidState, scanID)
 	}
 	_ = s.event(ctx, scanID, EvScanResumed, nil)
+	s.notifyScanChange(scanID)
 	// Jobs queued before the pause become leasable again now that the scan is
 	// running; wake idle workers without waiting for the fallback refresh.
 	s.q.WakeAll()
@@ -75,6 +77,7 @@ func (s *Scheduler) Cancel(ctx context.Context, scanID string) error {
 	if !updated {
 		return fmt.Errorf("%w: scan %s changed before cancel", model.ErrInvalidState, scanID)
 	}
+	s.notifyScanChange(scanID)
 	s.cancelReg.CancelScan(scanID)
 	if _, err := s.q.CancelScan(ctx, scanID); err != nil {
 		return err
@@ -143,6 +146,7 @@ func (s *Scheduler) Retry(ctx context.Context, scanID string) error {
 		return fmt.Errorf("%w: scan %s changed before retry", model.ErrInvalidState, scanID)
 	}
 	_ = s.event(ctx, scanID, EvScanResumed, map[string]any{"reason": "retry", "requeued": n})
+	s.notifyScanChange(scanID)
 	s.q.WakeAll()
 	return s.evaluateScan(ctx, scanID)
 }

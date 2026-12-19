@@ -61,7 +61,10 @@ export function AuthenticatedLayout({ children }: AuthenticatedLayoutProps) {
                   <ProfileDropdown />
                 </div>
               </Header>
-              <div className='flex min-h-[calc(100%-3.5rem)] flex-1 flex-col'>
+              <div
+                data-slot='app-content'
+                className='flex min-h-[calc(100%-3.5rem)] flex-1 flex-col'
+              >
                 <main id='content' className='flex min-h-0 flex-1 flex-col'>
                   {children ?? <Outlet />}
                 </main>

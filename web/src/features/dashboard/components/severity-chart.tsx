@@ -1,3 +1,4 @@
+import { memo } from 'react'
 import {
   Cell,
   Legend,
@@ -16,7 +17,10 @@ type SeverityChartProps = {
 }
 
 /** 漏洞严重度环形图；点击扇区下钻到资产中心 */
-export function SeverityChart({ counts, onSelect }: SeverityChartProps) {
+export const SeverityChart = memo(function SeverityChart({
+  counts,
+  onSelect,
+}: SeverityChartProps) {
   const data = SEVERITY_ORDER.map((severity) => ({
     severity,
     name: SEVERITY_LABELS[severity],
@@ -64,4 +68,4 @@ export function SeverityChart({ counts, onSelect }: SeverityChartProps) {
       </PieChart>
     </ResponsiveContainer>
   )
-}
+})

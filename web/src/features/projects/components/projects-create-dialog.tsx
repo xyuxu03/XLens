@@ -2,10 +2,11 @@ import { z } from 'zod'
 import { useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { fetchCreateProject, queryKeys } from '@/api'
+import { fetchCreateProject } from '@/api'
 import { AlertCircle } from 'lucide-react'
 import { toast } from 'sonner'
 import { getErrorMessage } from '@/lib/handle-server-error'
+import { invalidateAfterProjectMutation } from '@/lib/query/query-invalidation'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import {
@@ -88,7 +89,7 @@ export function ProjectsCreateDialog({
         },
       }),
     onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: queryKeys.projects.all })
+      await invalidateAfterProjectMutation(queryClient)
       toast.success('项目已创建')
       onOpenChange(false)
     },

@@ -1,9 +1,19 @@
 import { Link } from '@tanstack/react-router'
 import { type ColumnDef } from '@tanstack/react-table'
-import { formatDuration, formatFromNow, progressPercent } from '@/lib/format'
+import {
+  formatDateTime,
+  formatDuration,
+  formatFromNow,
+  progressPercent,
+} from '@/lib/format'
 import { Checkbox } from '@/components/ui/checkbox'
 import { StatusBadge } from '@/components/shared'
-import { strategyVisual, targetSummary } from '../utils'
+import {
+  scanTargetCount,
+  scanTargetPreview,
+  strategyVisual,
+  targetPreviewSummary,
+} from '../utils'
 import { ScansRowActions, type ScanRowContext } from './scans-row-actions'
 
 type ScanColumnContext = ScanRowContext & {
@@ -74,6 +84,7 @@ export function buildScanColumns(
             <Link
               to='/scans/$scanId'
               params={{ scanId: String(scan.seq) }}
+              viewTransition
               className='truncate font-medium text-primary hover:underline'
               title={name || strategy}
             >
@@ -95,13 +106,27 @@ export function buildScanColumns(
       header: '目标',
       enableSorting: false,
       cell: ({ row }) => {
-        const targets = row.original.targets ?? []
+        const scan = row.original
+        const total = scanTargetCount(scan)
+        const preview = scanTargetPreview(scan, 3)
+        const summary = targetPreviewSummary(preview, total, 1)
+        const title =
+          preview.length > 0
+            ? [
+                preview.join('\n'),
+                typeof total === 'number' ? `共 ${total} 个目标` : null,
+              ]
+                .filter(Boolean)
+                .join('\n')
+            : typeof total === 'number' && total > 0
+              ? `共 ${total} 个目标`
+              : undefined
         return (
           <span
-            className='block max-w-44 truncate font-mono text-xs text-muted-foreground'
-            title={targets.join('\n')}
+            className='block max-w-44 truncate font-mono text-xs text-muted-foreground tabular-nums'
+            title={title}
           >
-            {targetSummary(targets, 1)}
+            {summary}
           </span>
         )
       },
@@ -186,12 +211,13 @@ export function buildScanColumns(
       header: '创建',
       enableSorting: false,
       cell: ({ row }) => (
-        <span
-          className='text-sm whitespace-nowrap text-muted-foreground'
-          title={row.original.created_at}
+        <time
+          dateTime={row.original.created_at}
+          className='text-sm whitespace-nowrap text-muted-foreground tabular-nums'
+          title={formatDateTime(row.original.created_at)}
         >
           {formatFromNow(row.original.created_at)}
-        </span>
+        </time>
       ),
       meta: { className: 'hidden w-24 md:table-cell' },
     },

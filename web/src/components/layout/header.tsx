@@ -34,8 +34,10 @@ export function Header({ className, fixed, children, ...props }: HeaderProps) {
 
   return (
     <header
+      data-slot='app-header'
+      data-fixed={fixed ? 'true' : undefined}
       className={cn(
-        'z-50 h-14',
+        'z-50 h-14 transition-[box-shadow] duration-[var(--motion-normal)] ease-standard',
         fixed && 'header-fixed peer/header sticky top-0 w-[inherit]',
         fixed && scrolled ? 'shadow' : 'shadow-none',
         className

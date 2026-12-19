@@ -1,7 +1,8 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { fetchDeleteProject, queryKeys } from '@/api'
+import { fetchDeleteProject } from '@/api'
 import { toast } from 'sonner'
 import { getErrorMessage } from '@/lib/handle-server-error'
+import { invalidateAfterProjectMutation } from '@/lib/query/query-invalidation'
 import { ConfirmDialog } from '@/components/confirm-dialog'
 
 type ProjectsDeleteDialogProps = {
@@ -21,7 +22,7 @@ export function ProjectsDeleteDialog({
   const deleteMutation = useMutation({
     mutationFn: (id: string) => fetchDeleteProject(id),
     onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: queryKeys.projects.all })
+      await invalidateAfterProjectMutation(queryClient)
       toast.success(`项目「${project.name}」已删除`)
       onOpenChange(false)
     },

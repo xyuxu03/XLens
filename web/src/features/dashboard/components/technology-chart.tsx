@@ -1,3 +1,4 @@
+import { memo } from 'react'
 import {
   Bar,
   BarChart,
@@ -14,7 +15,10 @@ type TechnologyChartProps = {
 }
 
 /** Web 指纹 TOP 5 横向柱状图；点击下钻到指纹维度 */
-export function TechnologyChart({ data, onSelect }: TechnologyChartProps) {
+export const TechnologyChart = memo(function TechnologyChart({
+  data,
+  onSelect,
+}: TechnologyChartProps) {
   if (!data.length) {
     return (
       <div className='flex h-[220px] items-center justify-center text-sm text-muted-foreground'>
@@ -59,4 +63,4 @@ export function TechnologyChart({ data, onSelect }: TechnologyChartProps) {
       </BarChart>
     </ResponsiveContainer>
   )
-}
+})

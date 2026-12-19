@@ -199,3 +199,42 @@ pg_dump --format=custom --no-owner --no-privileges \
 - **规则/模板缺失**：程序照常启动但日志告警，相应能力降级。
 - **截图失败**：安装 Chrome/Chromium 后重试；未安装不影响扫描。
 - **端口占用**：启动非零退出，查看日志。
+
+## 反向代理与实时控制台（SSE）
+
+控制台的实时状态通过同源 SSE 提供：
+
+- `GET /api/v1/scans/:id/stream`：单个任务的状态/进度/终态通知；
+- `GET /api/v1/events/stream`：任务列表、首页和项目范围的变更通知；
+- `GET /api/v1/scans/:id/events/window`：历史日志窗口（普通 JSON）。
+
+默认同源部署即可使用。反向代理需要关闭 SSE 路径的缓冲、缓存和压缩，
+并保持较长的读取超时（建议心跳 15 秒、代理读取超时 ≥ 75 秒）：
+
+```nginx
+location ~ ^/api/v1/(scans/[^/]+/stream|events/stream)$ {
+    proxy_pass http://xlens_backend;
+    proxy_http_version 1.1;
+    proxy_set_header Connection "";
+    proxy_buffering off;
+    proxy_cache off;
+    gzip off;
+    proxy_read_timeout 75s;
+}
+```
+
+登录态通过 `Authorization` 头传递，代理不得将其写入访问日志；不要把令牌放在
+URL 或查询参数中。部署在需要浏览器携带 `Last-Event-ID` 的跨域环境时，CORS
+允许的请求头需包含 `Authorization`、`Last-Event-ID` 与 `Content-Type`。
+
+可用环境变量关闭/灰度实时能力（无需修改数据库；旧客户端仍可使用 REST 轮询）：
+
+```bash
+XLENS_CONSOLE_REALTIME=0          # 关闭全部实时流
+XLENS_CONSOLE_SCAN_STREAM=0       # 仅关闭单任务详情流
+XLENS_CONSOLE_SCOPE_STREAM=0      # 仅关闭列表/首页范围流
+```
+
+`GET /api/v1/capabilities` 的 `console` 字段会返回
+`stream_version / event_window / compact_scans / aggregate_counts / scan_stream / scope_stream`，
+控制台据此自动降级为 REST 轮询。

@@ -40,6 +40,24 @@ declare namespace Api {
       findings: number
     }
 
+    /**
+     * GET /scans/status-counts — per-status totals for one project scope.
+     *
+     * `all` counts every valid task regardless of status; the remaining
+     * fields are the status tabs (unknown statuses may be returned as extra
+     * keys and must default to 0 on the client).
+     */
+    interface StatusCounts {
+      all: number
+      running: number
+      pending: number
+      completed: number
+      failed: number
+      paused: number
+      cancelled: number
+      [status: string]: number
+    }
+
     /** model.Scan */
     interface Scan {
       id: string
@@ -49,9 +67,20 @@ declare namespace Api {
       target_set_id: string
       /** multi-target batch this scan belongs to */
       batch_id?: string
+      /** schedule this scan was created from (additive) */
+      schedule_id?: string
       /** optional on backends that include display/search fields in scan lists */
       name?: string
       targets?: string[]
+      /** compact list/summary views (additive; older servers omit them) */
+      target_count?: number
+      target_preview?: string[]
+      /**
+       * Server-derived UI hint (`view`, `report`, `results`, `diff`, `events`,
+       * `pause`, `resume`, `cancel`, `retry`, `restart`, `delete`). The write
+       * path re-checks every action.
+       */
+      allowed_actions?: string[]
       pipeline: string
       policy_snapshot?: Record<string, unknown>
       status: ScanStatus
@@ -62,13 +91,70 @@ declare namespace Api {
       finished_at?: string
     }
 
+    /** service.ScanSummaryHeader — lightweight task header (no policy snapshot). */
+    interface ScanSummaryHeader {
+      id: string
+      seq: number
+      project_id: string
+      target_set_id: string
+      batch_id?: string
+      schedule_id?: string
+      name?: string
+      pipeline: string
+      status: ScanStatus
+      progress: ScanProgress
+      error?: string
+      created_at: string
+      started_at?: string
+      finished_at?: string
+    }
+
+    /**
+     * GET /scans/:id?view=summary — task header + stage summary + authoritative
+     * target count and a bounded preview. Older servers return the flat
+     * `ScanDetail`; `fetchGetScanSummary` normalizes both shapes.
+     */
+    interface ScanDetailSummary {
+      scan: ScanSummaryHeader
+      stages: Stage[]
+      target_count: number
+      target_preview?: string[]
+      allowed_actions?: string[]
+    }
+
     /** service.ScanDiff (new assets discovered by a scan, M11) */
     interface ScanDiff {
       scan_id: string
       since: string
+      asset_type?: string
+      /** authoritative aggregate count for the scope */
       total: number
+      /** how many detail rows this response carries (bounded on large scans) */
+      included?: number
+      /** total > included */
+      truncated?: boolean
       by_type: Record<string, number>
       assets: Asset.Asset[]
+    }
+
+    /**
+     * GET /scans/:id/diff?view=paged — aggregate totals + one detail page.
+     * `total` is the count for the requested type filter; `scope_total` is the
+     * count across every type ("全部").
+     */
+    interface ScanDiffPaged {
+      scan_id: string
+      since: string
+      asset_type?: string
+      total: number
+      scope_total: number
+      by_type: Record<string, number>
+      assets: Asset.Asset[]
+      offset: number
+      limit: number
+      included: number
+      has_more: boolean
+      truncated: boolean
     }
 
     interface StageInput {
@@ -182,6 +268,10 @@ declare namespace Api {
       id: string
       ok: boolean
       error?: string
+      /** persisted status of the scan when the action failed (backend `status`) */
+      status?: string
+      /** alias used by some backend projections */
+      current_status?: string
     }
 
     interface BatchScansResponse {
@@ -194,11 +284,43 @@ declare namespace Api {
     interface ScanResults {
       scan_id: string
       assets: Asset.Asset[]
-      observations: Observation.Observation[]
+      /** omitted when include_observations=0 */
+      observations?: Observation.Observation[]
       asset_type?: string
       total?: number
       offset?: number
       limit?: number
+    }
+
+    /** service.ObservationList — GET /scans/:id/observations */
+    interface ObservationList {
+      scan_id?: string
+      subject_type?: string
+      items: Observation.Observation[]
+      total?: number
+      offset?: number
+      limit?: number
+    }
+
+    /** service.ScanReport (JSON export) — additive scope metadata. */
+    interface ScanReport {
+      generated_at?: string
+      snapshot_at?: string
+      scan_active?: boolean
+      scan?: ScanDetail
+      new_assets?: ScanDiff
+      assets?: Asset.Asset[]
+      observations?: Observation.Observation[]
+      asset_counts?: Record<string, number>
+      assets_total?: number
+      assets_included?: number
+      assets_truncated?: boolean
+      observations_total?: number
+      observations_included?: number
+      observations_truncated?: boolean
+      targets_total?: number
+      targets_included?: number
+      targets_truncated?: boolean
     }
 
     /** service.ScanSummary — per-type asset counts + aggregate progress.
@@ -223,10 +345,22 @@ declare namespace Api {
 
     /** service.TargetSetView */
     interface TargetSetView {
-      target_set: { id: string; count: number; [k: string]: unknown }
+      target_set?: {
+        id: string
+        count: number
+        name?: string
+        by_type?: Record<string, number>
+        [k: string]: unknown
+      }
       targets: Target[]
       from_seq: number
       next_seq: number
+      /** number of targets loaded through this page (next_seq) */
+      loaded?: number
+      /** whether more targets follow */
+      has_more?: boolean
+      /** additive total alias (authoritative count is target_set.count) */
+      total?: number
     }
 
     interface ListScansParams extends Common.PaginatingParams {
@@ -241,6 +375,8 @@ declare namespace Api {
       batch_id?: string
       /** with_total=1 makes the backend return {items,total} instead of a bare array */
       with_total?: boolean
+      /** lightweight list projection (target_count + preview, no policy snapshot) */
+      view?: 'compact'
     }
 
     type BatchStatus =

@@ -261,6 +261,56 @@ func TestWorkerSettingsLoadSkipsAbsentAndRejectsCorrupt(t *testing.T) {
 	require.True(t, contract.IsValidation(err), "corrupt persisted plan maps to a 4xx-class message: %v", err)
 }
 
+func TestWorkerSettingsBuiltInProfiles(t *testing.T) {
+	store := &fakeSettings{}
+	resizer := newFakeResizer()
+	svc := platform.NewWorkerSettingsService(resizer, store)
+
+	view, err := svc.View(context.Background())
+	require.NoError(t, err)
+	require.Len(t, view.Profiles, 3)
+	require.Equal(t, []string{"light", "standard", "performance"},
+		[]string{view.Profiles[0].ID, view.Profiles[1].ID, view.Profiles[2].ID})
+	require.Equal(t, []string{"轻量", "标准", "高性能"},
+		[]string{view.Profiles[0].Title, view.Profiles[1].Title, view.Profiles[2].Title})
+	require.Equal(t, "custom", view.Profile, "default fake pool (all 1) matches no tier")
+
+	light, err := svc.ApplyProfile(context.Background(), "light")
+	require.NoError(t, err)
+	require.Equal(t, "light", light.Profile)
+	require.Equal(t, 64, light.Capabilities["resolve"])
+	require.Equal(t, 32, light.Capabilities["http_probe"])
+	require.Equal(t, 64, resizer.slots["resolve"])
+	require.Equal(t, 32, resizer.slots["http_probe"])
+	require.NotEmpty(t, store.values["engine.workers"])
+
+	standard, err := svc.ApplyProfile(context.Background(), "standard")
+	require.NoError(t, err)
+	require.Equal(t, "standard", standard.Profile)
+	require.Equal(t, 128, standard.Capabilities["resolve"])
+	require.Equal(t, 64, standard.Capabilities["http_probe"])
+
+	performance, err := svc.ApplyProfile(context.Background(), "performance")
+	require.NoError(t, err)
+	require.Equal(t, "performance", performance.Profile)
+	require.Equal(t, 256, performance.Capabilities["resolve"])
+	require.Equal(t, 128, performance.Capabilities["http_probe"])
+
+	_, err = svc.ApplyProfile(context.Background(), "unknown")
+	require.Error(t, err)
+	require.True(t, contract.IsValidation(err))
+
+	// Persisted profile reloads with the same tier and match.
+	freshResizer := newFakeResizer()
+	fresh := platform.NewWorkerSettingsService(freshResizer, store)
+	_, err = fresh.Load(context.Background())
+	require.NoError(t, err)
+	loaded, err := fresh.View(context.Background())
+	require.NoError(t, err)
+	require.Equal(t, "performance", loaded.Profile)
+	require.Equal(t, 256, freshResizer.slots["resolve"])
+}
+
 func TestWorkerSettingsDefaultPlanRoundsTrip(t *testing.T) {
 	// Setting every capability back to 1 persists an EMPTY map (all-default
 	// is the canonical empty plan) and reloads identically.

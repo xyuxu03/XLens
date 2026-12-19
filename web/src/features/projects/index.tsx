@@ -16,7 +16,8 @@ import {
 } from '@/components/ui/select'
 import { ServerDataTable } from '@/components/data-table/server-data-table'
 import { Main } from '@/components/layout/main'
-import { PageHeader } from '@/components/shared'
+import { LiveStatus, PageHeader } from '@/components/shared'
+import { useScopeLive } from '@/features/scans/use-scope-live'
 import { ProjectsBulkBar } from './components/projects-bulk-bar'
 import { buildProjectsColumns } from './components/projects-columns'
 import { ProjectsCreateDialog } from './components/projects-create-dialog'
@@ -84,8 +85,14 @@ export function Projects() {
     })
   }, [projects, q, groupFilter])
 
-  const filteredIds = useMemo(() => filtered.map((p) => p.id), [filtered])
-  const { totals: scanTotals } = useProjectScanTotals(filteredIds)
+  // 一次聚合请求返回全部项目的任务数；筛选只影响展示，不触发额外请求。
+  const projectIds = useMemo(
+    () => projects.map((project) => project.id),
+    [projects]
+  )
+  const scanTotalsQuery = useProjectScanTotals(projectIds)
+  const { totals: scanTotals } = scanTotalsQuery
+  const scopeLive = useScopeLive()
 
   // ---- 客户端分页 ----
   const pageCount = Math.max(1, Math.ceil(filtered.length / pageSize))
@@ -138,16 +145,24 @@ export function Projects() {
   )
 
   /** 导出当前选中行（无选中则导出当前筛选的全部行），单元格含 CSV · 公式转义 */
-  const exportCsv = () =>
+  const exportCsv = () => {
+    if (!scanTotalsQuery.isSuccess || scanTotalsQuery.isError) {
+      toast.error('任务统计暂不可用，请刷新统计后重试导出')
+      void scanTotalsQuery.refetch()
+      return
+    }
     exportProjectsCsv(selected.length ? selected : filtered, scanTotals)
+  }
 
   const columns = buildProjectsColumns({
     canWrite,
     scanTotals,
+    scanStatsUnavailable: !scanTotalsQuery.isSuccess || scanTotalsQuery.isError,
     proxyLabel: proxyLabelFor,
     onScan: (project: Api.Project.Project) =>
       navigate({
         href: `/scans/new?project_id=${encodeURIComponent(project.id)}`,
+        viewTransition: true,
       }),
     onEditScope: (project: Api.Project.Project) => setScopeTarget(project),
     onSettings: (project: Api.Project.Project) =>
@@ -155,10 +170,12 @@ export function Projects() {
         to: '/projects/$projectId',
         params: { projectId: String(project.seq) },
         search: { tab: 'config', settings: '1' },
+        viewTransition: true,
       }),
     onMonitor: (project: Api.Project.Project) =>
       navigate({
         href: `/schedules?tab=monitor&project_id=${encodeURIComponent(project.id)}`,
+        viewTransition: true,
       }),
     onDelete: (project: Api.Project.Project) => setDeleteTarget(project),
   })
@@ -170,6 +187,13 @@ export function Projects() {
         description='统一维护项目范围、扫描任务与出站策略'
         actions={
           <>
+            {scopeLive.enabled || scopeLive.state !== 'disabled' ? (
+              <LiveStatus
+                state={scopeLive.state}
+                lastSyncedAt={scopeLive.lastSyncedAt}
+                onRetry={scopeLive.retry}
+              />
+            ) : null}
             <Button
               variant='outline'
               size='sm'
@@ -319,7 +343,8 @@ function exportProjectsCsv(
     project.group ?? '',
     project.name,
     projectScopeList(project).join(' '),
-    scanTotals[project.id] ?? 0,
+    // Missing aggregate → blank cell instead of claiming zero tasks.
+    scanTotals[project.id] ?? '',
   ])
   downloadCsv(`xlens-projects-${Date.now()}.csv`, [
     ['id', 'group', 'name', 'scope', 'scans'],

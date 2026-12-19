@@ -29,6 +29,7 @@ import (
 	"github.com/xyuxu/xlens/internal/service/pagewatch"
 	"github.com/xyuxu/xlens/internal/service/platform"
 	"github.com/xyuxu/xlens/internal/service/project"
+	"github.com/xyuxu/xlens/internal/service/realtime"
 	"github.com/xyuxu/xlens/internal/service/rules"
 	"github.com/xyuxu/xlens/internal/service/scan"
 	"github.com/xyuxu/xlens/internal/service/sensitive"
@@ -136,6 +137,9 @@ type Services struct {
 	Enrichment    *platform.EnrichmentService
 	System        *platform.SystemService
 	RuntimeConfig *platform.RuntimeConfigService
+	// Realtime is the in-process SSE subscription hub/reconciler. Nil on
+	// minimal test stores; stream handlers answer 501 when nil.
+	Realtime *realtime.Hub
 }
 
 // VulnRuntime returns the current nuclei-template runtime state: whether

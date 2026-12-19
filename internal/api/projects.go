@@ -25,6 +25,17 @@ func (r *Router) listProjects(c *gin.Context) {
 	response(c, ps, err, http.StatusOK)
 }
 
+// projectScanCounts returns one grouped scan total per project so the project
+// management page no longer issues one list request per project.
+func (r *Router) projectScanCounts(c *gin.Context) {
+	if r.svc.Scans == nil {
+		c.JSON(http.StatusNotImplemented, gin.H{"error": "scan store not configured"})
+		return
+	}
+	counts, err := r.svc.Scans.CountsByProject(c.Request.Context())
+	response(c, counts, err, http.StatusOK)
+}
+
 func (r *Router) getProject(c *gin.Context) {
 	p, err := r.svc.Projects.Get(c.Request.Context(), c.Param("id"))
 	if err == nil && secretHidden(c) {

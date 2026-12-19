@@ -5,11 +5,14 @@ import {
   fetchPolicyPresets,
   fetchScanRuntimeConfig,
   fetchUpdateScanRuntimeConfig,
+  fetchWorkerSettings,
   queryKeys,
   updateHTTPAuthSettings,
+  updateWorkerSettings,
 } from '@/api'
 import {
   CheckIcon,
+  CpuIcon,
   GaugeIcon,
   KeyRoundIcon,
   LoaderCircleIcon,
@@ -32,6 +35,34 @@ import { QueryState } from '@/components/shared'
 import { SettingsSection } from '../components/settings-section'
 
 type PresetName = 'stealth' | 'normal' | 'aggressive'
+type WorkerProfileId = 'light' | 'standard' | 'performance'
+
+const WORKER_PROFILE_ORDER: WorkerProfileId[] = [
+  'light',
+  'standard',
+  'performance',
+]
+
+const WORKER_PROFILE_META: Record<
+  WorkerProfileId,
+  { title: string; icon: LucideIcon; fallbackDescription: string }
+> = {
+  light: {
+    title: '轻量',
+    icon: CpuIcon,
+    fallbackDescription: '解析 64 / HTTP 32，降低内存与并发占用。',
+  },
+  standard: {
+    title: '标准',
+    icon: GaugeIcon,
+    fallbackDescription: '解析 128 / HTTP 64，适合日常扫描。',
+  },
+  performance: {
+    title: '高性能',
+    icon: ZapIcon,
+    fallbackDescription: '解析 256 / HTTP 128，更高扫描并发。',
+  },
+}
 
 type FormState = {
   defaultPreset: Api.System.RuntimeConfig['default_preset']
@@ -106,9 +137,16 @@ export function SettingsRuntime() {
     retry: false,
     staleTime: 15_000,
   })
+  const workersQuery = useQuery({
+    queryKey: queryKeys.system.workers(),
+    queryFn: ({ signal }) => fetchWorkerSettings({ signal }),
+    retry: false,
+    staleTime: 15_000,
+  })
 
   const [draft, setDraft] = useState<FormState | null>(null)
   const [saving, setSaving] = useState(false)
+  const [workersSaving, setWorkersSaving] = useState<string | null>(null)
   const [httpAuthSaving, setHTTPAuthSaving] = useState(false)
   const [httpAuthConfirmOpen, setHTTPAuthConfirmOpen] = useState(false)
 
@@ -134,14 +172,33 @@ export function SettingsRuntime() {
   }, [draft, config])
 
   const isLoading = configQuery.isLoading || presetsQuery.isLoading
-  const isFetching = configQuery.isFetching || presetsQuery.isFetching
+  const isFetching =
+    configQuery.isFetching || presetsQuery.isFetching || workersQuery.isFetching
 
   function patch(next: Partial<FormState>) {
     setDraft((prev) => ({ ...(prev ?? serverForm ?? EMPTY_FORM), ...next }))
   }
 
   async function refresh() {
-    await Promise.all([configQuery.refetch(), presetsQuery.refetch()])
+    await Promise.all([
+      configQuery.refetch(),
+      presetsQuery.refetch(),
+      workersQuery.refetch(),
+    ])
+  }
+
+  async function applyWorkerProfile(profileId: WorkerProfileId) {
+    if (workersSaving || workersQuery.data?.profile === profileId) return
+    setWorkersSaving(profileId)
+    try {
+      const updated = await updateWorkerSettings({ profile: profileId })
+      queryClient.setQueryData(queryKeys.system.workers(), updated)
+      toast.success(`已切换为${WORKER_PROFILE_META[profileId].title}资源档位`)
+    } catch (error) {
+      toast.error(getErrorMessage(error, '切换资源档位失败'))
+    } finally {
+      setWorkersSaving(null)
+    }
   }
 
   async function save() {
@@ -184,7 +241,7 @@ export function SettingsRuntime() {
   return (
     <SettingsSection
       title='运行与安全'
-      description='扫描并发、速率与禁扫范围仅影响之后新建的扫描任务；运行中的任务沿用启动时的参数。'
+      description='扫描速度档位与禁扫范围仅影响之后新建的扫描任务；运行资源档位立即生效并自动保存。'
       actions={
         <>
           {dirty ? (
@@ -308,6 +365,142 @@ export function SettingsRuntime() {
                 当前为自定义档位；选择上方任一档位后将切换为内置预设。
               </p>
             ) : null}
+          </section>
+
+          <section
+            aria-labelledby='worker-profile-heading'
+            className='flex flex-col gap-3'
+          >
+            <div className='flex flex-wrap items-start justify-between gap-2'>
+              <div className='space-y-1'>
+                <h3
+                  id='worker-profile-heading'
+                  className='text-sm font-semibold'
+                >
+                  运行资源档位
+                </h3>
+                <p className='text-xs text-muted-foreground'>
+                  控制本机后台并发执行槽位，点击后立即生效并自动保存。
+                </p>
+              </div>
+              {workersQuery.data ? (
+                <Badge
+                  variant={
+                    workersQuery.data.profile === 'custom'
+                      ? 'outline'
+                      : 'default'
+                  }
+                >
+                  当前：
+                  {workersQuery.data.profile === 'custom'
+                    ? '自定义'
+                    : (WORKER_PROFILE_META[
+                        workersQuery.data.profile as WorkerProfileId
+                      ]?.title ?? workersQuery.data.profile)}
+                </Badge>
+              ) : null}
+            </div>
+
+            {workersQuery.isError ? (
+              <p className='text-xs text-destructive'>
+                {getErrorMessage(
+                  workersQuery.error,
+                  '资源档位暂时不可用（请确认后端支持 /settings/workers）'
+                )}
+              </p>
+            ) : workersQuery.isLoading ? (
+              <p className='text-xs text-muted-foreground'>正在读取资源档位…</p>
+            ) : (
+              <>
+                <div
+                  role='radiogroup'
+                  aria-label='运行资源档位'
+                  className='grid gap-3 sm:grid-cols-3'
+                >
+                  {WORKER_PROFILE_ORDER.map((profileId) => {
+                    const meta = WORKER_PROFILE_META[profileId]
+                    const profile = workersQuery.data?.profiles?.find(
+                      (item) => item.id === profileId
+                    )
+                    const caps =
+                      profile?.capabilities ??
+                      workersQuery.data?.capabilities ??
+                      {}
+                    const active = workersQuery.data?.profile === profileId
+                    const applying = workersSaving === profileId
+                    const Icon = meta.icon
+                    const totalSlots = Object.values(caps).reduce(
+                      (sum, value) =>
+                        sum + (typeof value === 'number' ? value : 0),
+                      0
+                    )
+
+                    return (
+                      <button
+                        key={profileId}
+                        type='button'
+                        role='radio'
+                        aria-checked={active}
+                        disabled={Boolean(workersSaving)}
+                        onClick={() => void applyWorkerProfile(profileId)}
+                        className={cn(
+                          'flex h-full flex-col rounded-lg border p-3 text-start transition-colors hover:bg-muted/50 disabled:cursor-not-allowed disabled:opacity-60',
+                          active &&
+                            'border-primary bg-primary/5 hover:bg-primary/5'
+                        )}
+                      >
+                        <span className='flex items-center gap-2'>
+                          <Icon
+                            aria-hidden='true'
+                            className='size-4 text-muted-foreground'
+                          />
+                          <span className='font-medium'>{meta.title}</span>
+                          {applying ? (
+                            <LoaderCircleIcon
+                              aria-hidden='true'
+                              className='ms-auto size-4 animate-spin text-primary'
+                            />
+                          ) : active ? (
+                            <CheckIcon
+                              aria-hidden='true'
+                              className='ms-auto size-4 text-primary'
+                            />
+                          ) : null}
+                        </span>
+                        <span className='mt-1.5 block text-xs leading-relaxed text-muted-foreground'>
+                          {profile?.description ?? meta.fallbackDescription}
+                        </span>
+                        <span className='mt-3 grid gap-1 border-t pt-2 text-xs text-muted-foreground'>
+                          <span className='flex items-center justify-between gap-2'>
+                            <span>域名解析</span>
+                            <span className='tabular-nums'>
+                              {formatRate(caps.resolve)}
+                            </span>
+                          </span>
+                          <span className='flex items-center justify-between gap-2'>
+                            <span>HTTP 探测</span>
+                            <span className='tabular-nums'>
+                              {formatRate(caps.http_probe)}
+                            </span>
+                          </span>
+                          <span className='flex items-center justify-between gap-2'>
+                            <span>总槽位</span>
+                            <span className='tabular-nums'>
+                              {formatRate(totalSlots)}
+                            </span>
+                          </span>
+                        </span>
+                      </button>
+                    )
+                  })}
+                </div>
+                {workersQuery.data?.profile === 'custom' ? (
+                  <p className='text-xs text-muted-foreground'>
+                    当前为自定义配置；点击上方任一档位会立即切换并保存。
+                  </p>
+                ) : null}
+              </>
+            )}
           </section>
 
           <section

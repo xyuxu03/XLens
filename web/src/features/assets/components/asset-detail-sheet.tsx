@@ -533,6 +533,7 @@ export function AssetDetailSheet({
                     void navigate({
                       to: '/assets/graph',
                       search: { asset_id: asset.id },
+                      viewTransition: true,
                     })
                   }
                 >
@@ -569,6 +570,7 @@ export function AssetDetailSheet({
                                   subject: peer.value,
                                   project_id: peer.project_id,
                                 },
+                                viewTransition: true,
                               })
                             }
                             className='flex items-center gap-2 rounded-md border px-2 py-1.5 text-start transition-colors hover:border-primary hover:bg-muted/50'

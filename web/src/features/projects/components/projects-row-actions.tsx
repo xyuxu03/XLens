@@ -18,6 +18,8 @@ import {
 export type ProjectRowContext = {
   /** viewer 无写操作 */
   canWrite: boolean
+  /** 分组统计失败/未加载时显示“暂不可用”而不是 0 */
+  scanStatsUnavailable?: boolean
   /** 每项目任务数（id → total） */
   scanTotals: Record<string, number>
   /** egress_policy 的人类可读标签 */
@@ -53,6 +55,7 @@ export function ProjectsRowActions({
           <Link
             to='/projects/$projectId'
             params={{ projectId: String(project.seq) }}
+            viewTransition
           >
             查看详情
           </Link>

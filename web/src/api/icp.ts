@@ -1,15 +1,26 @@
 import { authFetchBlob } from './auth-fetch'
 import { apiUrl } from './base-url'
-import { request } from './http'
+import { request, type RequestOptions } from './http'
 
 /** Synchronous MIIT ICP lookup (single value). */
-export function fetchICP(domain: string) {
-  return request<Api.Enrich.ICPResult>({ url: '/icp', params: { domain } })
+export function fetchICP(domain: string, options?: RequestOptions) {
+  return request<Api.Enrich.ICPResult>({
+    url: '/icp',
+    params: { domain },
+    signal: options?.signal,
+  })
 }
 
 /** Asynchronous ICP task list (GET /icp/tasks). */
-export function fetchListICPTasks(params?: Api.Enrich.TaskQuery) {
-  return request<Api.Enrich.TaskList>({ url: '/icp/tasks', params })
+export function fetchListICPTasks(
+  params?: Api.Enrich.TaskQuery,
+  options?: RequestOptions
+) {
+  return request<Api.Enrich.TaskList>({
+    url: '/icp/tasks',
+    params,
+    signal: options?.signal,
+  })
 }
 
 export function fetchCreateICPTask(data: Api.Enrich.CreateTaskRequest) {
@@ -20,9 +31,10 @@ export function fetchCreateICPTask(data: Api.Enrich.CreateTaskRequest) {
   })
 }
 
-export function fetchGetICPTask(id: string) {
+export function fetchGetICPTask(id: string, options?: RequestOptions) {
   return request<Api.Enrich.Task>({
     url: `/icp/tasks/${encodeURIComponent(id)}`,
+    signal: options?.signal,
   })
 }
 

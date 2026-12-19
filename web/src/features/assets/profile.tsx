@@ -94,7 +94,9 @@ export function AssetProfile() {
             type='button'
             variant='outline'
             size='sm'
-            onClick={() => void navigate({ to: '/assets' })}
+            onClick={() =>
+              void navigate({ to: '/assets', viewTransition: true })
+            }
           >
             <ArrowLeftIcon />
             返回资产中心

@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { getRouteApi } from '@tanstack/react-router'
 import {
@@ -8,17 +8,18 @@ import {
   fetchRestartScan,
   fetchResumeScan,
   fetchRetryScan,
-  queryKeys,
 } from '@/api'
 import { Plus } from 'lucide-react'
 import { toast } from 'sonner'
 import { getErrorMessage } from '@/lib/handle-server-error'
+import { invalidateAfterScanMutation } from '@/lib/query/query-invalidation'
 import { useCapabilities } from '@/hooks/use-capabilities'
+import { useConsoleCapabilities } from '@/hooks/use-console-capabilities'
 import { Button } from '@/components/ui/button'
 import { ConfirmDialog } from '@/components/confirm-dialog'
 import { ServerDataTable } from '@/components/data-table/server-data-table'
 import { Main } from '@/components/layout/main'
-import { PageHeader } from '@/components/shared'
+import { LiveStatus, PageHeader } from '@/components/shared'
 import { ScansBulkBar } from './components/scans-bulk-bar'
 import { buildScanColumns } from './components/scans-columns'
 import { ScansFilters } from './components/scans-filters'
@@ -29,6 +30,7 @@ import {
   useScansList,
   useStrategies,
 } from './query'
+import { useScopeLive } from './use-scope-live'
 import {
   LIFECYCLE_LABELS,
   type ScanLifecycleAction,
@@ -44,13 +46,14 @@ export function Scans() {
   const search = route.useSearch()
 
   const projectId = search.project_id ?? ''
-  const status = (search.status ?? '') as ScanStatusTab
+  const status = search.status ?? ''
   const q = search.q ?? ''
   const strategy = search.strategy ?? ''
   const batchId = search.batch_id ?? ''
   const page = search.page ?? 1
   const pageSize = search.pageSize ?? 10
   const [autoRefresh, setAutoRefresh] = useState(true)
+  const consoleCaps = useConsoleCapabilities()
 
   const params = useMemo<Api.Scan.ListScansParams>(
     () => ({
@@ -62,17 +65,38 @@ export function Scans() {
       limit: pageSize,
       offset: (page - 1) * pageSize,
       with_total: true,
+      ...(consoleCaps.compactScans ? { view: 'compact' as const } : {}),
     }),
-    [projectId, status, q, strategy, batchId, page, pageSize]
+    [
+      projectId,
+      status,
+      q,
+      strategy,
+      batchId,
+      page,
+      pageSize,
+      consoleCaps.compactScans,
+    ]
   )
 
-  const scansQuery = useScansList(params, autoRefresh)
+  const scopeLive = useScopeLive({
+    projectId: projectId || undefined,
+    enabled: autoRefresh,
+  })
+  const scansQuery = useScansList(params, autoRefresh, {
+    live: scopeLive.isLive,
+    enabled: consoleCaps.resolved,
+  })
   const scans = useMemo(() => scansQuery.data?.items ?? [], [scansQuery.data])
   const total = scansQuery.data?.total ?? 0
 
-  const { counts, isLoading: countsLoading } = useScanStatusCounts(
-    projectId || undefined
-  )
+  const {
+    counts,
+    isLoading: countsLoading,
+    isError: countsError,
+  } = useScanStatusCounts(projectId || undefined, autoRefresh, {
+    live: scopeLive.isLive,
+  })
   const projectsQuery = useProjectOptions()
   const strategiesQuery = useStrategies()
 
@@ -94,22 +118,37 @@ export function Scans() {
   }, [projects])
 
   // ---- URL 状态 ----
-  const setSearch = (patch: Partial<ScansSearch>) => {
+  const setSearch = (
+    patch: Partial<Omit<ScansSearch, 'status'>> & { status?: string }
+  ) => {
     void navigate({
       to: '/scans',
       search: {
         project_id: projectId,
-        status,
         q,
         strategy,
         batch_id: batchId,
         page,
         pageSize,
         ...patch,
+        status: (patch.status ?? status) as Api.Scan.ScanStatus | '',
       },
       replace: true,
     })
   }
+
+  // Deleting the last row on the last page leaves the URL pointing past the
+  // new last page; clamp it back once the refreshed total arrives.
+  useEffect(() => {
+    if (!scansQuery.isSuccess) return
+    const maxPage = Math.max(1, Math.ceil(total / pageSize))
+    if (page > maxPage) {
+      setSearch({ page: maxPage })
+    }
+    // setSearch is re-created per render; the primitives it closes over are
+    // listed here instead of the function identity to avoid re-running.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [page, pageSize, total, scansQuery.isSuccess])
 
   const [rowSelection, setRowSelection] = useState<Record<string, boolean>>({})
   const selected = useMemo(
@@ -137,7 +176,7 @@ export function Scans() {
       }[action]
       await fn(scan.id)
       toast.success(`${LIFECYCLE_LABELS[action]}指令已发送`)
-      await queryClient.invalidateQueries({ queryKey: queryKeys.scans.all })
+      await invalidateAfterScanMutation(queryClient)
     } catch (error) {
       toast.error(getErrorMessage(error, `${LIFECYCLE_LABELS[action]}失败`))
     } finally {
@@ -152,9 +191,11 @@ export function Scans() {
       const next = result.scan
       if (next?.seq) {
         toast.success('已创建新的扫描任务')
+        await invalidateAfterScanMutation(queryClient)
         await navigate({
           to: '/scans/$scanId',
           params: { scanId: String(next.seq) },
+          viewTransition: true,
         })
         return
       }
@@ -173,7 +214,7 @@ export function Scans() {
       await fetchDeleteScan(deleteTarget.id)
       toast.success('扫描记录已删除，已发现的资产保留')
       setDeleteTarget(null)
-      await queryClient.invalidateQueries({ queryKey: queryKeys.scans.all })
+      await invalidateAfterScanMutation(queryClient)
     } catch (error) {
       toast.error(getErrorMessage(error, '删除扫描记录失败'))
     } finally {
@@ -190,6 +231,7 @@ export function Scans() {
       navigate({
         to: '/scans/$scanId',
         params: { scanId: String(scan.seq) },
+        viewTransition: true,
       }),
     onLifecycle: (scan, action) => void handleLifecycle(scan, action),
     onRestart: (scan) => void handleRestart(scan),
@@ -204,15 +246,26 @@ export function Scans() {
         title='扫描任务'
         description='统一管理资产发现任务、执行进度与生命周期'
         actions={
-          canWrite ? (
-            <Button
-              size='sm'
-              onClick={() => void navigate({ to: '/scans/new' })}
-            >
-              <Plus />
-              新建任务
-            </Button>
-          ) : null
+          <div className='flex items-center gap-2'>
+            {scopeLive.enabled || scopeLive.state !== 'disabled' ? (
+              <LiveStatus
+                state={scopeLive.state}
+                lastSyncedAt={scopeLive.lastSyncedAt}
+                onRetry={scopeLive.retry}
+              />
+            ) : null}
+            {canWrite ? (
+              <Button
+                size='sm'
+                onClick={() =>
+                  void navigate({ to: '/scans/new', viewTransition: true })
+                }
+              >
+                <Plus />
+                新建任务
+              </Button>
+            ) : null}
+          </div>
         }
       />
 
@@ -220,10 +273,16 @@ export function Scans() {
         <ScansFilters
           projects={projects}
           strategies={strategies}
-          values={{ projectId, strategy, q, batchId }}
+          values={{ projectId, strategy, q, batchId, status }}
           autoRefresh={autoRefresh}
           isFetching={scansQuery.isFetching}
-          onChange={(patch) => setSearch({ ...patch, page: 1 })}
+          onChange={(patch) =>
+            setSearch({
+              ...(patch as Partial<ScansSearch>),
+              status: patch.status ?? status,
+              page: 1,
+            })
+          }
           onAutoRefreshChange={setAutoRefresh}
           onReset={() =>
             setSearch({
@@ -239,9 +298,10 @@ export function Scans() {
         />
 
         <ScansStatusTabs
-          value={status}
+          value={status as ScanStatusTab}
           counts={counts}
           isLoading={countsLoading}
+          isError={countsError}
           onChange={(next) => setSearch({ status: next, page: 1 })}
         />
 
@@ -279,6 +339,18 @@ export function Scans() {
                 selected={selected}
                 filteredCount={total}
                 onClearSelection={() => setRowSelection({})}
+                onRemoveSelected={(ids) =>
+                  setRowSelection((prev) => {
+                    const next = { ...prev }
+                    for (const id of ids) delete next[id]
+                    return next
+                  })
+                }
+                onRetainSelection={(ids) =>
+                  setRowSelection(
+                    Object.fromEntries(ids.map((id) => [id, true]))
+                  )
+                }
               />
             ) : null
           }

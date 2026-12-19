@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react'
 import { DownloadIcon, RefreshCwIcon, XIcon } from 'lucide-react'
+import { useDebouncedSearch } from '@/hooks/use-debounced-search'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import {
@@ -45,19 +45,8 @@ export function EndpointFilters({
   onRefresh,
   onExport,
 }: EndpointFiltersProps) {
-  const [search, setSearch] = useState(values.q)
-  const [prevQ, setPrevQ] = useState(values.q)
-
-  if (values.q !== prevQ) {
-    setPrevQ(values.q)
-    setSearch(values.q)
-  }
-
-  useEffect(() => {
-    if (search === values.q) return
-    const timer = setTimeout(() => onChange({ q: search }), 350)
-    return () => clearTimeout(timer)
-  }, [search, values.q, onChange])
+  // 300ms 防抖提交；Enter 立即提交、清空立即生效、IME 组合期间不搜索
+  const search = useDebouncedSearch(values.q, (q) => onChange({ q }))
 
   const hasFilters = Boolean(
     values.projectId ||
@@ -90,8 +79,7 @@ export function EndpointFilters({
       </Select>
 
       <Input
-        value={search}
-        onChange={(event) => setSearch(event.target.value)}
+        {...search.inputProps}
         placeholder='搜索 URL / 路径 / 参数'
         aria-label='搜索端点'
         className='h-9 w-full max-w-72'
@@ -163,7 +151,15 @@ export function EndpointFilters({
       </Select>
 
       {hasFilters ? (
-        <Button type='button' variant='ghost' size='sm' onClick={onReset}>
+        <Button
+          type='button'
+          variant='ghost'
+          size='sm'
+          onClick={() => {
+            search.reset()
+            onReset()
+          }}
+        >
           <XIcon />
           重置
         </Button>

@@ -37,14 +37,7 @@ func (r *DashboardRepo) DashboardAssetCounts(ctx context.Context, projectID stri
 }
 
 func (r *DashboardRepo) DashboardScanStatusCounts(ctx context.Context, projectID string) (map[string]int, error) {
-	sqlStr := `SELECT status, count(*) FROM scan`
-	args := []any{}
-	if projectID != "" {
-		sqlStr += ` WHERE project_id = $1`
-		args = append(args, projectID)
-	}
-	sqlStr += ` GROUP BY status`
-	return r.countMap(ctx, sqlStr, args...)
+	return scanStatusCounts(ctx, r.db, projectID)
 }
 
 func (r *DashboardRepo) DashboardSeverityCounts(ctx context.Context, projectID string) (map[string]int, error) {

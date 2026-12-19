@@ -73,6 +73,7 @@ import (
 	"github.com/xyuxu/xlens/internal/service/orchestration"
 	"github.com/xyuxu/xlens/internal/service/pagewatch"
 	"github.com/xyuxu/xlens/internal/service/platform"
+	"github.com/xyuxu/xlens/internal/service/realtime"
 	"github.com/xyuxu/xlens/internal/service/rules"
 	"github.com/xyuxu/xlens/internal/service/scan"
 	sensrules "github.com/xyuxu/xlens/internal/service/sensitive"
@@ -504,6 +505,22 @@ func buildRuntime(ctx context.Context, c *config.Config, layout *dirs.Layout, lo
 
 	svc := service.New(store, store, store, pl, sch, asnResolver, log)
 	svc.Scans.WithBackground(background)
+	rtCfg := realtime.DefaultConfig()
+	rtCfg.Store = store
+	rtCfg.Log = log
+	rtCfg.RootContext = ctx
+	svc.Realtime = realtime.New(rtCfg)
+	svc.Scans.WithOnScanChange(func(scanID, projectID string) {
+		svc.Realtime.NotifyScanChanged(scanID)
+		svc.Realtime.NotifyScopeChanged(projectID)
+	})
+	svc.Projects.WithOnProjectChange(func(projectID string) {
+		svc.Realtime.NotifyScopeChanged(projectID)
+	})
+	sch.WithOnScanChange(func(scanID string) {
+		svc.Realtime.NotifyScanChanged(scanID)
+		svc.Realtime.NotifyScopeChanged("")
+	})
 	if svc.RuntimeConfig != nil {
 		svc.RuntimeConfig.WithDefaultPreset(c.Policy.DefaultPreset)
 	}
@@ -707,6 +724,14 @@ func buildRuntime(ctx context.Context, c *config.Config, layout *dirs.Layout, lo
 }
 
 func (rt *runtime) close(log *slog.Logger) error {
+	if rt.svc != nil && rt.svc.Realtime != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		err := rt.svc.Realtime.Shutdown(ctx)
+		cancel()
+		if err != nil {
+			return fmt.Errorf("realtime shutdown: %w", err)
+		}
+	}
 	if err := rt.background.Shutdown(15 * time.Second); err != nil {
 		// Keep the DB open when work is still live: closing it here would only
 		// replace a visible drain failure with misleading sql.ErrClosed errors.
@@ -894,6 +919,13 @@ func runServe(args []string) (retErr error) {
 			return fmt.Errorf("http server: %w", err)
 		}
 		return nil
+	}
+	// Release long-lived SSE handlers first so http.Server.Shutdown can
+	// drain promptly; Shutdown is idempotent and bounded.
+	if rt.svc != nil && rt.svc.Realtime != nil {
+		streamCtx, streamCancel := context.WithTimeout(context.Background(), 15*time.Second)
+		_ = rt.svc.Realtime.Shutdown(streamCtx)
+		streamCancel()
 	}
 	shutCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()

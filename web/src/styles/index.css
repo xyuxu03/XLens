@@ -1,6 +1,7 @@
 @import 'tailwindcss';
 @import 'tw-animate-css';
 @import './theme.css';
+@import './motion.css';
 
 @custom-variant dark (&:is(.dark *));
 
@@ -18,9 +19,15 @@
     @apply min-h-svh w-full bg-canvas text-canvas-foreground has-[div[data-variant='inset']]:bg-sidebar;
   }
 
-  /* Override Radix scroll locking for sticky headers */
+  /* Override Radix scroll locking for sticky headers. The shell scrolls inside
+     [data-slot="app-scroll"], so the document never needs the compensating
+     padding Radix adds (it would shift the chrome sideways when dialogs open). */
   body[data-scroll-locked] {
     overflow: unset !important;
+    padding-right: 0 !important;
+    padding-left: 0 !important;
+    margin-right: 0 !important;
+    margin-left: 0 !important;
   }
 
   /* Cursor pointer for buttons */
@@ -63,10 +70,10 @@
   overflow: hidden;
 }
 .CollapsibleContent[data-state='open'] {
-  animation: slideDown 300ms ease-out;
+  animation: slideDown var(--motion-medium) var(--ease-standard);
 }
 .CollapsibleContent[data-state='closed'] {
-  animation: slideUp 300ms ease-out;
+  animation: slideUp var(--motion-medium) var(--ease-standard);
 }
 
 @keyframes slideDown {
@@ -93,8 +100,8 @@
    new route has committed — no unmount flash or mid-commit reflow. */
 ::view-transition-old(root),
 ::view-transition-new(root) {
-  animation-duration: 200ms;
-  animation-timing-function: ease;
+  animation-duration: var(--motion-medium);
+  animation-timing-function: var(--ease-standard);
 }
 ::view-transition-old(root) {
   animation-name: vt-fade-out;

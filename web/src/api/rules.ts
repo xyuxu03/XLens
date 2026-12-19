@@ -1,16 +1,20 @@
 import { authFetchBlob, authFetchJson } from './auth-fetch'
 import { apiUrl } from './base-url'
-import { request } from './http'
+import { request, type RequestOptions } from './http'
 
 function queryPath(path: string, params: Record<string, string>) {
   return apiUrl(path, params)
 }
 
 /** Nuclei template search; scope=custom includes disabled files. */
-export function fetchNucleiTemplates(params?: Api.Rules.TemplateQuery) {
+export function fetchNucleiTemplates(
+  params?: Api.Rules.TemplateQuery,
+  options?: RequestOptions
+) {
   return request<Api.Rules.TemplatePage>({
     url: '/rules/nuclei/templates',
     params,
+    signal: options?.signal,
   })
 }
 
@@ -88,12 +92,18 @@ export function fetchSyncNucleiTemplates(sourceUrl?: string) {
 }
 
 /** Background sync state; leaving the page does not cancel the download. */
-export function fetchNucleiSyncStatus() {
-  return request<Api.Rules.SyncStatus>({ url: '/rules/nuclei/sync' })
+export function fetchNucleiSyncStatus(options?: RequestOptions) {
+  return request<Api.Rules.SyncStatus>({
+    url: '/rules/nuclei/sync',
+    signal: options?.signal,
+  })
 }
 
-export function fetchNucleiStats() {
-  return request<Api.Rules.Stats>({ url: '/rules/nuclei/stats' })
+export function fetchNucleiStats(options?: RequestOptions) {
+  return request<Api.Rules.Stats>({
+    url: '/rules/nuclei/stats',
+    signal: options?.signal,
+  })
 }
 
 /** Upload a template archive or single template as multipart `file`. */
@@ -107,18 +117,21 @@ export function uploadNucleiTemplates(file: File) {
 }
 
 /** 字典卡片列表：标题/描述/词条数均来自后端。 */
-export function fetchDictionaries() {
+export function fetchDictionaries(options?: RequestOptions) {
   return request<{ items: Api.Rules.Dictionary[] }>({
     url: '/rules/dictionaries',
+    signal: options?.signal,
   })
 }
 
 export function fetchDictionaryEntries(
-  params: Api.Rules.DictionaryEntriesQuery
+  params: Api.Rules.DictionaryEntriesQuery,
+  options?: RequestOptions
 ) {
   return request<Api.Rules.DictionaryEntriesPage>({
     url: '/rules/dictionaries/entries',
     params,
+    signal: options?.signal,
   })
 }
 
@@ -174,14 +187,18 @@ export function fetchResetDictionary(name: string) {
 }
 
 /** Fingerprint library (built-in corpus + custom rules), server paged. */
-export function fetchFingerprints(params?: {
-  q?: string
-  limit?: number
-  offset?: number
-}) {
+export function fetchFingerprints(
+  params?: {
+    q?: string
+    limit?: number
+    offset?: number
+  },
+  options?: RequestOptions
+) {
   return request<{ items: Api.Rules.Fingerprint[]; total: number }>({
     url: '/rules/fingerprints',
     params,
+    signal: options?.signal,
   })
 }
 

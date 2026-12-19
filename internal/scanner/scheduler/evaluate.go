@@ -61,6 +61,7 @@ func (s *Scheduler) startScan(ctx context.Context, sc *model.Scan) error {
 		return err
 	}
 	sc.Status = model.ScanRunning
+	s.notifyScanChange(sc.ID)
 	return s.driveRecipe(ctx, sc, stages)
 }
 
@@ -137,6 +138,7 @@ func (s *Scheduler) settleScan(ctx context.Context, sc *model.Scan) error {
 	if _, err := s.store.GetScan(ctx, sc.ID); err != nil {
 		return err
 	}
+	s.notifyScanChange(sc.ID)
 	// fireComplete still runs after the settlement (and its event) commit.
 	s.fireComplete(sc.ID, status)
 	return nil
@@ -216,7 +218,11 @@ func (s *Scheduler) drainPausing(ctx context.Context, sc *model.Scan, stages []*
 	if err != nil || !updated {
 		return err
 	}
-	return s.event(ctx, sc.ID, EvScanPaused, nil)
+	if err := s.event(ctx, sc.ID, EvScanPaused, nil); err != nil {
+		return err
+	}
+	s.notifyScanChange(sc.ID)
+	return nil
 }
 
 // finishCancelling waits for in-flight jobs to settle after cancellation.
@@ -288,7 +294,11 @@ func (s *Scheduler) finishCancellingWith(ctx context.Context, sc *model.Scan, st
 	if err != nil || !updated {
 		return err
 	}
-	return s.event(ctx, sc.ID, EvScanCancelled, fin.eventPayload)
+	if err := s.event(ctx, sc.ID, EvScanCancelled, fin.eventPayload); err != nil {
+		return err
+	}
+	s.notifyScanChange(sc.ID)
+	return nil
 }
 
 // depsSettled reports whether every input dependency has reached a stable

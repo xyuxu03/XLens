@@ -1,8 +1,9 @@
 import { useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { fetchDeleteProject, fetchUpdateProjectGroup, queryKeys } from '@/api'
+import { fetchDeleteProject, fetchUpdateProjectGroup } from '@/api'
 import { toast } from 'sonner'
 import { getErrorMessage } from '@/lib/handle-server-error'
+import { invalidateAfterProjectMutation } from '@/lib/query/query-invalidation'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -39,8 +40,7 @@ export function ProjectsBulkBar({
   const [moveGroup, setMoveGroup] = useState('')
   const [deleteOpen, setDeleteOpen] = useState(false)
 
-  const refresh = () =>
-    queryClient.invalidateQueries({ queryKey: queryKeys.projects.all })
+  const refresh = () => invalidateAfterProjectMutation(queryClient)
 
   const moveMutation = useMutation({
     mutationFn: async (group: string) => {

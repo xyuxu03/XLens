@@ -28,6 +28,10 @@ func TestLoadDefaults(t *testing.T) {
 	// Audit P1-7: raw-TCP local-network backstop is on unless explicitly
 	// opted out — a yaml predating the key (deployed servers) must get it too.
 	require.True(t, c.Adapters.Nuclei.RestrictLocalNetwork)
+	// Keyless public passive subdomain sources are enabled by default.
+	require.Equal(t,
+		[]string{"crtsh", "rapiddns", "hackertarget", "anubis", "threatminer"},
+		c.Adapters.Subfinder.Sources)
 }
 
 func TestNucleiRestrictLocalNetworkOptOut(t *testing.T) {

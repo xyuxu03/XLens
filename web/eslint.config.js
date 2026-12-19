@@ -54,6 +54,20 @@ export default defineConfig(
       ],
       // Prevent duplicate imports from the same module
       'no-duplicate-imports': 'error',
+      // Radix primitives must go through the unified `radix-ui` package so
+      // versions stay aligned and the dependency list stays small.
+      'no-restricted-imports': [
+        'error',
+        {
+          patterns: [
+            {
+              group: ['@radix-ui/*'],
+              message:
+                "Import Radix primitives from 'radix-ui' instead of individual @radix-ui packages.",
+            },
+          ],
+        },
+      ],
     },
   }
 )

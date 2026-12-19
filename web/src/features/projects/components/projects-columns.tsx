@@ -52,6 +52,7 @@ export function buildProjectsColumns(
             <Link
               to='/projects/$projectId'
               params={{ projectId: String(project.seq) }}
+              viewTransition
               className='truncate font-medium text-primary hover:underline'
             >
               {project.name}
@@ -102,13 +103,19 @@ export function buildProjectsColumns(
       enableSorting: false,
       cell: ({ row }) => {
         const total = context.scanTotals[row.original.id]
+        const unavailable = context.scanStatsUnavailable || total === undefined
         return (
-          <span className='tabular-nums'>
-            {total === undefined ? '…' : total.toLocaleString('zh-CN')}
+          <span
+            className={
+              unavailable ? 'text-xs text-muted-foreground' : 'tabular-nums'
+            }
+            title={unavailable ? '任务统计暂不可用，请稍后重试' : undefined}
+          >
+            {unavailable ? '暂不可用' : total.toLocaleString('zh-CN')}
           </span>
         )
       },
-      meta: { className: 'w-20' },
+      meta: { className: 'w-24' },
     },
     {
       id: 'egress',

@@ -95,8 +95,8 @@ func TestViewerCredentialSentinelsNeverLeaveReadAPIs(t *testing.T) {
 	New(services, accounts).Mount(engine)
 
 	paths := []string{
-		"/api/v1/projects", "/api/v1/projects/" + project.ID,
-		"/api/v1/scans", "/api/v1/scans/scan_sensitive", "/api/v1/scans/scan_sensitive/report?format=json",
+		"/api/v1/projects", "/api/v1/projects/scan-counts", "/api/v1/projects/" + project.ID,
+		"/api/v1/scans", "/api/v1/scans/status-counts", "/api/v1/scans/scan_sensitive", "/api/v1/scans/scan_sensitive/report?format=json",
 		"/api/v1/policies/custom?project_id=" + project.ID,
 		"/api/v1/policies/custom/" + policy.ID + "?project_id=" + project.ID,
 		"/api/v1/proxies", "/api/v1/proxies/" + proxy.ID, "/api/v1/settings/proxy-default",

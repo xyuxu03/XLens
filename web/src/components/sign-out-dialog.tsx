@@ -10,10 +10,10 @@ interface SignOutDialogProps {
 export function SignOutDialog({ open, onOpenChange }: SignOutDialogProps) {
   const navigate = useNavigate()
   const location = useLocation()
-  const { auth } = useAuthStore()
+  const resetAuth = useAuthStore((state) => state.auth.reset)
 
   const handleSignOut = () => {
-    auth.reset()
+    resetAuth()
     // Preserve current location for redirect after sign-in
     const currentPath = location.href
     navigate({

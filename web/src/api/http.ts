@@ -26,6 +26,12 @@ declare module 'axios' {
   }
 }
 
+/** Options accepted by every read-only `fetch*` helper. */
+export interface RequestOptions {
+  /** React Query cancellation signal, forwarded to the underlying axios call. */
+  signal?: AbortSignal
+}
+
 export const http = axios.create({
   baseURL: API_BASE_URL,
   headers: {

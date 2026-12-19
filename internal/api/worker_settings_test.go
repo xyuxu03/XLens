@@ -125,6 +125,38 @@ func TestWorkerSettingsRoleMatrix(t *testing.T) {
 		require.Equal(t, 8, resizer.slots["resolve"], "the live pool was hot-resized")
 	})
 
+	t.Run("profile selector applies a built-in tier", func(t *testing.T) {
+		rec := app.do(http.MethodGet, "/api/v1/settings/workers", "", app.sessions["sys"])
+		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+		require.Contains(t, rec.Body.String(), `"profiles"`)
+		require.Contains(t, rec.Body.String(), `"轻量"`)
+		require.Contains(t, rec.Body.String(), `"标准"`)
+		require.Contains(t, rec.Body.String(), `"高性能"`)
+
+		rec = app.do(http.MethodPut, "/api/v1/settings/workers",
+			`{"profile":"light"}`, app.sessions["sys"])
+		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+		require.Contains(t, rec.Body.String(), `"profile":"light"`)
+		require.Equal(t, 64, resizer.slots["resolve"])
+		require.Equal(t, 32, resizer.slots["http_probe"])
+
+		// both profile and capabilities is rejected without resizing
+		rec = app.do(http.MethodPut, "/api/v1/settings/workers",
+			`{"profile":"performance","capabilities":{"resolve":3}}`, app.sessions["sys"])
+		require.Equal(t, http.StatusUnprocessableEntity, rec.Code, rec.Body.String())
+		require.Equal(t, 64, resizer.slots["resolve"])
+
+		rec = app.do(http.MethodPut, "/api/v1/settings/workers",
+			`{"profile":"nope"}`, app.sessions["sys"])
+		require.Equal(t, http.StatusUnprocessableEntity, rec.Code, rec.Body.String())
+
+		// Keep the existing assertion below meaningful.
+		rec = app.do(http.MethodPut, "/api/v1/settings/workers",
+			`{"capabilities":{"resolve":8}}`, app.sessions["sys"])
+		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+		require.Equal(t, 8, resizer.slots["resolve"])
+	})
+
 	t.Run("viewer and admin get 403 from the admin group", func(t *testing.T) {
 		for _, who := range []string{"viewer", "admin"} {
 			rec := app.do(http.MethodGet, "/api/v1/settings/workers", "", app.sessions[who])

@@ -4,14 +4,17 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuLabel,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import {
   LIFECYCLE_LABELS,
-  isTerminalStatus,
-  lifecycleActionsFor,
+  actionsForScan,
+  lifecycleActionsForScan,
+  scanStatusMeta,
   type ScanLifecycleAction,
+  type ScanKnownAction,
 } from '../utils'
 
 export type ScanRowContext = {
@@ -27,15 +30,34 @@ export type ScanRowContext = {
 type ScansRowActionsProps = {
   scan: Api.Scan.Scan
   context: ScanRowContext
+  /** optional backend hint overriding scan.allowed_actions */
+  allowedActions?: string[]
+}
+
+function hasAction(
+  actions: ScanKnownAction[],
+  action: ScanKnownAction
+): boolean {
+  return actions.includes(action)
 }
 
 /** 行操作：详情固定可见，其余收进下拉菜单 */
-export function ScansRowActions({ scan, context }: ScansRowActionsProps) {
+export function ScansRowActions({
+  scan,
+  context,
+  allowedActions,
+}: ScansRowActionsProps) {
   const { canWrite, pendingId, onDetail, onLifecycle, onRestart, onDelete } =
     context
   const busy = pendingId === scan.id
-  const lifecycle = canWrite ? lifecycleActionsFor(scan.status) : []
-  const terminal = canWrite && isTerminalStatus(scan.status)
+  const effectiveScan = allowedActions
+    ? { ...scan, allowed_actions: allowedActions }
+    : scan
+  const actions = canWrite ? actionsForScan(effectiveScan, true) : []
+  const lifecycle = canWrite ? lifecycleActionsForScan(effectiveScan, true) : []
+  const canRestart = canWrite && hasAction(actions, 'restart')
+  const canDelete = canWrite && hasAction(actions, 'delete')
+  const meta = scanStatusMeta(scan.status)
 
   return (
     <div className='flex items-center justify-end gap-1'>
@@ -66,7 +88,10 @@ export function ScansRowActions({ scan, context }: ScansRowActionsProps) {
               )}
             </Button>
           </DropdownMenuTrigger>
-          <DropdownMenuContent align='end' className='w-40'>
+          <DropdownMenuContent align='end' className='w-48'>
+            <DropdownMenuLabel className='text-xs font-normal text-muted-foreground'>
+              {meta.known ? meta.label : meta.hint}
+            </DropdownMenuLabel>
             <DropdownMenuItem onSelect={() => onDetail(scan)}>
               查看详情
             </DropdownMenuItem>
@@ -74,23 +99,38 @@ export function ScansRowActions({ scan, context }: ScansRowActionsProps) {
               <DropdownMenuItem
                 key={action}
                 variant={action === 'cancel' ? 'destructive' : 'default'}
-                onSelect={() => onLifecycle(scan, action)}
+                disabled={busy}
+                onSelect={() => {
+                  if (!busy) onLifecycle(scan, action)
+                }}
               >
                 {LIFECYCLE_LABELS[action]}任务
               </DropdownMenuItem>
             ))}
-            {terminal ? (
+            {canRestart || canDelete ? (
               <>
                 <DropdownMenuSeparator />
-                <DropdownMenuItem onSelect={() => onRestart(scan)}>
-                  重新扫描
-                </DropdownMenuItem>
-                <DropdownMenuItem
-                  variant='destructive'
-                  onSelect={() => onDelete(scan)}
-                >
-                  删除记录
-                </DropdownMenuItem>
+                {canRestart ? (
+                  <DropdownMenuItem
+                    disabled={busy}
+                    onSelect={() => {
+                      if (!busy) onRestart(scan)
+                    }}
+                  >
+                    重新扫描
+                  </DropdownMenuItem>
+                ) : null}
+                {canDelete ? (
+                  <DropdownMenuItem
+                    variant='destructive'
+                    disabled={busy}
+                    onSelect={() => {
+                      if (!busy) onDelete(scan)
+                    }}
+                  >
+                    删除记录
+                  </DropdownMenuItem>
+                ) : null}
               </>
             ) : null}
           </DropdownMenuContent>

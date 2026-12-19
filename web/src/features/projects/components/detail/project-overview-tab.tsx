@@ -106,6 +106,7 @@ export function ProjectOverviewTab({
                           to={toStringRoute(
                             `/scans/${encodeURIComponent(scan.id)}`
                           )}
+                          viewTransition
                           className='font-medium text-primary hover:underline'
                         >
                           {scan.name || `#${scan.seq ?? scan.id.slice(0, 6)}`}

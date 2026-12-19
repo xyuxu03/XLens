@@ -45,7 +45,7 @@ type AuthUserView = {
 
 /** 读取当前登录用户的展示视图，未登录时返回 null */
 export function useAuthUserView(): AuthUserView | null {
-  const user = useAuthStore((s) => s.auth)?.user
+  const user = useAuthStore((s) => s.auth.user)
   if (!user) return null
   return {
     name: user.username || '未命名用户',
@@ -71,16 +71,16 @@ export function useCapabilities(): Capabilities {
  */
 export function useSignOut() {
   const navigate = useNavigate()
-  const auth = useAuthStore((s) => s.auth)
+  const resetAuth = useAuthStore((s) => s.auth.reset)
   return useCallback(
     (onSignOut?: () => void) => {
       if (onSignOut) {
         onSignOut()
         return
       }
-      auth.reset()
+      resetAuth()
       navigate({ to: '/sign-in', replace: true })
     },
-    [auth, navigate]
+    [resetAuth, navigate]
   )
 }

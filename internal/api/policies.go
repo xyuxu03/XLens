@@ -114,6 +114,7 @@ func (r *Router) listCapabilities(c *gin.Context) {
 		"proxy_configured":   r.svc.ProxyConfigured(),
 		"vuln_configured":    vulnConfigured,
 		"vuln_template_dirs": vulnTemplateDirs,
+		"console":            r.consoleCapabilities(),
 	})
 }
 

@@ -1,0 +1,67 @@
+/*
+ * Motion system
+ * -------------
+ * One shared duration/easing scale for the whole console. Components reference
+ * these tokens instead of hard-coded milliseconds so the interface feels
+ * consistent and `prefers-reduced-motion` can collapse every transition in a
+ * single place.
+ *
+ *   fast    120ms  tooltips, icon fades, hover affordances
+ *   normal  150ms  menus, popovers, tab and colour transitions
+ *   medium  200ms  collapsible content, sidebar width/expand
+ *   slow    220ms  sheets / large slide-in surfaces
+ *
+ * Only ever transition the properties that actually animate. Never use
+ * `transition: all` or a universal `* { transition }` rule: both repaint far
+ * more than they need to and make motion feel mushy.
+ */
+:root {
+  --motion-fast: 120ms;
+  --motion-normal: 150ms;
+  --motion-medium: 200ms;
+  --motion-slow: 220ms;
+
+  --ease-standard: cubic-bezier(0.2, 0, 0, 1);
+  --ease-enter: cubic-bezier(0.05, 0.7, 0.1, 1);
+  --ease-exit: cubic-bezier(0.3, 0, 0.8, 0.15);
+}
+
+/*
+ * Reduced motion: keep the layout stable by collapsing durations rather than
+ * removing transitions outright, and switch off the enter/exit keyframes that
+ * Radix looks up for presence handling.
+ */
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --motion-fast: 1ms;
+    --motion-normal: 1ms;
+    --motion-medium: 1ms;
+    --motion-slow: 1ms;
+  }
+
+  .CollapsibleContent[data-state],
+  [data-slot='dialog-overlay'],
+  [data-slot='dialog-content'],
+  [data-slot='sheet-overlay'],
+  [data-slot='sheet-content'],
+  [data-slot='dropdown-menu-content'],
+  [data-slot='dropdown-menu-sub-content'],
+  [data-slot='popover-content'],
+  [data-slot='tooltip-content'],
+  [data-slot='tabs-trigger'],
+  [data-slot='skeleton'],
+  [data-slot='sidebar-gap'],
+  [data-slot='sidebar-container'],
+  [data-slot='sidebar-rail'],
+  [data-slot='sidebar-menu-button'],
+  [data-slot='sidebar-menu-sub-button'],
+  [data-slot='sidebar-menu-action'] {
+    animation: none !important;
+    transition: none !important;
+  }
+
+  ::view-transition-old(root),
+  ::view-transition-new(root) {
+    animation: none;
+  }
+}

@@ -2,6 +2,7 @@ import { type ReactNode, useState } from 'react'
 import { Link, useLocation } from '@tanstack/react-router'
 import { ChevronRight } from 'lucide-react'
 import { useAuthUserView } from '@/hooks/use-capabilities'
+import { usePrefetchOnHover } from '@/hooks/use-prefetch-on-hover'
 import {
   Collapsible,
   CollapsibleContent,
@@ -36,10 +37,13 @@ import {
 } from './types'
 
 export function NavGroup({ title, items }: NavGroupProps) {
-  const { state, isMobile } = useSidebar()
+  // Subscribe to the sidebar context once for the whole group; children receive
+  // the few values they need as props instead of each running useSidebar().
+  const { state, isMobile, setOpenMobile } = useSidebar()
   const user = useAuthUserView()
-  const href = useLocation({ select: (location) => location.pathname })
+  const pathname = useLocation({ select: (location) => location.pathname })
   const visibleItems = filterNavItemsByRole(items, user?.role)
+  const closeMobileSidebar = () => setOpenMobile(false)
 
   if (!visibleItems.length) return null
 
@@ -51,14 +55,33 @@ export function NavGroup({ title, items }: NavGroupProps) {
           const key = `${item.title}-${item.url}`
 
           if (!item.items)
-            return <SidebarMenuLink key={key} item={item} href={href} />
+            return (
+              <SidebarMenuLink
+                key={key}
+                item={item}
+                href={pathname}
+                onNavigate={closeMobileSidebar}
+              />
+            )
 
           if (state === 'collapsed' && !isMobile)
             return (
-              <SidebarMenuCollapsedDropdown key={key} item={item} href={href} />
+              <SidebarMenuCollapsedDropdown
+                key={key}
+                item={item}
+                href={pathname}
+              />
             )
 
-          return <SidebarMenuCollapsible key={key} item={item} href={href} />
+          return (
+            <SidebarMenuCollapsible
+              key={key}
+              item={item}
+              href={pathname}
+              pathname={pathname}
+              onNavigate={closeMobileSidebar}
+            />
+          )
         })}
       </SidebarMenu>
     </SidebarGroup>
@@ -69,8 +92,16 @@ function NavBadge({ children }: { children: ReactNode }) {
   return <Badge className='rounded-full px-1 py-0 text-xs'>{children}</Badge>
 }
 
-function SidebarMenuLink({ item, href }: { item: NavLink; href: string }) {
-  const { setOpenMobile } = useSidebar()
+function SidebarMenuLink({
+  item,
+  href,
+  onNavigate,
+}: {
+  item: NavLink
+  href: string
+  onNavigate: () => void
+}) {
+  const prefetch = usePrefetchOnHover(String(item.url))
   return (
     <SidebarMenuItem>
       <SidebarMenuButton
@@ -78,7 +109,7 @@ function SidebarMenuLink({ item, href }: { item: NavLink; href: string }) {
         isActive={checkIsActive(href, item)}
         tooltip={item.title}
       >
-        <Link to={item.url} viewTransition onClick={() => setOpenMobile(false)}>
+        <Link {...prefetch} to={item.url} viewTransition onClick={onNavigate}>
           {item.icon && <item.icon />}
           <span>{item.title}</span>
           {item.badge && <NavBadge>{item.badge}</NavBadge>}
@@ -88,15 +119,62 @@ function SidebarMenuLink({ item, href }: { item: NavLink; href: string }) {
   )
 }
 
-function SidebarMenuCollapsible({
+function SidebarSubMenuLink({
+  item,
+  href,
+  onNavigate,
+}: {
+  item: NavCollapsible['items'][number]
+  href: string
+  onNavigate: () => void
+}) {
+  const prefetch = usePrefetchOnHover(String(item.url))
+  return (
+    <SidebarMenuSubButton asChild isActive={checkIsActive(href, item)}>
+      <Link {...prefetch} to={item.url} viewTransition onClick={onNavigate}>
+        {item.icon && <item.icon />}
+        <span>{item.title}</span>
+        {item.badge && <NavBadge>{item.badge}</NavBadge>}
+      </Link>
+    </SidebarMenuSubButton>
+  )
+}
+
+function SidebarDropdownLink({
   item,
   href,
 }: {
-  item: NavCollapsible
+  item: NavCollapsible['items'][number]
   href: string
 }) {
-  const { setOpenMobile } = useSidebar()
-  const pathname = useLocation({ select: (location) => location.pathname })
+  const prefetch = usePrefetchOnHover(String(item.url))
+  return (
+    <DropdownMenuItem asChild>
+      <Link
+        {...prefetch}
+        to={item.url}
+        viewTransition
+        className={`${checkIsActive(href, item) ? 'bg-secondary' : ''}`}
+      >
+        {item.icon && <item.icon />}
+        <span className='max-w-52 text-wrap'>{item.title}</span>
+        {item.badge && <span className='ms-auto text-xs'>{item.badge}</span>}
+      </Link>
+    </DropdownMenuItem>
+  )
+}
+
+function SidebarMenuCollapsible({
+  item,
+  href,
+  pathname,
+  onNavigate,
+}: {
+  item: NavCollapsible
+  href: string
+  pathname: string
+  onNavigate: () => void
+}) {
   const active = checkIsActive(href, item, true)
   // Default the group to its active state, but remember a manual toggle for the
   // current pathname. Deriving the value (instead of syncing in an effect)
@@ -120,27 +198,18 @@ function SidebarMenuCollapsible({
             {item.icon && <item.icon />}
             <span>{item.title}</span>
             {item.badge && <NavBadge>{item.badge}</NavBadge>}
-            <ChevronRight className='ms-auto transition-transform duration-200 group-data-[state=open]/collapsible:rotate-90 rtl:rotate-180' />
+            <ChevronRight className='ms-auto transition-transform duration-[var(--motion-medium)] group-data-[state=open]/collapsible:rotate-90 rtl:rotate-180' />
           </SidebarMenuButton>
         </CollapsibleTrigger>
         <CollapsibleContent className='CollapsibleContent'>
           <SidebarMenuSub>
             {item.items.map((subItem) => (
               <SidebarMenuSubItem key={subItem.title}>
-                <SidebarMenuSubButton
-                  asChild
-                  isActive={checkIsActive(href, subItem)}
-                >
-                  <Link
-                    to={subItem.url}
-                    viewTransition
-                    onClick={() => setOpenMobile(false)}
-                  >
-                    {subItem.icon && <subItem.icon />}
-                    <span>{subItem.title}</span>
-                    {subItem.badge && <NavBadge>{subItem.badge}</NavBadge>}
-                  </Link>
-                </SidebarMenuSubButton>
+                <SidebarSubMenuLink
+                  item={subItem}
+                  href={href}
+                  onNavigate={onNavigate}
+                />
               </SidebarMenuSubItem>
             ))}
           </SidebarMenuSub>
@@ -168,7 +237,7 @@ function SidebarMenuCollapsedDropdown({
             {item.icon && <item.icon />}
             <span>{item.title}</span>
             {item.badge && <NavBadge>{item.badge}</NavBadge>}
-            <ChevronRight className='ms-auto transition-transform duration-200 group-data-[state=open]/collapsible:rotate-90' />
+            <ChevronRight className='ms-auto transition-transform duration-[var(--motion-medium)] group-data-[state=open]/collapsible:rotate-90' />
           </SidebarMenuButton>
         </DropdownMenuTrigger>
         <DropdownMenuContent side='right' align='start' sideOffset={4}>
@@ -177,19 +246,11 @@ function SidebarMenuCollapsedDropdown({
           </DropdownMenuLabel>
           <DropdownMenuSeparator />
           {item.items.map((sub) => (
-            <DropdownMenuItem key={`${sub.title}-${sub.url}`} asChild>
-              <Link
-                to={sub.url}
-                viewTransition
-                className={`${checkIsActive(href, sub) ? 'bg-secondary' : ''}`}
-              >
-                {sub.icon && <sub.icon />}
-                <span className='max-w-52 text-wrap'>{sub.title}</span>
-                {sub.badge && (
-                  <span className='ms-auto text-xs'>{sub.badge}</span>
-                )}
-              </Link>
-            </DropdownMenuItem>
+            <SidebarDropdownLink
+              key={`${sub.title}-${sub.url}`}
+              item={sub}
+              href={href}
+            />
           ))}
         </DropdownMenuContent>
       </DropdownMenu>

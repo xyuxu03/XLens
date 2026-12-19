@@ -106,6 +106,120 @@ export function isScanActive(status?: string | null): boolean {
   return !!status && ACTIVE_STATUSES.has(status)
 }
 
+/** 已知的八种持久状态 */
+export const SCAN_ALL_STATUSES = [
+  'pending',
+  'running',
+  'pausing',
+  'paused',
+  'cancelling',
+  'completed',
+  'failed',
+  'cancelled',
+] as const
+
+export type ScanKnownStatus = (typeof SCAN_ALL_STATUSES)[number]
+
+/** 除主状态页签之外的状态，用于“更多状态”筛选 */
+export const SCAN_MORE_STATUSES = [
+  { value: 'pausing', label: '暂停中' },
+  { value: 'paused', label: '已暂停' },
+  { value: 'cancelling', label: '终止中' },
+  { value: 'cancelled', label: '已取消' },
+] as const
+
+export type ScanMoreStatus = (typeof SCAN_MORE_STATUSES)[number]['value']
+
+/** 统一状态元数据：页面提示、活跃/终态判定与只读保护集中在这里 */
+export type ScanStatusMeta = {
+  label: string
+  active: boolean
+  terminal: boolean
+  hint: string
+}
+
+const STATUS_META: Record<ScanKnownStatus, ScanStatusMeta> = {
+  pending: {
+    label: '等待中',
+    active: true,
+    terminal: false,
+    hint: '等待开始执行，可终止任务。',
+  },
+  running: {
+    label: '进行中',
+    active: true,
+    terminal: false,
+    hint: '正在执行，可暂停或终止，已完成的数据会保留。',
+  },
+  pausing: {
+    label: '暂停请求已受理',
+    active: true,
+    terminal: false,
+    hint: '暂停请求已受理，请等待状态变更，避免重复暂停。',
+  },
+  paused: {
+    label: '已暂停',
+    active: false,
+    terminal: false,
+    hint: '已暂停，保留历史进度，可按服务端允许的操作恢复或终止。',
+  },
+  cancelling: {
+    label: '终止请求已受理',
+    active: true,
+    terminal: false,
+    hint: '终止请求已受理，请等待任务结束，避免重复终止。',
+  },
+  completed: {
+    label: '已完成',
+    active: false,
+    terminal: true,
+    hint: '已完成，可查看最终结果、差异与报告。',
+  },
+  failed: {
+    label: '已失败',
+    active: false,
+    terminal: true,
+    hint: '执行失败，请结合错误信息确认是否需要重试。',
+  },
+  cancelled: {
+    label: '已取消',
+    active: false,
+    terminal: true,
+    hint: '已取消，已产生的部分结果仍可查看。',
+  },
+}
+
+export function isKnownScanStatus(status?: string | null): boolean {
+  return !!status && status in STATUS_META
+}
+
+/** 未知状态返回安全只读元数据，不猜测可用动作 */
+export function scanStatusMeta(status?: string | null): ScanStatusMeta & {
+  known: boolean
+  value: string
+} {
+  if (status && status in STATUS_META) {
+    return {
+      ...STATUS_META[status as ScanKnownStatus],
+      known: true,
+      value: status,
+    }
+  }
+  return {
+    label: status ? `状态暂不可识别（${status}）` : '状态暂不可识别',
+    active: false,
+    terminal: false,
+    hint: '状态暂不可识别，当前仅提供只读查看，请刷新确认。',
+    known: false,
+    value: status ?? '',
+  }
+}
+
+/** 展示用的中文状态文案；未知状态不伪装成任何已知状态 */
+export function scanStatusLabel(status?: string | null): string {
+  return scanStatusMeta(status).label
+}
+
 /** 状态 Tab 的 URL 枚举值（zod 需要非空元组） */
 export const SCAN_STATUS_VALUES = [
   '',
@@ -179,6 +293,54 @@ export function targetSummary(
   return list.length > max ? `${shown} +${list.length - max}` : shown
 }
 
+/** 准确目标总数：优先 compact 的 target_count，旧服务回落到 targets 数组长度 */
+export function scanTargetCount(scan: {
+  target_count?: number
+  targets?: string[]
+}): number | undefined {
+  if (typeof scan.target_count === 'number') return scan.target_count
+  if (Array.isArray(scan.targets)) return scan.targets.length
+  return undefined
+}
+
+/** 目标预览（最多 max 项）：优先 target_preview，旧服务回落到 targets */
+export function scanTargetPreview(
+  scan: { target_preview?: string[]; targets?: string[] },
+  max = 3
+): string[] {
+  const preview =
+    Array.isArray(scan.target_preview) && scan.target_preview.length > 0
+      ? scan.target_preview
+      : Array.isArray(scan.targets)
+        ? scan.targets
+        : []
+  return preview.slice(0, Math.max(0, max))
+}
+
+/**
+ * 以准确总数生成目标摘要：预览只展示前几项，剩余数量按权威总数计算，
+ * 不把当前加载的 200 项当成全部。
+ */
+export function targetPreviewSummary(
+  preview: string[] | undefined | null,
+  total?: number,
+  max = 3
+): string {
+  const list = preview ?? []
+  if (!list.length) {
+    return typeof total === 'number' && total > 0 ? `共 ${total} 个目标` : '—'
+  }
+  const shown = list.slice(0, max)
+  const remaining =
+    typeof total === 'number' && total > shown.length
+      ? total - shown.length
+      : list.length > max
+        ? list.length - max
+        : 0
+  const text = shown.join('、')
+  return remaining > 0 ? `${text} +${remaining}` : text
+}
+
 /** 任务展示名：优先用户命名，否则回落到策略标题，再回落到 `扫描任务 #seq` */
 export function scanDisplayName(
   scan: Pick<Api.Scan.Scan, 'name' | 'pipeline' | 'seq'>,
@@ -221,17 +383,143 @@ export const BATCH_ACTION_LABELS: Record<ScanBatchAction, string> = {
   delete: '删除',
 }
 
-/** 状态可用操作：与后端状态机一致，避免展示必然失败的动作 */
+/** 生命周期动作顺序（与界面按钮顺序一致） */
+const LIFECYCLE_ACTION_ORDER: readonly ScanLifecycleAction[] = [
+  'pause',
+  'resume',
+  'cancel',
+  'retry',
+]
+
+const LIFECYCLE_ACTION_SET = new Set<string>(LIFECYCLE_ACTION_ORDER)
+
+export type ScanKnownAction =
+  | 'view'
+  | 'report'
+  | 'results'
+  | 'diff'
+  | 'events'
+  | 'pause'
+  | 'resume'
+  | 'cancel'
+  | 'retry'
+  | 'restart'
+  | 'delete'
+
+const READ_ACTIONS: readonly ScanKnownAction[] = [
+  'view',
+  'report',
+  'results',
+  'diff',
+  'events',
+]
+
+/** 后端 allowed_actions 与界面共同认可的动作集合 */
+export const SCAN_KNOWN_ACTIONS: readonly ScanKnownAction[] = [
+  ...READ_ACTIONS,
+  'pause',
+  'resume',
+  'cancel',
+  'retry',
+  'restart',
+  'delete',
+]
+
+const MUTATIONS_BY_STATUS: Record<ScanKnownStatus, ScanKnownAction[]> = {
+  pending: ['cancel'],
+  running: ['pause', 'cancel'],
+  pausing: ['cancel'],
+  paused: ['resume', 'cancel'],
+  cancelling: [],
+  failed: ['retry', 'restart', 'delete'],
+  completed: ['restart', 'delete'],
+  cancelled: ['restart', 'delete'],
+}
+
+const KNOWN_ACTION_SET = new Set<string>(SCAN_KNOWN_ACTIONS)
+const READ_ACTION_SET = new Set<string>(READ_ACTIONS)
+
+/**
+ * 状态可用生命周期操作：与后端状态机一致，避免展示必然失败的动作。
+ * - pending: 仅终止（后端不允许暂停尚未开始的任务）
+ * - running: 暂停 + 终止
+ * - pausing: 不重复暂停，仍可终止
+ * - paused: 恢复 + 终止
+ * - cancelling: 不重复终止
+ * - failed: 重试（重新扫描/删除由动作矩阵处理）
+ * - completed / cancelled: 无生命周期动作
+ * - 未知状态: 空（只读）
+ */
 export function lifecycleActionsFor(status: string): ScanLifecycleAction[] {
-  const actions: ScanLifecycleAction[] = []
-  if (status === 'running' || status === 'pending') actions.push('pause')
-  if (status === 'paused') actions.push('resume')
-  if (status === 'failed') actions.push('retry')
-  if (['running', 'paused', 'pending'].includes(status)) actions.push('cancel')
-  return actions
+  if (!isKnownScanStatus(status)) return []
+  const mutations = MUTATIONS_BY_STATUS[status as ScanKnownStatus]
+  return LIFECYCLE_ACTION_ORDER.filter((action) => mutations.includes(action))
+}
+
+/** 按状态推导完整的可用动作（后端 allowed_actions 的本地等价物）。 */
+export function actionsForStatus(status: string): string[] {
+  const read = [...READ_ACTIONS]
+  if (!isKnownScanStatus(status)) return read
+  const mutations = MUTATIONS_BY_STATUS[status as ScanKnownStatus]
+  return [...read, ...mutations]
 }
 
 /** 只有终态任务可以重新扫描 / 删除 */
 export function isTerminalStatus(status: string): boolean {
-  return ['completed', 'failed', 'cancelled'].includes(status)
+  return status === 'completed' || status === 'failed' || status === 'cancelled'
+}
+
+export function isScanLifecycleAction(
+  action: string
+): action is ScanLifecycleAction {
+  return LIFECYCLE_ACTION_SET.has(action)
+}
+
+function dedupeActions(actions: string[]): ScanKnownAction[] {
+  const out: ScanKnownAction[] = []
+  const seen = new Set<string>()
+  for (const action of actions) {
+    if (!KNOWN_ACTION_SET.has(action) || seen.has(action)) continue
+    seen.add(action)
+    out.push(action as ScanKnownAction)
+  }
+  return out
+}
+
+/**
+ * 任务的可用动作。优先使用后端下发的 allowed_actions（过滤未知项），
+ * 缺失时回落到本地状态矩阵；canWrite=false 或未知状态只保留只读动作。
+ */
+export function actionsForScan(
+  scan: Pick<Api.Scan.Scan, 'status' | 'allowed_actions'>,
+  canWrite = true
+): ScanKnownAction[] {
+  if (Array.isArray(scan.allowed_actions)) {
+    const filtered = dedupeActions(scan.allowed_actions)
+    return canWrite
+      ? filtered
+      : filtered.filter((action) => READ_ACTION_SET.has(action))
+  }
+  const read = [...READ_ACTIONS]
+  if (!canWrite) return read
+  if (!isKnownScanStatus(scan.status)) return read
+  const mutations = MUTATIONS_BY_STATUS[scan.status as ScanKnownStatus]
+  return [...read, ...mutations]
+}
+
+/** 结合 allowed_actions 的生命周期动作（保留后端/状态矩阵顺序） */
+export function lifecycleActionsForScan(
+  scan: Pick<Api.Scan.Scan, 'status' | 'allowed_actions'>,
+  canWrite = true
+): ScanLifecycleAction[] {
+  const allowed = new Set<string>(actionsForScan(scan, canWrite))
+  return LIFECYCLE_ACTION_ORDER.filter((action) => allowed.has(action))
+}
+
+export function scanAllowsAction(
+  scan: Pick<Api.Scan.Scan, 'status' | 'allowed_actions'>,
+  action: ScanKnownAction,
+  canWrite = true
+): boolean {
+  return actionsForScan(scan, canWrite).includes(action)
 }

@@ -92,6 +92,7 @@ func (r *Router) Mount(e *gin.Engine) {
 	// Projects.
 	api.POST("/projects", r.createProject)
 	api.GET("/projects", r.listProjects)
+	api.GET("/projects/scan-counts", r.projectScanCounts)
 	api.GET("/projects/:id", r.getProject)
 	api.DELETE("/projects/:id", r.deleteProject)
 	api.PATCH("/projects/:id/scope", r.updateProjectScope)
@@ -114,6 +115,7 @@ func (r *Router) Mount(e *gin.Engine) {
 	api.GET("/strategies", r.listStrategies)
 	api.GET("/dashboard/overview", r.dashboardOverview)
 	api.GET("/events", r.listGlobalEvents)
+	api.GET("/events/stream", r.eventsStream)
 	api.GET("/system/health", r.systemHealth)
 	api.GET("/system/version", r.systemVersion)
 	// Outbound-proxy pool: reads are open to every authenticated principal
@@ -155,6 +157,7 @@ func (r *Router) Mount(e *gin.Engine) {
 	api.POST("/scans/estimate", r.estimateScan)
 	api.POST("/scans/batch", r.batchScans)
 	api.GET("/scans", r.listScans)
+	api.GET("/scans/status-counts", r.scanStatusCounts)
 	api.GET("/scans/:id", r.getScan)
 	api.GET("/scans/:id/summary", r.scanSummary)
 	api.GET("/scans/:id/targets", r.scanTargets)
@@ -168,6 +171,9 @@ func (r *Router) Mount(e *gin.Engine) {
 	api.GET("/scans/:id/diff", r.scanDiff)
 	api.GET("/scans/:id/report", r.scanReport)
 	api.GET("/scans/:id/events", r.scanEvents)
+	api.GET("/scans/:id/events/window", r.scanEventsWindow)
+	api.GET("/scans/:id/observations", r.scanObservations)
+	api.GET("/scans/:id/stream", r.scanStream)
 	// Batches: multi-target submissions fan out into independent scans so a
 	// noisy target cannot block its siblings.
 	api.POST("/batches", r.createBatch)

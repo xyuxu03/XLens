@@ -215,7 +215,7 @@ Stages run in persisted ordinal order and in parallel within a stage; certificat
 | `database.host` / `port` / `user` / `password` / `dbname` | PostgreSQL connection details (DSN auto-generated; or set `database.dsn` directly) |
 | `adapters.nuclei.template_dirs` | Custom template directories; empty uses `data/nuclei/` |
 | `adapters.dnsx.resolvers` | Custom DNS resolvers |
-| `adapters.subfinder.sources` | Passive subdomain sources; disabled by default |
+| `adapters.subfinder.sources` | Passive subdomain sources; defaults to keyless public sources (crtsh / rapiddns / hackertarget / anubis / threatminer); set `[]` to disable |
 | `adapters.runtime_crawl.chrome_path` | Local Chrome/Chromium path; auto-detected when empty |
 | `enrich.github.token` | GitHub code-leak search token (optional) |
 | `enrich.cve.api_key` | NVD CVE API key (optional, raises rate limits only) |

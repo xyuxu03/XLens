@@ -1,5 +1,7 @@
-import { useMemo, useState } from 'react'
+import { lazy, Suspense, useCallback, useMemo, useState } from 'react'
+import { useQueryClient } from '@tanstack/react-query'
 import { getRouteApi } from '@tanstack/react-router'
+import { queryKeys } from '@/api'
 import {
   DatabaseIcon,
   PlayCircleIcon,
@@ -24,23 +26,39 @@ import {
 } from '@/components/ui/select'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Main } from '@/components/layout/main'
-import { PageHeader, QueryState } from '@/components/shared'
+import { LiveStatus, PageHeader, QueryState } from '@/components/shared'
 import { useStrategies } from '@/features/scans/query'
-import { AssetRiskChart } from './components/asset-risk-chart'
+import { useScopeLive } from '@/features/scans/use-scope-live'
 import { AssetTypeList } from './components/asset-type-list'
+import { ChartSkeleton } from './components/chart-skeleton'
 import { RecentScans } from './components/recent-scans'
-import { ScanTrendChart } from './components/scan-trend-chart'
-import { SeverityChart } from './components/severity-chart'
 import { StatCards } from './components/stat-cards'
 import { StatusCards } from './components/status-cards'
-import { SystemHealth } from './components/system-health'
-import { TechnologyChart } from './components/technology-chart'
-import {
-  useDashboardOverview,
-  useDashboardProjects,
-  useSystemHealth,
-} from './query'
+import { SystemHealthSection } from './components/system-health-section'
+import { useDashboardOverview, useDashboardProjects } from './query'
 import { assetTabForType, sumValues, TREND_OPTIONS } from './utils'
+
+// Recharts 体积较大，按需加载；固定高度骨架避免 CLS
+const AssetRiskChart = lazy(() =>
+  import('./components/asset-risk-chart').then((module) => ({
+    default: module.AssetRiskChart,
+  }))
+)
+const ScanTrendChart = lazy(() =>
+  import('./components/scan-trend-chart').then((module) => ({
+    default: module.ScanTrendChart,
+  }))
+)
+const SeverityChart = lazy(() =>
+  import('./components/severity-chart').then((module) => ({
+    default: module.SeverityChart,
+  }))
+)
+const TechnologyChart = lazy(() =>
+  import('./components/technology-chart').then((module) => ({
+    default: module.TechnologyChart,
+  }))
+)
 
 const route = getRouteApi('/_authenticated/dashboard')
 const ALL_PROJECTS = '__all__'
@@ -48,19 +66,25 @@ const ALL_PROJECTS = '__all__'
 export function Dashboard() {
   const search = route.useSearch()
   const navigate = route.useNavigate()
+  const queryClient = useQueryClient()
 
   const projectId = search.project_id ?? ''
   const days = search.days === 30 ? 30 : 7
 
-  const overviewQuery = useDashboardOverview(projectId || undefined, days)
-  const healthQuery = useSystemHealth()
+  const scopeLive = useScopeLive({ projectId: projectId || undefined })
+  const overviewQuery = useDashboardOverview(projectId || undefined, days, {
+    live: scopeLive.isLive,
+  })
   const projectsQuery = useDashboardProjects()
   const strategiesQuery = useStrategies()
   const [isRefreshing, setIsRefreshing] = useState(false)
   const refreshAll = async () => {
     setIsRefreshing(true)
     try {
-      await Promise.allSettled([overviewQuery.refetch(), healthQuery.refetch()])
+      await Promise.allSettled([
+        overviewQuery.refetch(),
+        queryClient.invalidateQueries({ queryKey: queryKeys.system.health() }),
+      ])
     } finally {
       setIsRefreshing(false)
     }
@@ -75,9 +99,36 @@ export function Dashboard() {
     return map
   }, [strategiesQuery.data])
 
-  const counts = overview?.asset_counts ?? {}
-  const statusCounts = overview?.scan_status_counts ?? {}
-  const severityCounts = overview?.severity_counts ?? {}
+  // 稳定引用，避免轮询重渲染时打断 memo / lazy 图表
+  const counts = useMemo(
+    () => overview?.asset_counts ?? {},
+    [overview?.asset_counts]
+  )
+  const statusCounts = useMemo(
+    () => overview?.scan_status_counts ?? {},
+    [overview?.scan_status_counts]
+  )
+  const severityCounts = useMemo(
+    () => overview?.severity_counts ?? {},
+    [overview?.severity_counts]
+  )
+  const assetTrend = useMemo(
+    () => overview?.asset_trend ?? [],
+    [overview?.asset_trend]
+  )
+  const scanTrend = useMemo(
+    () => overview?.scan_trend ?? [],
+    [overview?.scan_trend]
+  )
+  const technologyTop5 = useMemo(
+    () => overview?.technology_top5 ?? [],
+    [overview?.technology_top5]
+  )
+  const recentScans = useMemo(
+    () => overview?.recent_scans ?? [],
+    [overview?.recent_scans]
+  )
+
   const totalAssets = sumValues(counts)
   const scanTotal = sumValues(statusCounts)
   const totalVulns = counts.vulnerability ?? 0
@@ -97,33 +148,51 @@ export function Dashboard() {
     })
   }
 
-  const drillScans = (status?: Api.Scan.ScanStatus) => {
-    void navigate({
-      to: '/scans',
-      search: {
-        status: status ?? '',
-        project_id: projectId || undefined,
-      },
-    })
-  }
+  const drillScans = useCallback(
+    (status?: Api.Scan.ScanStatus) => {
+      void navigate({
+        to: '/scans',
+        search: {
+          status: status ?? '',
+          project_id: projectId || undefined,
+        },
+        viewTransition: true,
+      })
+    },
+    [navigate, projectId]
+  )
 
-  const drillAsset = (type: string, severity?: string) => {
-    void navigate({
-      to: '/assets',
-      search: {
-        tab: assetTabForType(type),
-        project_id: projectId || undefined,
-        severity: severity ?? '',
-      },
-    })
-  }
+  const drillAsset = useCallback(
+    (type: string, severity?: string) => {
+      void navigate({
+        to: '/assets',
+        search: {
+          tab: assetTabForType(type),
+          project_id: projectId || undefined,
+          severity: severity ?? '',
+        },
+        viewTransition: true,
+      })
+    },
+    [navigate, projectId]
+  )
 
-  const openAssets = () => {
+  const openAssets = useCallback(() => {
     void navigate({
       to: '/assets',
       search: { project_id: projectId || undefined },
+      viewTransition: true,
     })
-  }
+  }, [navigate, projectId])
+
+  const drillSeverity = useCallback(
+    (severity: string) => drillAsset('vulnerability', severity),
+    [drillAsset]
+  )
+  const drillTechnology = useCallback(
+    () => drillAsset('technology'),
+    [drillAsset]
+  )
 
   const stats = [
     {
@@ -168,6 +237,13 @@ export function Dashboard() {
         description='资产、任务与漏洞风险实时概览'
         actions={
           <>
+            {scopeLive.enabled || scopeLive.state !== 'disabled' ? (
+              <LiveStatus
+                state={scopeLive.state}
+                lastSyncedAt={scopeLive.lastSyncedAt}
+                onRetry={scopeLive.retry}
+              />
+            ) : null}
             <Select
               value={projectId || ALL_PROJECTS}
               onValueChange={(value) =>
@@ -243,11 +319,23 @@ export function Dashboard() {
             <CardContent className='grid gap-6 lg:grid-cols-2'>
               <section className='min-w-0'>
                 <h3 className='mb-1 text-sm font-medium'>资产 / 风险</h3>
-                <AssetRiskChart data={overview?.asset_trend ?? []} />
+                <Suspense
+                  fallback={
+                    <ChartSkeleton height={260} label='资产风险图表加载中' />
+                  }
+                >
+                  <AssetRiskChart data={assetTrend} />
+                </Suspense>
               </section>
               <section className='min-w-0 lg:border-s lg:ps-6'>
                 <h3 className='mb-1 text-sm font-medium'>任务趋势</h3>
-                <ScanTrendChart data={overview?.scan_trend ?? []} />
+                <Suspense
+                  fallback={
+                    <ChartSkeleton height={260} label='任务趋势图表加载中' />
+                  }
+                >
+                  <ScanTrendChart data={scanTrend} />
+                </Suspense>
               </section>
             </CardContent>
           </Card>
@@ -255,7 +343,7 @@ export function Dashboard() {
           <div className='grid gap-4 lg:grid-cols-3'>
             <div className='lg:col-span-2'>
               <RecentScans
-                scans={overview?.recent_scans ?? []}
+                scans={recentScans}
                 strategyTitles={strategyTitles}
               />
             </div>
@@ -272,17 +360,29 @@ export function Dashboard() {
             <CardContent className='grid gap-6 lg:grid-cols-3'>
               <section className='min-w-0'>
                 <h3 className='mb-1 text-sm font-medium'>漏洞严重度</h3>
-                <SeverityChart
-                  counts={severityCounts}
-                  onSelect={(severity) => drillAsset('vulnerability', severity)}
-                />
+                <Suspense
+                  fallback={
+                    <ChartSkeleton height={220} label='漏洞严重度图表加载中' />
+                  }
+                >
+                  <SeverityChart
+                    counts={severityCounts}
+                    onSelect={drillSeverity}
+                  />
+                </Suspense>
               </section>
               <section className='min-w-0 lg:border-s lg:ps-6'>
                 <h3 className='mb-1 text-sm font-medium'>Web 指纹 TOP 5</h3>
-                <TechnologyChart
-                  data={overview?.technology_top5 ?? []}
-                  onSelect={() => drillAsset('technology')}
-                />
+                <Suspense
+                  fallback={
+                    <ChartSkeleton height={220} label='Web 指纹图表加载中' />
+                  }
+                >
+                  <TechnologyChart
+                    data={technologyTop5}
+                    onSelect={drillTechnology}
+                  />
+                </Suspense>
               </section>
               <section className='min-w-0 lg:border-s lg:ps-6'>
                 <h3 className='mb-1 text-sm font-medium'>资产类型</h3>
@@ -295,10 +395,7 @@ export function Dashboard() {
             </CardContent>
           </Card>
 
-          <SystemHealth
-            health={healthQuery.data}
-            isLoading={healthQuery.isLoading}
-          />
+          <SystemHealthSection live={scopeLive.isLive} />
         </div>
       </QueryState>
     </Main>

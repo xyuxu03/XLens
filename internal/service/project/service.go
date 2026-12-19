@@ -37,6 +37,9 @@ type ProjectService struct {
 	// cleanup runs only after a successful atomic delete. The composition root
 	// can use it to remove non-database artifacts such as screenshots.
 	cleanup func(context.Context, string)
+	// onProjectChange wakes realtime scope subscribers after a committed
+	// project mutation. Nil-safe; must be fast.
+	onProjectChange func(projectID string)
 }
 
 type atomicProjectDeleteStore interface {
@@ -62,6 +65,19 @@ func (s *ProjectService) WithAudit(a *platform.AuditService) *ProjectService {
 func (s *ProjectService) WithProxies(p *platform.ProxyService) *ProjectService {
 	s.proxies = p
 	return s
+}
+
+// WithOnProjectChange registers a best-effort post-commit notification hook
+// (the realtime hub). It runs synchronously and must be fast.
+func (s *ProjectService) WithOnProjectChange(fn func(projectID string)) *ProjectService {
+	s.onProjectChange = fn
+	return s
+}
+
+func (s *ProjectService) notifyProjectChange(projectID string) {
+	if s.onProjectChange != nil {
+		s.onProjectChange(projectID)
+	}
 }
 
 // WithDeleteCleanup registers cleanup for artifacts outside the DB transaction
@@ -125,6 +141,7 @@ func (s *ProjectService) Create(ctx context.Context, req CreateProjectRequest) (
 		return nil, err
 	}
 	s.audit.Record(ctx, audit.ActionProjectCreated, "project", p.ID, p.Name)
+	s.notifyProjectChange(p.ID)
 	return p, nil
 }
 
@@ -188,6 +205,7 @@ func (s *ProjectService) Delete(ctx context.Context, ref string) error {
 			s.cleanup(context.WithoutCancel(ctx), p.ID)
 		}
 		s.audit.Record(ctx, audit.ActionProjectDeleted, "project", p.ID, p.Name)
+		s.notifyProjectChange(p.ID)
 		return nil
 	}
 	// Lightweight alternative stores used by embedders/tests may not expose the
@@ -215,6 +233,7 @@ func (s *ProjectService) Delete(ctx context.Context, ref string) error {
 		s.cleanup(context.WithoutCancel(ctx), p.ID)
 	}
 	s.audit.Record(ctx, audit.ActionProjectDeleted, "project", p.ID, p.Name)
+	s.notifyProjectChange(p.ID)
 	return nil
 }
 
@@ -232,6 +251,7 @@ func (s *ProjectService) UpdateScope(ctx context.Context, id string, domains, ci
 	}
 	s.audit.Record(ctx, audit.ActionScopeUpdated, "project", p.ID,
 		fmt.Sprintf("domains=%d cidrs=%d", len(domains), len(cidrs)))
+	s.notifyProjectChange(p.ID)
 	return s.projects.GetProject(ctx, p.ID)
 }
 
@@ -259,6 +279,7 @@ func (s *ProjectService) UpdateGroup(ctx context.Context, id, group string) (*as
 	}
 	p.Group = group
 	s.audit.Record(ctx, "project_group_updated", "project", p.ID, group)
+	s.notifyProjectChange(p.ID)
 	return p, nil
 }
 
@@ -276,6 +297,7 @@ func (s *ProjectService) UpdateEgress(ctx context.Context, id string, egress map
 		return nil, err
 	}
 	s.audit.Record(ctx, audit.ActionEgressUpdated, "project", p.ID, egressSummary(egress))
+	s.notifyProjectChange(p.ID)
 	return s.projects.GetProject(ctx, p.ID)
 }
 
@@ -309,6 +331,7 @@ func (s *ProjectService) UpdateAuth(ctx context.Context, id string, auth map[str
 		detail = fmt.Sprintf("headers=%d", len(hdrs))
 	}
 	s.audit.Record(ctx, audit.ActionAuthUpdated, "project", p.ID, detail)
+	s.notifyProjectChange(p.ID)
 	return s.projects.GetProject(ctx, p.ID)
 }
 

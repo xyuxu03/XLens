@@ -173,6 +173,7 @@ export function AssetRiskCruise({
       await navigate({
         to: '/scans/$scanId',
         params: { scanId: String(result.scan.seq) },
+        viewTransition: true,
       })
     } catch (error) {
       toast.error(getErrorMessage(error, '风险巡航创建失败'))

@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { getRouteApi } from '@tanstack/react-router'
 import { RotateCwIcon, SlidersHorizontalIcon } from 'lucide-react'
 import { toast } from 'sonner'
@@ -79,6 +79,19 @@ export function Assets() {
   const [detailAsset, setDetailAsset] = useState<Api.Asset.Asset | null>(null)
   const [riskOpen, setRiskOpen] = useState(false)
   const [rowSelection, setRowSelection] = useState<Record<string, boolean>>({})
+
+  // A project/dimension/filter/page change invalidates the previous scope:
+  // drop row selection and any open sheet so bulk actions never target rows
+  // that are no longer visible or belong to another project.
+  const scopeKey = `${dimension.key}|${projectId}|${q}|${severity}|${since}|${includeSuppressed}|${search.f ?? ''}|${page}|${pageSize}`
+  useEffect(() => {
+    // Resetting interaction state is the purpose of a scope change.
+    /* eslint-disable react-hooks/set-state-in-effect */
+    setRowSelection({})
+    setDetailAsset(null)
+    setRiskOpen(false)
+    /* eslint-enable react-hooks/set-state-in-effect */
+  }, [scopeKey])
 
   const queryParams = useMemo(
     () =>

@@ -31,13 +31,39 @@ const (
 const reportAssetLimit = 1000
 
 // ScanReport is the structured report of one scan (the JSON format body).
+//
+// Total/included/truncated triples state the scope of each section
+// independently: an aggregate count describes the whole scan, while the
+// included slice is the bounded detail preview. Assets/observations/new assets
+// each carry their own range so a truncated preview is never mistaken for a
+// complete total.
 type ScanReport struct {
-	GeneratedAt  time.Time            `json:"generated_at"`
+	GeneratedAt time.Time `json:"generated_at"`
+	// SnapshotAt is the moment the read queries were issued; ScanActive marks a
+	// still-running scan whose numbers are a moving snapshot.
+	SnapshotAt   time.Time            `json:"snapshot_at"`
+	ScanActive   bool                 `json:"scan_active"`
 	Scan         *ScanDetail          `json:"scan"`
 	NewAssets    *ScanDiff            `json:"new_assets"`
 	Assets       []*asset.Asset       `json:"assets"`
 	Observations []*model.Observation `json:"observations"`
 	AssetCounts  map[string]int       `json:"asset_counts"`
+
+	AssetsTotal           int  `json:"assets_total"`
+	AssetsIncluded        int  `json:"assets_included"`
+	AssetsTruncated       bool `json:"assets_truncated"`
+	ObservationsTotal     int  `json:"observations_total"`
+	ObservationsIncluded  int  `json:"observations_included"`
+	ObservationsTruncated bool `json:"observations_truncated"`
+	// ObservationsTotalAvailable is false when the aggregate count query
+	// failed; ObservationsTotal then only carries the bounded preview size
+	// (never presented as an authoritative total).
+	ObservationsTotalAvailable bool `json:"observations_total_available"`
+	TargetsTotal               int  `json:"targets_total"`
+	TargetsIncluded            int  `json:"targets_included"`
+	TargetsTruncated           bool `json:"targets_truncated"`
+	// TargetsTotalAvailable is false when the target-set metadata read failed.
+	TargetsTotalAvailable bool `json:"targets_total_available"`
 }
 
 // ReportOutput is a rendered report ready for download.
@@ -78,8 +104,9 @@ func NormalizeReportFormat(in string) (string, error) {
 }
 
 // Report builds and renders the export report of one scan (full id or public
-// seq). All sections reuse the existing query surfaces (Get/Diff/Results);
-// no new storage paths.
+// seq). All sections reuse the existing query surfaces (Get/Diff/Results); the
+// category total is the same aggregate Summary uses, so it is never derived
+// from the bounded detail page.
 func (s *ScanService) Report(ctx context.Context, ref, format string, opts ...ReportOption) (*ReportOutput, error) {
 	var ro reportOpts
 	for _, o := range opts {
@@ -100,22 +127,63 @@ func (s *ScanService) Report(ctx context.Context, ref, format string, opts ...Re
 	if err != nil {
 		return nil, err
 	}
-	results, err := s.Results(ctx, detail.ID, "", reportAssetLimit, 0, false)
+	results, err := s.Results(ctx, detail.ID, "", reportAssetLimit, 0, false, true)
 	if err != nil {
 		return nil, err
 	}
 
-	counts := map[string]int{}
-	for _, a := range results.Assets {
-		counts[string(a.Type)]++
+	// Category totals come from the same aggregate query as Summary: the full
+	// scan scope, not the bounded detail page.
+	countsRaw, err := contract.CountAssetsByTypeQuery(ctx, s.queries, asset.AssetQuery{ProjectID: detail.ProjectID, ScanID: detail.ID})
+	if err != nil {
+		return nil, err
 	}
+	counts := make(map[string]int, len(countsRaw))
+	assetsTotal := 0
+	for t, n := range countsRaw {
+		counts[string(t)] = n
+		assetsTotal += n
+	}
+	observationsTotal := len(results.Observations)
+	observationsTotalAvailable := false
+	if n, err := s.countObservations(ctx, model.ObservationQuery{ScanID: detail.ID}); err == nil {
+		observationsTotal = n
+		observationsTotalAvailable = true
+	} else if s.log != nil {
+		s.log.Warn("report: count observations failed", "scan", detail.ID, "err", err)
+	}
+	targetsTotal := len(detail.Targets)
+	targetsTotalAvailable := false
+	if detail.TargetSetID == "" {
+		targetsTotal = 0
+		targetsTotalAvailable = true
+	} else if set, err := s.store.GetTargetSet(ctx, detail.TargetSetID); err == nil && set != nil {
+		targetsTotal = set.Count
+		targetsTotalAvailable = true
+	} else if s.log != nil {
+		s.log.Warn("report: read target set failed", "scan", detail.ID, "target_set", detail.TargetSetID, "err", err)
+	}
+	now := s.now()
 	rep := &ScanReport{
-		GeneratedAt:  s.now(),
-		Scan:         detail,
-		NewAssets:    diff,
-		Assets:       results.Assets,
-		Observations: results.Observations,
-		AssetCounts:  counts,
+		GeneratedAt:                now,
+		SnapshotAt:                 now,
+		ScanActive:                 !detail.Status.Terminal(),
+		Scan:                       detail,
+		NewAssets:                  diff,
+		Assets:                     results.Assets,
+		Observations:               results.Observations,
+		AssetCounts:                counts,
+		AssetsTotal:                assetsTotal,
+		AssetsIncluded:             len(results.Assets),
+		AssetsTruncated:            assetsTotal > len(results.Assets),
+		ObservationsTotal:          observationsTotal,
+		ObservationsIncluded:       len(results.Observations),
+		ObservationsTruncated:      observationsTotalAvailable && observationsTotal > len(results.Observations),
+		ObservationsTotalAvailable: observationsTotalAvailable,
+		TargetsTotal:               targetsTotal,
+		TargetsIncluded:            len(detail.Targets),
+		TargetsTruncated:           targetsTotalAvailable && targetsTotal > len(detail.Targets),
+		TargetsTotalAvailable:      targetsTotalAvailable,
 	}
 	// Viewer-scoped masking happens before rendering so all three formats
 	// (json/md/html) carry the same masked view.
@@ -194,6 +262,21 @@ func sortedKeys(m map[string]int) []string {
 	return keys
 }
 
+// truncNote renders the "，仅展示前 N 项" suffix for a truncated section.
+func truncNote(truncated bool) string {
+	if truncated {
+		return "，仅展示预览"
+	}
+	return ""
+}
+
+func totalText(total int, available bool, unit string) string {
+	if !available {
+		return "总数暂不可用"
+	}
+	return fmt.Sprintf("%d %s", total, unit)
+}
+
 func renderReportMarkdown(rep *ScanReport) ([]byte, error) {
 	sc := rep.Scan
 	var b strings.Builder
@@ -206,6 +289,13 @@ func renderReportMarkdown(rep *ScanReport) ([]byte, error) {
 	w("- **创建时间**：%s\n", fmtTime(sc.CreatedAt))
 	w("- **开始 / 结束**：%s / %s\n", fmtTimePtr(sc.StartedAt), fmtTimePtr(sc.FinishedAt))
 	w("- **发现（findings）**：%d　进度：%d/%d　失败：%d\n", sc.Progress.Findings, sc.Progress.Settled(), sc.Progress.TotalJobs, sc.Progress.Failed)
+	w("- **覆盖范围**：目标 %s（明细 %d 个%s）；资产 %d 个（明细 %d 个%s）；观测 %s（明细 %d 条%s）\n",
+		totalText(rep.TargetsTotal, rep.TargetsTotalAvailable, "个"), rep.TargetsIncluded, truncNote(rep.TargetsTruncated),
+		rep.AssetsTotal, rep.AssetsIncluded, truncNote(rep.AssetsTruncated),
+		totalText(rep.ObservationsTotal, rep.ObservationsTotalAvailable, "条"), rep.ObservationsIncluded, truncNote(rep.ObservationsTruncated))
+	if rep.ScanActive {
+		w("- **快照时刻**：%s（任务进行中，统计为当前快照）\n", fmtTime(rep.SnapshotAt))
+	}
 	if sc.Error != "" {
 		w("- **错误**：%s\n", sc.Error)
 	}
@@ -235,33 +325,46 @@ func renderReportMarkdown(rep *ScanReport) ([]byte, error) {
 	}
 
 	if rep.NewAssets != nil && rep.NewAssets.Total > 0 {
-		w("## 本次新增资产（%d 项）\n\n", rep.NewAssets.Total)
+		w("## 本次新增资产（共 %d 项，展示前 %d 项）\n\n", rep.NewAssets.Total, len(rep.NewAssets.Assets))
 		for _, a := range rep.NewAssets.Assets {
 			w("- %s %s\n", a.Type, a.Value)
+		}
+		if rep.NewAssets.Truncated {
+			w("\n> 明细已截断：共 %d 项，仅展示前 %d 项。\n", rep.NewAssets.Total, len(rep.NewAssets.Assets))
 		}
 		w("\n")
 	}
 
 	if len(rep.Assets) > 0 {
-		w("## 资产明细（前 %d 项）\n\n", len(rep.Assets))
+		w("## 资产明细（共 %d 项，展示前 %d 项）\n\n", rep.AssetsTotal, len(rep.Assets))
 		w("| 类型 | 值 | 首次发现 |\n|---|---|---|\n")
 		for _, a := range rep.Assets {
 			w("%s\n", mdRow(string(a.Type), a.Value, fmtTime(a.FirstSeen)))
+		}
+		if rep.AssetsTruncated {
+			w("\n> 明细已截断：共 %d 项，仅展示前 %d 项。\n", rep.AssetsTotal, len(rep.Assets))
 		}
 		w("\n")
 	}
 
 	if len(rep.Observations) > 0 {
-		w("## 观测时间线（前 %d 条）\n\n", len(rep.Observations))
+		if rep.ObservationsTotalAvailable {
+			w("## 观测时间线（共 %d 条，展示前 %d 条）\n\n", rep.ObservationsTotal, len(rep.Observations))
+		} else {
+			w("## 观测时间线（明细 %d 条，总数暂不可用）\n\n", len(rep.Observations))
+		}
 		w("| 时间 | 能力 | 主体 | 状态 |\n|---|---|---|---|\n")
 		for _, o := range rep.Observations {
 			w("%s\n", mdRow(fmtTime(o.ObservedAt), o.Capability,
 				string(o.SubjectType)+" "+o.SubjectValue, o.State))
 		}
+		if rep.ObservationsTruncated {
+			w("\n> 时间线已截断：共 %d 条，仅展示前 %d 条。\n", rep.ObservationsTotal, len(rep.Observations))
+		}
 		w("\n")
 	}
 
-	w("---\n\n*报告生成时间：%s（XLens）*\n", fmtTime(rep.GeneratedAt))
+	w("---\n\n*报告生成时间：%s；数据快照：%s（XLens）*\n", fmtTime(rep.GeneratedAt), fmtTime(rep.SnapshotAt))
 	return []byte(b.String()), nil
 }
 
@@ -302,7 +405,11 @@ var reportHTMLTemplate = template.Must(template.New("report").Parse(`<!DOCTYPE h
   创建 {{.Created}} · 开始 {{.Started}} · 结束 {{.Finished}}<br>
   findings <strong>{{.Scan.Progress.Findings}}</strong> ·
   进度 {{.Scan.Progress.Settled}}/{{.Scan.Progress.TotalJobs}} ·
-  失败 {{.Scan.Progress.Failed}}
+  失败 {{.Scan.Progress.Failed}}<br>
+  覆盖范围：目标 {{if .TargetsTotalAvailable}}{{.TargetsTotal}}{{else}}总数暂不可用{{end}}（明细 {{.TargetsIncluded}}）·
+  资产 {{.AssetsTotal}}（明细 {{.AssetsIncluded}}）·
+  观测 {{if .ObservationsTotalAvailable}}{{.ObservationsTotal}}{{else}}总数暂不可用{{end}}（明细 {{.ObservationsIncluded}}）
+  {{if .ScanActive}}<br>快照时刻 {{.SnapshotAt}}（任务进行中，统计为当前快照）{{end}}
 </p>
 {{if .Scan.Error}}<p><strong>错误：</strong>{{.Scan.Error}}</p>{{end}}
 
@@ -321,27 +428,30 @@ var reportHTMLTemplate = template.Must(template.New("report").Parse(`<!DOCTYPE h
 {{end}}
 
 {{if .NewAssets}}
-<h2>本次新增资产（{{.NewAssets.Total}} 项）</h2>
+<h2>本次新增资产（共 {{.NewAssets.Total}} 项，展示前 {{.NewAssets.Included}} 项）</h2>
 <ul>
 {{range .NewAssets.Assets}}<li>{{.Type}} {{.Value}}</li>
 {{end}}</ul>
+{{if .NewAssets.Truncated}}<p class="meta">明细已截断：共 {{.NewAssets.Total}} 项，仅展示前 {{.NewAssets.Included}} 项。</p>{{end}}
 {{end}}
 
 {{if .Assets}}
-<h2>资产明细（前 {{.AssetLen}} 项）</h2>
+<h2>资产明细（共 {{.AssetsTotal}} 项，展示前 {{.AssetLen}} 项）</h2>
 <table><tr><th>类型</th><th>值</th><th>首次发现</th></tr>
 {{range .Assets}}<tr><td>{{.Type}}</td><td>{{.Value}}</td><td>{{.FirstSeen.Local.Format "2006-01-02 15:04:05"}}</td></tr>
 {{end}}</table>
+{{if .AssetsTruncated}}<p class="meta">明细已截断：共 {{.AssetsTotal}} 项，仅展示前 {{.AssetLen}} 项。</p>{{end}}
 {{end}}
 
 {{if .Observations}}
-<h2>观测时间线（前 {{.ObsLen}} 条）</h2>
+<h2>观测时间线（{{if .ObservationsTotalAvailable}}共 {{.ObservationsTotal}} 条，展示前 {{.ObsLen}} 条{{else}}明细 {{.ObsLen}} 条，总数暂不可用{{end}}）</h2>
 <table><tr><th>时间</th><th>能力</th><th>主体</th><th>状态</th></tr>
 {{range .Observations}}<tr><td>{{.ObservedAt.Local.Format "2006-01-02 15:04:05"}}</td><td>{{.Capability}}</td><td>{{.SubjectType}} {{.SubjectValue}}</td><td>{{.State}}</td></tr>
 {{end}}</table>
+{{if .ObservationsTruncated}}<p class="meta">时间线已截断：共 {{.ObservationsTotal}} 条，仅展示前 {{.ObsLen}} 条。</p>{{end}}
 {{end}}
 
-<footer>报告生成时间：{{.GeneratedAt}} · XLens</footer>
+<footer>报告生成时间：{{.GeneratedAt}} · 数据快照：{{.SnapshotAt}} · XLens</footer>
 </div></body></html>
 `))
 
@@ -362,23 +472,50 @@ type reportHTMLModel struct {
 	Started      string
 	Finished     string
 	GeneratedAt  string
+	SnapshotAt   string
+	ScanActive   bool
+
+	AssetsTotal                int
+	AssetsIncluded             int
+	AssetsTruncated            bool
+	ObservationsTotal          int
+	ObservationsIncluded       int
+	ObservationsTruncated      bool
+	ObservationsTotalAvailable bool
+	TargetsTotal               int
+	TargetsIncluded            int
+	TargetsTruncated           bool
+	TargetsTotalAvailable      bool
 }
 
 func renderReportHTML(rep *ScanReport) ([]byte, error) {
 	m := reportHTMLModel{
-		Scan:         rep.Scan,
-		Stages:       rep.Scan.Stages,
-		NewAssets:    rep.NewAssets,
-		Assets:       rep.Assets,
-		Observations: rep.Observations,
-		Counts:       rep.AssetCounts,
-		CountKeys:    sortedKeys(rep.AssetCounts),
-		AssetLen:     len(rep.Assets),
-		ObsLen:       len(rep.Observations),
-		Created:      fmtTime(rep.Scan.CreatedAt),
-		Started:      fmtTimePtr(rep.Scan.StartedAt),
-		Finished:     fmtTimePtr(rep.Scan.FinishedAt),
-		GeneratedAt:  fmtTime(rep.GeneratedAt),
+		Scan:                       rep.Scan,
+		Stages:                     rep.Scan.Stages,
+		NewAssets:                  rep.NewAssets,
+		Assets:                     rep.Assets,
+		Observations:               rep.Observations,
+		Counts:                     rep.AssetCounts,
+		CountKeys:                  sortedKeys(rep.AssetCounts),
+		AssetLen:                   len(rep.Assets),
+		ObsLen:                     len(rep.Observations),
+		Created:                    fmtTime(rep.Scan.CreatedAt),
+		Started:                    fmtTimePtr(rep.Scan.StartedAt),
+		Finished:                   fmtTimePtr(rep.Scan.FinishedAt),
+		GeneratedAt:                fmtTime(rep.GeneratedAt),
+		SnapshotAt:                 fmtTime(rep.SnapshotAt),
+		ScanActive:                 rep.ScanActive,
+		AssetsTotal:                rep.AssetsTotal,
+		AssetsIncluded:             rep.AssetsIncluded,
+		AssetsTruncated:            rep.AssetsTruncated,
+		ObservationsTotal:          rep.ObservationsTotal,
+		ObservationsIncluded:       rep.ObservationsIncluded,
+		ObservationsTruncated:      rep.ObservationsTruncated,
+		ObservationsTotalAvailable: rep.ObservationsTotalAvailable,
+		TargetsTotal:               rep.TargetsTotal,
+		TargetsIncluded:            rep.TargetsIncluded,
+		TargetsTruncated:           rep.TargetsTruncated,
+		TargetsTotalAvailable:      rep.TargetsTotalAvailable,
 	}
 	for _, n := range rep.AssetCounts {
 		m.AssetTotal += n

@@ -7,6 +7,7 @@ type ScansStatusTabsProps = {
   value: ScanStatusTab
   counts: ScanStatusCounts
   isLoading?: boolean
+  isError?: boolean
   onChange: (value: ScanStatusTab) => void
 }
 
@@ -15,6 +16,7 @@ export function ScansStatusTabs({
   value,
   counts,
   isLoading,
+  isError = false,
   onChange,
 }: ScansStatusTabsProps) {
   return (
@@ -26,7 +28,8 @@ export function ScansStatusTabs({
     >
       <TabsList className='h-auto w-full flex-wrap justify-start gap-1 p-1'>
         {SCAN_STATUS_TABS.map((tab) => {
-          const count = counts[tab.value === '' ? 'all' : tab.value]
+          const key = tab.value === '' ? 'all' : tab.value
+          const count = counts[key]
           return (
             <TabsTrigger
               key={tab.value || 'all'}
@@ -36,6 +39,13 @@ export function ScansStatusTabs({
               {tab.label}
               {isLoading ? (
                 <Skeleton className='h-4 w-6 rounded-sm' />
+              ) : isError || count === undefined ? (
+                <span
+                  className='rounded-sm bg-muted px-1.5 font-mono text-xs text-muted-foreground'
+                  title='状态统计暂不可用'
+                >
+                  —
+                </span>
               ) : (
                 <span className='rounded-sm bg-muted px-1.5 font-mono text-xs text-muted-foreground tabular-nums'>
                   {count.toLocaleString('zh-CN')}

@@ -76,8 +76,11 @@ type Scheduler struct {
 	// detached goroutine so enrichment (screenshots, notifications) cannot
 	// stall the control loop.
 	onScanComplete func(context.Context, string)
-	runCtx         context.Context
-	hooks          sync.WaitGroup
+	// onScanChange is a fast post-commit notification (realtime hub) fired
+	// after scan status transitions so subscribers converge immediately.
+	onScanChange func(string)
+	runCtx       context.Context
+	hooks        sync.WaitGroup
 }
 
 // New builds a Scheduler.
@@ -114,6 +117,19 @@ func (s *Scheduler) WithIDs(f func() string) *Scheduler      { s.newID = f; retu
 func (s *Scheduler) WithOnScanComplete(f func(context.Context, string)) *Scheduler {
 	s.onScanComplete = f
 	return s
+}
+
+// WithOnScanChange registers a fast post-commit status-change hook (realtime
+// hub notification). It runs synchronously and must not block.
+func (s *Scheduler) WithOnScanChange(f func(string)) *Scheduler {
+	s.onScanChange = f
+	return s
+}
+
+func (s *Scheduler) notifyScanChange(scanID string) {
+	if s.onScanChange != nil && scanID != "" {
+		s.onScanChange(scanID)
+	}
 }
 
 // WithCancels injects the shared job-cancel registry (used by the worker pool).

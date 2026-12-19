@@ -1,8 +1,8 @@
-import { CircleAlertIcon, InboxIcon, RotateCcwIcon } from 'lucide-react'
 import { cn } from '@/lib/utils'
-import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
-import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
+import { EmptyState } from './empty-state'
+import { ErrorState } from './error-state'
+import { RefreshIndicator } from './refresh-indicator'
 
 type QueryStateProps = {
   isLoading?: boolean
@@ -17,29 +17,21 @@ type QueryStateProps = {
   onRetry?: () => void
   /** Custom skeleton shown while loading; defaults to three placeholder rows. */
   loading?: React.ReactNode
+  /** Shows a lightweight, non-blocking refresh hint above the children. */
+  isFetching?: boolean
+  refreshingLabel?: string
   className?: string
   /** Content rendered when the query is neither loading, errored nor empty. */
   children?: React.ReactNode
-}
-
-function getErrorMessage(error: unknown): string | undefined {
-  if (!error) return undefined
-  if (typeof error === 'string') return error
-  if (error instanceof Error && error.message) return error.message
-  if (
-    typeof error === 'object' &&
-    'message' in error &&
-    typeof (error as { message: unknown }).message === 'string'
-  ) {
-    return (error as { message: string }).message
-  }
-  return undefined
 }
 
 /**
  * Shared render switch for query results: skeleton while loading, an error
  * alert with retry on failure, an empty state when there is no data, and the
  * children otherwise.
+ *
+ * Background refreshes keep the previous children mounted and only add a polite
+ * refresh indicator, so pagination/filters never flash the full skeleton.
  */
 export function QueryState({
   isLoading = false,
@@ -52,6 +44,8 @@ export function QueryState({
   retryLabel = '重试',
   onRetry,
   loading,
+  isFetching = false,
+  refreshingLabel = '正在刷新…',
   className,
   children,
 }: QueryStateProps) {
@@ -75,50 +69,33 @@ export function QueryState({
   }
 
   if (isError) {
-    const message = getErrorMessage(error)
     return (
-      <Alert
-        variant='destructive'
-        data-slot='query-state-error'
+      <ErrorState
         className={className}
-      >
-        <CircleAlertIcon />
-        <AlertTitle>{errorTitle}</AlertTitle>
-        <AlertDescription className='flex flex-col items-start gap-2'>
-          {message && <span className='break-words'>{message}</span>}
-          {onRetry && (
-            <Button variant='outline' size='sm' onClick={onRetry}>
-              <RotateCcwIcon aria-hidden='true' />
-              {retryLabel}
-            </Button>
-          )}
-        </AlertDescription>
-      </Alert>
+        error={error}
+        title={errorTitle}
+        retryLabel={retryLabel}
+        onRetry={onRetry}
+      />
     )
   }
 
   if (isEmpty) {
     return (
-      <div
-        data-slot='query-state-empty'
-        className={cn(
-          'flex flex-col items-center justify-center gap-1.5 rounded-lg border border-dashed px-6 py-12 text-center',
-          className
-        )}
-      >
-        <InboxIcon
-          aria-hidden='true'
-          className='size-8 text-muted-foreground/60'
-        />
-        <p className='text-sm font-medium'>{emptyTitle}</p>
-        {emptyDescription != null && (
-          <p className='max-w-sm text-sm text-balance text-muted-foreground'>
-            {emptyDescription}
-          </p>
-        )}
-      </div>
+      <EmptyState
+        className={className}
+        title={emptyTitle}
+        description={emptyDescription}
+      />
     )
   }
 
-  return <>{children}</>
+  return (
+    <>
+      {isFetching ? (
+        <RefreshIndicator label={refreshingLabel} className='mb-2' />
+      ) : null}
+      {children}
+    </>
+  )
 }

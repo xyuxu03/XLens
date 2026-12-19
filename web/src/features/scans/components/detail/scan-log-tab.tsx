@@ -1,7 +1,9 @@
-import { useEffect, useRef, useState } from 'react'
-import { CheckIcon, CopyIcon, TerminalIcon } from 'lucide-react'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import type { Virtualizer } from '@tanstack/react-virtual'
+import { ArrowDownIcon, CheckIcon, CopyIcon, TerminalIcon } from 'lucide-react'
 import { toast } from 'sonner'
-import { formatDateTime } from '@/lib/format'
+import { useAutoScroll } from '@/hooks/use-auto-scroll'
+import { VIRTUAL_LIST_THRESHOLD } from '@/hooks/use-virtual-list'
 import { Button } from '@/components/ui/button'
 import {
   Card,
@@ -12,32 +14,130 @@ import {
 } from '@/components/ui/card'
 import { Label } from '@/components/ui/label'
 import { Switch } from '@/components/ui/switch'
+import { VirtualLog } from '@/components/virtual'
 import { useScanEventLog } from '../../use-scan-events'
 
 type ScanLogTabProps = {
   scanId: string
   active: boolean
+  live?: boolean
+  pollEnabled?: boolean
+  refreshKey?: number
+  /** false on older servers without /events/window. */
+  eventWindow?: boolean
+  /** wait for capability detection before choosing the events endpoint. */
+  capabilitiesReady?: boolean
 }
 
-/** 执行日志：增量事件流，自动滚底，hover 暂停 */
-export function ScanLogTab({ scanId, active }: ScanLogTabProps) {
-  const { events, reload } = useScanEventLog(scanId, active)
-  const [autoScroll, setAutoScroll] = useState(true)
-  const [copied, setCopied] = useState(false)
-  const logRef = useRef<HTMLDivElement>(null)
+/** 日志行高估算值（动态行高由虚拟列表测量后修正） */
+const LOG_ROW_ESTIMATE = 28
+
+/** 执行日志：增量事件流，动态高度虚拟列表 + 自动滚动状态机 */
+export function ScanLogTab(props: ScanLogTabProps) {
+  // 以 scanId 为 key 重挂载，确保切换任务时自动滚动/展开等本地状态彻底重置
+  return <ScanLogTabContent key={props.scanId} {...props} />
+}
+
+function ScanLogTabContent({
+  scanId,
+  active,
+  live = false,
+  pollEnabled = true,
+  refreshKey = 0,
+  eventWindow = true,
+  capabilitiesReady = true,
+}: ScanLogTabProps) {
+  const {
+    entries,
+    reload,
+    refresh,
+    loadOlder,
+    goLatest,
+    isFetching,
+    isLoadingOlder,
+    hasOlder,
+    hasNewer,
+    loadedCount,
+    error,
+    latestSeq,
+  } = useScanEventLog(scanId, active, {
+    live,
+    pollEnabled,
+    eventWindow,
+    ready: capabilitiesReady,
+  })
 
   useEffect(() => {
-    if (!autoScroll) return
-    const el = logRef.current
-    if (el) el.scrollTop = el.scrollHeight
-  }, [events, autoScroll])
+    if (refreshKey > 0) void refresh()
+  }, [refreshKey, refresh])
+  const [autoScroll, setAutoScroll] = useState(true)
+  const [copied, setCopied] = useState(false)
+
+  const scrollRef = useRef<HTMLDivElement>(null)
+  const virtualizerRef = useRef<Virtualizer<HTMLDivElement, Element> | null>(
+    null
+  )
+  const countRef = useRef(entries.length)
+  const prevFirstSeqRef = useRef<number | null>(null)
+
+  useEffect(() => {
+    countRef.current = entries.length
+  }, [entries.length])
+
+  // 虚拟列表滚底用 scrollToIndex，普通分支直接滚到 scrollHeight
+  const scrollToEnd = useCallback((behavior: ScrollBehavior = 'auto') => {
+    const virtualizer = virtualizerRef.current
+    if (virtualizer && countRef.current > VIRTUAL_LIST_THRESHOLD) {
+      virtualizer.scrollToIndex(countRef.current - 1, {
+        align: 'end',
+        behavior,
+      })
+      return
+    }
+    const element = scrollRef.current
+    element?.scrollTo({ top: element.scrollHeight, behavior })
+  }, [])
+
+  const {
+    resume,
+    handleScroll,
+    handleMouseEnter,
+    handleMouseLeave,
+    following,
+    pausedByScroll,
+    unread,
+  } = useAutoScroll<HTMLDivElement>({
+    contentVersion: latestSeq,
+    enabled: autoScroll,
+    scrollToEnd,
+    scrollRef,
+  })
+
+  // 删除最早历史时按估算行高补偿滚动位置，尽量保持阅读位置
+  useEffect(() => {
+    const first = entries[0]?.seq ?? null
+    const previous = prevFirstSeqRef.current
+    prevFirstSeqRef.current = first
+    if (previous == null || first == null) return
+    if (first <= previous || following) return
+    const removed = first - previous
+    if (removed <= 0) return
+    const element = scrollRef.current
+    if (element) {
+      element.scrollTop = Math.max(
+        0,
+        element.scrollTop - removed * LOG_ROW_ESTIMATE
+      )
+    }
+  }, [entries, following])
 
   async function copyLog() {
-    const text = events
+    // 使用已缓存的格式化结果，避免重新 stringify 全部历史
+    const text = entries
       .map(
-        (event) =>
-          `${formatDateTime(event.created_at)} ${event.type}${
-            event.payload ? ` ${JSON.stringify(event.payload)}` : ''
+        (entry) =>
+          `${entry.timeText} ${entry.type}${
+            entry.payloadText ? ` ${entry.payloadText}` : ''
           }`
       )
       .join('\n')
@@ -58,7 +158,21 @@ export function ScanLogTab({ scanId, active }: ScanLogTabProps) {
           <div>
             <CardTitle>执行日志</CardTitle>
             <CardDescription>
-              按游标增量拉取，最多保留最近 1000 条
+              按窗口分页读取 · 已加载 {loadedCount} 条
+              {hasOlder
+                ? ' · 还有更早记录'
+                : entries.length
+                  ? ' · 已到最早'
+                  : ''}
+              {error ? (
+                <span
+                  className='ms-2 text-destructive'
+                  title={error}
+                  role='status'
+                >
+                  刷新失败，稍后重试
+                </span>
+              ) : null}
             </CardDescription>
           </div>
           <div className='flex items-center gap-3'>
@@ -69,7 +183,10 @@ export function ScanLogTab({ scanId, active }: ScanLogTabProps) {
               <Switch
                 id='scan-log-auto-scroll'
                 checked={autoScroll}
-                onCheckedChange={setAutoScroll}
+                onCheckedChange={(checked) => {
+                  setAutoScroll(checked)
+                  if (checked) resume()
+                }}
                 aria-label='自动滚动'
               />
               自动滚动
@@ -78,7 +195,28 @@ export function ScanLogTab({ scanId, active }: ScanLogTabProps) {
               type='button'
               variant='outline'
               size='sm'
+              onClick={() => void loadOlder()}
+              disabled={!hasOlder || isLoadingOlder || isFetching}
+            >
+              {isLoadingOlder ? '加载中…' : '加载更早'}
+            </Button>
+            {hasNewer ? (
+              <Button
+                type='button'
+                variant='outline'
+                size='sm'
+                onClick={() => void goLatest()}
+              >
+                <ArrowDownIcon aria-hidden='true' />
+                回到最新
+              </Button>
+            ) : null}
+            <Button
+              type='button'
+              variant='outline'
+              size='sm'
               onClick={() => void reload()}
+              disabled={isFetching}
             >
               刷新
             </Button>
@@ -87,42 +225,53 @@ export function ScanLogTab({ scanId, active }: ScanLogTabProps) {
               variant='outline'
               size='sm'
               onClick={() => void copyLog()}
-              disabled={!events.length}
+              disabled={!entries.length}
+              title='复制当前已加载的日志记录'
             >
               {copied ? <CheckIcon /> : <CopyIcon />}
-              复制
+              复制已加载
             </Button>
           </div>
         </div>
       </CardHeader>
-      <CardContent className='min-h-0 flex-1'>
-        <div
-          ref={logRef}
+      <CardContent
+        className='relative min-h-0 flex-1'
+        onMouseEnter={handleMouseEnter}
+        onMouseLeave={handleMouseLeave}
+      >
+        <VirtualLog
+          entries={entries}
+          scrollRef={scrollRef}
+          virtualizerRef={virtualizerRef}
+          contentVersion={latestSeq}
+          estimateSize={LOG_ROW_ESTIMATE}
+          onScroll={handleScroll}
           className='h-[28rem] overflow-y-auto rounded-lg border bg-muted/30 p-3 font-mono text-xs leading-relaxed'
-          onMouseEnter={() => setAutoScroll(false)}
-          onMouseLeave={() => setAutoScroll(true)}
-        >
-          {events.length ? (
-            events.map((event) => (
-              <div key={event.seq} className='flex gap-2 py-0.5'>
-                <span className='shrink-0 text-muted-foreground/70'>
-                  {formatDateTime(event.created_at)}
-                </span>
-                <span className='shrink-0 text-info'>{event.type}</span>
-                {event.payload ? (
-                  <span className='min-w-0 break-all text-muted-foreground'>
-                    {JSON.stringify(event.payload)}
-                  </span>
-                ) : null}
-              </div>
-            ))
-          ) : (
+          empty={
             <div className='flex h-full flex-col items-center justify-center gap-2 text-muted-foreground'>
               <TerminalIcon className='size-7' />
               <span>任务开始执行后，事件会实时输出到这里</span>
             </div>
-          )}
-        </div>
+          }
+        />
+
+        {entries.length && (pausedByScroll || unread > 0) ? (
+          <div className='pointer-events-none absolute inset-x-0 bottom-6 flex justify-center'>
+            <Button
+              type='button'
+              size='sm'
+              variant='secondary'
+              className='pointer-events-auto shadow-md'
+              onClick={() => {
+                setAutoScroll(true)
+                resume()
+              }}
+            >
+              <ArrowDownIcon aria-hidden='true' />
+              {unread > 0 ? `有 ${unread} 条新日志` : '回到底部'}
+            </Button>
+          </div>
+        ) : null}
       </CardContent>
     </Card>
   )

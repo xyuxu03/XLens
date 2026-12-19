@@ -9,9 +9,12 @@ const reset = vi.fn()
 const MOCK_HREF = 'https://app.test/dashboard?tab=1'
 
 vi.mock('@/stores/auth-store', () => ({
-  useAuthStore: () => ({
-    auth: { reset },
-  }),
+  useAuthStore: (
+    selector?: (state: { auth: { reset: typeof reset } }) => unknown
+  ) => {
+    const state = { auth: { reset } }
+    return selector ? selector(state) : state
+  },
 }))
 
 vi.mock('@tanstack/react-router', async (importOriginal) => {

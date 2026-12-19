@@ -36,6 +36,7 @@ GET     /api/v1/discoveries/:id
 GET     /api/v1/endpoints
 GET     /api/v1/endpoints/:id
 GET     /api/v1/events
+GET     /api/v1/events/stream
 GET     /api/v1/icp
 GET     /api/v1/icp/tasks
 GET     /api/v1/icp/tasks/:id
@@ -70,6 +71,7 @@ GET     /api/v1/profiles/service
 GET     /api/v1/profiles/webapp
 GET     /api/v1/projects
 GET     /api/v1/projects/:id
+GET     /api/v1/projects/scan-counts
 GET     /api/v1/proxies
 GET     /api/v1/proxies/:id
 GET     /api/v1/rules/cdns
@@ -89,10 +91,14 @@ GET     /api/v1/scans
 GET     /api/v1/scans/:id
 GET     /api/v1/scans/:id/diff
 GET     /api/v1/scans/:id/events
+GET     /api/v1/scans/:id/events/window
+GET     /api/v1/scans/:id/observations
 GET     /api/v1/scans/:id/report
 GET     /api/v1/scans/:id/results
+GET     /api/v1/scans/:id/stream
 GET     /api/v1/scans/:id/summary
 GET     /api/v1/scans/:id/targets
+GET     /api/v1/scans/status-counts
 GET     /api/v1/schedules
 GET     /api/v1/schedules/:ref
 GET     /api/v1/schedules/:ref/changes

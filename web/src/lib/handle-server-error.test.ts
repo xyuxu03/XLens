@@ -1,5 +1,6 @@
 import { AxiosError } from 'axios'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { isRequestCanceled } from '@/api/errors'
 import { getErrorMessage, handleServerError } from './handle-server-error'
 
 const toastError = vi.hoisted(() => vi.fn())
@@ -45,7 +46,25 @@ describe('getErrorMessage', () => {
   })
 })
 
+describe('isRequestCanceled', () => {
+  it('recognizes axios cancellations and abort errors', () => {
+    expect(isRequestCanceled(new AxiosError('canceled', 'ERR_CANCELED'))).toBe(
+      true
+    )
+    expect(isRequestCanceled({ name: 'CanceledError' })).toBe(true)
+    expect(isRequestCanceled({ name: 'AbortError' })).toBe(true)
+    expect(isRequestCanceled(new Error('boom'))).toBe(false)
+    expect(isRequestCanceled(null)).toBe(false)
+  })
+})
+
 describe('handleServerError', () => {
+  it('never toasts canceled requests', () => {
+    handleServerError(new AxiosError('canceled', 'ERR_CANCELED'))
+
+    expect(toastError).not.toHaveBeenCalled()
+  })
+
   it('toasts the message of an Error instance', () => {
     handleServerError(new Error('network down'))
 

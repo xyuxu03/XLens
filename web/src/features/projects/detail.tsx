@@ -8,6 +8,7 @@ import { Button } from '@/components/ui/button'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Main } from '@/components/layout/main'
 import { PageHeader, QueryState } from '@/components/shared'
+import { useScanStatusCounts } from '@/features/scans/query'
 import { ProjectConfigTab } from './components/detail/project-config-tab'
 import { ProjectOverviewTab } from './components/detail/project-overview-tab'
 import { ProjectScansTab } from './components/detail/project-scans-tab'
@@ -51,16 +52,9 @@ export function ProjectDetail() {
     return found ? found.label : '未知代理'
   }, [project, proxyOptions, defaultProxy])
 
-  // 精确统计：每个状态一个 limit=1 的 with_total 小请求，避免旧版 limit=100 截断
-  const totalQuery = useProjectScanCount(projectId, undefined)
-  const runningQuery = useProjectScanCount(projectId, 'running')
-  const pendingQuery = useProjectScanCount(projectId, 'pending')
-  const completedQuery = useProjectScanCount(projectId, 'completed')
-  const statsLoading =
-    totalQuery.isPending ||
-    runningQuery.isPending ||
-    pendingQuery.isPending ||
-    completedQuery.isPending
+  // 精确统计：一次聚合请求返回全部状态，避免每个状态单独发起小请求。
+  const { counts: scanCounts, isLoading: statsLoading } =
+    useScanStatusCounts(projectId)
 
   // 最近任务：后端列表按 created_at DESC 返回，取前 6 条即为最近创建
   const recentQuery = useQuery({
@@ -99,6 +93,7 @@ export function ProjectDetail() {
               onClick={() =>
                 navigate({
                   href: `/scans/new?project_id=${encodeURIComponent(project.id)}`,
+                  viewTransition: true,
                 })
               }
             >
@@ -126,9 +121,9 @@ export function ProjectDetail() {
               <ProjectOverviewTab
                 project={project}
                 stats={{
-                  total: totalQuery.data ?? 0,
-                  running: (runningQuery.data ?? 0) + (pendingQuery.data ?? 0),
-                  completed: completedQuery.data ?? 0,
+                  total: scanCounts.all,
+                  running: scanCounts.running + scanCounts.pending,
+                  completed: scanCounts.completed,
                 }}
                 statsLoading={statsLoading}
                 recentScans={recentScans}
@@ -154,25 +149,4 @@ export function ProjectDetail() {
       </QueryState>
     </Main>
   )
-}
-
-/** 项目内指定状态（或不限状态）的任务总数 */
-function useProjectScanCount(projectId: string, status?: Api.Scan.ScanStatus) {
-  return useQuery({
-    queryKey: queryKeys.scans.list({
-      project_id: projectId,
-      status,
-      limit: 1,
-      with_total: true,
-    }),
-    queryFn: () =>
-      fetchListScansPaged({
-        project_id: projectId,
-        ...(status ? { status } : {}),
-        limit: 1,
-        with_total: true,
-      }),
-    enabled: !!projectId,
-    select: (data) => data.total ?? data.items.length,
-  })
 }

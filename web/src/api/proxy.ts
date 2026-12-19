@@ -1,13 +1,19 @@
-import { request } from './http'
+import { request, type RequestOptions } from './http'
 
 /** Proxy pool (all authenticated roles can read; writes are admin-only). */
-export function fetchListProxies() {
-  return request<Api.Proxy.ProxiesResponse>({ url: '/proxies' })
+export function fetchListProxies(options?: RequestOptions) {
+  return request<Api.Proxy.ProxiesResponse>({
+    url: '/proxies',
+    signal: options?.signal,
+  })
 }
 
 /** Platform default proxy (empty id = none). */
-export function fetchGetDefaultProxy() {
-  return request<Api.Proxy.DefaultProxy>({ url: '/settings/proxy-default' })
+export function fetchGetDefaultProxy(options?: RequestOptions) {
+  return request<Api.Proxy.DefaultProxy>({
+    url: '/settings/proxy-default',
+    signal: options?.signal,
+  })
 }
 
 /** Set the platform default; pass '' to clear it. */

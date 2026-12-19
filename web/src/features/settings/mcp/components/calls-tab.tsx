@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import type { ColumnDef, PaginationState } from '@tanstack/react-table'
 import { fetchAuditLogs, queryKeys } from '@/api'
@@ -10,7 +10,6 @@ import { getErrorMessage } from '@/lib/handle-server-error'
 import { cn } from '@/lib/utils'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import {
   Select,
@@ -19,6 +18,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
+import { DebouncedSearchInput } from '@/components/data-table/debounced-search-input'
 import { ServerDataTable } from '@/components/data-table/server-data-table'
 import {
   DetailSheet,
@@ -60,22 +60,6 @@ export function CallsTab() {
   const [detail, setDetail] = useState<Api.Audit.LogEntry | null>(null)
   const [exporting, setExporting] = useState(false)
 
-  const [actorText, setActorText] = useState(filters.actor)
-  const [prevActor, setPrevActor] = useState(filters.actor)
-  if (filters.actor !== prevActor) {
-    setPrevActor(filters.actor)
-    setActorText(filters.actor)
-  }
-
-  useEffect(() => {
-    if (actorText === filters.actor) return
-    const timer = setTimeout(() => {
-      setFilters((prev) => ({ ...prev, actor: actorText }))
-      setPagination((prev) => ({ ...prev, pageIndex: 0 }))
-    }, 350)
-    return () => clearTimeout(timer)
-  }, [actorText, filters.actor])
-
   const params: Api.Audit.ListParams = useMemo(
     () => ({
       action: MCP_CALL_ACTION,
@@ -109,8 +93,6 @@ export function CallsTab() {
 
   function resetFilters() {
     setFilters(EMPTY_CALL_FILTERS)
-    setPrevActor(EMPTY_CALL_FILTERS.actor)
-    setActorText(EMPTY_CALL_FILTERS.actor)
     setPagination((prev) => ({ ...prev, pageIndex: 0 }))
   }
 
@@ -340,12 +322,12 @@ export function CallsTab() {
           <Label htmlFor='mcp-calls-actor' className='text-xs'>
             调用方
           </Label>
-          <Input
+          <DebouncedSearchInput
             id='mcp-calls-actor'
-            value={actorText}
-            onChange={(event) => setActorText(event.target.value)}
+            value={filters.actor}
+            onChange={(value) => updateFilters({ actor: value })}
             placeholder='Token 名称 / 用户名'
-            aria-label='按调用方筛选'
+            ariaLabel='按调用方筛选'
             className='h-9 w-44'
           />
         </div>

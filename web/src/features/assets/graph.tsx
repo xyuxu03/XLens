@@ -80,7 +80,9 @@ export function AssetGraphPage() {
             type='button'
             variant='outline'
             size='sm'
-            onClick={() => void navigate({ to: '/assets' })}
+            onClick={() =>
+              void navigate({ to: '/assets', viewTransition: true })
+            }
           >
             <ArrowLeftIcon />
             返回资产中心
@@ -145,6 +147,7 @@ export function AssetGraphPage() {
                         subject: graph.asset.value,
                         project_id: graph.asset.project_id,
                       },
+                      viewTransition: true,
                     })
                   }
                 >
@@ -187,6 +190,7 @@ export function AssetGraphPage() {
                                     subject: peer.value,
                                     project_id: peer.project_id,
                                   },
+                                  viewTransition: true,
                                 })
                               }
                               className='flex w-full items-center gap-2 rounded-md border px-2 py-1.5 text-start transition-colors hover:border-primary hover:bg-muted/50'

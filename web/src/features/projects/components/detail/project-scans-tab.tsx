@@ -31,6 +31,7 @@ const columns: ColumnDef<Api.Scan.Scan>[] = [
     cell: ({ row }) => (
       <Link
         to={toStringRoute(`/scans/${encodeURIComponent(row.original.id)}`)}
+        viewTransition
         className='max-w-56 truncate font-medium text-primary hover:underline'
         title={row.original.name || `#${row.original.seq ?? ''}`}
       >

@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react'
 import { RefreshCwIcon, XIcon } from 'lucide-react'
+import { useDebouncedSearch } from '@/hooks/use-debounced-search'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -20,7 +20,16 @@ type ScansFilterValues = {
   strategy: string
   q: string
   batchId: string
+  /** Optional extra status filter beyond the four primary tabs. */
+  status?: string
 }
+
+const MORE_STATUS_OPTIONS = [
+  { value: 'pausing', label: '暂停中' },
+  { value: 'paused', label: '已暂停' },
+  { value: 'cancelling', label: '终止中' },
+  { value: 'cancelled', label: '已取消' },
+] as const
 
 type ScansFiltersProps = {
   projects: Api.Project.Project[]
@@ -46,24 +55,22 @@ export function ScansFilters({
   onReset,
   onRefresh,
 }: ScansFiltersProps) {
-  const [search, setSearch] = useState(values.q)
-  const [prevQ, setPrevQ] = useState(values.q)
+  // 300ms 防抖提交；Enter 立即提交、清空立即生效、IME 组合期间不搜索
+  const search = useDebouncedSearch(values.q, (q) => onChange({ q }))
 
-  // 外部（重置/深链）变化时同步输入框：渲染期调整，避免级联 effect
-  if (values.q !== prevQ) {
-    setPrevQ(values.q)
-    setSearch(values.q)
-  }
-
-  // 350ms 防抖，避免每个按键都打后端
-  useEffect(() => {
-    if (search === values.q) return
-    const timer = setTimeout(() => onChange({ q: search }), 350)
-    return () => clearTimeout(timer)
-  }, [search, values.q, onChange])
+  const moreStatus = MORE_STATUS_OPTIONS.some(
+    (option) => option.value === values.status
+  )
+    ? values.status!
+    : ALL_VALUE
 
   const hasFilters = Boolean(
-    values.projectId || values.strategy || values.q || values.batchId
+    values.projectId ||
+    values.strategy ||
+    values.q ||
+    values.batchId ||
+    (values.status &&
+      !['running', 'pending', 'completed', 'failed'].includes(values.status))
   )
 
   return (
@@ -127,9 +134,27 @@ export function ScansFilters({
         </SelectContent>
       </Select>
 
+      <Select
+        value={moreStatus}
+        onValueChange={(value) =>
+          onChange({ status: value === ALL_VALUE ? '' : value })
+        }
+      >
+        <SelectTrigger size='sm' className='w-36' aria-label='更多状态'>
+          <SelectValue placeholder='更多状态' />
+        </SelectTrigger>
+        <SelectContent>
+          <SelectItem value={ALL_VALUE}>更多状态</SelectItem>
+          {MORE_STATUS_OPTIONS.map((option) => (
+            <SelectItem key={option.value} value={option.value}>
+              {option.label}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+
       <Input
-        value={search}
-        onChange={(event) => setSearch(event.target.value)}
+        {...search.inputProps}
         placeholder='搜索任务名 / 目标 / Pipeline'
         aria-label='搜索扫描任务'
         className='h-9 w-full max-w-72'
@@ -141,7 +166,7 @@ export function ScansFilters({
           variant='ghost'
           size='sm'
           onClick={() => {
-            setSearch('')
+            search.reset()
             onReset()
           }}
         >

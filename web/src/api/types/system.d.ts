@@ -29,6 +29,26 @@ declare namespace Api {
       enabled: boolean
     }
 
+    /** 工作池资源档位：capability -> 并发执行槽位 */
+    interface WorkerProfile {
+      id: 'light' | 'standard' | 'performance' | string
+      title: string
+      description: string
+      capabilities: Record<string, number>
+    }
+
+    interface WorkerSettings {
+      capabilities: Record<string, number>
+      /** 当前匹配的内置档位；自定义配置为 custom */
+      profile: 'light' | 'standard' | 'performance' | 'custom' | string
+      profiles: WorkerProfile[]
+    }
+
+    interface WorkerSettingsUpdate {
+      profile?: string
+      capabilities?: Record<string, number>
+    }
+
     interface Health {
       version: string
       uptime_seconds: number

@@ -33,15 +33,18 @@ export function DataTablePagination<TData>({
 
   return (
     <div
+      data-slot='table-pagination'
       className={cn(
-        'flex items-center justify-between overflow-clip px-2',
-        '@max-2xl/content:flex-col-reverse @max-2xl/content:gap-4',
+        // A stable minimum height stops the footer from collapsing while a page
+        // is loading (the summary briefly has no page buttons).
+        'flex min-h-9 items-center justify-between gap-2 overflow-clip px-2',
+        '@max-2xl/content:flex-col-reverse @max-2xl/content:gap-3',
         className
       )}
       style={{ overflowClipMargin: 1 }}
     >
-      <div className='flex w-full items-center justify-between'>
-        <div className='flex w-25 items-center justify-center text-sm font-medium @2xl/content:hidden'>
+      <div className='flex w-full items-center justify-between gap-2'>
+        <div className='flex w-25 items-center justify-center text-sm font-medium tabular-nums sm:hidden'>
           第 {currentPage} / {totalPages} 页
         </div>
         <div className='flex items-center gap-2 @max-2xl/content:flex-row-reverse'>
@@ -68,11 +71,11 @@ export function DataTablePagination<TData>({
         </div>
       </div>
 
-      <div className='flex items-center sm:gap-6 lg:gap-8'>
-        <div className='flex w-25 items-center justify-center text-sm font-medium @max-3xl/content:hidden'>
+      <div className='flex flex-wrap items-center justify-between gap-2 sm:flex-nowrap sm:gap-6 lg:gap-8'>
+        <div className='flex w-25 items-center justify-center text-sm font-medium tabular-nums @max-3xl/content:hidden'>
           第 {currentPage} / {totalPages} 页
         </div>
-        <div className='flex items-center gap-2'>
+        <div className='flex items-center gap-1 sm:gap-2'>
           <Button
             variant='outline'
             className='size-8 p-0 @max-md/content:hidden'
@@ -92,23 +95,30 @@ export function DataTablePagination<TData>({
             <ChevronLeft />
           </Button>
 
-          {/* Page number buttons */}
-          {pageNumbers.map((pageNumber, index) => (
-            <div key={`${pageNumber}-${index}`} className='flex items-center'>
-              {pageNumber === '...' ? (
-                <span className='px-1 text-sm text-muted-foreground'>...</span>
-              ) : (
-                <Button
-                  variant={currentPage === pageNumber ? 'default' : 'outline'}
-                  className='h-8 min-w-8 px-2'
-                  onClick={() => table.setPageIndex((pageNumber as number) - 1)}
-                >
-                  <span className='sr-only'>第 {pageNumber} 页</span>
-                  {pageNumber}
-                </Button>
-              )}
-            </div>
-          ))}
+          {/* Page number buttons collapse on phones; the prev/next controls and
+              the "第 x / y 页" label keep the footer usable there. */}
+          <div className='hidden items-center gap-1 sm:flex sm:gap-2'>
+            {pageNumbers.map((pageNumber, index) => (
+              <div key={`${pageNumber}-${index}`} className='flex items-center'>
+                {pageNumber === '...' ? (
+                  <span className='px-1 text-sm text-muted-foreground'>
+                    ...
+                  </span>
+                ) : (
+                  <Button
+                    variant={currentPage === pageNumber ? 'default' : 'outline'}
+                    className='h-8 min-w-8 px-2 tabular-nums'
+                    onClick={() =>
+                      table.setPageIndex((pageNumber as number) - 1)
+                    }
+                  >
+                    <span className='sr-only'>第 {pageNumber} 页</span>
+                    {pageNumber}
+                  </Button>
+                )}
+              </div>
+            ))}
+          </div>
 
           <Button
             variant='outline'

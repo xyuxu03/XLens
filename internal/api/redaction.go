@@ -118,6 +118,46 @@ func viewerStages(items []*model.Stage) []*model.Stage {
 	return out
 }
 
+// viewerScanDetailSummary applies viewer redaction to the summary view. The
+// header carries no policy snapshot by construction; stage snapshots are
+// defensively redacted because the fallback stage read can include them.
+func viewerScanDetailSummary(s *scan.ScanDetailSummary) *scan.ScanDetailSummary {
+	if s == nil {
+		return nil
+	}
+	out := *s
+	out.Stages = viewerStages(s.Stages)
+	return &out
+}
+
+// viewerEventWindow deep-copies each payload before masking secret discoveries,
+// so a shared/decoded map is never mutated. Only the viewer-visible secret
+// value is masked; every other event type passes through unchanged.
+func viewerEventWindow(w *scan.EventWindow) *scan.EventWindow {
+	if w == nil {
+		return nil
+	}
+	out := *w
+	out.Items = make([]scan.EventWindowItem, len(w.Items))
+	for i, item := range w.Items {
+		copied := item
+		if item.Payload != nil {
+			payload := make(map[string]any, len(item.Payload))
+			for k, v := range item.Payload {
+				payload[k] = v
+			}
+			if item.Type == "asset_discovered" && payload["asset_type"] == string(asset.TypeSecret) {
+				if value, ok := payload["value"].(string); ok {
+					payload["value"] = asset.MaskSecretValue(value)
+				}
+			}
+			copied.Payload = payload
+		}
+		out.Items[i] = copied
+	}
+	return &out
+}
+
 type proxyView struct {
 	ID        string    `json:"id"`
 	Name      string    `json:"name"`

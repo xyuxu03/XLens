@@ -60,7 +60,10 @@ type ScanService struct {
 	background backgroundRunner
 	// audit records scan deletions (批次 5); nil-safe.
 	audit *platform.AuditService
-	log   *slog.Logger
+	// onScanChange wakes the realtime hub after a committed mutation so
+	// subscribed consoles converge without waiting for the reconcile tick.
+	onScanChange func(scanID, projectID string)
+	log          *slog.Logger
 }
 
 // NewScanService builds a ScanService. The outbound proxy comes from the
@@ -83,6 +86,26 @@ func (s *ScanService) WithRuntimeConfig(r *platform.RuntimeConfigService) *ScanS
 
 // WithAudit wires the audit recorder for scan deletions (批次 5).
 func (s *ScanService) WithAudit(a *platform.AuditService) *ScanService { s.audit = a; return s }
+
+// WithOnScanChange registers a best-effort post-commit notification hook
+// (the realtime hub reconciler). It runs synchronously and must be fast.
+func (s *ScanService) WithOnScanChange(fn func(scanID, projectID string)) *ScanService {
+	s.onScanChange = fn
+	return s
+}
+
+func (s *ScanService) notifyScanChange(scanID, projectID string) {
+	if s.onScanChange != nil && scanID != "" {
+		s.onScanChange(scanID, projectID)
+	}
+}
+
+func (s *ScanService) scanProjectID(ctx context.Context, scanID string) string {
+	if sc, err := s.store.GetScan(ctx, scanID); err == nil && sc != nil {
+		return sc.ProjectID
+	}
+	return ""
+}
 
 // WithBackground includes authentication preflight in runtime shutdown and
 // database lifecycle management. Tests without a runner keep the local fallback.
@@ -199,6 +222,7 @@ func (s *ScanService) Create(ctx context.Context, req CreateScanRequest) (*Creat
 	if err := s.sch.WakeScan(ctx, plan.Scan.ID); err != nil {
 		s.log.Warn("wake scan", "scan", plan.Scan.ID, "err", err)
 	}
+	s.notifyScanChange(plan.Scan.ID, plan.Scan.ProjectID)
 	// Auth preflight (批次 A4): an authenticated scan whose session expired
 	// fails silently — every web result quietly 401s away while the scan
 	// completes green. One best-effort probe with the auth material makes
@@ -857,7 +881,12 @@ func (s *ScanService) Pause(ctx context.Context, scanID, mode string) error {
 	if err != nil {
 		return err
 	}
-	return s.sch.Pause(ctx, id, mode)
+	projectID := s.scanProjectID(ctx, id)
+	if err := s.sch.Pause(ctx, id, mode); err != nil {
+		return err
+	}
+	s.notifyScanChange(id, projectID)
+	return nil
 }
 
 // Resume continues a paused scan.
@@ -866,7 +895,12 @@ func (s *ScanService) Resume(ctx context.Context, scanID string) error {
 	if err != nil {
 		return err
 	}
-	return s.sch.Resume(ctx, id)
+	projectID := s.scanProjectID(ctx, id)
+	if err := s.sch.Resume(ctx, id); err != nil {
+		return err
+	}
+	s.notifyScanChange(id, projectID)
+	return nil
 }
 
 // Cancel aborts a scan.
@@ -875,7 +909,12 @@ func (s *ScanService) Cancel(ctx context.Context, scanID string) error {
 	if err != nil {
 		return err
 	}
-	return s.sch.Cancel(ctx, id)
+	projectID := s.scanProjectID(ctx, id)
+	if err := s.sch.Cancel(ctx, id); err != nil {
+		return err
+	}
+	s.notifyScanChange(id, projectID)
+	return nil
 }
 
 // Retry re-queues a scan's failed jobs.
@@ -884,7 +923,12 @@ func (s *ScanService) Retry(ctx context.Context, scanID string) error {
 	if err != nil {
 		return err
 	}
-	return s.sch.Retry(ctx, id)
+	projectID := s.scanProjectID(ctx, id)
+	if err := s.sch.Retry(ctx, id); err != nil {
+		return err
+	}
+	s.notifyScanChange(id, projectID)
+	return nil
 }
 
 // Restart creates a fresh run from the immutable input target snapshot. It
@@ -937,15 +981,19 @@ func (s *ScanService) Delete(ctx context.Context, ref string) error {
 	}
 	s.audit.Record(ctx, audit.ActionScanDeleted, "scan", sc.ID,
 		fmt.Sprintf("seq=%d pipeline=%s status=%s", sc.Seq, sc.Pipeline, sc.Status))
+	s.notifyScanChange(sc.ID, sc.ProjectID)
 	return nil
 }
 
 // BatchResult reports each lifecycle action independently: one invalid state
-// must not roll back successful operations on the other scans.
+// must not roll back successful operations on the other scans. ID is the
+// normalized full scan id; Status carries the current persisted status when a
+// conflict was observed (best-effort, empty when unknown).
 type BatchResult struct {
-	ID    string `json:"id"`
-	OK    bool   `json:"ok"`
-	Error string `json:"error,omitempty"`
+	ID     string `json:"id"`
+	OK     bool   `json:"ok"`
+	Error  string `json:"error,omitempty"`
+	Status string `json:"status,omitempty"`
 }
 
 type BatchResponse struct {
@@ -960,7 +1008,16 @@ func (s *ScanService) Batch(ctx context.Context, action string, ids []string, mo
 	}
 	seen := map[string]struct{}{}
 	res := &BatchResponse{Items: make([]BatchResult, 0, len(ids))}
-	for _, id := range ids {
+	for _, raw := range ids {
+		// Normalize the public addressing form (seq "1" or full id) before
+		// dedup so "1" and "scan_..." collapse into one operation instead of
+		// running the same scan twice.
+		id, refErr := s.scanRef(ctx, raw)
+		if refErr != nil {
+			res.Failed++
+			res.Items = append(res.Items, BatchResult{ID: raw, Error: refErr.Error()})
+			continue
+		}
 		if _, dup := seen[id]; dup {
 			continue
 		}
@@ -986,13 +1043,25 @@ func (s *ScanService) Batch(ctx context.Context, action string, ids []string, mo
 		item := BatchResult{ID: id, OK: err == nil}
 		if err != nil {
 			item.Error = err.Error()
+			item.Status = s.currentStatus(ctx, id)
 			res.Failed++
 		} else {
 			res.Succeeded++
+			s.notifyScanChange(id, "")
 		}
 		res.Items = append(res.Items, item)
 	}
 	return res, nil
+}
+
+// currentStatus reads the persisted status of a scan for batch conflict
+// reporting. It is best-effort: a deleted/unreadable scan reports "".
+func (s *ScanService) currentStatus(ctx context.Context, id string) string {
+	sc, err := s.store.GetScan(ctx, id)
+	if err != nil {
+		return ""
+	}
+	return string(sc.Status)
 }
 
 // ScanResults is the asset + observation output of a scan, optionally
@@ -1012,7 +1081,11 @@ type ScanResults struct {
 // offset/limit enable paging for large scans (the old single-shot 500-cap
 // silently dropped every asset beyond the value-sorted 500th row, hiding
 // subdomains/webapps/vulns from the detail tabs).
-func (s *ScanService) Results(ctx context.Context, scanID, assetType string, limit, offset int, withTotal bool) (*ScanResults, error) {
+//
+// includeObservations controls the timeline payload: the asset results tab
+// passes false (observation paging is independent, see Observations), while
+// the report keeps the historical behaviour of including it.
+func (s *ScanService) Results(ctx context.Context, scanID, assetType string, limit, offset int, withTotal, includeObservations bool) (*ScanResults, error) {
 	id, err := s.scanRef(ctx, scanID)
 	if err != nil {
 		return nil, err
@@ -1045,13 +1118,15 @@ func (s *ScanService) Results(ctx context.Context, scanID, assetType string, lim
 			return nil, err
 		}
 	}
-	// Observations are kept for the timeline; they're not paginated by type
-	// (small per-scan volume, the frontend filters by event type).
-	obs, err := s.store.ListObservations(ctx, model.ObservationQuery{ScanID: id, Limit: limit})
-	if err != nil {
-		return nil, err
+	if includeObservations {
+		// Observations are kept for the timeline; they're not paginated by type
+		// (small per-scan volume, the frontend filters by event type).
+		obs, err := s.store.ListObservations(ctx, model.ObservationQuery{ScanID: id, Limit: limit})
+		if err != nil {
+			return nil, err
+		}
+		out.Observations = obs
 	}
-	out.Observations = obs
 	return out, nil
 }
 
@@ -1092,6 +1167,11 @@ type TargetSetView struct {
 	Targets   []*model.Target  `json:"targets"`
 	FromSeq   int              `json:"from_seq"`
 	NextSeq   int              `json:"next_seq"`
+	// Loaded is the number of targets loaded through this page (next_seq); the
+	// authoritative total is target_set.count. HasMore reports whether more
+	// targets follow. Additive fields for the 501-target title/coverage case.
+	Loaded  int  `json:"loaded"`
+	HasMore bool `json:"has_more"`
 }
 
 // Targets returns the target set of a scan with one page of targets.
@@ -1118,11 +1198,25 @@ func (s *ScanService) Targets(ctx context.Context, scanID string, fromSeq, limit
 	if err != nil {
 		return nil, err
 	}
+	if targets == nil {
+		targets = []*model.Target{}
+	}
 	next := fromSeq
 	for _, t := range targets {
 		next = t.Seq
 	}
-	return &TargetSetView{TargetSet: ts, Targets: targets, FromSeq: fromSeq, NextSeq: next}, nil
+	loaded := next
+	if ts.Count > 0 && loaded > ts.Count {
+		loaded = ts.Count
+	}
+	return &TargetSetView{
+		TargetSet: ts,
+		Targets:   targets,
+		FromSeq:   fromSeq,
+		NextSeq:   next,
+		Loaded:    loaded,
+		HasMore:   next < ts.Count,
+	}, nil
 }
 
 // Events returns scan events after sinceSeq (SSE replay source).

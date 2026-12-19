@@ -59,7 +59,7 @@ export function ProfileDropdown({ onSignOut }: ProfileDropdownProps = {}) {
           {canWrite && (
             <DropdownMenuGroup>
               <DropdownMenuItem asChild>
-                <Link to='/settings'>
+                <Link to='/settings' viewTransition>
                   <Settings />
                   系统设置
                 </Link>

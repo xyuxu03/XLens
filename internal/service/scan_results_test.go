@@ -28,7 +28,7 @@ func TestScanResultsAndSummaryStayWithinProject(t *testing.T) {
 		SourceScanID: "scan_unrelated", FirstSeen: now, LastSeen: now,
 	}))
 
-	results, err := scans.Results(ctx, scanID, "subdomain", 100, 0, true)
+	results, err := scans.Results(ctx, scanID, "subdomain", 100, 0, true, true)
 	require.NoError(t, err)
 	require.Equal(t, 1, results.Total)
 	require.Len(t, results.Assets, 1)

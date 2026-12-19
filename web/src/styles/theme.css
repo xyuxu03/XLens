@@ -232,6 +232,20 @@
 
 @theme inline {
   /*
+   * Motion scale. Exposed as theme variables so Tailwind can generate
+   * `ease-standard` / `ease-enter` / `ease-exit`, while durations are consumed
+   * through `duration-[var(--motion-*)]` (see styles/motion.css for the
+   * reduced-motion overrides).
+   */
+  --motion-fast: 120ms;
+  --motion-normal: 150ms;
+  --motion-medium: 200ms;
+  --motion-slow: 220ms;
+  --ease-standard: cubic-bezier(0.2, 0, 0, 1);
+  --ease-enter: cubic-bezier(0.05, 0.7, 0.1, 1);
+  --ease-exit: cubic-bezier(0.3, 0, 0.8, 0.15);
+
+  /*
    * Default stacks include CJK fallbacks so mixed Chinese/English UI never
    * falls back to a browser default face. The font-* classes below are what
    * the user font preference (FontProvider) toggles on <html>.

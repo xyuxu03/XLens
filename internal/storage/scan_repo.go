@@ -182,8 +182,11 @@ func (r *ScanRepo) CountScans(ctx context.Context, q model.ScanQuery) (int, erro
 
 func (r *ScanRepo) ListScans(ctx context.Context, q model.ScanQuery) ([]*model.Scan, error) {
 	w, args := scanWhere(q)
+	// Stable ordering: created_at alone ties for scans created in the same
+	// transaction (batches, bulk imports), so paging could revisit/skip rows.
+	// seq is unique per scan, making (created_at DESC, seq DESC) a total order.
 	//nolint:gosec // w is built only from fixed column names and $n placeholders
-	sqlStr := scanSelect + w + " ORDER BY created_at DESC"
+	sqlStr := scanSelect + w + " ORDER BY created_at DESC, seq DESC"
 	if q.Limit > 0 {
 		args = append(args, q.Limit)
 		sqlStr += " LIMIT $" + itoa(len(args))
@@ -500,6 +503,43 @@ func (r *ScanRepo) ListStages(ctx context.Context, scanID string) ([]*model.Stag
 		return nil, err
 	}
 	return collect(rows, scanStage)
+}
+
+// stageSummarySelect projects the stage columns the read-only summary view
+// needs; policy_snapshot is deliberately not read (it can carry credentials
+// and is never part of the summary contract).
+const stageSummarySelect = `SELECT id, scan_id, name, capability, ordinal, status, deps, inputs, optional, on_failure, batch,
+    total_jobs, done_jobs, failed_jobs, findings, error, created_at, started_at, finished_at FROM scan_stage`
+
+// scanStageSummary decodes a summary projection row. Policy stays nil so the
+// snapshot is neither read nor serialized.
+func scanStageSummary(row *sql.Rows) (*model.Stage, error) {
+	var st model.Stage
+	var depsRaw, inputsRaw, createdRaw []byte
+	var started, finished sql.NullString
+	if err := row.Scan(&st.ID, &st.ScanID, &st.Name, &st.Capability, &st.Ordinal, &st.Status, &depsRaw, &inputsRaw,
+		&st.Optional, &st.OnFailure, &st.Batch, &st.TotalJobs, &st.DoneJobs, &st.FailedJobs,
+		&st.Findings, &st.Error, &createdRaw, &started, &finished); err != nil {
+		return nil, err
+	}
+	st.Deps = stringSlice(depsRaw)
+	if len(inputsRaw) > 0 {
+		_ = json.Unmarshal(inputsRaw, &st.Inputs)
+	}
+	st.CreatedAt = parseTime(createdRaw)
+	st.StartedAt = scanTimePtr(started)
+	st.FinishedAt = scanTimePtr(finished)
+	return &st, nil
+}
+
+// ListStageSummaries returns a scan's stages without reading their policy
+// snapshots. It backs the lightweight detail summary view.
+func (r *ScanRepo) ListStageSummaries(ctx context.Context, scanID string) ([]*model.Stage, error) {
+	rows, err := r.db.QueryContext(ctx, stageSummarySelect+" WHERE scan_id = $1 ORDER BY created_at, ordinal, id", scanID)
+	if err != nil {
+		return nil, err
+	}
+	return collect(rows, scanStageSummary)
 }
 
 func (r *ScanRepo) UpdateStageStatus(ctx context.Context, id string, status model.StageStatus, errMsg string) error {

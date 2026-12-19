@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { getRouteApi } from '@tanstack/react-router'
 import type { ColumnDef } from '@tanstack/react-table'
@@ -20,6 +20,7 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { ConfirmDialog } from '@/components/confirm-dialog'
+import { DebouncedSearchInput } from '@/components/data-table/debounced-search-input'
 import { ServerDataTable } from '@/components/data-table/server-data-table'
 import {
   BulkActionBar,
@@ -116,33 +117,6 @@ export function SettingsAudit() {
   const until = search.until ?? ''
   const page = search.page ?? 1
   const pageSize = search.pageSize ?? 20
-
-  const [actorText, setActorText] = useState(actor)
-  const [prevActor, setPrevActor] = useState(actor)
-  if (actor !== prevActor) {
-    setPrevActor(actor)
-    setActorText(actor)
-  }
-
-  useEffect(() => {
-    if (actorText === actor) return
-    const timer = setTimeout(() => {
-      void navigate({
-        to: '/settings/audit',
-        search: {
-          action,
-          actor: actorText,
-          since,
-          until,
-          page: 1,
-          pageSize,
-        },
-        replace: true,
-      })
-    }, 350)
-    return () => clearTimeout(timer)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [actorText, actor])
 
   const params: Api.Audit.ListParams = {
     action: action || undefined,
@@ -415,12 +389,12 @@ export function SettingsAudit() {
             <Label htmlFor='audit-actor' className='text-xs'>
               操作者
             </Label>
-            <Input
+            <DebouncedSearchInput
               id='audit-actor'
-              value={actorText}
-              onChange={(event) => setActorText(event.target.value)}
+              value={actor}
+              onChange={(value) => setSearch({ actor: value, page: 1 })}
               placeholder='操作者'
-              aria-label='按操作者筛选'
+              ariaLabel='按操作者筛选'
               className='h-9 w-44'
             />
           </div>
@@ -466,7 +440,7 @@ export function SettingsAudit() {
               type='button'
               variant='ghost'
               size='sm'
-              onClick={() =>
+              onClick={() => {
                 setSearch({
                   action: '',
                   actor: '',
@@ -474,7 +448,7 @@ export function SettingsAudit() {
                   until: '',
                   page: 1,
                 })
-              }
+              }}
             >
               重置
             </Button>

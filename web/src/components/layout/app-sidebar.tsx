@@ -12,11 +12,15 @@ import { NavGroup } from './nav-group'
 export function AppSidebar() {
   const { collapsible, variant } = useLayout()
   return (
-    <Sidebar collapsible={collapsible} variant={variant}>
+    <Sidebar
+      collapsible={collapsible}
+      variant={variant}
+      data-slot='app-sidebar'
+    >
       <SidebarHeader>
         <AppTitle />
       </SidebarHeader>
-      <SidebarContent>
+      <SidebarContent role='navigation' aria-label='主导航'>
         {navigationGroups.map((props) => (
           <NavGroup key={props.title} {...props} />
         ))}

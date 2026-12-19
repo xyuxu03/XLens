@@ -27,5 +27,26 @@ declare namespace Api {
       payload?: Record<string, unknown>
       created_at: string
     }
+
+    /**
+     * Event-window item. `seq` is a decimal string because PostgreSQL
+     * BIGSERIAL can exceed JavaScript's safe integer range.
+     */
+    interface WindowEvent {
+      seq: string
+      scan_id: string
+      type: ScanEventType | string
+      payload?: Record<string, unknown>
+      created_at: string
+    }
+
+    /** GET /scans/:id/events/window response (oldest -> newest) */
+    interface EventWindow {
+      items: WindowEvent[]
+      oldest_seq: string
+      newest_seq: string
+      has_older: boolean
+      has_newer: boolean
+    }
   }
 }

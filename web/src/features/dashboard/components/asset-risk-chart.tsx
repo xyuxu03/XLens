@@ -1,3 +1,4 @@
+import { memo } from 'react'
 import {
   Area,
   CartesianGrid,
@@ -17,7 +18,9 @@ type AssetRiskChartProps = {
 }
 
 /** 资产 / 风险趋势：新增资产面积 + 新增漏洞折线 */
-export function AssetRiskChart({ data }: AssetRiskChartProps) {
+export const AssetRiskChart = memo(function AssetRiskChart({
+  data,
+}: AssetRiskChartProps) {
   if (!data.some((point) => point.count || point.vulnerability_count)) {
     return (
       <div className='flex h-[260px] items-center justify-center text-sm text-muted-foreground'>
@@ -86,4 +89,4 @@ export function AssetRiskChart({ data }: AssetRiskChartProps) {
       </ComposedChart>
     </ResponsiveContainer>
   )
-}
+})

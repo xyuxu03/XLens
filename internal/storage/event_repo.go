@@ -179,6 +179,60 @@ func (r *EventRepo) ListEvents(ctx context.Context, scanID string, sinceSeq int6
 	})
 }
 
+// ListEventWindow returns one bounded page of a scan's events selected by an
+// exclusive seq cursor. With no cursor it reads the newest page (seq DESC,
+// limit+1 rows so the caller can detect a previous page). beforeSeq reads older
+// rows (seq < beforeSeq, newest-first); afterSeq reads newer rows (seq >
+// afterSeq, oldest-first). The two cursors are mutually exclusive; the caller
+// validates that and reverses a newest-first page into oldest-first order.
+//
+// The query uses the scan_event_scan(scan_id, seq) index in both directions.
+func (r *EventRepo) ListEventWindow(ctx context.Context, scanID string, beforeSeq, afterSeq int64, limit int) ([]*model.ScanEvent, error) {
+	if limit <= 0 {
+		limit = 300
+	}
+	sqlStr := `SELECT seq, scan_id, type, payload, created_at FROM scan_event WHERE scan_id = $1`
+	args := []any{scanID}
+	switch {
+	case beforeSeq > 0:
+		args = append(args, beforeSeq)
+		sqlStr += " AND seq < $" + itoa(len(args)) + " ORDER BY seq DESC"
+	case afterSeq > 0:
+		args = append(args, afterSeq)
+		sqlStr += " AND seq > $" + itoa(len(args)) + " ORDER BY seq ASC"
+	default:
+		sqlStr += " ORDER BY seq DESC"
+	}
+	args = append(args, limit)
+	sqlStr += " LIMIT $" + itoa(len(args))
+	rows, err := r.db.QueryContext(ctx, sqlStr, args...)
+	if err != nil {
+		return nil, err
+	}
+	return collect(rows, scanEventRow)
+}
+
+// HasEventBefore reports whether the scan has any event with seq < boundary.
+// The check is scoped to one scan_id: a global seq gap must never be read as
+// "this scan has older rows".
+func (r *EventRepo) HasEventBefore(ctx context.Context, scanID string, boundary int64) (bool, error) {
+	return r.eventExists(ctx, `SELECT EXISTS (SELECT 1 FROM scan_event WHERE scan_id = $1 AND seq < $2)`, scanID, boundary)
+}
+
+// HasEventAfter reports whether the scan has any event with seq > boundary,
+// scoped to the same scan_id.
+func (r *EventRepo) HasEventAfter(ctx context.Context, scanID string, boundary int64) (bool, error) {
+	return r.eventExists(ctx, `SELECT EXISTS (SELECT 1 FROM scan_event WHERE scan_id = $1 AND seq > $2)`, scanID, boundary)
+}
+
+func (r *EventRepo) eventExists(ctx context.Context, sqlStr, scanID string, boundary int64) (bool, error) {
+	var exists bool
+	if err := r.db.QueryRowContext(ctx, sqlStr, scanID, boundary).Scan(&exists); err != nil {
+		return false, err
+	}
+	return exists, nil
+}
+
 // PruneEvents deletes events older than the cutoff (scan_event retention,
 // ADR 0007) and returns the number of removed rows.
 func (r *EventRepo) PruneEvents(ctx context.Context, before time.Time) (int64, error) {

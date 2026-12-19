@@ -1,3 +1,4 @@
+import { memo } from 'react'
 import {
   Bar,
   CartesianGrid,
@@ -17,7 +18,9 @@ type ScanTrendChartProps = {
 }
 
 /** 任务趋势：创建（柱）+ 完成/失败（线） */
-export function ScanTrendChart({ data }: ScanTrendChartProps) {
+export const ScanTrendChart = memo(function ScanTrendChart({
+  data,
+}: ScanTrendChartProps) {
   if (!data.some((point) => point.created || point.completed || point.failed)) {
     return (
       <div className='flex h-[260px] items-center justify-center text-sm text-muted-foreground'>
@@ -87,4 +90,4 @@ export function ScanTrendChart({ data }: ScanTrendChartProps) {
       </ComposedChart>
     </ResponsiveContainer>
   )
-}
+})

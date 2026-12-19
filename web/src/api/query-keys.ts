@@ -13,6 +13,8 @@ export const queryKeys = {
     all: ['projects'] as const,
     list: () => [...queryKeys.projects.all, 'list'] as const,
     detail: (id: string) => [...queryKeys.projects.all, 'detail', id] as const,
+    /** Aggregated `GET /projects/scan-counts` map (nested under `all`). */
+    scanCounts: () => [...queryKeys.projects.all, 'scan-counts'] as const,
   },
   scans: {
     all: ['scans'] as const,
@@ -20,12 +22,26 @@ export const queryKeys = {
       [...queryKeys.scans.all, 'list', params ?? null] as const,
     detail: (id: string) => [...queryKeys.scans.all, 'detail', id] as const,
     summary: (id: string) => [...queryKeys.scans.all, 'summary', id] as const,
+    /**
+     * `GET /scans/status-counts` per project scope. Omitting `projectId`
+     * yields the prefix used by invalidation to cover every scope.
+     */
+    statusCounts: (projectId?: string) =>
+      projectId
+        ? ([...queryKeys.scans.all, 'status-counts', projectId] as const)
+        : ([...queryKeys.scans.all, 'status-counts'] as const),
     results: (id: string, params?: unknown) =>
       [...queryKeys.scans.all, 'results', id, params ?? null] as const,
     targets: (id: string) => [...queryKeys.scans.all, 'targets', id] as const,
+    observations: (id: string, params?: unknown) =>
+      [...queryKeys.scans.all, 'observations', id, params ?? null] as const,
     events: (id: string, since?: number) =>
       [...queryKeys.scans.all, 'events', id, since ?? null] as const,
+    eventsWindow: (id: string, params?: unknown) =>
+      [...queryKeys.scans.all, 'events-window', id, params ?? null] as const,
     diff: (id: string) => [...queryKeys.scans.all, 'diff', id] as const,
+    diffPaged: (id: string, params?: unknown) =>
+      [...queryKeys.scans.all, 'diff-paged', id, params ?? null] as const,
   },
   batches: {
     all: ['batches'] as const,
@@ -183,6 +199,7 @@ export const queryKeys = {
     health: () => [...queryKeys.system.all, 'health'] as const,
     version: () => [...queryKeys.system.all, 'version'] as const,
     scanSettings: () => [...queryKeys.system.all, 'scan-settings'] as const,
+    workers: () => [...queryKeys.system.all, 'workers'] as const,
     httpAuth: () => [...queryKeys.system.all, 'http-auth'] as const,
     enrichment: () => [...queryKeys.system.all, 'enrichment'] as const,
   },

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { render } from 'vitest-browser-react'
+import { cleanup, render } from 'vitest-browser-react'
 import { userEvent } from 'vitest/browser'
 import { ScansRowActions, type ScanRowContext } from './scans-row-actions'
 
@@ -95,5 +95,92 @@ describe('ScansRowActions', () => {
     await userEvent.click(getByRole('button', { name: /更多任务操作/ }))
     await userEvent.click(getByRole('menuitem', { name: '删除记录' }))
     expect(context.onDelete).toHaveBeenCalledOnce()
+  })
+
+  it('offers only cancel for pending and resume + cancel for paused', async () => {
+    const pending = await render(
+      <ScansRowActions scan={makeScan('pending')} context={makeContext()} />
+    )
+    await userEvent.click(pending.getByRole('button', { name: /更多任务操作/ }))
+    await expect
+      .element(pending.getByRole('menuitem', { name: '停止任务' }))
+      .toBeInTheDocument()
+    expect(
+      pending.getByRole('menuitem', { name: '暂停任务' }).query()
+    ).toBeNull()
+    await cleanup()
+
+    const paused = await render(
+      <ScansRowActions scan={makeScan('paused')} context={makeContext()} />
+    )
+    await userEvent.click(paused.getByRole('button', { name: /更多任务操作/ }))
+    await expect
+      .element(paused.getByRole('menuitem', { name: '恢复任务' }))
+      .toBeInTheDocument()
+    await expect
+      .element(paused.getByRole('menuitem', { name: '停止任务' }))
+      .toBeInTheDocument()
+  })
+
+  it('protects pausing and cancelling from duplicate actions', async () => {
+    const pausing = await render(
+      <ScansRowActions scan={makeScan('pausing')} context={makeContext()} />
+    )
+    await userEvent.click(pausing.getByRole('button', { name: /更多任务操作/ }))
+    await expect
+      .element(pausing.getByRole('menuitem', { name: '停止任务' }))
+      .toBeInTheDocument()
+    expect(
+      pausing.getByRole('menuitem', { name: '暂停任务' }).query()
+    ).toBeNull()
+    await cleanup()
+
+    const cancelling = await render(
+      <ScansRowActions scan={makeScan('cancelling')} context={makeContext()} />
+    )
+    await userEvent.click(
+      cancelling.getByRole('button', { name: /更多任务操作/ })
+    )
+    await expect
+      .element(cancelling.getByRole('menuitem', { name: '查看详情' }))
+      .toBeInTheDocument()
+    expect(
+      cancelling.getByRole('menuitem', { name: '停止任务' }).query()
+    ).toBeNull()
+    expect(
+      cancelling.getByRole('menuitem', { name: '暂停任务' }).query()
+    ).toBeNull()
+  })
+
+  it('honors backend allowed_actions and keeps unknown statuses read-only', async () => {
+    const hinted = await render(
+      <ScansRowActions
+        scan={makeScan('running')}
+        context={makeContext()}
+        allowedActions={['view', 'cancel', 'unknown_action']}
+      />
+    )
+    await userEvent.click(hinted.getByRole('button', { name: /更多任务操作/ }))
+    await expect
+      .element(hinted.getByRole('menuitem', { name: '停止任务' }))
+      .toBeInTheDocument()
+    expect(
+      hinted.getByRole('menuitem', { name: '暂停任务' }).query()
+    ).toBeNull()
+    await cleanup()
+
+    const unknown = await render(
+      <ScansRowActions scan={makeScan('weird_state')} context={makeContext()} />
+    )
+    await userEvent.click(unknown.getByRole('button', { name: /更多任务操作/ }))
+    await expect
+      .element(unknown.getByText(/状态暂不可识别/))
+      .toBeInTheDocument()
+    expect(
+      unknown.getByRole('menuitem', { name: '暂停任务' }).query()
+    ).toBeNull()
+    expect(
+      unknown.getByRole('menuitem', { name: '停止任务' }).query()
+    ).toBeNull()
   })
 })

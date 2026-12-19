@@ -83,6 +83,30 @@ func (r *ObservationRepo) ListObservations(ctx context.Context, q model.Observat
 	if q.Offset < 0 {
 		q.Offset = 0
 	}
+	where, args := observationWhere(q)
+	sqlStr := observationSelect
+	if len(where) > 0 {
+		sqlStr += " WHERE " + strings.Join(where, " AND ")
+	}
+	// Stable order: a coverage read that is truncated by Limit must keep the
+	// same rows across builds. observed_at alone can tie for a batch.
+	sqlStr += " ORDER BY observed_at DESC, id DESC"
+	args = append(args, q.Limit)
+	sqlStr += " LIMIT $" + itoa(len(args))
+	if q.Offset > 0 {
+		args = append(args, q.Offset)
+		sqlStr += " OFFSET $" + itoa(len(args))
+	}
+	rows, err := r.db.QueryContext(ctx, sqlStr, args...)
+	if err != nil {
+		return nil, err
+	}
+	return collect(rows, scanObservation)
+}
+
+// observationWhere builds the shared list/count predicate for observations.
+// It never includes LIMIT/OFFSET, so the count and page read stay in lockstep.
+func observationWhere(q model.ObservationQuery) ([]string, []any) {
 	var where []string
 	var args []any
 	arg := func(v any) string {
@@ -114,24 +138,23 @@ func (r *ObservationRepo) ListObservations(ctx context.Context, q model.Observat
 	if !q.Since.IsZero() {
 		add("observed_at >= " + arg(q.Since))
 	}
-	sqlStr := observationSelect
+	return where, args
+}
+
+// CountObservations returns the total number of observations matching q (the
+// pagination envelope for the independent observation timeline). It shares the
+// predicate with ListObservations so paging and the total never diverge.
+func (r *ObservationRepo) CountObservations(ctx context.Context, q model.ObservationQuery) (int, error) {
+	where, args := observationWhere(q)
+	sqlStr := "SELECT count(*) FROM observation"
 	if len(where) > 0 {
 		sqlStr += " WHERE " + strings.Join(where, " AND ")
 	}
-	// Stable order: a coverage read that is truncated by Limit must keep the
-	// same rows across builds. observed_at alone can tie for a batch.
-	sqlStr += " ORDER BY observed_at DESC, id DESC"
-	args = append(args, q.Limit)
-	sqlStr += " LIMIT $" + itoa(len(args))
-	if q.Offset > 0 {
-		args = append(args, q.Offset)
-		sqlStr += " OFFSET $" + itoa(len(args))
+	var n int
+	if err := r.db.QueryRowContext(ctx, sqlStr, args...).Scan(&n); err != nil {
+		return 0, err
 	}
-	rows, err := r.db.QueryContext(ctx, sqlStr, args...)
-	if err != nil {
-		return nil, err
-	}
-	return collect(rows, scanObservation)
+	return n, nil
 }
 
 // CountObservationsByType returns the distinct subject count per asset type

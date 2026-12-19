@@ -83,11 +83,11 @@ policy:
 
 adapters:
   subfinder:
-    # 被动子域源是第三方 API，默认关闭：留空时跳过被动枚举，只跑主动爆破。
-    # 免费源有限流和长尾超时，会拖慢子域阶段；需要时显式列出，例如：
-    #   sources: [crtsh, alienvault, certspotter]
+    # 默认启用无需 API Key、无需付费的公开子域源：
+    # crtsh（证书透明度）、rapiddns、hackertarget、anubis、threatminer。
+    # 这些源可能有访问限流或国内网络超时，可自行删减；设为 [] 可关闭被动枚举。
     # 需要 API key 的源不在 XLens 配置中管理。
-    sources: []
+    sources: [crtsh, rapiddns, hackertarget, anubis, threatminer]
     exclude_sources: []
   dnsx:
     # resolvers 留空 = 大批量走内置「国内优先公共 resolver 池」(纯 UDP/53，含

@@ -1,4 +1,5 @@
 import { toast } from 'sonner'
+import { isRequestCanceled } from '@/api/errors'
 
 export function getErrorMessage(
   error: unknown,
@@ -8,6 +9,9 @@ export function getErrorMessage(
 }
 
 export function handleServerError(error: unknown) {
+  // Aborted requests are expected (navigation/unmount) — never toast them.
+  if (isRequestCanceled(error)) return
+
   if (import.meta.env.DEV) {
     // eslint-disable-next-line no-console
     console.error(error)

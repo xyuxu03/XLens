@@ -40,6 +40,14 @@ declare namespace Api {
       created_at: string
     }
 
+    /**
+     * GET /projects/scan-counts — project id → scan task count (all statuses).
+     *
+     * Aggregated server-side so project lists no longer fire one request per
+     * project row.
+     */
+    type ScanCounts = Record<string, number>
+
     interface CreateProject {
       name: string
       group?: string

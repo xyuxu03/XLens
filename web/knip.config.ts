@@ -11,10 +11,18 @@ const config: KnipConfig = {
   ignoreDependencies: [
     // Imported only by shadcn primitives under src/components/ui/**, which is
     // excluded from analysis above.
-    '@radix-ui/react-popover',
     'input-otp',
     'react-day-picker',
   ],
+  // The console intentionally re-exports its public component/hook/API surface
+  // (including compatibility helpers and forward-looking primitives); keep
+  // knip focused on unused files and dependencies.
+  rules: {
+    exports: 'off',
+    types: 'off',
+    nsExports: 'off',
+    nsTypes: 'off',
+  },
 }
 
 export default config

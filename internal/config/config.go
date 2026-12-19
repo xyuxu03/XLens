@@ -348,11 +348,10 @@ func defaults() map[string]any {
 		"enrich.icp.waf_cooldown":        5 * time.Minute,
 		"enrich.icp.max_attempts":        8,
 		"enrich.icp.use_local_ipv6":      false,
-		// Passive subdomain sources are third-party APIs and are opt-in:
-		// empty = skip passive enumeration. Free sources are rate-limited and
-		// can dominate the subdomain stage, so users must name the sources
-		// they actually want in config.yaml.
-		"adapters.subfinder.sources": []string{},
+		// Passive subdomain sources default to keyless public sources (no API
+		// key, no payment). Set an explicit empty list to disable passive
+		// enumeration, or replace with your own sources.
+		"adapters.subfinder.sources": []string{"crtsh", "rapiddns", "hackertarget", "anubis", "threatminer"},
 		// nuclei templates must not reach private/loopback/link-local hosts by
 		// default (audit P1-7); explicit opt-out via yaml.
 		"adapters.nuclei.restrict_local_network": true,

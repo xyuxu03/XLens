@@ -215,7 +215,7 @@ flowchart LR
 | `database.host` / `port` / `user` / `password` / `dbname` | PostgreSQL 连接信息（自动生成 DSN；也可用 `database.dsn` 直接给连接串） |
 | `adapters.nuclei.template_dirs` | 自定义模板目录；留空使用 `data/nuclei/` |
 | `adapters.dnsx.resolvers` | 自定义 DNS resolver |
-| `adapters.subfinder.sources` | 被动子域源，默认关闭；显式配置后启用 |
+| `adapters.subfinder.sources` | 被动子域源，默认使用无需 Key 的公开源（crtsh / rapiddns / hackertarget / anubis / threatminer）；设为 `[]` 可关闭 |
 | `adapters.runtime_crawl.chrome_path` | 本地 Chrome/Chromium 路径；留空自动探测 |
 | `enrich.github.token` | GitHub 代码泄露搜索 Token（可选） |
 | `enrich.cve.api_key` | NVD CVE API Key（可选，仅提高限额） |

@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { lazy, Suspense, useEffect, useMemo, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { getRouteApi } from '@tanstack/react-router'
 import {
@@ -8,27 +8,30 @@ import {
   fetchRestartScan,
   fetchResumeScan,
   fetchRetryScan,
-  queryKeys,
 } from '@/api'
 import { toast } from 'sonner'
 import { getErrorMessage } from '@/lib/handle-server-error'
+import { invalidateAfterScanMutation } from '@/lib/query/query-invalidation'
 import { useCapabilities } from '@/hooks/use-capabilities'
+import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
+import { Button } from '@/components/ui/button'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Main } from '@/components/layout/main'
-import { PageHeader, QueryState, StatusBadge } from '@/components/shared'
+import {
+  LiveStatus,
+  PageHeader,
+  QueryState,
+  StatusBadge,
+} from '@/components/shared'
 import { ScanActions } from './components/detail/scan-actions'
-import { ScanAssetsTab } from './components/detail/scan-assets-tab'
-import { ScanDiffTab } from './components/detail/scan-diff-tab'
-import { ScanLogTab } from './components/detail/scan-log-tab'
 import { ScanOverviewTab } from './components/detail/scan-overview-tab'
-import { ScanStagesTab } from './components/detail/scan-stages-tab'
 import {
   useProjectOptions,
   useScanDetail,
   useScanSummary,
-  useScanTargets,
   useStrategies,
 } from './query'
+import { useScanLive } from './use-scan-live'
 import {
   isScanActive,
   scanDisplayName,
@@ -39,6 +42,40 @@ import {
 
 const route = getRouteApi('/_authenticated/scans/$scanId')
 
+// 重型 Tab 按需加载，只有切换到对应 Tab 时才拉取对应 chunk
+const ScanAssetsTab = lazy(() =>
+  import('./components/detail/scan-assets-tab').then((module) => ({
+    default: module.ScanAssetsTab,
+  }))
+)
+const ScanDiffTab = lazy(() =>
+  import('./components/detail/scan-diff-tab').then((module) => ({
+    default: module.ScanDiffTab,
+  }))
+)
+const ScanStagesTab = lazy(() =>
+  import('./components/detail/scan-stages-tab').then((module) => ({
+    default: module.ScanStagesTab,
+  }))
+)
+const ScanLogTab = lazy(() =>
+  import('./components/detail/scan-log-tab').then((module) => ({
+    default: module.ScanLogTab,
+  }))
+)
+
+function TabFallback() {
+  return (
+    <div
+      role='status'
+      aria-busy='true'
+      className='h-64 animate-pulse rounded-md bg-muted/40'
+    >
+      <span className='sr-only'>正在加载标签页</span>
+    </div>
+  )
+}
+
 type ScanDetailTab = 'overview' | 'assets' | 'diff' | 'stages' | 'log'
 
 export function ScanDetail() {
@@ -48,12 +85,31 @@ export function ScanDetail() {
   const { canWrite } = useCapabilities()
   const queryClient = useQueryClient()
 
-  const detailQuery = useScanDetail(scanId)
+  const [eventsRefreshKey, setEventsRefreshKey] = useState(0)
+  const scanLive = useScanLive(scanId, {
+    onEventsChanged: () => setEventsRefreshKey((key) => key + 1),
+  })
+  const detailEnabled = !scanLive.removed && !scanLive.forbidden
+  const detailQuery = useScanDetail(scanId, {
+    pollEnabled: scanLive.pollingAllowed,
+    live: scanLive.isLive,
+    enabled: detailEnabled,
+  })
   const scan = detailQuery.data ?? null
+  const scanStatus = scan?.status ?? null
+  const syncScanStatus = scanLive.syncStatus
+  useEffect(() => {
+    syncScanStatus(scanStatus)
+  }, [scanStatus, syncScanStatus])
   const active = isScanActive(scan?.status)
+  const paused = scan?.status === 'paused'
 
-  const summaryQuery = useScanSummary(scanId, active)
-  const targetsQuery = useScanTargets(scanId, Boolean(scan))
+  const summaryQuery = useScanSummary(scanId, active, {
+    pollEnabled: scanLive.pollingAllowed,
+    live: scanLive.isLive,
+    paused,
+    enabled: detailEnabled,
+  })
   const projectsQuery = useProjectOptions()
   const strategiesQuery = useStrategies()
 
@@ -102,7 +158,7 @@ export function ScanDetail() {
           retry: '已发送重试指令',
         }[action]
       )
-      await queryClient.invalidateQueries({ queryKey: queryKeys.scans.all })
+      await invalidateAfterScanMutation(queryClient)
     } catch (error) {
       toast.error(getErrorMessage(error, '操作失败'))
     } finally {
@@ -122,6 +178,7 @@ export function ScanDetail() {
       await navigate({
         to: '/scans/$scanId',
         params: { scanId: String(result.scan.seq) },
+        viewTransition: true,
       })
     } catch (error) {
       toast.error(getErrorMessage(error, '重新扫描失败'))
@@ -146,13 +203,21 @@ export function ScanDetail() {
   }
 
   const targetValues = useMemo(
-    () => (targetsQuery.data?.targets ?? []).map((item) => item.value),
-    [targetsQuery.data]
+    () => scan?.target_preview ?? [],
+    [scan?.target_preview]
   )
-
+  const targetCount = scan?.target_count
+  const targetSummaryText =
+    targetCount !== undefined
+      ? targetCount === 0
+        ? '暂无目标'
+        : `${targetSummary(targetValues, 2)}${
+            targetCount > 2 ? ` · 共 ${targetCount} 个目标` : ''
+          }`
+      : targetSummary(targetValues, 2)
   const descriptionText = scan
     ? [
-        targetSummary(targetValues, 2),
+        targetSummaryText,
         projectName,
         scan.stages.length
           ? `阶段 ${scan.stages.filter((stage) => stage.status === 'done').length}/${scan.stages.length}`
@@ -175,6 +240,15 @@ export function ScanDetail() {
           scan ? (
             <span className='flex flex-wrap items-center gap-x-2 gap-y-1'>
               <StatusBadge status={scan.status} />
+              <LiveStatus
+                state={
+                  scan.status === 'paused' && scanLive.state === 'live'
+                    ? 'paused'
+                    : scanLive.state
+                }
+                lastSyncedAt={scanLive.lastSyncedAt}
+                onRetry={scanLive.retry}
+              />
               <span>{descriptionText}</span>
             </span>
           ) : (
@@ -190,15 +264,61 @@ export function ScanDetail() {
             <ScanActions
               status={scan.status}
               canWrite={canWrite}
-              pending={pending}
+              allowedActions={scan.allowed_actions}
+              pending={pending || scanLive.actionsUnconfirmed}
               onLifecycle={(action) => void handleLifecycle(action)}
               onRestart={() => void handleRestart()}
               onExport={(format) => void exportReport(format)}
-              onBack={() => void navigate({ to: '/scans' })}
+              onBack={() =>
+                void navigate({ to: '/scans', viewTransition: true })
+              }
             />
           ) : null
         }
       />
+
+      {scanLive.removed ? (
+        <Alert variant='destructive'>
+          <AlertTitle>任务已删除</AlertTitle>
+          <AlertDescription className='flex flex-wrap items-center gap-2'>
+            <span>该任务及其记录已被删除，当前内容不再可用。</span>
+            <Button
+              type='button'
+              variant='outline'
+              size='sm'
+              onClick={() =>
+                void navigate({ to: '/scans', viewTransition: true })
+              }
+            >
+              返回任务列表
+            </Button>
+          </AlertDescription>
+        </Alert>
+      ) : null}
+      {scanLive.forbidden ? (
+        <Alert variant='destructive'>
+          <AlertTitle>访问已失效</AlertTitle>
+          <AlertDescription>
+            实时订阅已停止；请刷新页面或重新登录后继续查看。
+          </AlertDescription>
+        </Alert>
+      ) : null}
+      {scanLive.terminalSync === 'partial' ? (
+        <Alert>
+          <AlertTitle>任务已结束，部分数据待同步</AlertTitle>
+          <AlertDescription className='flex flex-wrap items-center gap-2'>
+            <span>部分结果未能刷新，当前展示的可能是上一次同步的数据。</span>
+            <Button
+              type='button'
+              variant='outline'
+              size='sm'
+              onClick={scanLive.retryTerminalSync}
+            >
+              重试同步
+            </Button>
+          </AlertDescription>
+        </Alert>
+      ) : null}
 
       <QueryState
         isLoading={detailQuery.isLoading}
@@ -209,7 +329,7 @@ export function ScanDetail() {
         isEmpty={!detailQuery.isLoading && !detailQuery.isError && !scan}
         emptyDescription='该任务可能已被删除，或链接中的任务 ID 无效。'
       >
-        {scan ? (
+        {scan && !scanLive.removed && !scanLive.forbidden ? (
           <Tabs value={activeTab} onValueChange={setTab}>
             <TabsList className='h-auto w-full flex-wrap justify-start'>
               <TabsTrigger value='overview' className='h-8 flex-none'>
@@ -233,34 +353,60 @@ export function ScanDetail() {
               <ScanOverviewTab
                 scan={scan}
                 summary={summaryQuery.data}
-                targets={targetsQuery.data}
+                summaryError={summaryQuery.error}
+                targetsTotal={targetCount}
                 projectName={projectName}
                 strategyTitle={strategyTitles[scan.pipeline] ?? scan.pipeline}
               />
             </TabsContent>
 
             <TabsContent value='assets' className='mt-4'>
-              <ScanAssetsTab
-                scanId={scan.id}
-                assetCounts={summaryQuery.data?.asset_counts ?? {}}
-                active={active}
-              />
+              {activeTab === 'assets' ? (
+                <Suspense fallback={<TabFallback />}>
+                  <ScanAssetsTab
+                    scanId={scan.id}
+                    assetCounts={summaryQuery.data?.asset_counts ?? {}}
+                    active={active && scanLive.shouldPoll}
+                  />
+                </Suspense>
+              ) : null}
             </TabsContent>
 
             <TabsContent value='diff' className='mt-4'>
-              <ScanDiffTab
-                scanId={scan.id}
-                status={scan.status}
-                active={active}
-              />
+              {activeTab === 'diff' ? (
+                <Suspense fallback={<TabFallback />}>
+                  <ScanDiffTab
+                    scanId={scan.id}
+                    status={scan.status}
+                    active={active && scanLive.shouldPoll}
+                  />
+                </Suspense>
+              ) : null}
             </TabsContent>
 
             <TabsContent value='stages' className='mt-4'>
-              <ScanStagesTab stages={scan.stages} />
+              {activeTab === 'stages' ? (
+                <Suspense fallback={<TabFallback />}>
+                  <ScanStagesTab stages={scan.stages} />
+                </Suspense>
+              ) : null}
             </TabsContent>
 
             <TabsContent value='log' className='mt-4'>
-              <ScanLogTab scanId={scan.id} active={active} />
+              {activeTab === 'log' ? (
+                <Suspense fallback={<TabFallback />}>
+                  <ScanLogTab
+                    key={scan.id}
+                    scanId={scan.id}
+                    active={active}
+                    live={scanLive.isLive}
+                    pollEnabled={scanLive.pollingAllowed && scanLive.shouldPoll}
+                    refreshKey={eventsRefreshKey}
+                    eventWindow={scanLive.capabilities.eventWindow}
+                    capabilitiesReady={scanLive.capabilities.resolved}
+                  />
+                </Suspense>
+              ) : null}
             </TabsContent>
           </Tabs>
         ) : null}

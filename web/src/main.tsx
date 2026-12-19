@@ -1,15 +1,12 @@
 import { StrictMode } from 'react'
 import ReactDOM from 'react-dom/client'
-import { AxiosError } from 'axios'
-import {
-  QueryCache,
-  QueryClient,
-  QueryClientProvider,
-} from '@tanstack/react-query'
+import { QueryClientProvider } from '@tanstack/react-query'
 import { RouterProvider, createRouter } from '@tanstack/react-router'
 import { toast } from 'sonner'
+import { subscribeSession } from '@/api/auth-session'
 import { useAuthStore } from '@/stores/auth-store'
-import { handleServerError } from '@/lib/handle-server-error'
+import { createQueryClient } from '@/lib/query/query-client'
+import { clearUserScopedCache } from '@/lib/query/query-invalidation'
 import { DirectionProvider } from './context/direction-provider'
 import { ThemeProvider } from './context/theme-provider'
 import { routeTree } from './routeTree.gen'
@@ -24,37 +21,35 @@ function handleUnauthorized() {
   void router.navigate({ to: '/sign-in', search: { redirect } })
 }
 
-const queryClient = new QueryClient({
-  defaultOptions: {
-    queries: {
-      retry: (failureCount, error) => {
-        if (error instanceof AxiosError) {
-          const status = error.response?.status ?? 0
-          if ([400, 401, 403, 404, 409, 422].includes(status)) return false
-        }
-        return failureCount < (import.meta.env.PROD ? 2 : 0)
-      },
-      refetchOnWindowFocus: import.meta.env.PROD,
-      staleTime: 10 * 1000,
-    },
-    mutations: {
-      onError: (error) => {
-        if (error instanceof AxiosError && error.response?.status === 401) {
-          handleUnauthorized()
-          return
-        }
-        handleServerError(error)
-      },
-    },
-  },
-  queryCache: new QueryCache({
-    onError: (error) => {
-      if (error instanceof AxiosError && error.response?.status === 401) {
-        handleUnauthorized()
-      }
-    },
-  }),
+const queryClient = createQueryClient({ onUnauthorized: handleUnauthorized })
+
+// Drop account-scoped caches on logout, failed refresh or account switch. The
+// query cache is otherwise shared between sessions (and over HMR reloads).
+let currentIdentity = (() => {
+  const user = useAuthStore.getState().auth.user
+  return user ? `${user.id}:${user.role ?? ''}` : null
+})()
+
+const unsubscribeAuth = useAuthStore.subscribe((state) => {
+  const user = state.auth.user
+  const nextIdentity = user ? `${user.id}:${user.role ?? ''}` : null
+  if (nextIdentity === currentIdentity) return
+  currentIdentity = nextIdentity
+  clearUserScopedCache(queryClient)
 })
+
+const unsubscribeSession = subscribeSession((session) => {
+  // `clearStoredSession` (401 refresh failure / logout) empties the access
+  // token; a successful refresh keeps it populated, so it never clears here.
+  if (!session.accessToken) clearUserScopedCache(queryClient)
+})
+
+if (import.meta.hot) {
+  import.meta.hot.dispose(() => {
+    unsubscribeAuth()
+    unsubscribeSession()
+  })
+}
 
 const router = createRouter({
   routeTree,
