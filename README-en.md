@@ -254,14 +254,9 @@ CGO_ENABLED=0 go build -trimpath -buildvcs=false \
 
 See [Deployment and backups](deploy/README.md) and [Bundled resources](resources/README.md) for maintenance notes (in Chinese).
 
+The [Go module file](go.mod) lists the versions of each upstream library. See [rule sources](resources/rules/README.md) for the bundled datasets.
+
 ## Security
 
 > [!WARNING]
-> XLens is intended only for security research, red-team exercises, and asset review with **explicit authorization**. You must comply with local laws and the authorized scope of every target. The authors accept no liability for unauthorized use.
-
-- Report security issues privately through GitHub Security Advisories; do not open a public issue.
-- API keys, database passwords, and MCP tokens are write-only; the server never echoes them back.
-- For public deployments, put XLens behind an HTTPS reverse proxy, enable the HTTP auth gate, and issue MCP tokens with least privilege.
-- Confirm the authorized scope before scanning; exclusion lists are engineering safeguards, not authorization.
-
-The [Go module file](go.mod) lists the versions of each upstream library. See [rule sources](resources/rules/README.md) for the bundled datasets.
+> Use this project only for security research, red-team exercises, and testing with **explicit authorization**. You must comply with local laws and the authorized scope of every target. The authors accept no liability for unauthorized use.

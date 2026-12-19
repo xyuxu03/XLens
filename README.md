@@ -254,14 +254,9 @@ CGO_ENABLED=0 go build -trimpath -buildvcs=false \
 
 备份、恢复和升级见[部署说明](deploy/README.md)。随包规则和配置文件见[资源目录](resources/README.md)。
 
+各组件使用的版本见 [go.mod](go.mod)。模板、指纹和字典的来源见[规则目录](resources/rules/README.md)。
+
 ## 安全与授权
 
 > [!WARNING]
-> XLens 仅限安全研究、红蓝对抗与**获得明确授权**的资产排查。使用者必须遵守所在地法律法规及目标系统的授权范围。开发者不对任何未授权使用承担责任。
-
-- 发现安全问题请通过 GitHub Security Advisories 私下报告，不要在公开 Issue 中披露。
-- API Key、数据库密码、MCP Token 只在写入时提交，服务端不回显明文。
-- 公网部署请置于 HTTPS 反向代理后，启用 HTTP 认证门禁，并按最小权限签发 MCP Token。
-- 扫描前必须确认目标授权范围；禁扫域名与 CIDR 只是工程保护，不替代授权。
-
-各组件使用的版本见 [go.mod](go.mod)。模板、指纹和字典的来源见[规则目录](resources/rules/README.md)。
+> 本项目仅限安全研究、对抗演练与**获得明确授权**的测试。使用者必须遵守所在地法律法规及目标系统的授权范围。开发者不对任何未授权使用承担责任。
