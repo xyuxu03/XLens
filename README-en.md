@@ -4,7 +4,7 @@
     <img src=".github/assets/logo.png" width="96" alt="XLens">
   </picture>
   <h1>XLens</h1>
-  <p><strong>Deterministic attack surface management for authorized security teams</strong></p>
+  <p><strong>Self-hosted inventory for internet-facing assets</strong></p>
 </div>
 
 <p align="center">
@@ -22,20 +22,11 @@
   <img src=".github/assets/screens/overview.png" alt="XLens console overview" width="100%">
 </p>
 
-## Overview
+Which IP addresses does a domain point to? Where did an API endpoint first show up? When was it last seen?
 
-XLens is a self-hosted attack surface management platform for public-facing assets. Given a root domain or CIDR, it runs fixed recipes for subdomain discovery, port and service identification, HTTP/TLS collection, browser crawling, endpoint/API extraction, fingerprinting, and vulnerability template detection, then writes assets, relationships, and evidence to PostgreSQL.
+XLens stores domains, IP addresses, ports, sites, and API endpoints in PostgreSQL, along with the relationships between them. Each record includes its source, collection time, and observed status. The web console and MCP clients read the same data.
 
-The console is built for human triage, while MCP hands the same results to AI agents. Collection is deterministic; interpretation and decisions stay upstream.
-
-## Features
-
-- **Fixed recipes, reproducible results**: six strategies — `subdomain`, `web`, `network`, `full`, `tls`, and `vuln` — with stages, input edges, and execution order defined as code constants.
-- **One result chain**: every engine goes through `exec → reduce → merger`, so deduplication, materialization, and writes share a single path.
-- **Evidence first**: every asset traces back to an Observation with source, time, status, and match context.
-- **Browser runtime**: optional local Chrome/CDP for lazy-loaded routes, fetch/XHR, and rendered forms.
-- **MCP native**: assets, relationships, endpoints, TargetCards, and scan state are exposed to agents directly, with no recon logic copied between platforms.
-- **Single binary**: one static binary plus a `data/` directory; extract, edit config, and start.
+Each [scan strategy](#scan-strategies) has a fixed sequence of steps. Results can change as sites and network conditions change.
 
 ## Quick Start
 
@@ -116,7 +107,7 @@ make run              # backend :8080
 cd web && pnpm dev    # frontend :5173
 ```
 
-## Screenshots
+## Scan history and asset details
 
 <table>
   <tr>
@@ -183,14 +174,14 @@ Issue a token under **Settings → MCP Center**, then configure your MCP client:
 }
 ```
 
-`/mcp/core` exposes only six task tools for a minimal automation surface:
+`/mcp/core` exposes six task tools.
 
 ```text
 recon_start → recon_wait → recon_results → asset_profile
                          ↘ recon_status / recon_stop
 ```
 
-`/mcp` keeps the full advanced toolset: projects, scans, asset graph, endpoints, TargetCards, vulnerabilities, intelligence, and atomic capability calls. Every tool shares the same service layer as REST and never bypasses `planner → scheduler → queue → worker → exec → reduce → merger`.
+`/mcp` also covers projects, asset relationships, endpoints, and findings. MCP and REST share the same backend services.
 
 ## Architecture
 

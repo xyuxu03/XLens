@@ -4,7 +4,7 @@
     <img src=".github/assets/logo.png" width="96" alt="XLens">
   </picture>
   <h1>XLens</h1>
-  <p><strong>面向授权安全团队的确定性攻击面管理平台</strong></p>
+  <p><strong>自托管的公网资产与攻击面管理工具</strong></p>
 </div>
 
 <p align="center">
@@ -22,20 +22,11 @@
   <img src=".github/assets/screens/overview.png" alt="XLens 控制台总览" width="100%">
 </p>
 
-## 简介
+一个域名现在指向哪些 IP？某个 API 是在哪个页面发现的？最近一次记录是什么时候？
 
-XLens 是一个自托管的公网攻击面管理平台。给定根域名或 CIDR，它按固定 Recipe 完成子域发现、端口与服务识别、HTTP/TLS 采集、浏览器爬取、Endpoint/API 提取、指纹识别和漏洞模板检测，把资产、关系与证据统一写入 PostgreSQL。
+XLens 把域名、IP、端口、网站和 API 之间的关系记在 PostgreSQL 里。点开一条资产记录，就能查到它的来源、采集时间和当时的状态。控制台和 MCP 读的是同一份数据。
 
-控制台用于人工排查，MCP 把同一份结果交给 AI Agent 消费。采集过程是确定性的，理解和决策留给上游。
-
-## 功能
-
-- **固定 Recipe，结果可复现**：`subdomain`、`web`、`network`、`full`、`tls`、`vuln` 六种策略，阶段、输入边和执行顺序都是代码常量。
-- **一条结果链**：所有采集引擎都经过 `exec → reduce → merger`，去重、物化和写库只有一条路径。
-- **证据优先**：每个资产都能追溯到 Observation，包括来源、时间、状态和匹配上下文。
-- **浏览器运行时**：可选本地 Chrome/CDP，获取懒加载路由、fetch/XHR 和渲染后的表单。
-- **MCP 原生**：资产、关系、Endpoint、TargetCard 和扫描状态直接暴露给 Agent，不必在两个平台之间复制侦察逻辑。
-- **单二进制交付**：一个静态二进制加一个 `data/` 目录，解压、改配置、启动即可。
+每种[扫描策略](#扫描策略)的步骤和顺序都写在代码里。两次使用同一种策略，执行的步骤相同，结果会随站点和网络环境变化。
 
 ## 快速开始
 
@@ -116,7 +107,7 @@ make run              # 后端 :8080
 cd web && pnpm dev    # 前端 :5173
 ```
 
-## 界面
+## 扫描记录和资产详情
 
 <table>
   <tr>
@@ -183,14 +174,14 @@ cd web && pnpm dev    # 前端 :5173
 }
 ```
 
-`/mcp/core` 只暴露 6 个任务工具，适合最小自动化面：
+`/mcp/core` 只提供下面 6 个任务工具。
 
 ```text
 recon_start → recon_wait → recon_results → asset_profile
                          ↘ recon_status / recon_stop
 ```
 
-`/mcp` 保留完整高级工具：项目、扫描、资产图谱、Endpoint、TargetCard、漏洞、情报和原子能力调用。所有工具与 REST 共用同一 service 层，不绕过 `planner → scheduler → queue → worker → exec → reduce → merger` 主链。
+`/mcp` 还提供项目、资产关系、API 端点和漏洞记录等查询。MCP 和 REST 共用同一套后端服务。
 
 ## 架构
 
@@ -268,7 +259,7 @@ CGO_ENABLED=0 go build -trimpath -buildvcs=false \
 | [API](internal/api/README.md) | REST 路由、鉴权与响应契约 |
 | [MCP](internal/mcp/README.md) | 工具目录、Token、策略与审计 |
 | [扫描执行](internal/scanner/exec/README.md) | Executor、Emitter、批处理与限速 |
-| [调度](internal/scanner/scheduler/README.md) | Recipe、物化、租约与终态 |
+| [调度](internal/scanner/scheduler/README.md) | 扫描策略、任务分配和状态变化 |
 | [存储](internal/storage/README.md) | PostgreSQL schema、事务与初始化 |
 | [部署](deploy/README.md) | 便携启动、备份、恢复与升级 |
 | [资源目录](resources/README.md) | 随包配置示例、模板、指纹、字典与 CDN 源资源 |
